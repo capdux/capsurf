@@ -1117,11 +1117,18 @@ const RwCssMathVal = struct {
     has_pct: bool,
 };
 
+const RwSiblingStats = struct {
+    idx: f64,
+    cnt: f64,
+};
+
 const RwCssMathParser = struct {
     alloc: std.mem.Allocator,
     s: []const u8,
     pos: usize,
     fs_px: f64,
+    sib_idx: f64,
+    sib_cnt: f64,
     depth: i32,
 };
 
@@ -1265,6 +1272,8 @@ fn rwMathParseCalcMix(p: *RwCssMathParser): RwCssMathVal? {
             const pv = rwMathParseExpr(p) ?? return null;
             has_pct = true;
             pct_val = if (pv.unit == .pct) pv.val / 100.0 else pv.val;
+            if (pct_val < 0.0) pct_val = 0.0;
+            if (pct_val > 1.0) pct_val = 1.0;
         }
         items.append(p.alloc, MixItem{ v: v, has_pct: has_pct, pct: pct_val }) catch {};
         rwMathSkipWs(p);
@@ -1293,14 +1302,23 @@ fn rwMathParseCalcMix(p: *RwCssMathParser): RwCssMathVal? {
     for (it of items.items) {
         total_w += if (it.has_pct) it.pct else rem_pct;
     }
-    if (total_w == 0.0) return null;
+    if (total_w == 0.0) {
+        const first_v = items.items[0].v;
+        return RwCssMathVal{
+            val: 0.0,
+            unit: first_v.unit,
+            has_px: first_v.has_px,
+            has_pct: first_v.has_pct,
+        };
+    }
 
+    const norm_div = if (total_w > 1.0) total_w else 1.0;
     let acc: f64 = 0.0;
     let out_unit = items.items[0].v.unit;
     let any_px = false;
     let any_pct = false;
     for (it of items.items) {
-        const w = (if (it.has_pct) it.pct else rem_pct) / total_w;
+        const w = (if (it.has_pct) it.pct else rem_pct) / norm_div;
         acc += it.v.val * w;
         if (out_unit == .none) out_unit = it.v.unit;
         if (it.v.has_px) any_px = true;
@@ -1361,6 +1379,16 @@ fn rwMathParseFactor(p: *RwCssMathParser): RwCssMathVal? {
             }
             if (rwEqlIgnoreCase(ident, "calc-mix")) {
                 return rwMathParseCalcMix(p);
+            }
+            if (rwEqlIgnoreCase(ident, "sibling-index")) {
+                rwMathSkipWs(p);
+                if (p.pos < p.s.len && p.s[p.pos] == ')') p.pos += 1;
+                return RwCssMathVal{ val: p.sib_idx, unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "sibling-count")) {
+                rwMathSkipWs(p);
+                if (p.pos < p.s.len && p.s[p.pos] == ')') p.pos += 1;
+                return RwCssMathVal{ val: p.sib_cnt, unit: .none, has_px: false, has_pct: false };
             }
             let args = rwMathParseArgs(p);
             if (args.items.len == 0) return null;
@@ -1538,12 +1566,14 @@ fn rwMathParseExpr(p: *RwCssMathParser): RwCssMathVal? {
     return lhs;
 }
 
-fn rwEvalCssMathFull(alloc: std.mem.Allocator, expr: []const u8, fs_px: f64): RwCssMathVal? {
+fn rwEvalCssMathFull(alloc: std.mem.Allocator, expr: []const u8, fs_px: f64, sib_idx: f64, sib_cnt: f64): RwCssMathVal? {
     let parser = RwCssMathParser{
         alloc: alloc,
         s: rwTrim(expr),
         pos: 0,
         fs_px: fs_px,
+        sib_idx: sib_idx,
+        sib_cnt: sib_cnt,
         depth: 0,
     };
     const res = rwMathParseExpr(&parser) ?? return null;
@@ -1606,7 +1636,7 @@ fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64
             const close_pos = rwFindMatchingParen(val, open_pos) ?? val.len;
             const inner = rwTrim(val[open_pos + 1 .. close_pos]);
             if (rwMathHasRelevantKeyword(inner)) {
-                if (res := rwEvalCssMathFull(alloc, inner, fs_px)) {
+                if (res := rwEvalCssMathFull(alloc, inner, fs_px, 1.0, 1.0)) {
                     if (rwMathIsNanOrInf(res.val)) {
                         out.appendSlice(alloc, val[i .. open_pos + 1]) catch return null;
                         out.appendSlice(alloc, "0deg)") catch return null;
@@ -1624,11 +1654,124 @@ fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64
     return out.items;
 }
 
-fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, computed_map: JSValue, fs_px: f64) {
+fn rwComputeSiblingStats(ctx: *JSContext, element: JSValue): RwSiblingStats {
+    if (!rwIsValidObj(element)) return RwSiblingStats{ idx: 1.0, cnt: 1.0 };
+    const parent = rwGetPropStr(ctx, element, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!rwIsValidObj(parent)) return RwSiblingStats{ idx: 1.0, cnt: 1.0 };
+    let idx: usize = 0;
+    let cnt: usize = 0;
+    const ch_arr = rwGetPropStr(ctx, parent, "_children");
+    defer JS_FreeValue(ctx, ch_arr);
+    if (rwIsValidObj(ch_arr)) {
+        const ch_len = rwGetArrayLen(ctx, ch_arr);
+        let i: u32 = 0;
+        while (i < ch_len) : (i += 1) {
+            const child = JS_GetPropertyUint32(ctx, ch_arr, i);
+            if (rwIsValidObj(child) && rwGetIntProp(ctx, child, "nodeType", 0) == 1) {
+                cnt += 1;
+                if (rwSameJsValue(child, element)) idx = cnt;
+            }
+            JS_FreeValue(ctx, child);
+        }
+    } else {
+        let cur = rwGetPropStr(ctx, parent, "firstChild");
+        while (rwIsValidObj(cur)) {
+            if (rwGetIntProp(ctx, cur, "nodeType", 0) == 1) {
+                cnt += 1;
+                if (rwSameJsValue(cur, element)) idx = cnt;
+            }
+            const nxt = rwGetPropStr(ctx, cur, "nextSibling");
+            JS_FreeValue(ctx, cur);
+            cur = nxt;
+        }
+    }
+    if (idx == 0) idx = 1;
+    if (cnt == 0) cnt = 1;
+    return RwSiblingStats{
+        idx: @as(f64, @floatFromInt(idx)),
+        cnt: @as(f64, @floatFromInt(cnt)),
+    };
+}
+
+fn rwSimplifyNestedCalcMix(alloc: std.mem.Allocator, val: []const u8, fs_px: f64, sib_idx: f64, sib_cnt: f64): ([]const u8)? {
+    if (rwIndexOfIgnoreCase(val, "calc-mix(") == null) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < val.len) {
+        if (i + 9 <= val.len && rwStartsWithIgnoreCase(val[i..], "calc-mix(") && (i == 0 || !rwIsIdentChar(val[i - 1]))) {
+            if (close_pos := rwFindMatchingParen(val, i + 8)) {
+                const sub = val[i .. close_pos + 1];
+                if (sub_res := rwEvalCssMathFull(alloc, sub, fs_px, sib_idx, sib_cnt)) {
+                    if (sub_fmt := rwFormatCssMathResult(alloc, "", sub_res, true)) {
+                        out.appendSlice(alloc, sub_fmt) catch return null;
+                        i = close_pos + 1;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, val[i]) catch return null;
+        i += 1;
+    }
+    if (!changed) return null;
+    return out.items;
+}
+
+fn rwRestoreInlineCalcMixDecls(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, raw_inline: []const u8, computed_map: JSValue) {
+    const is_valid_fn = rwGetPropStr(ctx, global_obj, "__capsurf_isValidCssValue");
+    defer JS_FreeValue(ctx, is_valid_fn);
+    const has_valid = JS_IsFunction(ctx, is_valid_fn);
+
+    let start: usize = 0;
+    let depth: i32 = 0;
+    let i: usize = 0;
+    while (i <= raw_inline.len) : (i += 1) {
+        const at_end = (i == raw_inline.len);
+        if (!at_end) {
+            if (raw_inline[i] == '(') depth += 1
+            else if (raw_inline[i] == ')' && depth > 0) depth -= 1;
+        }
+        if (at_end || (depth == 0 && raw_inline[i] == ';')) {
+            const decl = rwTrim(raw_inline[start..i]);
+            start = i + 1;
+            if (decl.len == 0 || rwIndexOfIgnoreCase(decl, "calc-mix(") == null) continue;
+            if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+                const prop_raw = rwTrim(decl[0..colon]);
+                let val_raw = rwTrim(decl[colon + 1 ..]);
+                if (prop_raw.len == 0 || val_raw.len == 0) continue;
+                const prop = std.ascii.allocLowerString(alloc, prop_raw) catch prop_raw;
+                if (rwStartsWith(prop, "--")) continue;
+                if (val_raw.len >= 10 && rwEndsWithIgnoreCase(val_raw, "!important")) {
+                    val_raw = rwTrim(val_raw[0 .. val_raw.len - 10]);
+                }
+                if (val_raw.len == 0 || rwIndexOfIgnoreCase(val_raw, "calc-mix(") == null) continue;
+                if (has_valid) {
+                    const j_p = jsNewString(ctx, prop);
+                    const j_v = jsNewString(ctx, val_raw);
+                    let args: [2]JSValue = [j_p, j_v];
+                    const vr = JS_Call(ctx, is_valid_fn, global_obj, 2, unsafe { @ptrCast(&args[0]) });
+                    JS_FreeValue(ctx, j_p);
+                    JS_FreeValue(ctx, j_v);
+                    const ok = if (jsIsException(vr)) blk: { rwClearEx(ctx); break :blk false; } else JS_ToBool(ctx, vr) > 0;
+                    JS_FreeValue(ctx, vr);
+                    if (!ok) continue;
+                }
+                rwMapSetStr(ctx, computed_map, prop, val_raw);
+            }
+        }
+    }
+}
+
+fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, computed_map: JSValue, fs_px: f64) {
     const entries = rwMapEntriesArray(ctx, global_obj, computed_map);
     defer JS_FreeValue(ctx, entries);
     if (!JS_IsArray(entries)) return;
     const elen = rwGetArrayLen(ctx, entries);
+    let sib_computed = false;
+    let sib_stats = RwSiblingStats{ idx: 1.0, cnt: 1.0 };
     let ei: u32 = 0;
     while (ei < elen) : (ei += 1) {
         const pair = JS_GetPropertyUint32(ctx, entries, ei);
@@ -1649,10 +1792,24 @@ fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: s
             }
             continue;
         }
+        if (!sib_computed && (rwIndexOfIgnoreCase(val, "sibling-index") != null || rwIndexOfIgnoreCase(val, "sibling-count") != null)) {
+            sib_stats = rwComputeSiblingStats(ctx, element);
+            sib_computed = true;
+        }
         const is_mix = rwIndexOfIgnoreCase(val, "calc-mix(") != null;
-        if (res := rwEvalCssMathFull(alloc, val, fs_px)) {
+        let simplified = false;
+        if (res := rwEvalCssMathFull(alloc, val, fs_px, sib_stats.idx, sib_stats.cnt)) {
             if (fmt := rwFormatCssMathResult(alloc, ks, res, is_mix)) {
                 rwMapSetStr(ctx, computed_map, ks, fmt);
+                if (is_mix && rwEqlIgnoreCase(ks, "width")) {
+                    * = unsafe { JS_SetPropertyStr(ctx, computed_map, "_calcMixWidth", jsBool(true)) };
+                }
+                simplified = true;
+            }
+        }
+        if (!simplified && is_mix) {
+            if (nested := rwSimplifyNestedCalcMix(alloc, val, fs_px, sib_stats.idx, sib_stats.cnt)) {
+                rwMapSetStr(ctx, computed_map, ks, nested);
             }
         }
     }
@@ -6323,6 +6480,9 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     } else if (hit_base_cache && raw_inline_self.len > 0 && rwContainsCssWideWord(raw_inline_self)) {
         rwResolveCssWideKeywordsInMap(ctx, global_obj, alloc, computed_map, element, normalized_pseudo, ancestors.items);
     }
+    if (raw_inline_self.len > 0 && rwIndexOfIgnoreCase(raw_inline_self, "calc-mix(") != null) {
+        rwRestoreInlineCalcMixDecls(ctx, global_obj, alloc, raw_inline_self, computed_map);
+    }
 
     // Record custom properties that reference attr() before animation/transition overlay
     {
@@ -6766,7 +6926,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     }
 
     // Simplify infinity/NaN/calc-mix math expressions in computed_map
-    rwSimplifyCssMathInComputedMap(ctx, global_obj, alloc, computed_map, computed_fs_px);
+    rwSimplifyCssMathInComputedMap(ctx, global_obj, alloc, element, computed_map, computed_fs_px);
 
     // Pseudo-element defaults
     if (is_before_or_after && !rwMapHas(ctx, computed_map, "display")) {

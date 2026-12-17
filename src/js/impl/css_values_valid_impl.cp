@@ -1759,8 +1759,15 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         let has_num_only = false;
         let has_unit = false;
         for (t of top_add_terms.items) {
-            if (isPlainNumber(t)) has_num_only = true
-            else if (containsUnitToken(t) || containsFuncIgnoreCase(t, "anchor") || containsFuncIgnoreCase(t, "anchor-size")) has_unit = true;
+            if (isPlainNumber(t)) {
+                has_num_only = true;
+            } else if (startsWithIgnoreCase(t, "sign(") || containsFuncIgnoreCase(t, "calc-mix")) {
+                const mr = checkMathExprDim(vctx.alloc, t);
+                if (mr.ok && mr.dim == .number) has_num_only = true
+                else if (mr.ok && mr.dim != .unknown) has_unit = true;
+            } else if (containsUnitToken(t) || containsFuncIgnoreCase(t, "anchor") || containsFuncIgnoreCase(t, "anchor-size")) {
+                has_unit = true;
+            }
         }
         if (has_num_only && has_unit) return false;
     }

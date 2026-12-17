@@ -652,10 +652,10 @@ fn mcHasUnpairedSurrogate(ctx: *JSContext, val: JSValue): bool {
     const units = unsafe { ptr.?[0..u16_len] };
     let i: usize = 0;
     while (i < units.len) : (i += 1) {
-        const c = units[i];
+        const c: u16 = units[i];
         if (c >= 0xD800 && c <= 0xDBFF) {
             if (i + 1 < units.len) {
-                const next = units[i + 1];
+                const next: u16 = units[i + 1];
                 if (next >= 0xDC00 && next <= 0xDFFF) {
                     i += 1;
                     continue;
@@ -678,10 +678,10 @@ fn mcToUSVSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): ([]u8)
     defer alloc.free(fixed);
     let i: usize = 0;
     while (i < units.len) : (i += 1) {
-        const c = units[i];
+        const c: u16 = units[i];
         if (c >= 0xD800 && c <= 0xDBFF) {
             if (i + 1 < units.len) {
-                const next = units[i + 1];
+                const next: u16 = units[i + 1];
                 if (next >= 0xDC00 && next <= 0xDFFF) {
                     fixed[i] = c;
                     fixed[i + 1] = next;
@@ -2991,6 +2991,13 @@ fn walkRangeTextNodes(ctx: *JSContext, node: JSValue, w: *WalkCtx) {
         JS_FreeValue(ctx, tc_v);
         if (tc_len > 0) {
             w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        } else {
+            const btag = getNodeTagLower(ctx, node, alloc);
+            const is_br = std.mem.eql(u8, btag, "br");
+            if (btag.len > 0) alloc.free(btag);
+            if (is_br) {
+                w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+            }
         }
     }
 
@@ -4241,7 +4248,7 @@ fn isNonOpaqueCssColor(raw: []const u8): bool {
     return false;
 }
 
-fn formatCssColorRgba(c: CssRgba, alloc: std.mem.Allocator): []u8 {
+fn formatCssColorRgba(c: *const CssRgba, alloc: std.mem.Allocator): []u8 {
     if (c.a >= 0.999) {
         return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ c.r, c.g, c.b }) catch [];
     }
@@ -4251,13 +4258,13 @@ fn formatCssColorRgba(c: CssRgba, alloc: std.mem.Allocator): []u8 {
     return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {d})", .{ c.r, c.g, c.b, c.a }) catch [];
 }
 
-fn formatCssColorHexLower(c: CssRgba, alloc: std.mem.Allocator): []u8 {
+fn formatCssColorHexLower(c: *const CssRgba, alloc: std.mem.Allocator): []u8 {
     return std.fmt.allocPrint(alloc, "#{x:0>2}{x:0>2}{x:0>2}", .{ c.r, c.g, c.b }) catch [];
 }
 
 fn normalizeColorForCommand(raw: []const u8, alloc: std.mem.Allocator): []u8 {
     if (c := parseCssColorRgba(raw)) {
-        const formatted = formatCssColorRgba(c, alloc);
+        const formatted = formatCssColorRgba(&c, alloc);
         if (formatted.len > 0) return formatted;
     }
     return alloc.dupe(u8, std.mem.trim(u8, raw, " \t\r\n")) catch [];
@@ -4457,7 +4464,7 @@ fn getNodeColorValue(ctx: *JSContext, node: JSValue, is_bg: bool, alloc: std.mem
                         alloc.free(tag);
                         JS_FreeValue(ctx, cur);
                         if (parsed := parseCssColorRgba(fc)) {
-                            const norm = formatCssColorRgba(parsed, alloc);
+                            const norm = formatCssColorRgba(&parsed, alloc);
                             if (norm.len > 0) {
                                 alloc.free(fc);
                                 return norm;
@@ -4542,6 +4549,46 @@ fn setRangeEndpoints(ctx: *JSContext, range: JSValue, start_n: JSValue, start_o:
         let ea: [2]JSValue = [end_n, jsInt(end_o)];
         const er = unsafe { JS_Call(ctx, se_fn, range, 2, @ptrCast(&ea[0])) };
         if (jsIsException(er)) * = JS_GetException(ctx) else JS_FreeValue(ctx, er);
+    }
+}
+
+fn setRangeAroundSelectedNodes(ctx: *JSContext, range: JSValue, first_n: JSValue, last_n: JSValue) {
+    if (!jsIsObj(range) || !jsIsObj(first_n) || !jsIsObj(last_n)) return;
+    const f_nt = getPropInt(ctx, first_n, "nodeType", 0);
+    const l_nt = getPropInt(ctx, last_n, "nodeType", 0);
+    if (f_nt == 3) {
+        const ss_fn = getPropCStr(ctx, range, "setStart");
+        if (JS_IsFunction(ctx, ss_fn)) {
+            let sa: [2]JSValue = [first_n, jsInt(0)];
+            const sr = unsafe { JS_Call(ctx, ss_fn, range, 2, @ptrCast(&sa[0])) };
+            if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
+        }
+        JS_FreeValue(ctx, ss_fn);
+    } else {
+        const ssb_fn = getPropCStr(ctx, range, "setStartBefore");
+        if (JS_IsFunction(ctx, ssb_fn)) {
+            let sa: [1]JSValue = [first_n];
+            const sr = unsafe { JS_Call(ctx, ssb_fn, range, 1, @ptrCast(&sa[0])) };
+            if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
+        }
+        JS_FreeValue(ctx, ssb_fn);
+    }
+    if (l_nt == 3) {
+        const se_fn = getPropCStr(ctx, range, "setEnd");
+        if (JS_IsFunction(ctx, se_fn)) {
+            let ea: [2]JSValue = [last_n, jsInt(getNodeTextLen(ctx, last_n))];
+            const er = unsafe { JS_Call(ctx, se_fn, range, 2, @ptrCast(&ea[0])) };
+            if (jsIsException(er)) * = JS_GetException(ctx) else JS_FreeValue(ctx, er);
+        }
+        JS_FreeValue(ctx, se_fn);
+    } else {
+        const sea_fn = getPropCStr(ctx, range, "setEndAfter");
+        if (JS_IsFunction(ctx, sea_fn)) {
+            let ea: [1]JSValue = [last_n];
+            const er = unsafe { JS_Call(ctx, sea_fn, range, 1, @ptrCast(&ea[0])) };
+            if (jsIsException(er)) * = JS_GetException(ctx) else JS_FreeValue(ctx, er);
+        }
+        JS_FreeValue(ctx, sea_fn);
     }
 }
 
@@ -5735,6 +5782,92 @@ fn setFontAttrForCmd(ctx: *JSContext, elem: JSValue, cmd: []const u8, val: []con
     }
 }
 
+fn isSamePureStyleElem(ctx: *JSContext, a: JSValue, b: JSValue, cmd: []const u8, style_with_css: bool, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(a) || !jsIsObj(b)) return false;
+    if (getPropInt(ctx, a, "nodeType", 0) != 1 || getPropInt(ctx, b, "nodeType", 0) != 1) return false;
+    const atag = getNodeTagLower(ctx, a, alloc);
+    defer if (atag.len > 0) alloc.free(atag);
+    const btag = getNodeTagLower(ctx, b, alloc);
+    defer if (btag.len > 0) alloc.free(btag);
+    if (atag.len == 0 || !std.mem.eql(u8, atag, btag)) return false;
+    if (!style_with_css) {
+        const expected_tag = commandTagName(cmd);
+        if (expected_tag.len == 0 || !std.mem.eql(u8, atag, expected_tag)) return false;
+        return elemAttrCount(ctx, a) == 0 && elemAttrCount(ctx, b) == 0;
+    }
+    if (!std.mem.eql(u8, atag, "span")) return false;
+    if (elemAttrCount(ctx, a) != 1 || elemAttrCount(ctx, b) != 1) return false;
+    if (!isStyleSpanForCmd(ctx, a, atag, cmd) || !isStyleSpanForCmd(ctx, b, btag, cmd)) return false;
+    const as_opt = callGetAttributeLower(ctx, a, "style", alloc);
+    const bs_opt = callGetAttributeLower(ctx, b, "style", alloc);
+    let same = false;
+    if (as_opt != null && bs_opt != null) {
+        same = std.mem.eql(u8, std.mem.trim(u8, as_opt.?, " \t\r\n;"), std.mem.trim(u8, bs_opt.?, " \t\r\n;"));
+    }
+    if (as_opt != null) alloc.free(as_opt.?);
+    if (bs_opt != null) alloc.free(bs_opt.?);
+    return same;
+}
+
+fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8, style_with_css: bool, alloc: std.mem.Allocator) {
+    if (!jsIsObj(wrapper)) return;
+    const parent = getPropCStr(ctx, wrapper, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const rem_p = getPropCStr(ctx, parent, "removeChild");
+    defer JS_FreeValue(ctx, rem_p);
+    if (!JS_IsFunction(ctx, rem_p)) return;
+
+    let target = JS_DupValue(ctx, wrapper);
+    defer JS_FreeValue(ctx, target);
+
+    const prev = getPropCStr(ctx, target, "previousSibling");
+    if (isSamePureStyleElem(ctx, prev, target, cmd, style_with_css, alloc)) {
+        const app_prev = getPropCStr(ctx, prev, "appendChild");
+        if (JS_IsFunction(ctx, app_prev)) {
+            let ch = getPropCStr(ctx, target, "firstChild");
+            while (jsIsObj(ch)) {
+                const nch = getPropCStr(ctx, ch, "nextSibling");
+                let aa: [1]JSValue = [ch];
+                const ar = unsafe { JS_Call(ctx, app_prev, prev, 1, @ptrCast(&aa[0])) };
+                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                JS_FreeValue(ctx, ch);
+                ch = nch;
+            }
+            JS_FreeValue(ctx, ch);
+            let ra: [1]JSValue = [target];
+            const rr = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra[0])) };
+            if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+            JS_FreeValue(ctx, target);
+            target = JS_DupValue(ctx, prev);
+        }
+        JS_FreeValue(ctx, app_prev);
+    }
+    JS_FreeValue(ctx, prev);
+
+    const next = getPropCStr(ctx, target, "nextSibling");
+    if (isSamePureStyleElem(ctx, target, next, cmd, style_with_css, alloc)) {
+        const app_t = getPropCStr(ctx, target, "appendChild");
+        if (JS_IsFunction(ctx, app_t)) {
+            let ch2 = getPropCStr(ctx, next, "firstChild");
+            while (jsIsObj(ch2)) {
+                const nch2 = getPropCStr(ctx, ch2, "nextSibling");
+                let aa2: [1]JSValue = [ch2];
+                const ar2 = unsafe { JS_Call(ctx, app_t, target, 1, @ptrCast(&aa2[0])) };
+                if (jsIsException(ar2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar2);
+                JS_FreeValue(ctx, ch2);
+                ch2 = nch2;
+            }
+            JS_FreeValue(ctx, ch2);
+            let ra2: [1]JSValue = [next];
+            const rr2 = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra2[0])) };
+            if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
+        }
+        JS_FreeValue(ctx, app_t);
+    }
+    JS_FreeValue(ctx, next);
+}
+
 fn isPureInlineValueElem(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []const u8, alloc: std.mem.Allocator): bool {
     if (!jsIsObj(elem) || elemAttrCount(ctx, elem) != 1) return false;
     if (std.mem.eql(u8, tag, "font")) {
@@ -5921,6 +6054,79 @@ fn mergeWithPrevInlineValueWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []con
     if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
 }
 
+fn mergeInlineValueAcrossMonospace(ctx: *JSContext, wrapper: JSValue, cmd: []const u8, selected_opt: (*const std.ArrayListUnmanaged(JSValue))?, alloc: std.mem.Allocator) {
+    if (!jsIsObj(wrapper) || !std.mem.eql(u8, cmd, "fontname")) return;
+    const parent = getPropCStr(ctx, wrapper, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const prev = getPropCStr(ctx, wrapper, "previousSibling");
+    defer JS_FreeValue(ctx, prev);
+    if (!jsIsObj(prev) || getPropInt(ctx, prev, "nodeType", 0) != 1) return;
+    const ptag = getNodeTagLower(ctx, prev, alloc);
+    defer if (ptag.len > 0) alloc.free(ptag);
+    const is_mono_inline = std.mem.eql(u8, ptag, "code") || std.mem.eql(u8, ptag, "kbd") ||
+        std.mem.eql(u8, ptag, "samp") || std.mem.eql(u8, ptag, "tt");
+    if (!is_mono_inline) return;
+    if (sel_list := selected_opt) {
+        if (subtreeHasUnselectedEditableText(ctx, prev, sel_list)) return;
+    }
+    const prev2 = getPropCStr(ctx, prev, "previousSibling");
+    defer JS_FreeValue(ctx, prev2);
+    if (!jsIsObj(prev2) || getPropInt(ctx, prev2, "nodeType", 0) != 1) return;
+
+    const wtag = getNodeTagLower(ctx, wrapper, alloc);
+    defer if (wtag.len > 0) alloc.free(wtag);
+    const p2tag = getNodeTagLower(ctx, prev2, alloc);
+    defer if (p2tag.len > 0) alloc.free(p2tag);
+    if (wtag.len == 0 || !std.mem.eql(u8, wtag, p2tag)) return;
+    if (!isPureInlineValueElem(ctx, prev2, p2tag, cmd, alloc)) return;
+    if (!isPureInlineValueElem(ctx, wrapper, wtag, cmd, alloc)) return;
+
+    let same_attr = false;
+    if (std.mem.eql(u8, wtag, "span")) {
+        const ws = callGetAttributeLower(ctx, wrapper, "style", alloc);
+        const ps = callGetAttributeLower(ctx, prev2, "style", alloc);
+        if (ws != null && ps != null) {
+            same_attr = std.mem.eql(u8, std.mem.trim(u8, ws.?, " \t\r\n;"), std.mem.trim(u8, ps.?, " \t\r\n;"));
+        }
+        if (ws != null) alloc.free(ws.?);
+        if (ps != null) alloc.free(ps.?);
+    } else if (std.mem.eql(u8, wtag, "font")) {
+        const wa = callGetAttributeLower(ctx, wrapper, "face", alloc);
+        const pa = callGetAttributeLower(ctx, prev2, "face", alloc);
+        if (wa != null && pa != null) {
+            same_attr = std.mem.eql(u8, wa.?, pa.?);
+        }
+        if (wa != null) alloc.free(wa.?);
+        if (pa != null) alloc.free(pa.?);
+    }
+    if (!same_attr) return;
+
+    const app_prev2 = getPropCStr(ctx, prev2, "appendChild");
+    const rem_p = getPropCStr(ctx, parent, "removeChild");
+    defer JS_FreeValue(ctx, app_prev2);
+    defer JS_FreeValue(ctx, rem_p);
+    if (!JS_IsFunction(ctx, app_prev2) || !JS_IsFunction(ctx, rem_p)) return;
+
+    let ma: [1]JSValue = [prev];
+    const mr = unsafe { JS_Call(ctx, app_prev2, prev2, 1, @ptrCast(&ma[0])) };
+    if (jsIsException(mr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, mr);
+
+    let ch = getPropCStr(ctx, wrapper, "firstChild");
+    while (jsIsObj(ch)) {
+        const nch = getPropCStr(ctx, ch, "nextSibling");
+        let aa: [1]JSValue = [ch];
+        const ar = unsafe { JS_Call(ctx, app_prev2, prev2, 1, @ptrCast(&aa[0])) };
+        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+        JS_FreeValue(ctx, ch);
+        ch = nch;
+    }
+    JS_FreeValue(ctx, ch);
+    let ra: [1]JSValue = [wrapper];
+    const rr = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra[0])) };
+    if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+}
+
 fn nodeAlreadyHasInlineValue(ctx: *JSContext, node: JSValue, cmd: []const u8, val: []const u8, alloc: std.mem.Allocator): bool {
     if (!jsIsObj(node)) return false;
     if (std.mem.eql(u8, cmd, "fontname")) {
@@ -6082,7 +6288,54 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
         const parent = getPropCStr(ctx, sc, "parentNode");
         defer JS_FreeValue(ctx, parent);
         // Skip wrapping if effective inline value already matches target
+        // Exception: when styleWithCSS is false for fontname and sole child of pure <span style="font-family:...">, convert to <font face="...">
         if (nodeAlreadyHasInlineValue(ctx, sc, cmd, val, alloc)) {
+            if (!use_span && std.mem.eql(u8, cmd, "fontname") && jsIsObj(parent) && so == 0 && eo == getNodeTextLen(ctx, sc)) {
+                const ptag_c = getNodeTagLower(ctx, parent, alloc);
+                const is_pure_span = std.mem.eql(u8, ptag_c, "span") && isPureInlineValueElem(ctx, parent, ptag_c, cmd, alloc);
+                if (ptag_c.len > 0) alloc.free(ptag_c);
+                if (is_pure_span && !ancestorMatchesInlineValue(ctx, parent, cmd, val, alloc)) {
+                    const pfc_c = getPropCStr(ctx, parent, "firstChild");
+                    const plc_c = getPropCStr(ctx, parent, "lastChild");
+                    const sole_c = jsIsObj(pfc_c) && jsIsObj(plc_c) && jsStrictEq(pfc_c, plc_c);
+                    JS_FreeValue(ctx, pfc_c);
+                    JS_FreeValue(ctx, plc_c);
+                    if (sole_c) {
+                        const grand_c = getPropCStr(ctx, parent, "parentNode");
+                        defer JS_FreeValue(ctx, grand_c);
+                        if (jsIsObj(grand_c)) {
+                            const fj = jsNewString(ctx, "font");
+                            let fa: [1]JSValue = [fj];
+                            const font_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&fa[0])) };
+                            JS_FreeValue(ctx, fj);
+                            if (!jsIsException(font_el)) {
+                                setFontAttrForCmd(ctx, font_el, cmd, val, alloc);
+                                const ins_g = getPropCStr(ctx, grand_c, "insertBefore");
+                                const app_f = getPropCStr(ctx, font_el, "appendChild");
+                                const rem_g = getPropCStr(ctx, grand_c, "removeChild");
+                                if (JS_IsFunction(ctx, ins_g) && JS_IsFunction(ctx, app_f) && JS_IsFunction(ctx, rem_g)) {
+                                    let ia: [2]JSValue = [font_el, parent];
+                                    const ir = unsafe { JS_Call(ctx, ins_g, grand_c, 2, @ptrCast(&ia[0])) };
+                                    if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                                    let aa: [1]JSValue = [sc];
+                                    const ar = unsafe { JS_Call(ctx, app_f, font_el, 1, @ptrCast(&aa[0])) };
+                                    if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                                    let ra: [1]JSValue = [parent];
+                                    const rr = unsafe { JS_Call(ctx, rem_g, grand_c, 1, @ptrCast(&ra[0])) };
+                                    if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+                                    setRangeEndpoints(ctx, range, sc, 0, sc, eo);
+                                }
+                                JS_FreeValue(ctx, ins_g);
+                                JS_FreeValue(ctx, app_f);
+                                JS_FreeValue(ctx, rem_g);
+                                JS_FreeValue(ctx, font_el);
+                            } else {
+                                * = JS_GetException(ctx);
+                            }
+                        }
+                    }
+                }
+            }
             return true;
         }
         const data_v = getPropCStr(ctx, sc, "data");
@@ -6395,6 +6648,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                         unwrapPreservingChildren(ctx, wrapper);
                     } else {
                         mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
+                        mergeInlineValueAcrossMonospace(ctx, wrapper, cmd, &sel_nodes, alloc);
                         if (jsIsObj(next_sib)) mergeWithPrevInlineValueWrapper(ctx, next_sib, cmd, alloc);
                     }
                     JS_FreeValue(ctx, next_sib);
@@ -6407,8 +6661,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
         JS_FreeValue(ctx, t_parent);
     }
     if (jsIsObj(first_sel_t) && jsIsObj(last_sel_t)) {
-        const last_len = getNodeTextLen(ctx, last_sel_t);
-        setRangeEndpoints(ctx, range, first_sel_t, 0, last_sel_t, last_len);
+        setRangeAroundSelectedNodes(ctx, range, first_sel_t, last_sel_t);
     }
     return true;
 }
@@ -7068,7 +7321,7 @@ fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: 
     } else {
         if (std.mem.eql(u8, cmd, "forecolor")) {
             if (parsed := parseCssColorRgba(val)) {
-                const hex = formatCssColorHexLower(parsed, alloc);
+                const hex = formatCssColorHexLower(&parsed, alloc);
                 if (hex.len > 0) {
                     callSetAttribute(ctx, wrapper, "color", hex);
                     alloc.free(hex);
@@ -8308,6 +8561,8 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 if (!jsToBool(ctx, w_fc)) JS_FreeValue(ctx, w_fc);
                 defer JS_FreeValue(ctx, inner_node);
 
+                mergeAdjacentStyleWrapper(ctx, wrapper, cmd, style_with_css_s, alloc);
+
                 const ss_fn = getPropCStr(ctx, range, "setStart");
                 const se_fn = getPropCStr(ctx, range, "setEnd");
                 defer JS_FreeValue(ctx, ss_fn);
@@ -8365,11 +8620,12 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (!isNodeStyledForCommand(ctx, sel_t, cmd)) {
                 let wrap_target = JS_DupValue(ctx, sel_t);
                 const t_parent = getPropCStr(ctx, sel_t, "parentNode");
-                if (!was_split && jsIsObj(t_parent) && (!jsIsObj(host_m) || !jsStrictEq(t_parent, host_m)) && !jsStrictEq(t_parent, sc) && !jsStrictEq(t_parent, ec) && !jsStrictEq(sel_t, sc) && !jsStrictEq(sel_t, ec)) {
+                if (!was_split && jsIsObj(t_parent) && (!jsIsObj(host_m) || !jsStrictEq(t_parent, host_m)) && !jsStrictEq(t_parent, sc) && !jsStrictEq(t_parent, ec)) {
                     const ptag = getNodeTagLower(ctx, t_parent, alloc);
-                    const is_inline_w = isSimpleInlineWrapperTag(ptag) && !std.mem.eql(u8, ptag, "span");
+                    const is_plain_span = std.mem.eql(u8, ptag, "span") && elemAttrCount(ctx, t_parent) == 0;
+                    const is_other_inline_w = !std.mem.eql(u8, ptag, "span") && isSimpleInlineWrapperTag(ptag) && !jsStrictEq(sel_t, sc) && !jsStrictEq(sel_t, ec);
                     if (ptag.len > 0) alloc.free(ptag);
-                    if (is_inline_w) {
+                    if (is_plain_span || is_other_inline_w) {
                         const pfc = getPropCStr(ctx, t_parent, "firstChild");
                         const plc = getPropCStr(ctx, t_parent, "lastChild");
                         const sole = jsIsObj(pfc) && jsIsObj(plc) && jsStrictEq(pfc, plc);
@@ -8402,6 +8658,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                         }
                         JS_FreeValue(ctx, ins_fn);
                         JS_FreeValue(ctx, app_fn);
+                        mergeAdjacentStyleWrapper(ctx, wrapper, cmd, style_with_css_s, alloc);
                         JS_FreeValue(ctx, wrapper);
                     }
                 }
@@ -8409,8 +8666,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             }
         }
         if (jsIsObj(first_sel_t) && jsIsObj(last_sel_t)) {
-            const last_len = getNodeTextLen(ctx, last_sel_t);
-            setRangeEndpoints(ctx, range, first_sel_t, 0, last_sel_t, last_len);
+            setRangeAroundSelectedNodes(ctx, range, first_sel_t, last_sel_t);
         }
         return jsBool(true);
     }

@@ -4931,7 +4931,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                 wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
             }
         } else if ((w_raw.len == 0 && (std.mem.eql(u8, disp, "block") || is_replaced_img)) || w_raw.len > 0) {
-            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
+            const cmw_v = wpGetPropStr(wctx.ctx, wctx.computed_map, "_calcMixWidth");
+            const is_cmw = JS_ToBool(wctx.ctx, cmw_v) > 0;
+            JS_FreeValue(wctx.ctx, cmw_v);
+            wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(!is_cmw));
         }
         const h_raw = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "height")));
         if (h_raw.len >= 12 && wpStartsWithIgnoreCase(h_raw, "calc-size(")) {
@@ -5594,9 +5597,10 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
                 if (pct_v := pct_c) {
                     const p_r = @round(pct_v * 1000000.0) / 1000000.0;
                     const x_r = @round(px_v * 1000000.0) / 1000000.0;
+                    const had_pct = std.mem.indexOfScalar(u8, inner, '%') != null;
                     if (@abs(x_r) < 1.0e-9) {
                         ti_len = std.fmt.allocPrint(wctx.alloc, "{s}%", .{wpFmtNum6(wctx.alloc, p_r)}) catch ti_len;
-                    } else if (@abs(p_r) < 1.0e-9) {
+                    } else if (@abs(p_r) < 1.0e-9 && !had_pct) {
                         ti_len = wpFormatCssPx(wctx, x_r);
                     } else if (x_r < 0.0) {
                         ti_len = std.fmt.allocPrint(wctx.alloc, "calc({s}% - {s})", .{ wpFmtNum6(wctx.alloc, p_r), wpFormatCssPx(wctx, -x_r) }) catch ti_len;

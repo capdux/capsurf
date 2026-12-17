@@ -329,3 +329,8 @@
 
 ### Phase 1806 — Subgrid 计算值序列化 (`+2 PASS / 0 回退` → `10,703 / 11,795 = 90.74%`) (2026-12-18)
 - **`window_css_gcs_impl.cp`**：新增 `gcsFixSubgridComputedAxes` 与 `gcsSerializeSubgridTrackList`，按 CSS Grid Level 2 将 `subgrid` 命名线展开/截断为 `span + 1` 组并保留 `repeat(auto-fill, ...)`，`line-names-001.html` 与 `repeat-auto-fill-001.html` 双双转绿（`subgrid` `54→56/99`, `0` 回退）→ **`10,703 / 11,795 = 90.74%`**（`FAIL = 1,092`）。
+
+### Phase 1807–1808 — 突破 **`90.8%`** (`10,709 / 11,795`, `+6 PASS / +65 子测试 / 0 回退`)！ (2026-12-18)
+- **`editing/run/` 双 1000/1000 满分通关（`+2 PASS`）**：`editing_modelcontext_impl.cp` 补全 `<br>` 包裹、相邻同类样式合并、跨等宽标签合并与无属性 `<span>` 提升，`fontname.html?1-1000` **`1000/1000 PASS`**、`bold.html?1-1000` **`1000/1000 PASS`**（`fontname?1001-2000` 达 `998/1000` 仅差 2 项）。
+- **`css/css-grid/subgrid/` 一发四杀（`+4 PASS`, `56→60/99`）**：`window_css_gcs_impl.cp` + `taffy_driver.cp` 修复 `repeat(auto-fill)` 尾部 `[]`、正交书写模式跨度、RTL 翻转线名继承与单标识符 `-end` 镜像，`line-names-010/011` 与 `repeat-auto-fill-004/008` 转绿。
+- **`css/css-values/calc-mix` +24 子测试**：`calc-mix-computed` `46→52/53`、`calc-mix-serialize` `109→127/128`（`0` 回退）；`wasm_rt.cp`/`wpt_native_runner.cp` 因非零导入 `v128` 导出触发 WAMR 崩溃已回退保持零崩溃。全库 **`10,709 / 11,795 = 90.79%`**（`FAIL=1,086`, `subtests PASS=1,647,520`）。

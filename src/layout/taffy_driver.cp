@@ -1468,7 +1468,8 @@ fn td_resolveNamedPlacementWithAreaLines(
 ): taffy.GridPlacement? {
     const p = taffy.parseGridPlacement(raw) catch return null;
     if (p.kind == .NamedLine) {
-        if (!td_hasNamedLine(named_lines, p.name)) {
+        const is_bare_ident = td_isPureAreaIdent(td_trimAscii(raw));
+        if (is_bare_ident || !td_hasNamedLine(named_lines, p.name)) {
             const suffix: []const u8 = if (is_end) "-end" else "-start";
             let buf = allocator.alloc(u8, p.name.len + suffix.len) catch return p;
             @memcpy(buf[0..p.name.len], p.name);
@@ -5099,6 +5100,7 @@ fn td_parseAndMergeSubgridLineNames(
     span: u32,
     parent_line_start_1based: u32,
     parent_names: []const taffy.NamedGridLine,
+    flip_parent_axis: bool,
     owned: *OwnedGridSlices,
 ): ([]const taffy.NamedGridLine)! {
     const total_lines: usize = @as(usize, span) + 1;
@@ -5110,7 +5112,10 @@ fn td_parseAndMergeSubgridLineNames(
     for (nl of parent_names) {
         const nl_line: u32 = @as(u32, nl.line);
         if (nl_line >= parent_line_start_1based && nl_line <= p_end_1based) {
-            const local_line: u16 = @intCast(nl_line - parent_line_start_1based + 1);
+            const local_line: u16 = if (flip_parent_axis)
+                @intCast(p_end_1based - nl_line + 1)
+            else
+                @intCast(nl_line - parent_line_start_1based + 1);
             merged.append(allocator, taffy.NamedGridLine{
                 name: nl.name,
                 line: local_line,
@@ -5369,7 +5374,7 @@ fn td_resolveOverflowNamedPlacement(
     exp_lines: i32,
     named_lines: []const taffy.NamedGridLine,
 ) {
-    if (exp_lines <= 1) return;
+    if (exp_lines < 1) return;
     if (p.kind != .NamedLine || p.value < 0) return;
     let matches: [64]i32 = [0; 64];
     let m_len: usize = 0;
@@ -5406,7 +5411,7 @@ fn td_resolveOverflowNamedSpan(
     exp_lines: i32,
     named_lines: []const taffy.NamedGridLine,
 ) {
-    if (exp_lines <= 1) return;
+    if (exp_lines < 1) return;
     if (start_p.kind != .Line || start_p.value <= 0) return;
     if (end_p.kind != .NamedSpan) return;
     const s_ln: i32 = @as(i32, start_p.value);
@@ -7914,9 +7919,11 @@ fn td_buildTaffySubtree(
                 style.grid_column.start = p;
                 if (parent_in_grid && eff_p_is_subgrid_cols && gp.col_end_raw.len == 0 && gp.col_end == 0 && gp.col_span <= 1) {
                     const c_trim = td_trimAscii(gp.col_start_raw);
-                    if (td_isPureAreaIdent(c_trim) && p.kind == .NamedLine && std.mem.endsWith(u8, p.name, "-start")) {
+                    if (td_isPureAreaIdent(c_trim) && p.kind == .NamedLine) {
                         if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, c_trim, true, eff_p_col_names, &ctx.owned_grid)) {
-                            style.grid_column.end = pe;
+                            if (std.mem.endsWith(u8, p.name, "-start") || std.mem.endsWith(u8, pe.name, "-end")) {
+                                style.grid_column.end = pe;
+                            }
                         }
                     }
                 }
@@ -7939,9 +7946,11 @@ fn td_buildTaffySubtree(
                 style.grid_row.start = p;
                 if (parent_in_grid && eff_p_is_subgrid_rows && gp.row_end_raw.len == 0 && gp.row_end == 0 && gp.row_span <= 1) {
                     const r_trim = td_trimAscii(gp.row_start_raw);
-                    if (td_isPureAreaIdent(r_trim) && p.kind == .NamedLine && std.mem.endsWith(u8, p.name, "-start")) {
+                    if (td_isPureAreaIdent(r_trim) && p.kind == .NamedLine) {
                         if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, r_trim, true, eff_p_row_names, &ctx.owned_grid)) {
-                            style.grid_row.end = pe;
+                            if (std.mem.endsWith(u8, p.name, "-start") || std.mem.endsWith(u8, pe.name, "-end")) {
+                                style.grid_row.end = pe;
+                            }
                         }
                     }
                 }
@@ -7965,14 +7974,14 @@ fn td_buildTaffySubtree(
             style.grid_row = tmp_gc;
         }
 
-        if (parent_in_grid && !parent_is_subgrid_cols && parent_exp_col_lines > 1) {
-            const p_exp_c: i32 = @intCast(parent_exp_col_lines);
+        if (parent_in_grid && !parent_is_subgrid_cols) {
+            const p_exp_c: i32 = if (parent_exp_col_lines > 1) @intCast(parent_exp_col_lines) else 1;
             td_resolveOverflowNamedPlacement(&style.grid_column.start, p_exp_c, parent_col_names);
             td_resolveOverflowNamedPlacement(&style.grid_column.end, p_exp_c, parent_col_names);
             td_resolveOverflowNamedSpan(style.grid_column.start, &style.grid_column.end, p_exp_c, parent_col_names);
         }
-        if (parent_in_grid && !parent_is_subgrid_rows && parent_exp_row_lines > 1) {
-            const p_exp_r: i32 = @intCast(parent_exp_row_lines);
+        if (parent_in_grid && !parent_is_subgrid_rows) {
+            const p_exp_r: i32 = if (parent_exp_row_lines > 1) @intCast(parent_exp_row_lines) else 1;
             td_resolveOverflowNamedPlacement(&style.grid_row.start, p_exp_r, parent_row_names);
             td_resolveOverflowNamedPlacement(&style.grid_row.end, p_exp_r, parent_row_names);
             td_resolveOverflowNamedSpan(style.grid_row.start, &style.grid_row.end, p_exp_r, parent_row_names);
@@ -8112,6 +8121,15 @@ fn td_buildTaffySubtree(
                 const ln = td_resolveLinePlacement1Based(style.grid_column.end, max_c_ln, parent_col_names) ?? max_c_ln;
                 style.grid_column.end = taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), @min(max_c_ln, ln))));
             }
+            if (style.grid_column.start.kind == .Line && style.grid_column.end.kind == .NamedSpan) {
+                const s_ln: i32 = @as(i32, style.grid_column.start.value);
+                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_column.end.name, style.grid_column.end.value, s_ln, true, max_c_ln, parent_col_names);
+                style.grid_column.end = if (t_ln <= max_c_ln) taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), t_ln))) else taffy.GridPlacement.auto();
+            } else if (style.grid_column.end.kind == .Line && style.grid_column.start.kind == .NamedSpan) {
+                const e_ln: i32 = @as(i32, style.grid_column.end.value);
+                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_column.start.name, style.grid_column.start.value, e_ln, false, max_c_ln, parent_col_names);
+                style.grid_column.start = if (t_ln >= 1) taffy.GridPlacement.line(@intCast(@min(max_c_ln, t_ln))) else taffy.GridPlacement.auto();
+            }
         }
         if (parent_is_subgrid_rows && parent_grid_rows > 0) {
             const max_r_ln: i32 = @as(i32, @intCast(parent_grid_rows)) + 1;
@@ -8122,6 +8140,15 @@ fn td_buildTaffySubtree(
             if (style.grid_row.end.kind == .NamedLine) {
                 const ln = td_resolveLinePlacement1Based(style.grid_row.end, max_r_ln, parent_row_names) ?? max_r_ln;
                 style.grid_row.end = taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), @min(max_r_ln, ln))));
+            }
+            if (style.grid_row.start.kind == .Line && style.grid_row.end.kind == .NamedSpan) {
+                const s_ln: i32 = @as(i32, style.grid_row.start.value);
+                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_row.end.name, style.grid_row.end.value, s_ln, true, max_r_ln, parent_row_names);
+                style.grid_row.end = if (t_ln <= max_r_ln) taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), t_ln))) else taffy.GridPlacement.auto();
+            } else if (style.grid_row.end.kind == .Line && style.grid_row.start.kind == .NamedSpan) {
+                const e_ln: i32 = @as(i32, style.grid_row.end.value);
+                const t_ln = td_resolveNamedSpanTarget1Based(style.grid_row.start.name, style.grid_row.start.value, e_ln, false, max_r_ln, parent_row_names);
+                style.grid_row.start = if (t_ln >= 1) taffy.GridPlacement.line(@intCast(@min(max_r_ln, t_ln))) else taffy.GridPlacement.auto();
             }
         }
     }
@@ -8166,12 +8193,15 @@ fn td_buildTaffySubtree(
                         prov_c.append(ctx.allocator, taffy.TrackSizingFunction.auto())?;
                     }
                     style.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, prov_c.items)?;
+                    const self_is_rtl_sg = if (has_gp) gp_val.is_rtl else parent_is_rtl;
+                    const flip_col_axis = (!parent_is_vert_wm && !cur_grid_is_vert && self_is_rtl_sg != parent_is_rtl);
                     let merged_c = td_parseAndMergeSubgridLineNames(
                         ctx.allocator,
                         td_subgridAfterKeyword(cols_raw),
                         col_sp.span,
                         col_sp.start_0 + 1,
                         parent_col_names,
+                        flip_col_axis,
                         &ctx.owned_grid,
                     )?;
                     if (style.grid_template_areas.len > 0) {
@@ -8211,6 +8241,7 @@ fn td_buildTaffySubtree(
                         row_sp.span,
                         row_sp.start_0 + 1,
                         parent_row_names,
+                        false,
                         &ctx.owned_grid,
                     )?;
                     if (style.grid_template_areas.len > 0) {

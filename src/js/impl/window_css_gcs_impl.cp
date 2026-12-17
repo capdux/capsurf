@@ -2179,11 +2179,12 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
                     }
                 }
             }
-            while (lines.items.len + after_auto.items.len < target_lines) {
-                * = lines.append(alloc, "[]") catch {};
-            }
             for (bg of after_auto.items) {
+                if (lines.items.len >= target_lines) break;
                 * = lines.append(alloc, bg) catch {};
+            }
+            while (lines.items.len < target_lines) {
+                * = lines.append(alloc, "[]") catch {};
             }
         }
     }
@@ -2197,30 +2198,85 @@ fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, s
     return out.items;
 }
 
+fn gcsIsVerticalWritingMode(wm: []const u8): bool {
+    const t = gcsTrim(wm);
+    return gcsStartsWithCI(t, "vertical-") || gcsStartsWithCI(t, "sideways-");
+}
+
 fn gcsFixSubgridComputedAxes(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    element: JSValue,
     raw_map: JSValue,
     map: JSValue,
 ) {
     const disp = gcsTrim(gcsMapGetOpt(ctx, alloc, map, "display") ?? "");
     if (!std.mem.eql(u8, disp, "grid") && !std.mem.eql(u8, disp, "inline-grid")) return;
 
-    if (raw_cols := gcsMapGetOpt(ctx, alloc, raw_map, "grid-template-columns")) {
-        if (gcsIsSubgridTrackList(raw_cols)) {
-            const cs = gcsMapGetOpt(ctx, alloc, map, "grid-column-start") ?? "auto";
-            const ce = gcsMapGetOpt(ctx, alloc, map, "grid-column-end") ?? "auto";
-            const span = gcsComputeSubgridSpan(cs, ce);
-            gcsMapSetStr(ctx, map, "grid-template-columns", gcsSerializeSubgridTrackList(alloc, raw_cols, span));
+    const raw_cols_opt = gcsMapGetOpt(ctx, alloc, raw_map, "grid-template-columns");
+    const raw_rows_opt = gcsMapGetOpt(ctx, alloc, raw_map, "grid-template-rows");
+    const cols_is_sg = if (rc := raw_cols_opt) gcsIsSubgridTrackList(rc) else false;
+    const rows_is_sg = if (rr := raw_rows_opt) gcsIsSubgridTrackList(rr) else false;
+    if (!cols_is_sg && !rows_is_sg) return;
+
+    // A grid container is only a subgrid if its parent element is also a grid container.
+    let parent_is_grid = false;
+    let parent_is_vert = false;
+    if (gcsIsObj(element)) {
+        const parent_el = JS_GetPropertyStr(ctx, element, "parentElement");
+        defer JS_FreeValue(ctx, parent_el);
+        if (gcsIsObj(parent_el)) {
+            const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
+            defer JS_FreeValue(ctx, gcs_fn);
+            if (JS_IsFunction(ctx, gcs_fn)) {
+                let args: [1]JSValue = [parent_el];
+                const pcs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&args[0]) });
+                if (!jsIsException(pcs)) {
+                    defer JS_FreeValue(ctx, pcs);
+                    if (gcsIsObj(pcs)) {
+                        const pd_v = JS_GetPropertyStr(ctx, pcs, "display");
+                        defer JS_FreeValue(ctx, pd_v);
+                        if (pd_s := gcsToStrOpt(ctx, alloc, pd_v)) {
+                            const pd = gcsTrim(pd_s);
+                            if (std.mem.eql(u8, pd, "grid") || std.mem.eql(u8, pd, "inline-grid")) {
+                                parent_is_grid = true;
+                            }
+                        }
+                        const pwm_v = JS_GetPropertyStr(ctx, pcs, "writingMode");
+                        defer JS_FreeValue(ctx, pwm_v);
+                        if (pwm_s := gcsToStrOpt(ctx, alloc, pwm_v)) {
+                            parent_is_vert = gcsIsVerticalWritingMode(pwm_s);
+                        }
+                    }
+                } else {
+                    gcsClearEx(ctx);
+                }
+            }
         }
     }
-    if (raw_rows := gcsMapGetOpt(ctx, alloc, raw_map, "grid-template-rows")) {
-        if (gcsIsSubgridTrackList(raw_rows)) {
-            const rs = gcsMapGetOpt(ctx, alloc, map, "grid-row-start") ?? "auto";
-            const re = gcsMapGetOpt(ctx, alloc, map, "grid-row-end") ?? "auto";
-            const span = gcsComputeSubgridSpan(rs, re);
-            gcsMapSetStr(ctx, map, "grid-template-rows", gcsSerializeSubgridTrackList(alloc, raw_rows, span));
-        }
+    if (!parent_is_grid) return;
+
+    const self_is_vert = gcsIsVerticalWritingMode(gcsMapGetOpt(ctx, alloc, map, "writing-mode") ?? "");
+    const is_ortho = (self_is_vert != parent_is_vert);
+
+    if (cols_is_sg) {
+        const raw_cols = raw_cols_opt.?;
+        const s_prop = if (is_ortho) "grid-row-start" else "grid-column-start";
+        const e_prop = if (is_ortho) "grid-row-end" else "grid-column-end";
+        const cs = gcsMapGetOpt(ctx, alloc, map, s_prop) ?? "auto";
+        const ce = gcsMapGetOpt(ctx, alloc, map, e_prop) ?? "auto";
+        const span = gcsComputeSubgridSpan(cs, ce);
+        gcsMapSetStr(ctx, map, "grid-template-columns", gcsSerializeSubgridTrackList(alloc, raw_cols, span));
+    }
+    if (rows_is_sg) {
+        const raw_rows = raw_rows_opt.?;
+        const s_prop = if (is_ortho) "grid-column-start" else "grid-row-start";
+        const e_prop = if (is_ortho) "grid-column-end" else "grid-row-end";
+        const rs = gcsMapGetOpt(ctx, alloc, map, s_prop) ?? "auto";
+        const re = gcsMapGetOpt(ctx, alloc, map, e_prop) ?? "auto";
+        const span = gcsComputeSubgridSpan(rs, re);
+        gcsMapSetStr(ctx, map, "grid-template-rows", gcsSerializeSubgridTrackList(alloc, raw_rows, span));
     }
 }
 
@@ -2600,7 +2656,7 @@ fn gcsBuildLiveComputedMap(
             }
         }
     }
-    gcsFixSubgridComputedAxes(ctx, alloc, raw_map, map);
+    gcsFixSubgridComputedAxes(ctx, alloc, global_obj, element, raw_map, map);
     return map;
 }
 
