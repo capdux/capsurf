@@ -1102,6 +1102,562 @@ fn rwEvalCssAngleExpr(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Alloc
     return rwEvalCssLengthExpr(ctx, global_obj, pass2.items, 0.0, fs_px, null);
 }
 
+const RwCssMathUnit = enum {
+    none,
+    px,
+    pct,
+    deg,
+    sec,
+};
+
+const RwCssMathVal = struct {
+    val: f64,
+    unit: RwCssMathUnit,
+    has_px: bool,
+    has_pct: bool,
+};
+
+const RwCssMathParser = struct {
+    alloc: std.mem.Allocator,
+    s: []const u8,
+    pos: usize,
+    fs_px: f64,
+    depth: i32,
+};
+
+fn rwMathSkipWs(p: *RwCssMathParser) {
+    while (p.pos < p.s.len && rwIsWs(p.s[p.pos])) : (p.pos += 1) {}
+}
+
+fn rwMathIsNanOrInf(v: f64): bool {
+    return std.math.isNan(v) || std.math.isInf(v);
+}
+
+fn rwMathHasRelevantKeyword(s: []const u8): bool {
+    if (rwIndexOfIgnoreCase(s, "infinity") != null) return true;
+    if (rwIndexOfIgnoreCase(s, "nan") != null) return true;
+    if (rwIndexOfIgnoreCase(s, "calc-mix(") != null) return true;
+    if (rwIndexOfIgnoreCase(s, "sign(") != null) return true;
+    if (rwIndexOf(s, "/0") != null || rwIndexOf(s, "/ 0") != null) return true;
+    return false;
+}
+
+fn rwMathCombineAddSub(a: RwCssMathVal, b: RwCssMathVal, is_sub: bool): RwCssMathVal {
+    const bv = if (is_sub) -b.val else b.val;
+    let out_unit = a.unit;
+    if (out_unit == .none) out_unit = b.unit;
+    return RwCssMathVal{
+        val: a.val + bv,
+        unit: out_unit,
+        has_px: a.has_px || b.has_px,
+        has_pct: a.has_pct || b.has_pct,
+    };
+}
+
+fn rwMathCombineMul(a: RwCssMathVal, b: RwCssMathVal): RwCssMathVal? {
+    if (a.unit != .none && b.unit != .none) return null;
+    const out_unit = if (a.unit != .none) a.unit else b.unit;
+    return RwCssMathVal{
+        val: a.val * b.val,
+        unit: out_unit,
+        has_px: a.has_px || b.has_px,
+        has_pct: a.has_pct || b.has_pct,
+    };
+}
+
+fn rwMathCombineDiv(a: RwCssMathVal, b: RwCssMathVal): RwCssMathVal? {
+    if (b.unit == .none) {
+        return RwCssMathVal{
+            val: a.val / b.val,
+            unit: a.unit,
+            has_px: a.has_px,
+            has_pct: a.has_pct,
+        };
+    }
+    if (a.unit == b.unit) {
+        return RwCssMathVal{
+            val: a.val / b.val,
+            unit: .none,
+            has_px: false,
+            has_pct: false,
+        };
+    }
+    return null;
+}
+
+fn rwMathResolveUnit(unit_s: []const u8, fs_px: f64): (struct { factor: f64, unit: RwCssMathUnit })? {
+    if (unit_s.len == 0) return .{ factor: 1.0, unit: .none };
+    if (std.mem.eql(u8, unit_s, "%")) return .{ factor: 1.0, unit: .pct };
+    if (rwEqlIgnoreCase(unit_s, "px")) return .{ factor: 1.0, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "em")) return .{ factor: fs_px, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "rem")) return .{ factor: 16.0, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "cm")) return .{ factor: 96.0 / 2.54, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "mm")) return .{ factor: 96.0 / 25.4, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "q")) return .{ factor: 96.0 / 101.6, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "in")) return .{ factor: 96.0, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "pt")) return .{ factor: 96.0 / 72.0, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "pc")) return .{ factor: 16.0, unit: .px };
+    if (rwEqlIgnoreCase(unit_s, "deg")) return .{ factor: 1.0, unit: .deg };
+    if (rwEqlIgnoreCase(unit_s, "rad")) return .{ factor: 180.0 / std.math.pi, unit: .deg };
+    if (rwEqlIgnoreCase(unit_s, "grad")) return .{ factor: 0.9, unit: .deg };
+    if (rwEqlIgnoreCase(unit_s, "turn")) return .{ factor: 360.0, unit: .deg };
+    if (rwEqlIgnoreCase(unit_s, "s")) return .{ factor: 1.0, unit: .sec };
+    if (rwEqlIgnoreCase(unit_s, "ms")) return .{ factor: 0.001, unit: .sec };
+    if (rwEqlIgnoreCase(unit_s, "vw") || rwEqlIgnoreCase(unit_s, "vh") ||
+        rwEqlIgnoreCase(unit_s, "vmin") || rwEqlIgnoreCase(unit_s, "vmax") ||
+        rwEqlIgnoreCase(unit_s, "ex") || rwEqlIgnoreCase(unit_s, "ch") ||
+        rwEqlIgnoreCase(unit_s, "lh") || rwEqlIgnoreCase(unit_s, "rlh"))
+    {
+        return .{ factor: fs_px, unit: .px };
+    }
+    return null;
+}
+
+fn rwMathToRadians(v: RwCssMathVal): f64 {
+    if (v.unit == .deg) return v.val * (std.math.pi / 180.0);
+    return v.val;
+}
+
+fn rwMathParseArgs(p: *RwCssMathParser): std.ArrayListUnmanaged(RwCssMathVal) {
+    let args: std.ArrayListUnmanaged(RwCssMathVal) = .empty;
+    rwMathSkipWs(p);
+    if (p.pos < p.s.len && p.s[p.pos] == ')') {
+        p.pos += 1;
+        return args;
+    }
+    while (p.pos < p.s.len) {
+        if (v := rwMathParseExpr(p)) {
+            args.append(p.alloc, v) catch {};
+        } else {
+            break;
+        }
+        rwMathSkipWs(p);
+        if (p.pos < p.s.len && p.s[p.pos] == ',') {
+            p.pos += 1;
+            continue;
+        }
+        if (p.pos < p.s.len && p.s[p.pos] == ')') {
+            p.pos += 1;
+        }
+        break;
+    }
+    return args;
+}
+
+fn rwMathParseCalcMix(p: *RwCssMathParser): RwCssMathVal? {
+    const MixItem = struct {
+        v: RwCssMathVal,
+        has_pct: bool,
+        pct: f64,
+    };
+    let items: std.ArrayListUnmanaged(MixItem) = .empty;
+    rwMathSkipWs(p);
+    while (p.pos < p.s.len) {
+        if (p.s[p.pos] == ')') {
+            p.pos += 1;
+            break;
+        }
+        const v = rwMathParseExpr(p) ?? return null;
+        rwMathSkipWs(p);
+        let has_pct = false;
+        let pct_val: f64 = 0.0;
+        if (p.pos < p.s.len && p.s[p.pos] != ',' && p.s[p.pos] != ')') {
+            const pv = rwMathParseExpr(p) ?? return null;
+            has_pct = true;
+            pct_val = if (pv.unit == .pct) pv.val / 100.0 else pv.val;
+        }
+        items.append(p.alloc, MixItem{ v: v, has_pct: has_pct, pct: pct_val }) catch {};
+        rwMathSkipWs(p);
+        if (p.pos < p.s.len && p.s[p.pos] == ',') {
+            p.pos += 1;
+            continue;
+        }
+        if (p.pos < p.s.len && p.s[p.pos] == ')') {
+            p.pos += 1;
+            break;
+        }
+    }
+    if (items.items.len == 0) return null;
+
+    let spec_sum: f64 = 0.0;
+    let unspec_count: usize = 0;
+    for (it of items.items) {
+        if (it.has_pct) {
+            spec_sum += it.pct;
+        } else {
+            unspec_count += 1;
+        }
+    }
+    const rem_pct = if (spec_sum < 1.0 && unspec_count > 0) (1.0 - spec_sum) / @as(f64, @floatFromInt(unspec_count)) else 0.0;
+    let total_w: f64 = 0.0;
+    for (it of items.items) {
+        total_w += if (it.has_pct) it.pct else rem_pct;
+    }
+    if (total_w == 0.0) return null;
+
+    let acc: f64 = 0.0;
+    let out_unit = items.items[0].v.unit;
+    let any_px = false;
+    let any_pct = false;
+    for (it of items.items) {
+        const w = (if (it.has_pct) it.pct else rem_pct) / total_w;
+        acc += it.v.val * w;
+        if (out_unit == .none) out_unit = it.v.unit;
+        if (it.v.has_px) any_px = true;
+        if (it.v.has_pct) any_pct = true;
+    }
+    return RwCssMathVal{
+        val: acc,
+        unit: out_unit,
+        has_px: any_px,
+        has_pct: any_pct,
+    };
+}
+
+fn rwMathParseFactor(p: *RwCssMathParser): RwCssMathVal? {
+    if (p.depth > 64) return null;
+    p.depth += 1;
+    defer { p.depth -= 1; }
+
+    rwMathSkipWs(p);
+    if (p.pos >= p.s.len) return null;
+
+    if (p.s[p.pos] == '+') {
+        p.pos += 1;
+        return rwMathParseFactor(p);
+    }
+    if (p.s[p.pos] == '-') {
+        p.pos += 1;
+        if (v := rwMathParseFactor(p)) {
+            return RwCssMathVal{
+                val: -v.val,
+                unit: v.unit,
+                has_px: v.has_px,
+                has_pct: v.has_pct,
+            };
+        }
+        return null;
+    }
+    if (p.s[p.pos] == '(') {
+        p.pos += 1;
+        const inner = rwMathParseExpr(p) ?? return null;
+        rwMathSkipWs(p);
+        if (p.pos < p.s.len && p.s[p.pos] == ')') p.pos += 1;
+        return inner;
+    }
+
+    // Check identifier / function
+    if (rwIsAlpha(p.s[p.pos])) {
+        const id_start = p.pos;
+        while (p.pos < p.s.len && (rwIsAlnum(p.s[p.pos]) || p.s[p.pos] == '-')) : (p.pos += 1) {}
+        const ident = p.s[id_start..p.pos];
+        if (p.pos < p.s.len && p.s[p.pos] == '(') {
+            p.pos += 1;
+            if (rwEqlIgnoreCase(ident, "calc")) {
+                const v = rwMathParseExpr(p) ?? return null;
+                rwMathSkipWs(p);
+                if (p.pos < p.s.len && p.s[p.pos] == ')') p.pos += 1;
+                return v;
+            }
+            if (rwEqlIgnoreCase(ident, "calc-mix")) {
+                return rwMathParseCalcMix(p);
+            }
+            let args = rwMathParseArgs(p);
+            if (args.items.len == 0) return null;
+            if (rwEqlIgnoreCase(ident, "min")) {
+                let res = args.items[0];
+                for (a of args.items[1..]) {
+                    if (std.math.isNan(res.val) || std.math.isNan(a.val)) {
+                        res.val = std.math.nan(f64);
+                    } else if (a.val < res.val) {
+                        res.val = a.val;
+                    }
+                    res.has_px = res.has_px || a.has_px;
+                    res.has_pct = res.has_pct || a.has_pct;
+                    if (res.unit == .none) res.unit = a.unit;
+                }
+                return res;
+            }
+            if (rwEqlIgnoreCase(ident, "max")) {
+                let res = args.items[0];
+                for (a of args.items[1..]) {
+                    if (std.math.isNan(res.val) || std.math.isNan(a.val)) {
+                        res.val = std.math.nan(f64);
+                    } else if (a.val > res.val) {
+                        res.val = a.val;
+                    }
+                    res.has_px = res.has_px || a.has_px;
+                    res.has_pct = res.has_pct || a.has_pct;
+                    if (res.unit == .none) res.unit = a.unit;
+                }
+                return res;
+            }
+            if (rwEqlIgnoreCase(ident, "clamp") && args.items.len >= 3) {
+                const lo = args.items[0];
+                const mid = args.items[1];
+                const hi = args.items[2];
+                let out_v = mid.val;
+                if (std.math.isNan(lo.val) || std.math.isNan(mid.val) || std.math.isNan(hi.val)) {
+                    out_v = std.math.nan(f64);
+                } else {
+                    if (out_v > hi.val) out_v = hi.val;
+                    if (out_v < lo.val) out_v = lo.val;
+                }
+                return RwCssMathVal{
+                    val: out_v,
+                    unit: if (mid.unit != .none) mid.unit else lo.unit,
+                    has_px: lo.has_px || mid.has_px || hi.has_px,
+                    has_pct: lo.has_pct || mid.has_pct || hi.has_pct,
+                };
+            }
+            if (rwEqlIgnoreCase(ident, "abs")) {
+                let res = args.items[0];
+                res.val = @abs(res.val);
+                return res;
+            }
+            if (rwEqlIgnoreCase(ident, "sign")) {
+                const a = args.items[0];
+                let sv: f64 = a.val;
+                if (!std.math.isNan(a.val)) {
+                    if (a.val > 0.0) sv = 1.0
+                    else if (a.val < 0.0) sv = -1.0
+                    else sv = a.val; // preserves +0.0 and -0.0
+                }
+                return RwCssMathVal{ val: sv, unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "sin")) {
+                return RwCssMathVal{ val: @sin(rwMathToRadians(args.items[0])), unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "cos")) {
+                return RwCssMathVal{ val: @cos(rwMathToRadians(args.items[0])), unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "tan")) {
+                return RwCssMathVal{ val: @tan(rwMathToRadians(args.items[0])), unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "sqrt")) {
+                return RwCssMathVal{ val: @sqrt(args.items[0].val), unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "pow") && args.items.len >= 2) {
+                return RwCssMathVal{ val: std.math.pow(f64, args.items[0].val, args.items[1].val), unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "exp")) {
+                return RwCssMathVal{ val: @exp(args.items[0].val), unit: .none, has_px: false, has_pct: false };
+            }
+            if (rwEqlIgnoreCase(ident, "log")) {
+                return RwCssMathVal{ val: @log(args.items[0].val), unit: .none, has_px: false, has_pct: false };
+            }
+            return null;
+        }
+        if (rwEqlIgnoreCase(ident, "infinity")) {
+            return RwCssMathVal{ val: std.math.inf(f64), unit: .none, has_px: false, has_pct: false };
+        }
+        if (rwEqlIgnoreCase(ident, "nan")) {
+            return RwCssMathVal{ val: std.math.nan(f64), unit: .none, has_px: false, has_pct: false };
+        }
+        if (rwEqlIgnoreCase(ident, "pi")) {
+            return RwCssMathVal{ val: std.math.pi, unit: .none, has_px: false, has_pct: false };
+        }
+        if (rwEqlIgnoreCase(ident, "e")) {
+            return RwCssMathVal{ val: std.math.e, unit: .none, has_px: false, has_pct: false };
+        }
+        return null;
+    }
+
+    // Parse number + optional unit
+    const num_start = p.pos;
+    let has_digit = false;
+    while (p.pos < p.s.len && rwIsDigit(p.s[p.pos])) : (p.pos += 1) {
+        has_digit = true;
+    }
+    if (p.pos < p.s.len && p.s[p.pos] == '.') {
+        p.pos += 1;
+        while (p.pos < p.s.len && rwIsDigit(p.s[p.pos])) : (p.pos += 1) {
+            has_digit = true;
+        }
+    }
+    if (!has_digit) return null;
+    if (p.pos < p.s.len && (p.s[p.pos] == 'e' || p.s[p.pos] == 'E')) {
+        const exp_save = p.pos;
+        p.pos += 1;
+        if (p.pos < p.s.len && (p.s[p.pos] == '+' || p.s[p.pos] == '-')) p.pos += 1;
+        let exp_digits = false;
+        while (p.pos < p.s.len && rwIsDigit(p.s[p.pos])) : (p.pos += 1) {
+            exp_digits = true;
+        }
+        if (!exp_digits) p.pos = exp_save;
+    }
+    const num_val = std.fmt.parseFloat(f64, p.s[num_start..p.pos]) catch return null;
+
+    let unit_s: []const u8 = "";
+    if (p.pos < p.s.len && p.s[p.pos] == '%') {
+        unit_s = "%";
+        p.pos += 1;
+    } else if (p.pos < p.s.len && rwIsAlpha(p.s[p.pos])) {
+        const u_start = p.pos;
+        while (p.pos < p.s.len && rwIsAlpha(p.s[p.pos])) : (p.pos += 1) {}
+        unit_s = p.s[u_start..p.pos];
+    }
+    const resolved = rwMathResolveUnit(unit_s, p.fs_px) ?? return null;
+    return RwCssMathVal{
+        val: num_val * resolved.factor,
+        unit: resolved.unit,
+        has_px: resolved.unit == .px,
+        has_pct: resolved.unit == .pct,
+    };
+}
+
+fn rwMathParseTerm(p: *RwCssMathParser): RwCssMathVal? {
+    let lhs = rwMathParseFactor(p) ?? return null;
+    while (true) {
+        rwMathSkipWs(p);
+        if (p.pos >= p.s.len) break;
+        const op = p.s[p.pos];
+        if (op != '*' && op != '/') break;
+        p.pos += 1;
+        const rhs = rwMathParseFactor(p) ?? return null;
+        if (op == '*') {
+            lhs = rwMathCombineMul(lhs, rhs) ?? return null;
+        } else {
+            lhs = rwMathCombineDiv(lhs, rhs) ?? return null;
+        }
+    }
+    return lhs;
+}
+
+fn rwMathParseExpr(p: *RwCssMathParser): RwCssMathVal? {
+    let lhs = rwMathParseTerm(p) ?? return null;
+    while (true) {
+        rwMathSkipWs(p);
+        if (p.pos >= p.s.len) break;
+        const op = p.s[p.pos];
+        if (op != '+' && op != '-') break;
+        p.pos += 1;
+        const rhs = rwMathParseTerm(p) ?? return null;
+        lhs = rwMathCombineAddSub(lhs, rhs, op == '-');
+    }
+    return lhs;
+}
+
+fn rwEvalCssMathFull(alloc: std.mem.Allocator, expr: []const u8, fs_px: f64): RwCssMathVal? {
+    let parser = RwCssMathParser{
+        alloc: alloc,
+        s: rwTrim(expr),
+        pos: 0,
+        fs_px: fs_px,
+        depth: 0,
+    };
+    const res = rwMathParseExpr(&parser) ?? return null;
+    rwMathSkipWs(&parser);
+    if (parser.pos < parser.s.len) return null;
+    return res;
+}
+
+fn rwFormatCssMathResult(alloc: std.mem.Allocator, prop: []const u8, res: RwCssMathVal, allow_finite: bool): ([]const u8)? {
+    const is_scale = rwEqlIgnoreCase(prop, "scale");
+    const is_time_prop = rwEqlIgnoreCase(prop, "animation-duration") ||
+        rwEqlIgnoreCase(prop, "animation-delay") ||
+        rwEqlIgnoreCase(prop, "transition-duration") ||
+        rwEqlIgnoreCase(prop, "transition-delay");
+
+    if (std.math.isNan(res.val)) {
+        if (is_time_prop || res.unit == .sec) return "0s";
+        if (res.unit == .deg) return "0deg";
+        if (is_scale || res.unit == .none) return "0";
+        return "0px";
+    }
+    if (std.math.isInf(res.val)) {
+        const is_neg = res.val < 0.0;
+        if (is_scale || res.unit == .none) return if (is_neg) "-10000000" else "10000000";
+        if (is_time_prop || res.unit == .sec) return if (is_neg) "-10000000s" else "10000000s";
+        if (res.unit == .deg) return if (is_neg) "-10000000deg" else "10000000deg";
+        if (res.unit == .pct && !res.has_px) return if (is_neg) "-10000000%" else "10000000%";
+        return if (is_neg) "-10000000px" else "10000000px";
+    }
+    if (!allow_finite) return null;
+    if (res.has_px && res.has_pct) return null;
+    let out_v = res.val;
+    if (is_scale && res.unit == .pct) {
+        out_v = out_v / 100.0;
+    }
+    const num_f = rwFormatFixed6Clean(alloc, out_v);
+    if (is_scale || res.unit == .none) return num_f;
+    if (res.unit == .sec) return rwJoin2(alloc, num_f, "s");
+    if (res.unit == .deg) return rwJoin2(alloc, num_f, "deg");
+    if (res.unit == .pct) return rwJoin2(alloc, num_f, "%");
+    return rwJoin2(alloc, num_f, "px");
+}
+
+fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64): ([]const u8)? {
+    if (!rwMathHasRelevantKeyword(val)) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < val.len) {
+        let matched_fn: usize = 0;
+        if (i == 0 || !rwIsIdentChar(val[i - 1])) {
+            if (rwStartsWithIgnoreCase(val[i..], "rotate(") || rwStartsWithIgnoreCase(val[i..], "skewx(") || rwStartsWithIgnoreCase(val[i..], "skewy(")) {
+                matched_fn = 6;
+            } else if (rwStartsWithIgnoreCase(val[i..], "rotatex(") || rwStartsWithIgnoreCase(val[i..], "rotatey(") || rwStartsWithIgnoreCase(val[i..], "rotatez(")) {
+                matched_fn = 7;
+            }
+        }
+        if (matched_fn > 0) {
+            const open_pos = i + matched_fn;
+            const close_pos = rwFindMatchingParen(val, open_pos) ?? val.len;
+            const inner = rwTrim(val[open_pos + 1 .. close_pos]);
+            if (rwMathHasRelevantKeyword(inner)) {
+                if (res := rwEvalCssMathFull(alloc, inner, fs_px)) {
+                    if (rwMathIsNanOrInf(res.val)) {
+                        out.appendSlice(alloc, val[i .. open_pos + 1]) catch return null;
+                        out.appendSlice(alloc, "0deg)") catch return null;
+                        i = if (close_pos < val.len) close_pos + 1 else val.len;
+                        changed = true;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, val[i]) catch return null;
+        i += 1;
+    }
+    if (!changed) return null;
+    return out.items;
+}
+
+fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, computed_map: JSValue, fs_px: f64) {
+    const entries = rwMapEntriesArray(ctx, global_obj, computed_map);
+    defer JS_FreeValue(ctx, entries);
+    if (!JS_IsArray(entries)) return;
+    const elen = rwGetArrayLen(ctx, entries);
+    let ei: u32 = 0;
+    while (ei < elen) : (ei += 1) {
+        const pair = JS_GetPropertyUint32(ctx, entries, ei);
+        defer JS_FreeValue(ctx, pair);
+        const kv = JS_GetPropertyUint32(ctx, pair, 0);
+        const vv = JS_GetPropertyUint32(ctx, pair, 1);
+        defer JS_FreeValue(ctx, kv);
+        defer JS_FreeValue(ctx, vv);
+        const ks = rwToStringOrEmpty(ctx, alloc, kv);
+        if (ks.len == 0 || rwStartsWith(ks, "--")) continue;
+        if (vv.tag != JS_TAG_STRING) continue;
+        const val = rwTrim(rwToAllocStr(ctx, alloc, vv) ?? "");
+        if (val.len == 0 || !rwMathHasRelevantKeyword(val)) continue;
+
+        if (rwEqlIgnoreCase(ks, "transform")) {
+            if (new_t := rwSimplifyTransformMath(alloc, val, fs_px)) {
+                rwMapSetStr(ctx, computed_map, ks, new_t);
+            }
+            continue;
+        }
+        const is_mix = rwIndexOfIgnoreCase(val, "calc-mix(") != null;
+        if (res := rwEvalCssMathFull(alloc, val, fs_px)) {
+            if (fmt := rwFormatCssMathResult(alloc, ks, res, is_mix)) {
+                rwMapSetStr(ctx, computed_map, ks, fmt);
+            }
+        }
+    }
+}
+
 fn rwGetRegisteredProp(ctx: *JSContext, global_obj: JSValue, prop_name: []const u8): JSValue {
     const rp = rwGetPropStr(ctx, global_obj, "__capsurf_registeredProperties");
     defer JS_FreeValue(ctx, rp);
@@ -6039,6 +6595,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     rwDeletePropStr(ctx, computed_map, "_varDeclSeq");
     rwDeletePropStr(ctx, computed_map, "_varDeclSeqCounter");
 
+    let computed_fs_px: f64 = 16.0;
     // Canonicalize & validate registered custom properties at computed-value time
     {
         let parent_el_fs = if (rwIsValidObj(element)) rwGetPropStr(ctx, element, "parentElement") else jsNull();
@@ -6074,6 +6631,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             HelperFs.getParentFs(ctx, global_obj, alloc, parent_el_fs)
         else
             (rwEvalCssLengthExpr(ctx, global_obj, raw_fs_str, 16.0, 16.0, null) ?? 16.0);
+        computed_fs_px = fs_px;
 
         let lh_for_canon: f64 = fs_px * 1.2;
         const raw_lh_str = rwTrim(rwMapGetStr(ctx, alloc, computed_map, "line-height") ?? "");
@@ -6206,6 +6764,9 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             rwMapSetStr(ctx, computed_map, "content", rwDecodeCssStringToken(alloc, c_raw));
         }
     }
+
+    // Simplify infinity/NaN/calc-mix math expressions in computed_map
+    rwSimplifyCssMathInComputedMap(ctx, global_obj, alloc, computed_map, computed_fs_px);
 
     // Pseudo-element defaults
     if (is_before_or_after && !rwMapHas(ctx, computed_map, "display")) {

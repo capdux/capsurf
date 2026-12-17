@@ -419,3 +419,8 @@
 - `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`: Add `wldHasPendingEagerIframes`, `Document.prototype.domain`, cross-origin `contentDocument` domain checks, `referrerpolicy` lazy snapshots, `navigation.navigate`/`reload`, `srcdoc` hash history sync, sandbox `alert`/`confirm`/`prompt`/`print`/`open`, and `contentWindow` named `[id]`/`[name]` bindings (`iframe-src-encoding.html` `1/1 PASS`, `65/75` checked with `0` reg).
 - Reverted `src/layout/taffy_driver.cp` (`+1 / -1` in `self-baseline/grid-self-baseline-vertical-rl-003.html`) to preserve `0` regressions.
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,699/11,795 = 90.71%`, `FAIL=1,096`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,131`).
+
+### Phase 1802 — `calc-infinity-nan` +49 & `editing/run/delete` +107 Subtests (`+156` Subtests, `0` Regressions) (2026-12-18)
+- `src/js/impl/window_css_rawmap_impl.cp`: Add `RwCssMathParser` / `rwEvalCssMathFull` recursive-descent evaluator with IEEE 754 `±0.0`/`±infinity`/`NaN`, `calc-mix()`, `sign()`, trig/pow/sqrt, and `transform` angle normalization (`calc-infinity-nan-computed.html` `15→64/65`, `+49` subtests / `0` reg).
+- `src/js/impl/editing_modelcontext_impl.cp`: Enhance `performDeleteOrForwardDelete` with empty-Text removal, empty inline ancestor pruning, void-leaf deletion, and cross-block `delMergeBlocks` (`delete.html?1-1000` `938→958/1000`, `1001-2000` `837→924/1000`, `+107` subtests / `0` reg).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,699/11,795 = 90.71%`, `FAIL=1,096`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,287`).

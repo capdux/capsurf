@@ -314,3 +314,7 @@
 ### Phase 1800 — `10,699 / 11,795` (`the-iframe-element/` `+1 PASS / 0 回退`) (2026-12-18)
 - **`html_image_iframe_impl.cp` + `window_lifecycle_doc_impl.cp`**：补齐 Eager/Lazy `window.load` 时序、`document.domain` 同源判定、`srcdoc` Hash 历史联动、沙盒弹窗/模态框拦截与 `contentWindow` `[id]`/`[name]` 映射，`iframe-src-encoding.html` 转绿（`0` 回退）→ **`10,699 / 11,795 = 90.71%`**（`FAIL = 1,096`）。
 - `taffy_driver.cp`（`+1 / -1` 触发 `vertical-rl-003` 回退）已按 2s 门禁回退。
+
+### Phase 1802 — 单批斩获 `+156` 子测试零回退 (`subtests PASS = 1,647,287`) (2026-12-18)
+- **`window_css_rawmap_impl.cp`**：新增 `RwCssMathParser` 全功能数学求值器（完整支持 IEEE 754 `±0.0` 除零、`infinity`/`NaN`、`calc-mix()`、`sign()` 与 `transform` 无限角度归一化），`calc-infinity-nan-computed.html` 从 `15/65` 暴涨至 **`64/65`**（`+49` 子测试 / `0` 回退）。
+- **`editing_modelcontext_impl.cp`**：补全 `performDeleteOrForwardDelete` 空文本/空内联祖先清理与跨块合并 `delMergeBlocks`，`delete.html?1-1000` (`+20`) 与 `1001-2000` (`+87`) 共增 **`+107` 子测试 / `0` 回退**。
