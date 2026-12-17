@@ -310,3 +310,7 @@
 ### Phase 1798 — `editing/run/` +24 子测试零回退 (`subtests PASS = 1,647,130`) (2026-12-18)
 - **`editing_modelcontext_impl.cp`**：修复 `fontname` 等宽标签外包、选区变更清理陈旧 Override 与否定样式 `<span>` 截断剥离，`fontname` (+9)、`bold` (+9)、`backcolor` (+3)、`forecolor` (+3) 共增 **+24 子测试 / 0 回退**。
 - **`cascade.cp`**：修复 `list-style(-type)` 全局关键字落入自定义名称与 `::marker { content: none/normal }` 计数器判定，182 个 `css/css-lists/` 用例零回退。
+
+### Phase 1800 — `10,699 / 11,795` (`the-iframe-element/` `+1 PASS / 0 回退`) (2026-12-18)
+- **`html_image_iframe_impl.cp` + `window_lifecycle_doc_impl.cp`**：补齐 Eager/Lazy `window.load` 时序、`document.domain` 同源判定、`srcdoc` Hash 历史联动、沙盒弹窗/模态框拦截与 `contentWindow` `[id]`/`[name]` 映射，`iframe-src-encoding.html` 转绿（`0` 回退）→ **`10,699 / 11,795 = 90.71%`**（`FAIL = 1,096`）。
+- `taffy_driver.cp`（`+1 / -1` 触发 `vertical-rl-003` 回退）已按 2s 门禁回退。

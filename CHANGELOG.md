@@ -414,3 +414,8 @@
 - `src/js/impl/editing_modelcontext_impl.cp`: Stop wrapping `fontname` outside monospace semantic tags (`tt`/`code`/`kbd`/`samp`/`pre`/`listing`/`plaintext`/`xmp`), clear stale overrides on selection change (`syncOverridesWithRange`), and truncate `unwrapStyleAncestorForNode` at negating `<span>` styles (`fontname` `+9`, `bold` `+9`, `backcolor` `+3`, `forecolor` `+3` = **+24 subtests / 0 reg**).
 - `src/css/cascade.cp`: Handle CSS-wide keywords in `list-style-type`/`list-style`, skip counter ops when `::marker { content: none }`, and reset on `content: normal` (`158/182` `css/css-lists/`, `0` reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,698/11,795 = 90.71%`, `FAIL=1,097`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,130`).
+
+### Phase 1800 — Iframe Lifecycle, `document.domain`, & Named Window Access (`+1 PASS, 0 Regressions -> 10,699`) (2026-12-18)
+- `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/window_lifecycle_doc_impl.cp`: Add `wldHasPendingEagerIframes`, `Document.prototype.domain`, cross-origin `contentDocument` domain checks, `referrerpolicy` lazy snapshots, `navigation.navigate`/`reload`, `srcdoc` hash history sync, sandbox `alert`/`confirm`/`prompt`/`print`/`open`, and `contentWindow` named `[id]`/`[name]` bindings (`iframe-src-encoding.html` `1/1 PASS`, `65/75` checked with `0` reg).
+- Reverted `src/layout/taffy_driver.cp` (`+1 / -1` in `self-baseline/grid-self-baseline-vertical-rl-003.html`) to preserve `0` regressions.
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,699/11,795 = 90.71%`, `FAIL=1,096`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,131`).

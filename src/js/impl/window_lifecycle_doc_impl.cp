@@ -418,6 +418,34 @@ fn wldHasPendingEagerImages(ctx: *JSContext, doc: JSValue, alloc: std.mem.Alloca
     return false;
 }
 
+fn wldHasPendingEagerIframes(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator): bool {
+    const fr_arg = jsNewString(ctx, "iframe, frame");
+    const iframes = wldCallMethod1(ctx, doc, "querySelectorAll", fr_arg);
+    JS_FreeValue(ctx, fr_arg);
+    defer JS_FreeValue(ctx, iframes);
+    if (!wldIsObj(iframes)) return false;
+
+    const len = @as(u32, @intFromFloat(@max(0.0, wldGetPropF64(ctx, iframes, "length", 0.0))));
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const f = JS_GetPropertyUint32(ctx, iframes, i);
+        defer JS_FreeValue(ctx, f);
+        if (!wldIsObj(f)) continue;
+
+        const load_v = wldGetAttr(ctx, f, "loading");
+        const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
+        JS_FreeValue(ctx, load_v);
+        const is_lazy = std.mem.eql(u8, la, "lazy");
+        alloc.free(la);
+        if (is_lazy) continue;
+
+        if (wldGetPropBool(ctx, f, "_navSeq") && !wldGetPropBool(ctx, f, "_hasLoadedDocument")) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn wldDispatchWindowLoadAndPageshow(ctx: *JSContext, g: JSValue, doc: JSValue, has_doc: bool) {
     if (wldGetPropBool(ctx, g, "__capsurf_windowLoadDispatched")) return;
     unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_windowLoadDispatched", jsBool(true)); }
@@ -486,7 +514,7 @@ fn wldDispatchWindowLoadAndPageshow(ctx: *JSContext, g: JSValue, doc: JSValue, h
     const has_doc = wldIsObj(doc);
     const polls = @as(i32, @intFromFloat(@max(0.0, wldGetPropF64(ctx, g, "__capsurf_windowLoadPollCount", 0.0))));
 
-    if (has_doc && polls < 200 && wldHasPendingEagerImages(ctx, doc, alloc)) {
+    if (has_doc && polls < 200 && (wldHasPendingEagerImages(ctx, doc, alloc) || wldHasPendingEagerIframes(ctx, doc, alloc))) {
         const st_fn = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
         const poll_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_pollWindowLoad") };
         defer JS_FreeValue(ctx, st_fn);
@@ -906,13 +934,9 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
                         const la = if (!jsIsNull(load_v) && !jsIsUndefined(load_v)) wldToSliceLower(ctx, alloc, load_v) else alloc.dupe(u8, "") catch unreachable;
                         JS_FreeValue(ctx, load_v);
                         if (std.mem.eql(u8, la, "lazy")) {
-                            if (!wldGetPropBool(ctx, f, "_lazyLoadTriggered")) {
-                                unsafe { * = JS_SetPropertyStr(ctx, f, "_lazyLoadTriggered", jsBool(true)); }
-                                const opts = JS_NewObject(ctx);
-                                unsafe { * = JS_SetPropertyStr(ctx, opts, "forceLazy", jsBool(true)); }
-                                let args: [2]JSValue = [f, opts];
-                                const r = unsafe { JS_Call(ctx, on_iframe, g, 2, @ptrCast(&args[0])) };
-                                JS_FreeValue(ctx, opts);
+                            if (!wldGetPropBool(ctx, f, "_lazyDeferred") && !wldGetPropBool(ctx, f, "_contentWindow") && !wldGetPropBool(ctx, f, "_navSeq")) {
+                                let args: [1]JSValue = [f];
+                                const r = unsafe { JS_Call(ctx, on_iframe, g, 1, @ptrCast(&args[0])) };
                                 if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
                             }
                         } else if (!wldGetPropBool(ctx, f, "_contentWindow") && !wldGetPropBool(ctx, f, "_navSeq")) {
@@ -928,10 +952,16 @@ fn wldDispatchLifecycleNow(ctx: *JSContext, g: JSValue) {
             JS_FreeValue(ctx, iframes);
         }
         JS_FreeValue(ctx, on_iframe);
+        const chk_lazy = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_checkLazyIframes") };
+        if (JS_IsFunction(ctx, chk_lazy)) {
+            const r = unsafe { JS_Call(ctx, chk_lazy, g, 0, @ptrCast(&chk_lazy)) };
+            if (jsIsException(r)) wldClearExc(ctx); else JS_FreeValue(ctx, r);
+        }
+        JS_FreeValue(ctx, chk_lazy);
     }
 
-    // 9 & 10. window load & pageshow (delay if eager non-slow images are still loading)
-    if (has_doc && wldHasPendingEagerImages(ctx, doc, alloc)) {
+    // 9 & 10. window load & pageshow (delay if eager non-slow images/iframes are still loading)
+    if (has_doc && (wldHasPendingEagerImages(ctx, doc, alloc) || wldHasPendingEagerIframes(ctx, doc, alloc))) {
         const st_fn = unsafe { JS_GetPropertyStr(ctx, g, "setTimeout") };
         const poll_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_pollWindowLoad") };
         defer JS_FreeValue(ctx, st_fn);
@@ -2578,6 +2608,83 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     return jsNewString(ctx, wldDetectDocumentCharsetSlice(ctx, this_val));
 }
 
+fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue): []u8 {
+    if (wldIsObj(doc)) {
+        const cur_d = unsafe { JS_GetPropertyStr(ctx, doc, "_capsurf_domain") };
+        if (cur_d.tag == JS_TAG_STRING) {
+            const s = wldToSliceLower(ctx, alloc, cur_d);
+            JS_FreeValue(ctx, cur_d);
+            return s;
+        }
+        JS_FreeValue(ctx, cur_d);
+        if (wldGetPropBool(ctx, doc, "_opaqueSandbox")) {
+            return alloc.dupe(u8, "") catch unreachable;
+        }
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
+        defer JS_FreeValue(ctx, url_ctor);
+        let url_v = unsafe { JS_GetPropertyStr(ctx, doc, "URL") };
+        if (jsIsUndefined(url_v) || jsIsNull(url_v)) {
+            JS_FreeValue(ctx, url_v);
+            url_v = unsafe { JS_GetPropertyStr(ctx, doc, "documentURI") };
+        }
+        if (url_v.tag == JS_TAG_STRING && JS_IsFunction(ctx, url_ctor)) {
+            let uargs: [1]JSValue = [url_v];
+            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&uargs[0])) };
+            JS_FreeValue(ctx, url_v);
+            if (!jsIsException(uobj) && wldIsObj(uobj)) {
+                const hn = unsafe { JS_GetPropertyStr(ctx, uobj, "hostname") };
+                JS_FreeValue(ctx, uobj);
+                if (hn.tag == JS_TAG_STRING) {
+                    const hs = wldToSliceLower(ctx, alloc, hn);
+                    JS_FreeValue(ctx, hn);
+                    return hs;
+                }
+                JS_FreeValue(ctx, hn);
+                return alloc.dupe(u8, "") catch unreachable;
+            }
+            if (jsIsException(uobj)) wldClearExc(ctx); else JS_FreeValue(ctx, uobj);
+        } else {
+            JS_FreeValue(ctx, url_v);
+        }
+    }
+    return alloc.dupe(u8, "") catch unreachable;
+}
+
+@c fn qjs_wld_doc_domain_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const alloc = std.heap.c_allocator;
+    const d = wldDocBaseDomainSlice(ctx, alloc, this_val);
+    defer alloc.free(d);
+    return jsNewString(ctx, d);
+}
+
+@c fn qjs_wld_doc_domain_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!wldIsObj(this_val) || argc < 1) return jsUndefined();
+    const alloc = std.heap.c_allocator;
+    const raw = wldToSliceLower(ctx, alloc, unsafe { argv[0] });
+    defer alloc.free(raw);
+    const cur = wldDocBaseDomainSlice(ctx, alloc, this_val);
+    defer alloc.free(cur);
+    if (cur.len == 0 || raw.len == 0) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'domain' property on 'Document': assignment is not allowed.");
+    }
+    let valid = std.mem.eql(u8, cur, raw);
+    if (!valid && cur.len > raw.len + 1 && std.mem.endsWith(u8, cur, raw)) {
+        if (cur[cur.len - raw.len - 1] == '.') valid = true;
+    }
+    if (!valid) {
+        return webidlThrowTypeError(ctx, "Failed to set the 'domain' property on 'Document': invalid domain.");
+    }
+    const js_d = jsNewString(ctx, raw);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, this_val, "_capsurf_domain", js_d);
+        * = JS_SetPropertyStr(ctx, this_val, "_capsurf_domain_set", jsBool(true));
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_wld_doc_contenttype_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ct = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentType") };
@@ -3007,6 +3114,9 @@ fn wldBodyAttrSet(ctx: *JSContext, doc: JSValue, attr: [*:0]const u8, val: JSVal
         }
         if (!wldHasOwnDesc(ctx, g, doc_proto, "baseURI")) {
             wldDefinePropGetSet(ctx, doc_proto, "baseURI", qjs_wld_doc_baseuri_get, null, JS_PROP_CONFIGURABLE);
+        }
+        if (!wldHasOwnDesc(ctx, g, doc_proto, "domain")) {
+            wldDefinePropGetSet(ctx, doc_proto, "domain", qjs_wld_doc_domain_get, qjs_wld_doc_domain_set, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
 
         const title_desc = wldGetOwnDesc(ctx, g, doc_proto, "title");
