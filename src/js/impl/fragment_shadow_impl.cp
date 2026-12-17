@@ -3733,6 +3733,16 @@ struct FsTextareaCaretInfo {
     height: f64 = 16.0,
 }
 
+fn fsContainsAsciiIgnoreCase(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
 fn fsComputeTextareaCaret(ctx: *JSContext, win: JSValue, el: JSValue, vx: f64, vy: f64): FsTextareaCaretInfo {
     const alloc = std.heap.c_allocator;
     let info = FsTextareaCaretInfo{};
@@ -3759,6 +3769,7 @@ fn fsComputeTextareaCaret(ctx: *JSContext, win: JSValue, el: JSValue, vx: f64, v
 
     let font_size: f64 = 16.0;
     let line_height: f64 = 16.0;
+    let is_ahem_font = false;
     let pad_l: f64 = 0.0;
     let pad_t: f64 = 0.0;
     let border_l: f64 = 0.0;
@@ -3767,6 +3778,16 @@ fn fsComputeTextareaCaret(ctx: *JSContext, win: JSValue, el: JSValue, vx: f64, v
         if (fs_s := getComputedStyleProp(ctx, win, el, "fontSize", alloc)) {
             font_size = fsParseCssPx(fs_s, 16.0);
             alloc.free(fs_s);
+        }
+        if (ff_s := getComputedStyleProp(ctx, win, el, "fontFamily", alloc)) {
+            if (fsContainsAsciiIgnoreCase(ff_s, "ahem")) is_ahem_font = true;
+            alloc.free(ff_s);
+        }
+        if (!is_ahem_font) {
+            if (f_s := getComputedStyleProp(ctx, win, el, "font", alloc)) {
+                if (fsContainsAsciiIgnoreCase(f_s, "ahem")) is_ahem_font = true;
+                alloc.free(f_s);
+            }
         }
         line_height = font_size;
         if (lh_s := getComputedStyleProp(ctx, win, el, "lineHeight", alloc)) {
@@ -3840,7 +3861,7 @@ fn fsComputeTextareaCaret(ctx: *JSContext, win: JSValue, el: JSValue, vx: f64, v
     JS_FreeValue(ctx, st_v);
 
     const eff_line_h: f64 = if (rows > 0 && content_h > 0.0) content_h / @as(f64, @floatFromInt(rows)) else line_height;
-    const char_w: f64 = if (cols > 0 && content_w > 0.0) content_w / @as(f64, @floatFromInt(cols)) else font_size;
+    const char_w: f64 = if (is_ahem_font && font_size > 0.0) font_size else if (cols > 0 && content_w > 0.0) content_w / @as(f64, @floatFromInt(cols)) else font_size;
     let max_cols: usize = if (cols > 0) cols else if (char_w > 0.0 && content_w > 0.0) @as(usize, @intFromFloat(@floor(content_w / char_w))) else 20;
     if (max_cols == 0) max_cols = 1;
 

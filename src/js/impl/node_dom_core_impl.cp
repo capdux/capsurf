@@ -1827,13 +1827,25 @@ fn notifyDisconnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
 
 fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, new_doc: JSValue) {
     if (node.tag != JS_TAG_OBJECT) return;
+    const nt = getNodeType(ctx, node);
+    if (nt == ELEMENT_NODE) {
+        const cur_ns = JS_GetPropertyStr(ctx, node, "_namespaceURI");
+        const has_own_ns = cur_ns.tag == JS_TAG_STRING;
+        JS_FreeValue(ctx, cur_ns);
+        if (!has_own_ns) {
+            const eff_ns = JS_GetPropertyStr(ctx, node, "namespaceURI");
+            if (eff_ns.tag == JS_TAG_STRING) {
+                if (JS_DefinePropertyValueStr(ctx, node, "_namespaceURI", JS_DupValue(ctx, eff_ns), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+                if (JS_DefinePropertyValueStr(ctx, node, "namespaceURI", JS_DupValue(ctx, eff_ns), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) < 0) clearExc(ctx);
+            }
+            JS_FreeValue(ctx, eff_ns);
+        }
+    }
     const rc = JS_DefinePropertyValueStr(ctx, node, "ownerDocument", JS_DupValue(ctx, new_doc), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     if (rc < 0) {
         clearExc(ctx);
         if (JS_SetPropertyStr(ctx, node, "ownerDocument", JS_DupValue(ctx, new_doc)) < 0) clearExc(ctx);
     }
-
-    const nt = getNodeType(ctx, node);
     if (nt == DOCUMENT_FRAGMENT_NODE) {
         const host = JS_GetPropertyStr(ctx, node, "host");
         const has_host = jsToBool(ctx, host);

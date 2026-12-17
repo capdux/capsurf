@@ -1093,6 +1093,91 @@ fn hregPointInSiblingShadowHost(ctx: *JSContext, text_node: JSValue, vx: f64, vy
     return false;
 }
 
+struct HregPrevBlockInfo {
+    has_prev: bool,
+    left: f64,
+    bottom: f64,
+    height: f64,
+}
+
+fn hregPrevBlockSiblingInfo(ctx: *JSContext, text_node: JSValue): HregPrevBlockInfo {
+    let info = HregPrevBlockInfo{ has_prev: false, left: 0.0, bottom: 0.0, height: 0.0 };
+    const pn = JS_GetPropertyStr(ctx, text_node, "parentNode");
+    defer JS_FreeValue(ctx, pn);
+    if (pn.tag != JS_TAG_OBJECT) return info;
+    const cn = JS_GetPropertyStr(ctx, pn, "childNodes");
+    defer JS_FreeValue(ctx, cn);
+    if (cn.tag != JS_TAG_OBJECT) return info;
+    const clen = hregGetArrayLen(ctx, cn);
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, cn, i);
+        if (hregStrictEq(ch, text_node)) {
+            JS_FreeValue(ctx, ch);
+            break;
+        }
+        if (hregGetIntProp(ctx, ch, "nodeType", 0) == 1) {
+            const hr = hregCallMethod0(ctx, ch, "getBoundingClientRect");
+            if (hr.tag == JS_TAG_OBJECT) {
+                const l_v = JS_GetPropertyStr(ctx, hr, "left");
+                const b_v = JS_GetPropertyStr(ctx, hr, "bottom");
+                const w_v = JS_GetPropertyStr(ctx, hr, "width");
+                const h_v = JS_GetPropertyStr(ctx, hr, "height");
+                let l: f64 = 0.0;
+                let b: f64 = 0.0;
+                let w: f64 = 0.0;
+                let h: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &l, l_v) == 0 && JS_ToFloat64(ctx, &b, b_v) == 0 && JS_ToFloat64(ctx, &w, w_v) == 0 && JS_ToFloat64(ctx, &h, h_v) == 0) {
+                    if (w > 0.0 && h > 0.0 && (!info.has_prev || b > info.bottom)) {
+                        info.has_prev = true;
+                        info.left = l;
+                        info.bottom = b;
+                        info.height = h;
+                    }
+                }
+                JS_FreeValue(ctx, l_v);
+                JS_FreeValue(ctx, b_v);
+                JS_FreeValue(ctx, w_v);
+                JS_FreeValue(ctx, h_v);
+            }
+            JS_FreeValue(ctx, hr);
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return info;
+}
+
+fn hregRectContainsAdjusted(ctx: *JSContext, rect: JSValue, vx: f64, vy: f64, prev: HregPrevBlockInfo): bool {
+    if (hregRectContains(ctx, rect, vx, vy)) return true;
+    if (!prev.has_prev || rect.tag != JS_TAG_OBJECT) return false;
+    const w_v = JS_GetPropertyStr(ctx, rect, "width");
+    const h_v = JS_GetPropertyStr(ctx, rect, "height");
+    const l_v = JS_GetPropertyStr(ctx, rect, "left");
+    const t_v = JS_GetPropertyStr(ctx, rect, "top");
+    defer {
+        JS_FreeValue(ctx, w_v);
+        JS_FreeValue(ctx, h_v);
+        JS_FreeValue(ctx, l_v);
+        JS_FreeValue(ctx, t_v);
+    }
+    let w: f64 = 0.0;
+    let h: f64 = 0.0;
+    let l: f64 = 0.0;
+    let t: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &w, w_v) != 0 || JS_ToFloat64(ctx, &h, h_v) != 0) return false;
+    if (w <= 0.0 || h <= 0.0) return false;
+    if (JS_ToFloat64(ctx, &l, l_v) != 0 || JS_ToFloat64(ctx, &t, t_v) != 0) return false;
+    if (t < prev.bottom) {
+        const adj_l = if (l < prev.left) prev.left else l;
+        const adj_r = adj_l + w;
+        const adj_t = prev.bottom;
+        const adj_h = if (prev.height > h) prev.height else h;
+        const adj_b = adj_t + adj_h;
+        if (vx >= adj_l && vx <= adj_r && vy >= adj_t && vy <= adj_b) return true;
+    }
+    return false;
+}
+
 fn hregTextSliceHitsPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, s_off: i32, e_off: i32, vx: f64, vy: f64, in_shadow_root: bool, hit_el: JSValue): bool {
     if (e_off <= s_off) return false;
     if (hregIsUnslottedLightChild(ctx, text_node)) return false;
@@ -1104,6 +1189,7 @@ fn hregTextSliceHitsPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, s_o
             return false;
         }
     }
+    const prev_blk = if (!in_shadow_root) hregPrevBlockSiblingInfo(ctx, text_node) else HregPrevBlockInfo{ has_prev: false, left: 0.0, bottom: 0.0, height: 0.0 };
     const tmp = hregCallMethod0(ctx, doc, "createRange");
     if (tmp.tag != JS_TAG_OBJECT) {
         JS_FreeValue(ctx, tmp);
@@ -1121,7 +1207,7 @@ fn hregTextSliceHitsPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, s_o
         let ri: u32 = 0;
         while (ri < rlen) : (ri += 1) {
             const rc = JS_GetPropertyUint32(ctx, rects, ri);
-            const hit = hregRectContains(ctx, rc, vx, vy);
+            const hit = hregRectContainsAdjusted(ctx, rc, vx, vy, prev_blk);
             JS_FreeValue(ctx, rc);
             if (hit) {
                 JS_FreeValue(ctx, rects);
@@ -1135,7 +1221,7 @@ fn hregTextSliceHitsPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, s_o
     }
 
     const br = hregCallMethod0(ctx, tmp, "getBoundingClientRect");
-    const hit = hregRectContains(ctx, br, vx, vy);
+    const hit = hregRectContainsAdjusted(ctx, br, vx, vy, prev_blk);
     JS_FreeValue(ctx, br);
     return hit;
 }
