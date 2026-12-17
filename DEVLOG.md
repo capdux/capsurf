@@ -363,3 +363,7 @@
 ### Phase 1818 — 突破 **`91.1%`** (`10,742 / 11,795`, `+5 / -1 = +4 净 PASS / +47 子测试`)！ (2026-12-18)
 - **`editing/run/` 三连满分通关（`+3 PASS / 0 回退` → `19/120`）**：`subscript.html` (**`1241/1241`**)、`superscript.html` (**`1273/1273`**)、`strikethrough.html?1-1000` (**`1000/1000`**) 全部一次收官。
 - **`css/css-values/` `calc-mix` 双满贯（`+2 PASS`）**：`gcsTryNativeFastPath` 对 `calc-mix(`/`attr(`/`if(` 正确 bailout，`calc-mix-computed` (**`53/53`**) 与 `calc-mix-serialize` (**`128/128`**) 双双满贯；`attr-all-types` 升至 `167/179` (`+14`)，`attr-cycle` 升至 **`36/37`** (`+16`，仅差 1 项；`attr-argument-grammar` 暂为 `14/15`)。全库 **`10,742 / 11,795 = 91.07% (91.1%)`**（`FAIL = 1,053`, `subtests PASS = 1,647,959`）。
+
+### Phase 1819 — `10,746 / 11,795 (91.11%)`, `FAIL < 1,050` (`+4 PASS / 0 回退`)！ (2026-12-18)
+- **`css/css-grid/abspos/`（`+2 PASS / 0 回退` → `132/149`，退出 Top 12）**：`taffy_driver.cp` 归一化隐式网格负索引 abspos 线号并补全 Pass 2 确定高度 abspos 后代百分比回填，`positioned-grid-items-023` 与 `positioned-grid-items-negative-indices-003` 转绿。
+- **`the-iframe-element/`（`+2 PASS / 0 回退` → `128/152`）**：`html_image_iframe_impl.cp` + `wpt_native_runner.cp` 放行后代导航并补齐 `{{location[path]}}` 与 `/common/slow.py`，`iframe_sandbox_navigate_descendants` 与 `iframe-loading-lazy-referrerpolicy-change.sub` 转绿。全库 **`10,746 / 11,795 = 91.11%`**（`FAIL = 1,049 < 1,050`）。

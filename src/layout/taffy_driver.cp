@@ -9067,7 +9067,11 @@ fn td_buildTaffySubtree(
     }
     const cur_is_flex = node.style.display.isFlexContainer();
     const cur_flex_is_row = style.flex_direction == .Row || style.flex_direction == .RowReverse;
-    const child_stretched_parent_box_id: u32 = if (is_stretched_item || is_definite_col_flex_item) box_id else NULL_BOX_ID;
+    const is_deferred_definite_h_abs = (style.position == .Absolute || style.position == .Fixed)
+        && cur_avail_h == null
+        && (style.size.height.kind == .Percent
+            || (!style.inset.top.isAuto() && !style.inset.bottom.isAuto()));
+    const child_stretched_parent_box_id: u32 = if (is_stretched_item || is_definite_col_flex_item || is_deferred_definite_h_abs) box_id else NULL_BOX_ID;
 
     let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
     defer child_taffy_ids.deinit(ctx.allocator);
@@ -10141,6 +10145,158 @@ fn td_buildTaffySubtree(
     if (node.style.display.isGridContainer() && child_taffy_ids.items.len > 1) {
         const eff_exp_cols: u32 = if (child_exp_col_lines > 1) child_exp_col_lines - 1 else 0;
         const eff_exp_rows: u32 = if (child_exp_row_lines > 1) child_exp_row_lines - 1 else 0;
+        // CSS Grid §8.3 / §9.1: When an implicit-only grid axis (0 explicit tracks) has negative
+        // implicit tracks created by in-flow items AND an abspos child referencing negative lines,
+        // normalize both in-flow and abspos line indices into 1-based positive coordinates so Taffy's
+        // abspos resolver maps negative lines onto the implicit tracks rather than clamping to auto.
+        if (eff_exp_cols == 0) {
+            let neg_cols: i32 = 0;
+            let has_abs_neg_col = false;
+            for (c_tid of child_taffy_ids.items) {
+                if (cs := ctx.taffy_tree.style(c_tid) catch null) {
+                    if (cs.position == .Absolute) {
+                        if ((cs.grid_column.start.kind == .Line && cs.grid_column.start.value < 0)
+                            || (cs.grid_column.end.kind == .Line && cs.grid_column.end.value < 0))
+                        {
+                            has_abs_neg_col = true;
+                        }
+                    } else if (cs.position != .Fixed) {
+                        if (cs.grid_column.start.kind == .Line && cs.grid_column.start.value < -1) {
+                            const need: i32 = -@as(i32, cs.grid_column.start.value) - 1;
+                            if (need > neg_cols) neg_cols = need;
+                        }
+                        if (cs.grid_column.end.kind == .Line && cs.grid_column.end.value < -1) {
+                            const need: i32 = -@as(i32, cs.grid_column.end.value) - 1;
+                            if (need > neg_cols) neg_cols = need;
+                        }
+                    }
+                }
+            }
+            if (neg_cols > 0 && has_abs_neg_col) {
+                for (c_tid of child_taffy_ids.items) {
+                    if (cs := ctx.taffy_tree.style(c_tid) catch null) {
+                        let mut_cs = cs;
+                        let changed = false;
+                        if (mut_cs.grid_column.start.kind == .Line) {
+                            const v: i32 = @as(i32, mut_cs.grid_column.start.value);
+                            if (v < 0) {
+                                const mapped: i32 = neg_cols + 2 + v;
+                                mut_cs.grid_column.start = if (mapped >= 1) taffy.GridPlacement.line(@intCast(mapped)) else taffy.GridPlacement.auto();
+                                changed = true;
+                            } else if (v > 0) {
+                                mut_cs.grid_column.start = taffy.GridPlacement.line(@intCast(v + neg_cols));
+                                changed = true;
+                            }
+                        }
+                        if (mut_cs.grid_column.end.kind == .Line) {
+                            const v: i32 = @as(i32, mut_cs.grid_column.end.value);
+                            if (v < 0) {
+                                const mapped: i32 = neg_cols + 2 + v;
+                                mut_cs.grid_column.end = if (mapped >= 1) taffy.GridPlacement.line(@intCast(mapped)) else taffy.GridPlacement.auto();
+                                changed = true;
+                            } else if (v > 0) {
+                                mut_cs.grid_column.end = taffy.GridPlacement.line(@intCast(v + neg_cols));
+                                changed = true;
+                            }
+                        }
+                        if (mut_cs.position == .Absolute) {
+                            if (mut_cs.grid_column.start.kind == .Line && mut_cs.grid_column.end.kind == .Span) {
+                                const sv: i32 = @as(i32, mut_cs.grid_column.start.value);
+                                const sp: i32 = @as(i32, mut_cs.grid_column.end.value);
+                                if (sv >= 1 && sp >= 1) {
+                                    mut_cs.grid_column.end = taffy.GridPlacement.line(@intCast(sv + sp));
+                                    changed = true;
+                                }
+                            } else if (mut_cs.grid_column.start.kind == .Span && mut_cs.grid_column.end.kind == .Line) {
+                                const ev: i32 = @as(i32, mut_cs.grid_column.end.value);
+                                const sp: i32 = @as(i32, mut_cs.grid_column.start.value);
+                                if (ev - sp >= 1 && sp >= 1) {
+                                    mut_cs.grid_column.start = taffy.GridPlacement.line(@intCast(ev - sp));
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if (changed) {
+                            td_setStylePreservingTracks(ctx, c_tid, mut_cs)?;
+                        }
+                    }
+                }
+            }
+        }
+        if (eff_exp_rows == 0) {
+            let neg_rows: i32 = 0;
+            let has_abs_neg_row = false;
+            for (c_tid of child_taffy_ids.items) {
+                if (cs := ctx.taffy_tree.style(c_tid) catch null) {
+                    if (cs.position == .Absolute) {
+                        if ((cs.grid_row.start.kind == .Line && cs.grid_row.start.value < 0)
+                            || (cs.grid_row.end.kind == .Line && cs.grid_row.end.value < 0))
+                        {
+                            has_abs_neg_row = true;
+                        }
+                    } else if (cs.position != .Fixed) {
+                        if (cs.grid_row.start.kind == .Line && cs.grid_row.start.value < -1) {
+                            const need: i32 = -@as(i32, cs.grid_row.start.value) - 1;
+                            if (need > neg_rows) neg_rows = need;
+                        }
+                        if (cs.grid_row.end.kind == .Line && cs.grid_row.end.value < -1) {
+                            const need: i32 = -@as(i32, cs.grid_row.end.value) - 1;
+                            if (need > neg_rows) neg_rows = need;
+                        }
+                    }
+                }
+            }
+            if (neg_rows > 0 && has_abs_neg_row) {
+                for (c_tid of child_taffy_ids.items) {
+                    if (cs := ctx.taffy_tree.style(c_tid) catch null) {
+                        let mut_cs = cs;
+                        let changed = false;
+                        if (mut_cs.grid_row.start.kind == .Line) {
+                            const v: i32 = @as(i32, mut_cs.grid_row.start.value);
+                            if (v < 0) {
+                                const mapped: i32 = neg_rows + 2 + v;
+                                mut_cs.grid_row.start = if (mapped >= 1) taffy.GridPlacement.line(@intCast(mapped)) else taffy.GridPlacement.auto();
+                                changed = true;
+                            } else if (v > 0) {
+                                mut_cs.grid_row.start = taffy.GridPlacement.line(@intCast(v + neg_rows));
+                                changed = true;
+                            }
+                        }
+                        if (mut_cs.grid_row.end.kind == .Line) {
+                            const v: i32 = @as(i32, mut_cs.grid_row.end.value);
+                            if (v < 0) {
+                                const mapped: i32 = neg_rows + 2 + v;
+                                mut_cs.grid_row.end = if (mapped >= 1) taffy.GridPlacement.line(@intCast(mapped)) else taffy.GridPlacement.auto();
+                                changed = true;
+                            } else if (v > 0) {
+                                mut_cs.grid_row.end = taffy.GridPlacement.line(@intCast(v + neg_rows));
+                                changed = true;
+                            }
+                        }
+                        if (mut_cs.position == .Absolute) {
+                            if (mut_cs.grid_row.start.kind == .Line && mut_cs.grid_row.end.kind == .Span) {
+                                const sv: i32 = @as(i32, mut_cs.grid_row.start.value);
+                                const sp: i32 = @as(i32, mut_cs.grid_row.end.value);
+                                if (sv >= 1 && sp >= 1) {
+                                    mut_cs.grid_row.end = taffy.GridPlacement.line(@intCast(sv + sp));
+                                    changed = true;
+                                }
+                            } else if (mut_cs.grid_row.start.kind == .Span && mut_cs.grid_row.end.kind == .Line) {
+                                const ev: i32 = @as(i32, mut_cs.grid_row.end.value);
+                                const sp: i32 = @as(i32, mut_cs.grid_row.start.value);
+                                if (ev - sp >= 1 && sp >= 1) {
+                                    mut_cs.grid_row.start = taffy.GridPlacement.line(@intCast(ev - sp));
+                                    changed = true;
+                                }
+                            }
+                        }
+                        if (changed) {
+                            td_setStylePreservingTracks(ctx, c_tid, mut_cs)?;
+                        }
+                    }
+                }
+            }
+        }
         td_fixGridAutoPlacementOrder(ctx, &style, child_taffy_ids.items, eff_exp_cols, eff_exp_rows)?;
     }
 
@@ -11966,11 +12122,11 @@ fn td_projectSubtree(
                     p_lbox.padding_box.width,
                     p_lbox.content_box.x,
                     p_lbox.content_box.width,
-                    c_style.grid_row.start,
-                    c_style.grid_row.end,
+                    c_style.grid_column.start,
+                    c_style.grid_column.end,
                     g_style.justify_content,
                     g_style.align_content,
-                    false,
+                    true,
                     row_rev,
                 );
                 const col_r = td_resolveGridAxisForDescendant(
@@ -11980,11 +12136,11 @@ fn td_projectSubtree(
                     p_lbox.padding_box.height,
                     p_lbox.content_box.y,
                     p_lbox.content_box.height,
-                    c_style.grid_column.start,
-                    c_style.grid_column.end,
+                    c_style.grid_row.start,
+                    c_style.grid_row.end,
                     g_style.justify_content,
                     g_style.align_content,
-                    true,
+                    false,
                     col_rev,
                 );
                 const res = td_resolveOutOfFlowBox(

@@ -2515,6 +2515,16 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    var rawTarget = (targetWin && targetWin.__capsurf_raw_win) || targetWin;
             \\    var rawCaller = (callerWin && callerWin.__capsurf_raw_win) || callerWin;
             \\    if (!rawCaller || rawCaller === rawTarget) return false;
+            \\    var anc = rawTarget;
+            \\    for (var ad = 0; anc && ad < 32; ad++) {
+            \\      var rawAnc = (anc && anc.__capsurf_raw_win) || anc;
+            \\      if (rawAnc === rawCaller) return false;
+            \\      var nextAnc = null;
+            \\      try { nextAnc = rawAnc.parent; } catch (e) {}
+            \\      var rawNextAnc = (nextAnc && nextAnc.__capsurf_raw_win) || nextAnc;
+            \\      if (!rawNextAnc || rawNextAnc === rawAnc) break;
+            \\      anc = rawNextAnc;
+            \\    }
             \\    var cur = rawCaller;
             \\    var sawSandbox = false;
             \\    var allowTopNav = true;

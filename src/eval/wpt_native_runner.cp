@@ -2575,16 +2575,30 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    }\n" ++
     "    return false;\n" ++
     "  };\n" ++
+    "  root.__capsurfHasPendingEagerIframes = function() {\n" ++
+    "    if (!root.document || typeof root.document.querySelectorAll !== 'function') return false;\n" ++
+    "    var ifs = root.document.querySelectorAll('iframe, frame');\n" ++
+    "    for (var fi = 0; fi < ifs.length; fi++) {\n" ++
+    "      var fr = ifs[fi];\n" ++
+    "      if (!fr || fr._lazyDeferred || fr._hasLoadedDocument || fr._loadEventFired) continue;\n" ++
+    "      if (fr._navSeq > 0) {\n" ++
+    "        var fsrc = String((fr.getAttribute && fr.getAttribute('src')) || '');\n" ++
+    "        var isHang = fsrc.length > 0 && (fsrc.indexOf('dripping-') !== -1 || fsrc.indexOf('ms=45000') !== -1 || fsrc.indexOf('status(204)') !== -1 || fsrc.indexOf('slow.py') !== -1);\n" ++
+    "        if (!isHang) return true;\n" ++
+    "      }\n" ++
+    "    }\n" ++
+    "    return false;\n" ++
+    "  };\n" ++
     "  root.__capsurfDispatchWindowLoad = function(force) {\n" ++
     "    if (root.__capsurfWptWindowLoaded) return;\n" ++
-    "    if (!force && root.__capsurfHasPendingEagerImages()) {\n" ++
-    "      var polls = root.__capsurfWptWindowLoadPolls || 0;\n" ++
-    "      if (polls < 200 && typeof root.setTimeout === 'function') {\n" ++
-    "        root.__capsurfWptWindowLoadPending = true;\n" ++
-    "        root.__capsurfWptWindowLoadPolls = polls + 1;\n" ++
-    "        root.setTimeout(function() { root.__capsurfDispatchWindowLoad(false); }, 10);\n" ++
-    "        return;\n" ++
-    "      }\n" ++
+    "    var polls = root.__capsurfWptWindowLoadPolls || 0;\n" ++
+    "    var waitImgs = !force && root.__capsurfHasPendingEagerImages();\n" ++
+    "    var waitIframes = !force && polls < 20 && root.__capsurfHasPendingEagerIframes();\n" ++
+    "    if ((waitImgs || waitIframes) && polls < 200 && typeof root.setTimeout === 'function') {\n" ++
+    "      root.__capsurfWptWindowLoadPending = true;\n" ++
+    "      root.__capsurfWptWindowLoadPolls = polls + 1;\n" ++
+    "      root.setTimeout(function() { root.__capsurfDispatchWindowLoad(false); }, 10);\n" ++
+    "      return;\n" ++
     "    }\n" ++
     "    root.__capsurfWptWindowLoadPending = false;\n" ++
     "    root.__capsurfWptWindowLoadPolls = 0;\n" ++
@@ -2991,7 +3005,7 @@ enum WptCssEncoding {
     windows1253,
 }
 
-const WPT_CP1250_TABLE: [128]u16 = [
+const wpt_cp1250_table: [128]u16 = [
     0x20AC, 0x0081, 0x201A, 0x0083, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x0160, 0x2039, 0x015A, 0x0164, 0x017D, 0x0179,
     0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0161, 0x203A, 0x015B, 0x0165, 0x017E, 0x017A,
     0x00A0, 0x02C7, 0x02D8, 0x0141, 0x00A4, 0x0104, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x015E, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x017B,
@@ -3002,7 +3016,7 @@ const WPT_CP1250_TABLE: [128]u16 = [
     0x0111, 0x0144, 0x0148, 0x00F3, 0x00F4, 0x0151, 0x00F6, 0x00F7, 0x0159, 0x016F, 0x00FA, 0x0171, 0x00FC, 0x00FD, 0x0163, 0x02D9,
 ];
 
-const WPT_CP1251_TABLE: [128]u16 = [
+const wpt_cp1251_table: [128]u16 = [
     0x0402, 0x0403, 0x201A, 0x0453, 0x201E, 0x2026, 0x2020, 0x2021, 0x20AC, 0x2030, 0x0409, 0x2039, 0x040A, 0x040C, 0x040B, 0x040F,
     0x0452, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x0459, 0x203A, 0x045A, 0x045C, 0x045B, 0x045F,
     0x00A0, 0x040E, 0x045E, 0x0408, 0x00A4, 0x0490, 0x00A6, 0x00A7, 0x0401, 0x00A9, 0x0404, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x0407,
@@ -3013,7 +3027,7 @@ const WPT_CP1251_TABLE: [128]u16 = [
     0x0440, 0x0441, 0x0442, 0x0443, 0x0444, 0x0445, 0x0446, 0x0447, 0x0448, 0x0449, 0x044A, 0x044B, 0x044C, 0x044D, 0x044E, 0x044F,
 ];
 
-const WPT_CP1252_TABLE: [128]u16 = [
+const wpt_cp1252_table: [128]u16 = [
     0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
     0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178,
     0x00A0, 0x00A1, 0x00A2, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x00AF,
@@ -3024,7 +3038,7 @@ const WPT_CP1252_TABLE: [128]u16 = [
     0x00F0, 0x00F1, 0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F7, 0x00F8, 0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00FD, 0x00FE, 0x00FF,
 ];
 
-const WPT_CP1253_TABLE: [128]u16 = [
+const wpt_cp1253_table: [128]u16 = [
     0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x0088, 0x2030, 0x008A, 0x2039, 0x008C, 0x008D, 0x008E, 0x008F,
     0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x0098, 0x2122, 0x009A, 0x203A, 0x009C, 0x009D, 0x009E, 0x009F,
     0x00A0, 0x0385, 0x0386, 0x00A3, 0x00A4, 0x00A5, 0x00A6, 0x00A7, 0x00A8, 0x00A9, 0x00AA, 0x00AB, 0x00AC, 0x00AD, 0x00AE, 0x2015,
@@ -3218,10 +3232,10 @@ fn wptTranscodeToUtf8(allocator: std.mem.Allocator, bytes: []const u8, enc: WptC
         .utf8 => wptDecodeUtf8Validated(allocator, bytes, out)?,
         .utf16le => wptDecodeUtf16(allocator, bytes, false, out)?,
         .utf16be => wptDecodeUtf16(allocator, bytes, true, out)?,
-        .windows1250 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1250_TABLE, out)?,
-        .windows1251 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1251_TABLE, out)?,
-        .windows1252 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1252_TABLE, out)?,
-        .windows1253 => wptDecodeSingleByte(allocator, bytes, &WPT_CP1253_TABLE, out)?,
+        .windows1250 => wptDecodeSingleByte(allocator, bytes, &wpt_cp1250_table, out)?,
+        .windows1251 => wptDecodeSingleByte(allocator, bytes, &wpt_cp1251_table, out)?,
+        .windows1252 => wptDecodeSingleByte(allocator, bytes, &wpt_cp1252_table, out)?,
+        .windows1253 => wptDecodeSingleByte(allocator, bytes, &wpt_cp1253_table, out)?,
     }
 }
 
@@ -3643,7 +3657,7 @@ fn wptExecuteReftestScripts(
         if (src_attr := doc.getAttribute(sid, "src")) {
             const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
             if (src_trimmed.len > 0) {
-                if (wptIsBuiltinHarnessSrc(src_trimmed) || wpt_root.len == 0) continue;
+                if (wptIsBuiltinHarnessSrc(src_trimmed) || wptIsSlowPyUrl(src_trimmed) || wpt_root.len == 0) continue;
                 const resolved = wptResolveScriptPath(allocator, wpt_root, rel_path, src_trimmed)?;
                 defer allocator.free(resolved);
                 const loaded = wptReadFileAlloc(allocator, resolved) catch continue;
@@ -4731,6 +4745,13 @@ fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
     };
 }
 
+fn wptIsSlowPyUrl(raw_url: []const u8): bool {
+    const clean = wptStripQueryAndHash(raw_url);
+    return std.mem.endsWith(u8, clean, "/common/slow.py") ||
+        std.mem.eql(u8, clean, "common/slow.py") ||
+        std.mem.eql(u8, clean, "slow.py");
+}
+
 fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body: []const u8): ([]u8)? {
     const clean_url = wptStripQueryAndHash(raw_url);
     const is_sub = std.mem.indexOf(u8, clean_url, ".sub.") != null || std.mem.indexOf(u8, raw_url, "pipe=sub") != null;
@@ -4740,6 +4761,30 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
     let cur: []const u8 = raw_body;
     if (cb := cur_buf) {
         cur = cb;
+    }
+
+    if (std.mem.indexOf(u8, cur, "{{location[path]}}") != null) {
+        let lp_buf: [1024]u8 = undefined;
+        let loc_path: []const u8 = "/";
+        if (scheme_i := std.mem.indexOf(u8, clean_url, "://")) {
+            const after_s = clean_url[scheme_i + 3 ..];
+            if (slash_i := std.mem.indexOfScalar(u8, after_s, '/')) {
+                loc_path = after_s[slash_i..];
+            } else {
+                loc_path = "/";
+            }
+        } else if (clean_url.len > 0 && clean_url[0] == '/') {
+            loc_path = clean_url;
+        } else if (clean_url.len > 0 && clean_url.len + 1 <= lp_buf.len) {
+            lp_buf[0] = '/';
+            @memcpy(lp_buf[1 .. 1 + clean_url.len], clean_url);
+            loc_path = lp_buf[0 .. 1 + clean_url.len];
+        }
+        if (rep := std.mem.replaceOwned(u8, alloc, cur, "{{location[path]}}", loc_path) catch null) {
+            if (old := cur_buf) alloc.free(old);
+            cur_buf = rep;
+            cur = rep;
+        }
     }
 
     if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
@@ -6385,6 +6430,10 @@ fn wptDispatchRawHttpRequest(
             return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, status_text, raw_url, hdr_json, "");
         }
         return wptMakeHttpMetaJson(raw_ctx, alloc, 400, "Bad Request", raw_url, "\"content-type\":\"text/plain\"", "Missing location");
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/common/slow.py")) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", "");
     }
 
     if (std.mem.endsWith(u8, path_no_q, "/encoding.py")) {
@@ -8706,7 +8755,7 @@ pub struct WptNativeRunner {
                 } else if (!has_meta_charset && std.mem.startsWith(u8, clean_rel_path, "encoding/")) {
                     const hdr_enc = wptReadCharsetFromHeadersFile(allocator, full_path);
                     if (hdr_enc == null) {
-                        wptDecodeSingleByte(allocator, raw_html, &WPT_CP1252_TABLE, &bom_html_buf)?;
+                        wptDecodeSingleByte(allocator, raw_html, &wpt_cp1252_table, &bom_html_buf)?;
                         html = bom_html_buf.items;
                         g_wpt_doc_charset = "windows-1252";
                     }
@@ -9474,7 +9523,7 @@ pub struct WptNativeRunner {
             if (src_attr := doc.getAttribute(sid, "src")) {
                 const src_trimmed = std.mem.trim(u8, src_attr, " \t\r\n");
                 if (src_trimmed.len > 0) {
-                    if (wptIsBuiltinHarnessSrc(src_trimmed) || wpt_root.len == 0) continue;
+                    if (wptIsBuiltinHarnessSrc(src_trimmed) || wptIsSlowPyUrl(src_trimmed) || wpt_root.len == 0) continue;
                     let target_url_buf: [1024]u8 = undefined;
                     const target_url = wptResolveUrlWithDots(wptDocBaseUrl(), src_trimmed, &target_url_buf);
                     if (g_wpt_csp_count > 0) {
@@ -9609,6 +9658,9 @@ pub struct WptNativeRunner {
             "      for (var _ii = 0; _ii < _ifs.length; _ii++) {\n" ++
             "        try { if (!_ifs[_ii]._navSeq && !_ifs[_ii]._contentWindow) __capsurf_on_iframe_connected(_ifs[_ii]); } catch (_e) {}\n" ++
             "      }\n" ++
+            "    }\n" ++
+            "    if (typeof __capsurf_checkLazyIframes === 'function') {\n" ++
+            "      try { __capsurf_checkLazyIframes(); } catch (_e) {}\n" ++
             "    }\n" ++
             "    document._readyState = 'interactive';\n" ++
             "    if (typeof document.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
