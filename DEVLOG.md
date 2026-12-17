@@ -334,3 +334,8 @@
 - **`editing/run/` 双 1000/1000 满分通关（`+2 PASS`）**：`editing_modelcontext_impl.cp` 补全 `<br>` 包裹、相邻同类样式合并、跨等宽标签合并与无属性 `<span>` 提升，`fontname.html?1-1000` **`1000/1000 PASS`**、`bold.html?1-1000` **`1000/1000 PASS`**（`fontname?1001-2000` 达 `998/1000` 仅差 2 项）。
 - **`css/css-grid/subgrid/` 一发四杀（`+4 PASS`, `56→60/99`）**：`window_css_gcs_impl.cp` + `taffy_driver.cp` 修复 `repeat(auto-fill)` 尾部 `[]`、正交书写模式跨度、RTL 翻转线名继承与单标识符 `-end` 镜像，`line-names-010/011` 与 `repeat-auto-fill-004/008` 转绿。
 - **`css/css-values/calc-mix` +24 子测试**：`calc-mix-computed` `46→52/53`、`calc-mix-serialize` `109→127/128`（`0` 回退）；`wasm_rt.cp`/`wpt_native_runner.cp` 因非零导入 `v128` 导出触发 WAMR 崩溃已回退保持零崩溃。全库 **`10,709 / 11,795 = 90.79%`**（`FAIL=1,086`, `subtests PASS=1,647,520`）。
+
+### Phase 1809–1810 — 推进至 **`10,713 / 11,795 (90.83%)`** (`+4 净 PASS / +58 子测试`) (2026-12-18)
+- **`the-iframe-element/`（`+4 / -2`，净 `+2 PASS` → `126/152`）**：`html_image_iframe_impl.cp` 打通 `srcdoc_change_hash`、`iframe_sandbox_anchor_download_block_downloads` (`5/5`)、`iframe_sandbox_block_modals-4` 与 `iframe_sandbox_allow_top_navigation_by_user_activation_without_user_gesture`。
+- **`css/css-grid/subgrid/`（`+4 / -2`，净 `+2 PASS` → `62/99`）**：`taffy_driver.cp` + `window_css_gcs_impl.cp` 打通 `abs-pos-002`、`subgrid-no-items-on-edges-001/002`、`writing-directions-001`。
+- **`editing/run/`（`+35` 子测试 / `0` 回退）与 `shadow-dom/`（`+16` 子测试 / `0` 回退）**：`backcolor.html` 达 `1024/1026`、`forecolor?1-1000` 达 `993/1000`、`HighlightRegistry-highlightsFromPoint` 达 `3/4`、`caretPositionFromPoint` `0→8/14`、`elementFromPoint` `25→30/41`。全库 `PASS = 10,713 (90.83%)`，`FAIL = 1,082`，`subtests PASS = 1,647,578`。

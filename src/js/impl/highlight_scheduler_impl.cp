@@ -33,6 +33,7 @@ import {
     JS_NewPromiseCapability,
     JS_NewStringLen,
     JS_ToCStringLen2,
+    JS_ToInt32,
     JS_ToFloat64,
     JS_FreeCString,
     JS_FreeValue,
@@ -857,11 +858,392 @@ fn createHighlightRegistryObj(ctx: *JSContext): JSValue {
     return jsUndefined();
 }
 
+fn hregStrictEq(a: JSValue, b: JSValue): bool {
+    if (a.tag != b.tag) return false;
+    if (a.tag == JS_TAG_OBJECT) return a.u.uint64 == b.u.uint64;
+    return false;
+}
+
+fn hregGetIntProp(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, fallback: i32): i32 {
+    if (obj.tag != JS_TAG_OBJECT) return fallback;
+    const v = JS_GetPropertyStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, v);
+    let out: i32 = fallback;
+    if (JS_ToInt32(ctx, &out, v) == 0) return out;
+    return fallback;
+}
+
+fn hregGetArrayLen(ctx: *JSContext, arr: JSValue): u32 {
+    if (arr.tag != JS_TAG_OBJECT) return 0;
+    const n = hregGetIntProp(ctx, arr, "length", 0);
+    if (n <= 0) return 0;
+    return @intCast(n);
+}
+
+fn hregIsShadowRoot(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    if (hregGetIntProp(ctx, val, "nodeType", 0) != 11) return false;
+    const host = JS_GetPropertyStr(ctx, val, "host");
+    const has_host = host.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, host);
+    return has_host;
+}
+
+fn hregCallMethod0(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    if (obj.tag != JS_TAG_OBJECT) return jsUndefined();
+    const fn_v = JS_GetPropertyStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return jsUndefined();
+    let dummy: [1]JSValue = [jsUndefined()];
+    const res = unsafe { JS_Call(ctx, fn_v, obj, 0, @ptrCast(&dummy[0])) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn hregCallMethod2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSValue, a1: JSValue): JSValue {
+    if (obj.tag != JS_TAG_OBJECT) return jsUndefined();
+    const fn_v = JS_GetPropertyStr(ctx, obj, name);
+    defer JS_FreeValue(ctx, fn_v);
+    if (!JS_IsFunction(ctx, fn_v)) return jsUndefined();
+    let args: [2]JSValue = [a0, a1];
+    const res = unsafe { JS_Call(ctx, fn_v, obj, 2, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
+fn hregRectContains(ctx: *JSContext, rect: JSValue, vx: f64, vy: f64): bool {
+    if (rect.tag != JS_TAG_OBJECT) return false;
+    const w_v = JS_GetPropertyStr(ctx, rect, "width");
+    const h_v = JS_GetPropertyStr(ctx, rect, "height");
+    const l_v = JS_GetPropertyStr(ctx, rect, "left");
+    const r_v = JS_GetPropertyStr(ctx, rect, "right");
+    const t_v = JS_GetPropertyStr(ctx, rect, "top");
+    const b_v = JS_GetPropertyStr(ctx, rect, "bottom");
+    defer {
+        JS_FreeValue(ctx, w_v);
+        JS_FreeValue(ctx, h_v);
+        JS_FreeValue(ctx, l_v);
+        JS_FreeValue(ctx, r_v);
+        JS_FreeValue(ctx, t_v);
+        JS_FreeValue(ctx, b_v);
+    }
+    let w: f64 = 0.0;
+    let h: f64 = 0.0;
+    let l: f64 = 0.0;
+    let r: f64 = 0.0;
+    let t: f64 = 0.0;
+    let b: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &w, w_v) != 0 || JS_ToFloat64(ctx, &h, h_v) != 0) return false;
+    if (w <= 0.0 || h <= 0.0) return false;
+    if (JS_ToFloat64(ctx, &l, l_v) != 0 || JS_ToFloat64(ctx, &r, r_v) != 0) return false;
+    if (JS_ToFloat64(ctx, &t, t_v) != 0 || JS_ToFloat64(ctx, &b, b_v) != 0) return false;
+    return vx >= l && vx <= r && vy >= t && vy <= b;
+}
+
+fn hregTextSliceHitsPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, s_off: i32, e_off: i32, vx: f64, vy: f64): bool {
+    if (e_off <= s_off) return false;
+    const tmp = hregCallMethod0(ctx, doc, "createRange");
+    if (tmp.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, tmp);
+        return false;
+    }
+    defer JS_FreeValue(ctx, tmp);
+    const ss = hregCallMethod2(ctx, tmp, "setStart", text_node, jsInt(s_off));
+    JS_FreeValue(ctx, ss);
+    const se = hregCallMethod2(ctx, tmp, "setEnd", text_node, jsInt(e_off));
+    JS_FreeValue(ctx, se);
+
+    const rects = hregCallMethod0(ctx, tmp, "getClientRects");
+    if (rects.tag == JS_TAG_OBJECT) {
+        const rlen = hregGetArrayLen(ctx, rects);
+        let ri: u32 = 0;
+        while (ri < rlen) : (ri += 1) {
+            const rc = JS_GetPropertyUint32(ctx, rects, ri);
+            const hit = hregRectContains(ctx, rc, vx, vy);
+            JS_FreeValue(ctx, rc);
+            if (hit) {
+                JS_FreeValue(ctx, rects);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, rects);
+        if (rlen > 0) return false;
+    } else {
+        JS_FreeValue(ctx, rects);
+    }
+
+    const br = hregCallMethod0(ctx, tmp, "getBoundingClientRect");
+    const hit = hregRectContains(ctx, br, vx, vy);
+    JS_FreeValue(ctx, br);
+    return hit;
+}
+
+fn hregIsSlotWithAssignedNodes(ctx: *JSContext, el: JSValue): bool {
+    const tag_v = JS_GetPropertyStr(ctx, el, "localName");
+    defer JS_FreeValue(ctx, tag_v);
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, tag_v, 0);
+    if (cstr == null) return false;
+    const is_slot = std.mem.eql(u8, unsafe { cstr.?[0..len] }, "slot");
+    JS_FreeCString(ctx, cstr);
+    if (!is_slot) return false;
+    const an = hregCallMethod0(ctx, el, "assignedNodes");
+    defer JS_FreeValue(ctx, an);
+    return an.tag == JS_TAG_OBJECT && hregGetArrayLen(ctx, an) > 0;
+}
+
+fn hregWalkRangeHitsPoint(
+    ctx: *JSContext,
+    doc: JSValue,
+    node: JSValue,
+    sc: JSValue,
+    so: i32,
+    ec: JSValue,
+    eo: i32,
+    vx: f64,
+    vy: f64,
+    in_range: *bool,
+    done: *bool,
+): bool {
+    if (done.* || node.tag != JS_TAG_OBJECT) return false;
+    const nt = hregGetIntProp(ctx, node, "nodeType", 0);
+    if (nt == 3) {
+        const tlen = hregGetIntProp(ctx, node, "length", 0);
+        const is_s = hregStrictEq(node, sc);
+        const is_e = hregStrictEq(node, ec);
+        if (is_s && is_e) {
+            done.* = true;
+            return hregTextSliceHitsPoint(ctx, doc, node, so, eo, vx, vy);
+        }
+        if (is_s) {
+            in_range.* = true;
+            return hregTextSliceHitsPoint(ctx, doc, node, so, tlen, vx, vy);
+        }
+        if (is_e) {
+            in_range.* = false;
+            done.* = true;
+            return hregTextSliceHitsPoint(ctx, doc, node, 0, eo, vx, vy);
+        }
+        if (in_range.*) {
+            return hregTextSliceHitsPoint(ctx, doc, node, 0, tlen, vx, vy);
+        }
+        return false;
+    }
+
+    if (nt == 1 && hregIsSlotWithAssignedNodes(ctx, node)) {
+        // Fallback children of a slot with assigned nodes are not painted.
+        if (hregStrictEq(node, sc)) in_range.* = true;
+        if (hregStrictEq(node, ec)) {
+            in_range.* = false;
+            done.* = true;
+        }
+        return false;
+    }
+
+    const is_s_container = hregStrictEq(node, sc);
+    const is_e_container = hregStrictEq(node, ec);
+    const cn = JS_GetPropertyStr(ctx, node, "childNodes");
+    defer JS_FreeValue(ctx, cn);
+    const clen: u32 = if (cn.tag == JS_TAG_OBJECT) hregGetArrayLen(ctx, cn) else 0;
+
+    let ci: u32 = 0;
+    while (ci <= clen) : (ci += 1) {
+        const ci_i32: i32 = @intCast(ci);
+        if (is_s_container && ci_i32 == so) {
+            in_range.* = true;
+        }
+        if (is_e_container && ci_i32 == eo) {
+            in_range.* = false;
+            done.* = true;
+            return false;
+        }
+        if (ci < clen) {
+            const ch = JS_GetPropertyUint32(ctx, cn, ci);
+            const hit = hregWalkRangeHitsPoint(ctx, doc, ch, sc, so, ec, eo, vx, vy, in_range, done);
+            JS_FreeValue(ctx, ch);
+            if (hit) return true;
+            if (done.*) return false;
+        }
+    }
+    return false;
+}
+
+fn hregRangeHitsPoint(ctx: *JSContext, doc: JSValue, range_obj: JSValue, vx: f64, vy: f64, allowed_srs: []const JSValue): bool {
+    if (range_obj.tag != JS_TAG_OBJECT) return false;
+    const sc = JS_GetPropertyStr(ctx, range_obj, "startContainer");
+    const ec = JS_GetPropertyStr(ctx, range_obj, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    if (sc.tag != JS_TAG_OBJECT || ec.tag != JS_TAG_OBJECT) return false;
+
+    const so = hregGetIntProp(ctx, range_obj, "startOffset", 0);
+    const eo = hregGetIntProp(ctx, range_obj, "endOffset", 0);
+    if (hregStrictEq(sc, ec) && so == eo) return false;
+
+    const conn_v = JS_GetPropertyStr(ctx, sc, "isConnected");
+    const is_conn = jsToBool(ctx, conn_v);
+    JS_FreeValue(ctx, conn_v);
+    if (!is_conn) return false;
+
+    const s_root = hregCallMethod0(ctx, sc, "getRootNode");
+    const e_root = hregCallMethod0(ctx, ec, "getRootNode");
+    defer JS_FreeValue(ctx, s_root);
+    defer JS_FreeValue(ctx, e_root);
+    if (!hregStrictEq(s_root, e_root)) return false;
+
+    if (hregIsShadowRoot(ctx, s_root)) {
+        let allowed = false;
+        for (asr of allowed_srs) {
+            if (hregStrictEq(asr, s_root)) {
+                allowed = true;
+                break;
+            }
+        }
+        if (!allowed) return false;
+    }
+
+    if (hregStrictEq(sc, ec) && hregGetIntProp(ctx, sc, "nodeType", 0) == 3) {
+        return hregTextSliceHitsPoint(ctx, doc, sc, so, eo, vx, vy);
+    }
+
+    let in_range = false;
+    let done = false;
+    return hregWalkRangeHitsPoint(ctx, doc, s_root, sc, so, ec, eo, vx, vy, &in_range, &done);
+}
+
+struct HighlightHitCandidate {
+    hl_val: JSValue,
+    priority: i32,
+    reg_idx: usize,
+    ranges_arr: JSValue,
+}
+
 @c fn qjs_hreg_highlights_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc;
-    * = argv;
-    if (webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id) == null) return jsException();
-    return JS_NewArray(ctx);
+    const ptr = webidlCheckBrand(ctx, this_val, g_highlight_registry_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*HighlightRegistryData, @ptrCast(ptr.?)) };
+
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'highlightsFromPoint' on 'HighlightRegistry': 2 arguments required.");
+    }
+    let vx: f64 = 0.0;
+    let vy: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &vx, unsafe { argv[0] }) != 0 || JS_ToFloat64(ctx, &vy, unsafe { argv[1] }) != 0) {
+        return jsException();
+    }
+
+    const alloc = std.heap.c_allocator;
+    let allowed_srs: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (sr_it of allowed_srs.items) JS_FreeValue(ctx, sr_it);
+        allowed_srs.deinit(alloc);
+    }
+
+    if (argc >= 3) {
+        const opt = unsafe { argv[2] };
+        if (!jsIsUndefined(opt) && !jsIsNull(opt)) {
+            if (opt.tag != JS_TAG_OBJECT) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'highlightsFromPoint' on 'HighlightRegistry': parameter 3 is not of type 'HighlightsFromPointOptions'.");
+            }
+            const srs = JS_GetPropertyStr(ctx, opt, "shadowRoots");
+            defer JS_FreeValue(ctx, srs);
+            if (!jsIsUndefined(srs) && !jsIsNull(srs)) {
+                if (srs.tag != JS_TAG_OBJECT) {
+                    return webidlThrowTypeError(ctx, "Failed to execute 'highlightsFromPoint' on 'HighlightRegistry': shadowRoots must be a sequence.");
+                }
+                const slen = hregGetArrayLen(ctx, srs);
+                let si: u32 = 0;
+                while (si < slen) : (si += 1) {
+                    const item = JS_GetPropertyUint32(ctx, srs, si);
+                    if (!hregIsShadowRoot(ctx, item)) {
+                        JS_FreeValue(ctx, item);
+                        return webidlThrowTypeError(ctx, "Failed to execute 'highlightsFromPoint' on 'HighlightRegistry': shadowRoots items must be ShadowRoot instances.");
+                    }
+                    allowed_srs.append(alloc, item) catch {
+                        JS_FreeValue(ctx, item);
+                    };
+                }
+            }
+        }
+    }
+
+    const out = JS_NewArray(ctx);
+    if (!std.math.isFinite(vx) || !std.math.isFinite(vy)) return out;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return out;
+
+    let hits: std.ArrayListUnmanaged(HighlightHitCandidate) = .empty;
+    defer {
+        for (h of hits.items) {
+            JS_FreeValue(ctx, h.ranges_arr);
+        }
+        hits.deinit(alloc);
+    }
+
+    let ei: usize = 0;
+    while (ei < data.entries.items.len) : (ei += 1) {
+        const ent = data.entries.items[ei];
+        const hl_ptr = JS_GetOpaque(ent.val, g_highlight_class_id);
+        if (hl_ptr == null) continue;
+        const hl_data = unsafe { @as(*HighlightData, @ptrCast(hl_ptr.?)) };
+
+        let matched_arr = jsUndefined();
+        let m_count: u32 = 0;
+        for (rng of hl_data.items.items) {
+            if (hregRangeHitsPoint(ctx, doc, rng, vx, vy, allowed_srs.items)) {
+                if (matched_arr.tag != JS_TAG_OBJECT) {
+                    matched_arr = JS_NewArray(ctx);
+                }
+                * = JS_SetPropertyUint32(ctx, matched_arr, m_count, JS_DupValue(ctx, rng));
+                m_count += 1;
+            }
+        }
+        if (m_count > 0) {
+            hits.append(alloc, HighlightHitCandidate{
+                hl_val: ent.val,
+                priority: hl_data.priority,
+                reg_idx: ei,
+                ranges_arr: matched_arr,
+            }) catch {
+                JS_FreeValue(ctx, matched_arr);
+            };
+        }
+    }
+
+    // Sort by priority DESC, then registration index DESC (later registered on top)
+    let si: usize = 1;
+    while (si < hits.items.len) : (si += 1) {
+        const key = hits.items[si];
+        let sj: usize = si;
+        while (sj > 0) {
+            const prev = hits.items[sj - 1];
+            const should_swap = (key.priority > prev.priority) || (key.priority == prev.priority && key.reg_idx > prev.reg_idx);
+            if (!should_swap) break;
+            hits.items[sj] = prev;
+            sj -= 1;
+        }
+        hits.items[sj] = key;
+    }
+
+    let oi: u32 = 0;
+    for (h of hits.items) {
+        const res_obj = JS_NewObject(ctx);
+        * = JS_SetPropertyStr(ctx, res_obj, "highlight", JS_DupValue(ctx, h.hl_val));
+        * = JS_SetPropertyStr(ctx, res_obj, "ranges", JS_DupValue(ctx, h.ranges_arr));
+        * = JS_SetPropertyUint32(ctx, out, oi, res_obj);
+        oi += 1;
+    }
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -1743,7 +2125,8 @@ fn rejectPromiseWithTypeError(ctx: *JSContext, resolving: *const [2]JSValue, msg
                 rejectPromiseWithTypeError(ctx, &resolving, "Failed to execute 'postTask' on 'Scheduler': Failed to read the 'signal' property from 'SchedulerPostTaskOptions': Failed to convert value to 'AbortSignal'.");
                 return promise;
             }
-            sig = sig_val;
+            sig = JS_DupValue(ctx, sig_val);
+            JS_FreeValue(ctx, sig_val);
         } else {
             JS_FreeValue(ctx, sig_val);
         }

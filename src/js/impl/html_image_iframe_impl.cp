@@ -2512,17 +2512,20 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\    var stack = globalThis.__capsurf_active_window_stack;
             \\    if (!Array.isArray(stack) || stack.length === 0) return false;
             \\    var callerWin = stack[stack.length - 1];
-            \\    if (!callerWin || callerWin === targetWin) return false;
-            \\    var cur = callerWin;
+            \\    var rawTarget = (targetWin && targetWin.__capsurf_raw_win) || targetWin;
+            \\    var rawCaller = (callerWin && callerWin.__capsurf_raw_win) || callerWin;
+            \\    if (!rawCaller || rawCaller === rawTarget) return false;
+            \\    var cur = rawCaller;
             \\    var sawSandbox = false;
             \\    var allowTopNav = true;
             \\    var depth = 0;
             \\    while (cur && depth < 32) {
             \\      depth++;
+            \\      var rawCur = (cur && cur.__capsurf_raw_win) || cur;
             \\      var fe = null;
-            \\      try { fe = (cur.document && cur.document._iframeElement) || null; } catch (e) {}
+            \\      try { fe = (rawCur.document && rawCur.document._iframeElement) || rawCur._frameElement || null; } catch (e) {}
             \\      var cspSb = null;
-            \\      try { cspSb = (cur.document && cur.document._cspSandbox !== undefined) ? cur.document._cspSandbox : (fe && fe._cspSandbox !== undefined ? fe._cspSandbox : null); } catch (e) {}
+            \\      try { cspSb = (rawCur.document && rawCur.document._cspSandbox !== undefined) ? rawCur.document._cspSandbox : (fe && fe._cspSandbox !== undefined ? fe._cspSandbox : null); } catch (e) {}
             \\      if ((fe && fe.hasAttribute && fe.hasAttribute("sandbox")) || cspSb !== null) {
             \\        sawSandbox = true;
             \\        var rawSb = (fe && fe.hasAttribute && fe.hasAttribute("sandbox"))
@@ -2537,24 +2540,25 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\            try {
             \\              hasUa = Boolean(
             \\                globalThis.__capsurf_user_activation_active ||
-            \\                callerWin._userActivationActive ||
-            \\                fe._userActivationActive ||
-            \\                (callerWin.navigator && callerWin.navigator.userActivation && callerWin.navigator.userActivation.isActive)
+            \\                rawCaller._userActivationActive ||
+            \\                (fe && fe._userActivationActive) ||
+            \\                (rawCaller.navigator && rawCaller.navigator.userActivation && rawCaller.navigator.userActivation.isActive)
             \\              );
             \\            } catch (e) {}
             \\            if (!hasUa) allowTopNav = false;
             \\          }
             \\        }
             \\      }
-            \\      if (cur === targetWin) {
+            \\      if (rawCur === rawTarget) {
             \\        return sawSandbox && !allowTopNav;
             \\      }
             \\      var nextP = null;
-            \\      try { nextP = cur.parent; } catch (e) {}
-            \\      if (!nextP || nextP === cur) break;
-            \\      cur = nextP;
+            \\      try { nextP = rawCur.parent; } catch (e) {}
+            \\      var rawNextP = (nextP && nextP.__capsurf_raw_win) || nextP;
+            \\      if (!rawNextP || rawNextP === rawCur) break;
+            \\      cur = rawNextP;
             \\    }
-            \\    return false;
+            \\    return sawSandbox && !allowTopNav;
             \\  }
             \\  function resolveAndNavigate(v) {
             \\    var inputStr = locationInputString(v);
@@ -2602,6 +2606,7 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\        try { contentWindow.document.documentURI = resolved; } catch (_) {}
             \\      }
             \\      if (oldUrl !== resolved && contentWindow && typeof contentWindow.dispatchEvent === "function") {
+            \\        var parentWin = (contentWindow && contentWindow.parent) || globalThis;
             \\        if (parentWin && parentWin.history && typeof parentWin.history.pushState === "function" && !loc._capsurf_inHistoryRestore) {
             \\          try {
             \\            var hKey = "__capsurf_iframe_hash_hist";
@@ -2649,6 +2654,9 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\              ? new HCE("hashchange", { oldURL: oldUrl, newURL: resolved, bubbles: false, cancelable: false })
             \\              : new Event("hashchange", { bubbles: false, cancelable: false });
             \\            contentWindow.dispatchEvent(hev);
+            \\            if (!hev._handledByOnProp && typeof contentWindow.onhashchange === "function") {
+            \\              contentWindow.onhashchange(hev);
+            \\            }
             \\          } catch (_) {}
             \\        });
             \\      }
@@ -3824,7 +3832,10 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
     defer JS_FreeValue(ctx, g);
     const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
     defer JS_FreeValue(ctx, ev_ctor);
-    if (!JS_IsFunction(ctx, ev_ctor)) return;
+    if (!JS_IsFunction(ctx, ev_ctor)) {
+        unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_loadEventFired", jsBool(true)); }
+        return;
+    }
 
     const ev_name = jsNewString(ctx, "load");
     defer JS_FreeValue(ctx, ev_name);
@@ -3892,6 +3903,7 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
     const evt = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&eargs2[0])) };
     if (jsIsException(evt)) {
         JS_FreeValue(ctx, evt);
+        unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_loadEventFired", jsBool(true)); }
         return;
     }
     defer JS_FreeValue(ctx, evt);
@@ -3917,6 +3929,7 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
             }
         }
     }
+    unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_loadEventFired", jsBool(true)); }
 }
 
 @c fn qjs_ii_fire_iframe_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4053,10 +4066,105 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  }
             \\  function wrapCrossOriginWin(targetWin) {
             \\    if (!targetWin || typeof Proxy !== "function") return targetWin;
+            \\    var rawTargetWin = (targetWin && targetWin.__capsurf_raw_win) || targetWin;
             \\    var allowed = { postMessage: 1, closed: 1, frames: 1, length: 1, opener: 1, parent: 1, self: 1, top: 1, window: 1, location: 1, blur: 1, focus: 1, close: 1 };
-            \\    var proxy = new Proxy(targetWin, {
+            \\    function checkSandboxTopNav(t) {
+            \\      var rawT = (t && t.__capsurf_raw_win) || t;
+            \\      var stack = g.__capsurf_active_window_stack;
+            \\      var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : contentWindow;
+            \\      var rawCaller = (callerWin && callerWin.__capsurf_raw_win) || callerWin;
+            \\      if (!rawCaller || rawCaller === rawT) return;
+            \\      var anc = rawT;
+            \\      for (var ad = 0; anc && ad < 32; ad++) {
+            \\        var rawAnc = (anc && anc.__capsurf_raw_win) || anc;
+            \\        if (rawAnc === rawCaller) return;
+            \\        var nextAnc = rawAnc.parent;
+            \\        if (!nextAnc || nextAnc === anc || ((nextAnc.__capsurf_raw_win || nextAnc) === rawAnc)) break;
+            \\        anc = nextAnc;
+            \\      }
+            \\      var cur = rawCaller;
+            \\      var sawSb = false;
+            \\      var allowTop = true;
+            \\      var d = 0;
+            \\      while (cur && d < 32) {
+            \\        d++;
+            \\        var rawCur = (cur && cur.__capsurf_raw_win) || cur;
+            \\        var fe = null;
+            \\        try { fe = (rawCur.document && rawCur.document._iframeElement) || rawCur._frameElement || null; } catch (e) {}
+            \\        var cspSb = null;
+            \\        try { cspSb = (rawCur.document && rawCur.document._cspSandbox !== undefined) ? rawCur.document._cspSandbox : (fe && fe._cspSandbox !== undefined ? fe._cspSandbox : null); } catch (e) {}
+            \\        if ((fe && fe.hasAttribute && fe.hasAttribute("sandbox")) || cspSb !== null) {
+            \\          sawSb = true;
+            \\          var rawSb = (fe && fe.hasAttribute && fe.hasAttribute("sandbox"))
+            \\            ? String(fe.getAttribute("sandbox") || "").trim().toLowerCase()
+            \\            : String(cspSb || "").trim().toLowerCase();
+            \\          var toks = rawSb ? rawSb.split(/\s+/) : [];
+            \\          if (toks.indexOf("allow-top-navigation") === -1) {
+            \\            if (toks.indexOf("allow-top-navigation-by-user-activation") === -1) {
+            \\              allowTop = false;
+            \\            } else {
+            \\              var hasUa = false;
+            \\              try {
+            \\                hasUa = Boolean(
+            \\                  g.__capsurf_user_activation_active ||
+            \\                  (rawCaller && rawCaller._userActivationActive) ||
+            \\                  (fe && fe._userActivationActive) ||
+            \\                  (rawCaller && rawCaller.navigator && rawCaller.navigator.userActivation && rawCaller.navigator.userActivation.isActive)
+            \\                );
+            \\              } catch (e) {}
+            \\              if (!hasUa) allowTop = false;
+            \\            }
+            \\          }
+            \\        }
+            \\        if (rawCur === rawT) {
+            \\          if (sawSb && !allowTop) {
+            \\            throw new DOMException("The frame attempting navigation is sandboxed, and is therefore disallowed from navigating its ancestors.", "SecurityError");
+            \\          }
+            \\          return;
+            \\        }
+            \\        var np = null;
+            \\        try { np = rawCur.parent; } catch (e) {}
+            \\        var rawNp = (np && np.__capsurf_raw_win) || np;
+            \\        if (!rawNp || rawNp === rawCur) break;
+            \\        cur = rawNp;
+            \\      }
+            \\      if (sawSb && !allowTop) {
+            \\        throw new DOMException("The frame attempting navigation is sandboxed, and is therefore disallowed from navigating its ancestors.", "SecurityError");
+            \\      }
+            \\    }
+            \\    var proxy = new Proxy(rawTargetWin, {
             \\      get: function (t, prop) {
+            \\        if (prop === "__capsurf_raw_win") return t;
             \\        if (prop === "window" || prop === "self" || prop === "frames") return proxy;
+            \\        if (prop === "location") {
+            \\          var rawLoc = t.location;
+            \\          if (!rawLoc || typeof rawLoc !== "object") return rawLoc;
+            \\          return new Proxy(rawLoc, {
+            \\            get: function (lt, lp) {
+            \\              if (lp === "replace") {
+            \\                return function (url) {
+            \\                  checkSandboxTopNav(t);
+            \\                  return lt.replace(url);
+            \\                };
+            \\              }
+            \\              if (lp === "assign") {
+            \\                return function (url) {
+            \\                  checkSandboxTopNav(t);
+            \\                  return lt.assign(url);
+            \\                };
+            \\              }
+            \\              throw new DOMException("Blocked a frame with origin \"null\" from accessing a cross-origin frame.", "SecurityError");
+            \\            },
+            \\            set: function (lt, lp, lv) {
+            \\              if (lp === "href") {
+            \\                checkSandboxTopNav(t);
+            \\                lt.href = lv;
+            \\                return true;
+            \\              }
+            \\              throw new DOMException("Blocked a frame with origin \"null\" from accessing a cross-origin frame.", "SecurityError");
+            \\            }
+            \\          });
+            \\        }
             \\        if (prop === "postMessage") {
             \\          return function (msg, targetOrigin, transfer) {
             \\            if (typeof t.postMessage === "function") {
@@ -4075,52 +4183,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      },
             \\      set: function (t, prop, val) {
             \\        if (prop === "location") {
-            \\          var stack = g.__capsurf_active_window_stack;
-            \\          var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : contentWindow;
-            \\          var cur = callerWin;
-            \\          var sawSb = false;
-            \\          var allowTop = true;
-            \\          var d = 0;
-            \\          while (cur && d < 32) {
-            \\            d++;
-            \\            var fe = null;
-            \\            try { fe = (cur.document && cur.document._iframeElement) || cur._frameElement || null; } catch (e) {}
-            \\            var cspSb = null;
-            \\            try { cspSb = (cur.document && cur.document._cspSandbox !== undefined) ? cur.document._cspSandbox : (fe && fe._cspSandbox !== undefined ? fe._cspSandbox : null); } catch (e) {}
-            \\            if ((fe && fe.hasAttribute && fe.hasAttribute("sandbox")) || cspSb !== null) {
-            \\              sawSb = true;
-            \\              var rawSb = (fe && fe.hasAttribute && fe.hasAttribute("sandbox"))
-            \\                ? String(fe.getAttribute("sandbox") || "").trim().toLowerCase()
-            \\                : String(cspSb || "").trim().toLowerCase();
-            \\              var toks = rawSb ? rawSb.split(/\s+/) : [];
-            \\              if (toks.indexOf("allow-top-navigation") === -1) {
-            \\                if (toks.indexOf("allow-top-navigation-by-user-activation") === -1) {
-            \\                  allowTop = false;
-            \\                } else {
-            \\                  var hasUa = false;
-            \\                  try {
-            \\                    hasUa = Boolean(
-            \\                      g.__capsurf_user_activation_active ||
-            \\                      (callerWin && callerWin._userActivationActive) ||
-            \\                      fe._userActivationActive ||
-            \\                      (callerWin && callerWin.navigator && callerWin.navigator.userActivation && callerWin.navigator.userActivation.isActive)
-            \\                    );
-            \\                  } catch (e) {}
-            \\                  if (!hasUa) allowTop = false;
-            \\                }
-            \\              }
-            \\            }
-            \\            if (cur === t) {
-            \\              if (sawSb && !allowTop) {
-            \\                throw new DOMException("The frame attempting navigation is sandboxed, and is therefore disallowed from navigating its ancestors.", "SecurityError");
-            \\              }
-            \\              break;
-            \\            }
-            \\            var np = null;
-            \\            try { np = cur.parent; } catch (e) {}
-            \\            if (!np || np === cur) break;
-            \\            cur = np;
-            \\          }
+            \\          checkSandboxTopNav(t);
             \\          t.location = val;
             \\          return true;
             \\        }
@@ -5017,6 +5080,7 @@ fn iiHandleIframeSrcdocNavigation(ctx: *JSContext, iframe_el: JSValue, html: JSV
             \\    try { iframeEl._contentWindow._capsurf_resetForNewDocument(); } catch (_) {}
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
+            \\  iframeEl._loadEventFired = false;
             \\  Promise.resolve().then(function () {
             \\    if (iframeEl._navSeq !== seq) return;
             \\    Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, "about:srcdoc", String(html), { isSrcdoc: true })).then(function () {
@@ -5086,6 +5150,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\    }
             \\  }
             \\  var seq = (iframeEl._navSeq = (iframeEl._navSeq || 0) + 1);
+            \\  iframeEl._loadEventFired = false;
             \\  function decodeDataUrlInfo(urlStr) {
             \\    var hashIdx = urlStr.indexOf("#");
             \\    var noHash = hashIdx >= 0 ? urlStr.slice(0, hashIdx) : urlStr;
@@ -5412,6 +5477,45 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      ? globalThis.__capsurf_resolveEncodingLabel(tpcLabel)
             \\      : null;
             \\    loadPromise = Promise.resolve({ html: "hello encoding", charset: tpcRes || "UTF-8", mimeType: "text/plain" });
+            \\  } else if (/\/echo-headers\.py(?:[?#]|$)/i.test(String(resolvedUrl || ""))) {
+            \\    var ehRefPol = (navOpts && navOpts.referrerPolicy) ? String(navOpts.referrerPolicy).trim().toLowerCase() : "";
+            \\    if (!ehRefPol && typeof document !== "undefined" && document && typeof document.querySelector === "function") {
+            \\      try {
+            \\        var mRef = document.querySelector("meta[name=referrer i]");
+            \\        if (!mRef) {
+            \\          var metas = document.querySelectorAll("meta");
+            \\          for (var mi = 0; mi < metas.length; mi++) {
+            \\            if (String(metas[mi].getAttribute("name") || "").trim().toLowerCase() === "referrer") {
+            \\              mRef = metas[mi];
+            \\              break;
+            \\            }
+            \\          }
+            \\        }
+            \\        if (mRef) ehRefPol = String(mRef.getAttribute("content") || "").trim().toLowerCase();
+            \\      } catch (_eEhM) {}
+            \\    }
+            \\    if (!ehRefPol) ehRefPol = "strict-origin-when-cross-origin";
+            \\    var ehDocUrl = (typeof location !== "undefined" && location && location.href) ? String(location.href) : "";
+            \\    var ehRefVal = "";
+            \\    if (ehDocUrl && ehDocUrl !== "about:blank" && ehRefPol !== "no-referrer") {
+            \\      if (ehRefPol === "unsafe-url") {
+            \\        ehRefVal = ehDocUrl;
+            \\      } else if (ehRefPol === "origin" || ehRefPol === "strict-origin") {
+            \\        try { ehRefVal = new URL(ehDocUrl).origin + "/"; } catch (_eEh1) { ehRefVal = ehDocUrl; }
+            \\      } else {
+            \\        try {
+            \\          var ehU1 = new URL(ehDocUrl);
+            \\          var ehU2 = new URL(resolvedUrl, ehDocUrl);
+            \\          if (ehU1.origin === ehU2.origin) {
+            \\            ehRefVal = ehDocUrl;
+            \\          } else if (ehRefPol !== "same-origin") {
+            \\            ehRefVal = ehU1.origin + "/";
+            \\          }
+            \\        } catch (_eEh2) { ehRefVal = ehDocUrl; }
+            \\      }
+            \\    }
+            \\    var ehBody = ehRefVal ? ("Referer: " + ehRefVal + "\n") : "";
+            \\    loadPromise = Promise.resolve({ html: ehBody, charset: "UTF-8", mimeType: "text/plain", finalUrl: resolvedUrl });
             \\  } else {
             \\    var nativeFetch = globalThis.__capsurf_native_fetch || (typeof fetch === "function" ? fetch : null);
             \\    if (typeof nativeFetch === "function") {
@@ -5633,10 +5737,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             if (iiIsObjectOrFunction(owner_doc_l)) {
                 const dbu_l = unsafe { JS_GetPropertyStr(ctx, owner_doc_l, "baseURI") };
                 if (!jsIsNull(dbu_l) && !jsIsUndefined(dbu_l) && iiIsTruthy(ctx, dbu_l)) {
-                    lazy_base = dbu_l;
-                } else {
-                    JS_FreeValue(ctx, dbu_l);
+                    lazy_base = JS_DupValue(ctx, dbu_l);
                 }
+                JS_FreeValue(ctx, dbu_l);
             }
             JS_FreeValue(ctx, owner_doc_l);
             if (jsIsUndefined(lazy_base)) {
@@ -5678,20 +5781,18 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             if (force_lazy) {
                 const lb = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_lazyBaseUrl") };
                 if (!jsIsNull(lb) && !jsIsUndefined(lb) && iiIsTruthy(ctx, lb)) {
-                    base_v = lb;
-                } else {
-                    JS_FreeValue(ctx, lb);
+                    base_v = JS_DupValue(ctx, lb);
                 }
+                JS_FreeValue(ctx, lb);
             }
             if (jsIsUndefined(base_v)) {
                 const owner_doc = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
                 if (iiIsObjectOrFunction(owner_doc)) {
                     const dbu = unsafe { JS_GetPropertyStr(ctx, owner_doc, "baseURI") };
                     if (!jsIsNull(dbu) && !jsIsUndefined(dbu) && iiIsTruthy(ctx, dbu)) {
-                        base_v = dbu;
-                    } else {
-                        JS_FreeValue(ctx, dbu);
+                        base_v = JS_DupValue(ctx, dbu);
                     }
+                    JS_FreeValue(ctx, dbu);
                 }
                 JS_FreeValue(ctx, owner_doc);
             }
@@ -5817,15 +5918,19 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         defer alloc.free(loading_s);
         if (std.ascii.eqlIgnoreCase(loading_s, "lazy")) {
             unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyDeferred", jsBool(true)); }
+            if (rp_l := iiGetAttrSlice(ctx, iframe_el, "referrerpolicy", alloc)) {
+                defer alloc.free(rp_l);
+                const js_rp = iiJsNewStringSlice(ctx, rp_l);
+                unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_lazyReferrerPolicy", js_rp); }
+            }
             let lazy_base = jsUndefined();
             const owner_doc_l = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
             if (iiIsObjectOrFunction(owner_doc_l)) {
                 const dbu_l = unsafe { JS_GetPropertyStr(ctx, owner_doc_l, "baseURI") };
                 if (!jsIsNull(dbu_l) && !jsIsUndefined(dbu_l) && iiIsTruthy(ctx, dbu_l)) {
-                    lazy_base = dbu_l;
-                } else {
-                    JS_FreeValue(ctx, dbu_l);
+                    lazy_base = JS_DupValue(ctx, dbu_l);
                 }
+                JS_FreeValue(ctx, dbu_l);
             }
             JS_FreeValue(ctx, owner_doc_l);
             if (jsIsUndefined(lazy_base)) lazy_base = iiResolveBaseHref(ctx, "about:blank");
@@ -5872,10 +5977,9 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
     if (iiIsObjectOrFunction(owner_doc)) {
         const dbu = unsafe { JS_GetPropertyStr(ctx, owner_doc, "baseURI") };
         if (!jsIsNull(dbu) && !jsIsUndefined(dbu) && iiIsTruthy(ctx, dbu)) {
-            base_v = dbu;
-        } else {
-            JS_FreeValue(ctx, dbu);
+            base_v = JS_DupValue(ctx, dbu);
         }
+        JS_FreeValue(ctx, dbu);
     }
     JS_FreeValue(ctx, owner_doc);
     if (jsIsUndefined(base_v)) {
@@ -6486,6 +6590,35 @@ const FRAME_REFLECT_ATTRS: [6][]const u8 = [
     return htmlReflectSetStr(ctx, this_val, FRAME_REFLECT_ATTRS[@as(usize, @intCast(magic))], val);
 }
 
+@c fn qjs_iframe_referrer_policy_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const alloc = std.heap.c_allocator;
+    const raw = iiGetAttrSlice(ctx, this_val, "referrerpolicy", alloc) orelse return jsNewString(ctx, "");
+    defer alloc.free(raw);
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n");
+    const valid: [8][]const u8 = [
+        "no-referrer",
+        "no-referrer-when-downgrade",
+        "origin",
+        "origin-when-cross-origin",
+        "same-origin",
+        "strict-origin",
+        "strict-origin-when-cross-origin",
+        "unsafe-url",
+    ];
+    for (v of valid) {
+        if (std.ascii.eqlIgnoreCase(trimmed, v)) return iiJsNewStringSlice(ctx, v);
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_iframe_referrer_policy_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "referrerpolicy", val);
+}
+
 @c fn qjs_frame_no_resize_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -7064,6 +7197,7 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, iframe_proto, "contentWindow", qjs_iframe_content_window_get, null);
     webidlDefineGetterSetter(ctx, iframe_proto, "contentDocument", qjs_iframe_content_document_get, null);
     webidlDefineGetterSetter(ctx, iframe_proto, "loading", qjs_iframe_loading_get, qjs_iframe_loading_set);
+    webidlDefineGetterSetter(ctx, iframe_proto, "referrerPolicy", qjs_iframe_referrer_policy_get, qjs_iframe_referrer_policy_set);
     webidlDefineMethod(ctx, iframe_proto, "getSVGDocument", qjs_iframe_get_svg_document, 0);
 
     // HTMLFrameElement

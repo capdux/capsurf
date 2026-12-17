@@ -2003,7 +2003,30 @@ fn gcsIsSubgridTrackList(raw: []const u8): bool {
     const t = gcsTrim(raw);
     if (t.len < 7) return false;
     if (!gcsEqlCI(t[0..7], "subgrid")) return false;
-    return t.len == 7 || gcsIsWs(t[7]);
+    if (t.len == 7) return true;
+    if (!gcsIsWs(t[7]) && t[7] != '[') return false;
+    let i: usize = 7;
+    while (i < t.len) {
+        while (i < t.len && gcsIsWs(t[i])) : (i += 1) {}
+        if (i >= t.len) break;
+        if (t[i] == '[') {
+            i += 1;
+            while (i < t.len && t[i] != ']') : (i += 1) {}
+            if (i >= t.len) return false;
+            i += 1;
+        } else if (i + 7 <= t.len && gcsEqlCI(t[i .. i + 7], "repeat(")) {
+            i += 7;
+            let depth: usize = 1;
+            while (i < t.len && depth > 0) : (i += 1) {
+                if (t[i] == '(') depth += 1
+                else if (t[i] == ')') depth -= 1;
+            }
+            if (depth != 0) return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn gcsParseSubgridPlacementTok(raw: []const u8): GcsSubgridPlacementTok {
