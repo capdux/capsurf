@@ -4894,24 +4894,32 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
 
     const impl_proto = JS_GetPrototype(ctx, impl_obj);
     defer JS_FreeValue(ctx, impl_proto);
+    const obj_ctor = JS_GetPropertyStr(ctx, global, "Object");
+    const obj_proto = if (deIsObj(obj_ctor)) JS_GetPropertyStr(ctx, obj_ctor, "prototype") else jsUndefined();
+    JS_FreeValue(ctx, obj_ctor);
+    defer JS_FreeValue(ctx, obj_proto);
+    const proto_is_obj_proto = deIsObj(impl_proto) && deIsObj(obj_proto) && unsafe { impl_proto.u.uint64 == obj_proto.u.uint64 };
+    const impl_target = if (deIsObj(impl_proto) && !proto_is_obj_proto) impl_proto else impl_obj;
 
     const chd = JS_GetPropertyStr(ctx, impl_obj, "createHTMLDocument");
-    if (JS_IsFunction(ctx, chd) && deIsObj(impl_proto) && !deHasTruthyProp(ctx, impl_proto, "__capsurfWrapped")) {
-        * = JS_SetPropertyStr(ctx, impl_proto, "__capsurfWrapped", jsBool(true));
-        const atom_chd = JS_NewAtom(ctx, "createHTMLDocument");
-        * = JS_DeleteProperty(ctx, impl_obj, atom_chd, 0);
-        JS_FreeAtom(ctx, atom_chd);
+    if (JS_IsFunction(ctx, chd) && deIsObj(impl_target) && !deHasTruthyProp(ctx, impl_target, "__capsurfWrapped")) {
+        * = JS_DefinePropertyValueStr(ctx, impl_target, "__capsurfWrapped", jsBool(true), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+        if (!proto_is_obj_proto) {
+            const atom_chd = JS_NewAtom(ctx, "createHTMLDocument");
+            * = JS_DeleteProperty(ctx, impl_obj, atom_chd, 0);
+            JS_FreeAtom(ctx, atom_chd);
+        }
 
         let wdata: [2]JSValue = [chd, global];
         const wrapped_chd = JS_NewCFunctionData2(ctx, qjs_de_impl_create_html_doc, "createHTMLDocument", 1, 0, 2, &wdata);
         deMarkNative(ctx, global, wrapped_chd, "createHTMLDocument");
-        * = JS_SetPropertyStr(ctx, impl_proto, "createHTMLDocument", wrapped_chd);
+        * = JS_SetPropertyStr(ctx, impl_target, "createHTMLDocument", wrapped_chd);
     }
     JS_FreeValue(ctx, chd);
 
     const cd = JS_GetPropertyStr(ctx, impl_obj, "createDocument");
-    if (!JS_IsFunction(ctx, cd) && deIsObj(impl_proto)) {
-        let chd_fn = JS_GetPropertyStr(ctx, impl_proto, "createHTMLDocument");
+    if (!JS_IsFunction(ctx, cd) && deIsObj(impl_target)) {
+        let chd_fn = JS_GetPropertyStr(ctx, impl_target, "createHTMLDocument");
         if (!JS_IsFunction(ctx, chd_fn)) {
             JS_FreeValue(ctx, chd_fn);
             chd_fn = JS_GetPropertyStr(ctx, impl_obj, "createHTMLDocument");
@@ -4919,17 +4927,17 @@ fn deAttachDoctype(ctx: *JSContext, global: JSValue, doc: JSValue, dt: JSValue) 
         let ddata: [3]JSValue = [chd_fn, doc_proto, global];
         const cd_fn = JS_NewCFunctionData2(ctx, qjs_de_impl_create_doc, "createDocument", 3, 0, 3, &ddata);
         deMarkNative(ctx, global, cd_fn, "createDocument");
-        * = JS_SetPropertyStr(ctx, impl_proto, "createDocument", cd_fn);
+        * = JS_SetPropertyStr(ctx, impl_target, "createDocument", cd_fn);
         JS_FreeValue(ctx, chd_fn);
     }
     JS_FreeValue(ctx, cd);
 
     const cdt = JS_GetPropertyStr(ctx, impl_obj, "createDocumentType");
-    if (!JS_IsFunction(ctx, cdt) && deIsObj(impl_proto)) {
+    if (!JS_IsFunction(ctx, cdt) && deIsObj(impl_target)) {
         let dtdata: [2]JSValue = [global, this_val];
         const cdt_fn = JS_NewCFunctionData2(ctx, qjs_de_impl_create_doctype, "createDocumentType", 3, 0, 2, &dtdata);
         deMarkNative(ctx, global, cdt_fn, "createDocumentType");
-        * = JS_SetPropertyStr(ctx, impl_proto, "createDocumentType", cdt_fn);
+        * = JS_SetPropertyStr(ctx, impl_target, "createDocumentType", cdt_fn);
     }
     JS_FreeValue(ctx, cdt);
 

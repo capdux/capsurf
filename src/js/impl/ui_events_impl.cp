@@ -32,6 +32,7 @@ import {
     JS_DupValue,
     JS_MarkValue,
     JS_Call,
+    JS_GetException,
     JS_GetOpaque,
     JS_SetOpaque,
     JS_IsFunction,
@@ -658,6 +659,105 @@ fn mouseMaybeFloor(this_val: JSValue, val: f64): JSValue {
     return mouseMaybeFloor(this_val, d.page_y);
 }
 
+fn isInlineDisplayElement(ctx: *JSContext, global: JSValue, gcs: JSValue, el: JSValue): bool {
+    if (!JS_IsFunction(ctx, gcs)) return false;
+    let args: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cs)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return false;
+    const disp_val = unsafe { JS_GetPropertyStr(ctx, cs, "display") };
+    if (jsIsException(disp_val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, disp_val);
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, disp_val, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    return std.mem.eql(u8, s, "inline") || std.mem.eql(u8, s, "contents");
+}
+
+fn resolveOffsetBoxTarget(ctx: *JSContext, target: JSValue): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const gcs = unsafe { JS_GetPropertyStr(ctx, global, "getComputedStyle") };
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return JS_DupValue(ctx, target);
+
+    let cur = JS_DupValue(ctx, target);
+    let steps: i32 = 0;
+    while (steps < 64) : (steps += 1) {
+        if (!isInlineDisplayElement(ctx, global, gcs, cur)) break;
+
+        let next = jsNull();
+        const slot = unsafe { JS_GetPropertyStr(ctx, cur, "assignedSlot") };
+        if (jsIsException(slot)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        } else if (slot.tag == JS_TAG_OBJECT) {
+            next = slot;
+        } else {
+            JS_FreeValue(ctx, slot);
+        }
+
+        if (next.tag != JS_TAG_OBJECT) {
+            const pn = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+            if (jsIsException(pn)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else if (pn.tag == JS_TAG_OBJECT) {
+                next = pn;
+            } else {
+                JS_FreeValue(ctx, pn);
+            }
+        }
+
+        if (next.tag != JS_TAG_OBJECT) break;
+
+        let nt: i32 = 0;
+        const nt_v = unsafe { JS_GetPropertyStr(ctx, next, "nodeType") };
+        const ok_nt = JS_ToInt32(ctx, &nt, nt_v) == 0;
+        JS_FreeValue(ctx, nt_v);
+        if (ok_nt && nt == 11) {
+            const host = unsafe { JS_GetPropertyStr(ctx, next, "host") };
+            JS_FreeValue(ctx, next);
+            if (jsIsException(host)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                break;
+            }
+            if (host.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, host);
+                break;
+            }
+            next = host;
+            const h_nt_v = unsafe { JS_GetPropertyStr(ctx, next, "nodeType") };
+            let h_nt: i32 = 0;
+            const ok_h = JS_ToInt32(ctx, &h_nt, h_nt_v) == 0;
+            JS_FreeValue(ctx, h_nt_v);
+            if (!ok_h || h_nt != 1) {
+                JS_FreeValue(ctx, next);
+                break;
+            }
+        } else if (!ok_nt || nt != 1) {
+            JS_FreeValue(ctx, next);
+            break;
+        }
+
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    return cur;
+}
+
 fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, is_x: bool): (f64)? {
     const target = unsafe { JS_GetPropertyStr(ctx, this_val, "target") };
     if (jsIsException(target)) return null;
@@ -669,12 +769,15 @@ fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, i
     let nt: i32 = 0;
     if (JS_ToInt32(ctx, &nt, nt_val) < 0 || nt != 1) return null;
 
-    const gbcr = unsafe { JS_GetPropertyStr(ctx, target, "getBoundingClientRect") };
+    const offset_target = resolveOffsetBoxTarget(ctx, target);
+    defer JS_FreeValue(ctx, offset_target);
+
+    const gbcr = unsafe { JS_GetPropertyStr(ctx, offset_target, "getBoundingClientRect") };
     defer JS_FreeValue(ctx, gbcr);
     if (!JS_IsFunction(ctx, gbcr)) return null;
 
     let empty_args: [0]JSValue = [];
-    const rect = JS_Call(ctx, gbcr, target, 0, &empty_args);
+    const rect = JS_Call(ctx, gbcr, offset_target, 0, &empty_args);
     if (jsIsException(rect)) return null;
     defer JS_FreeValue(ctx, rect);
 
@@ -685,7 +788,7 @@ fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, i
         * = JS_ToFloat64(ctx, &rect_edge, edge_val);
     }
 
-    const cl_val = unsafe { JS_GetPropertyStr(ctx, target, if (is_x) "clientLeft" else "clientTop") };
+    const cl_val = unsafe { JS_GetPropertyStr(ctx, offset_target, if (is_x) "clientLeft" else "clientTop") };
     defer JS_FreeValue(ctx, cl_val);
     let cl: f64 = 0.0;
     if (JS_ToFloat64(ctx, &cl, cl_val) < 0 || std.math.isNan(cl)) cl = 0.0;

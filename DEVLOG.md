@@ -371,3 +371,7 @@
 ### Phase 1820 — 突破 **`10,750 / 11,795 (91.14%)`** (`+4 PASS / +420 子测试 / 0 文件回归`)！ (2026-12-18)
 - **`css/css-values/attr-*` 双满贯（`+2 PASS`）**：补齐 `attr(<name> number)`、8 位 Hex Alpha 4 位精度与 `cap`/`lh`/`rlh` 度量对齐，`attr-argument-grammar` (**`15/15`**)、`attr-cycle` (**`37/37`**) 满贯，`attr-all-types` 达 `176/179`。
 - **`editing/run/` 剩余失败首次跌破 100（`21/120`，`+2 PASS / +409 子测试`）**：`unlink.html` (**`395/395`**)、`fontsize.html?1-1000` (**`1000/1000`**) 满分通关，`fontsize` 其余切片 `+70`、`justifyleft` `+130`、`justifycenter` 净 `+27`。全库 **`10,750 / 11,795 = 91.14%`**（`FAIL = 1,045`, `subtests PASS = 1,648,383`）。
+
+### Phase 1821 — 突破 **`91.2%`** (`10,758 / 11,795`, `+8 PASS / +21 子测试 / 0 回退` 覆盖 528 文件)！ (2026-12-18)
+- **`css/css-grid/subgrid/` 五连满贯（`+5 PASS / 0 回退` → `70/99`，剩余跌破 30）**：`taffy_driver.cp` 新增 `td_countStaticTrackList` 展开父网格 `repeat(N, ...)` 显式轨道数，并修通独立轴百分比最小尺寸与行子网格百分比高度，`auto-track-sizing-004`、`line-names-007/008/012`、`subgrid-baseline-001` 全部转绿（`alignment` `143/180`、`abspos` `132/149` 零回退）。
+- **`shadow-dom/` 三连满贯（`+3 PASS / 0 回退` → `84/100`）**：`index_doc_ext_impl.cp` 根除 `Object.prototype` 可枚举污染 + `node_dom_core_impl.cp` 递归 `_shadowRoot` 脚本连接，`Document-prototype-currentScript` (`8/8`)、`capturing-and-bubbling-event-listeners-across-shadow-trees` (`5/5`)、`event-post-dispatch` (`16/16`) 全部通关！全库 **`10,758 / 11,795 = 91.21%`**（`FAIL = 1,037`, `subtests PASS = 1,648,404`）。

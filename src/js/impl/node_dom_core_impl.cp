@@ -1603,6 +1603,11 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
         executeConnectedScriptsHelper(ctx, k);
         JS_FreeValue(ctx, k);
     }
+    const sr = JS_GetPropertyStr(ctx, node, "_shadowRoot");
+    if (sr.tag == JS_TAG_OBJECT) {
+        executeConnectedScriptsHelper(ctx, sr);
+    }
+    JS_FreeValue(ctx, sr);
 }
 
 @c fn qjs_ndc_execute_connected_scripts(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

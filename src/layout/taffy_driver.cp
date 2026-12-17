@@ -2185,7 +2185,8 @@ fn td_injectGridTemplateTracks(
             }
         }
     }
-    let final_col_tracks = if (style.grid_template_columns.len > exp_col_tracks) style.grid_template_columns.len else exp_col_tracks;
+    const static_col_tracks = td_countStaticTrackList(style.grid_template_columns);
+    let final_col_tracks = if (static_col_tracks > exp_col_tracks) static_col_tracks else exp_col_tracks;
     if (td_hasAutoRepeatTrack(style.grid_template_columns)) {
         if (aw := avail_inner_w) {
             if (std.math.isFinite(aw)) {
@@ -2194,7 +2195,8 @@ fn td_injectGridTemplateTracks(
             }
         }
     }
-    let final_row_tracks = if (style.grid_template_rows.len > exp_row_tracks) style.grid_template_rows.len else exp_row_tracks;
+    const static_row_tracks = td_countStaticTrackList(style.grid_template_rows);
+    let final_row_tracks = if (static_row_tracks > exp_row_tracks) static_row_tracks else exp_row_tracks;
     if (td_hasAutoRepeatTrack(style.grid_template_rows)) {
         if (ah := avail_inner_h) {
             if (std.math.isFinite(ah)) {
@@ -2207,6 +2209,21 @@ fn td_injectGridTemplateTracks(
         cols: if (final_col_tracks > 0) @intCast(final_col_tracks + 1) else 0,
         rows: if (final_row_tracks > 0) @intCast(final_row_tracks + 1) else 0,
     };
+}
+
+/// Counts total explicit tracks in a track list, expanding static `RepeatCount` entries.
+fn td_countStaticTrackList(tracks: []const taffy.TrackSizingFunction): usize {
+    let total: usize = 0;
+    for (tf of tracks) {
+        if (tf.kind == .RepeatCount) {
+            const reps: usize = if (tf.repeat_count > 0) @as(usize, tf.repeat_count) else 1;
+            const ulen: usize = if (tf.repeat_tracks.len > 0) tf.repeat_tracks.len else 1;
+            total += reps * ulen;
+        } else {
+            total += 1;
+        }
+    }
+    return total;
 }
 
 // ============================================================================
@@ -6547,9 +6564,25 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
         }
         if (rec_subgrid_cols) {
             mut_s.size.width = taffy.Dimension.length(0.0);
+        } else if (s_style.size.width.kind == .Percent && s_style.min_size.width.isAuto()) {
+            // CSS Grid §6.6 / CSS Sizing 3 §5.2.1: cyclic percentage size on a standalone subgrid axis
+            // in an `auto`-min track with a fixed max (e.g. `minmax(auto, 100px)`) has 0 automatic minimum size.
+            if (p_style.grid_template_columns.len > @as(usize, rec_col_start_0)) {
+                const ptf = p_style.grid_template_columns[@as(usize, rec_col_start_0)];
+                if (ptf.kind == .MinMax && ptf.min_kind == .Auto && td_resolveTrackBound(ptf.max_kind, ptf.max_value, p_aw) != null) {
+                    mut_s.min_size.width = taffy.Dimension.length(0.0);
+                }
+            }
         }
         if (rec_subgrid_rows) {
             mut_s.size.height = taffy.Dimension.length(0.0);
+        } else if (s_style.size.height.kind == .Percent && s_style.min_size.height.isAuto()) {
+            if (p_style.grid_template_rows.len > @as(usize, rec_row_start_0)) {
+                const ptf = p_style.grid_template_rows[@as(usize, rec_row_start_0)];
+                if (ptf.kind == .MinMax && ptf.min_kind == .Auto && td_resolveTrackBound(ptf.max_kind, ptf.max_value, p_ah) != null) {
+                    mut_s.min_size.height = taffy.Dimension.length(0.0);
+                }
+            }
         }
         td_setStylePreservingTracks(ctx, rec_tid, mut_s)?;
     }
@@ -6640,8 +6673,30 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                 while (it.next() != null) : (cnt += 1) {}
                 if (cnt > area_col_n) area_col_n = cnt;
             }
-            let cn = @max(@max(p_st.grid_template_columns.len, area_col_n), @as(usize, rec.col_start_0 + rec.col_span));
-            let rn = @max(@max(p_st.grid_template_rows.len, p_st.grid_template_areas.len), @as(usize, rec.row_start_0 + rec.row_span));
+            let p_col_cnt = td_countStaticTrackList(p_st.grid_template_columns);
+            if (td_hasAutoRepeatTrack(p_st.grid_template_columns)) {
+                if (p_lay_opt := ctx.taffy_tree.layout(rec.parent_tid) catch null) {
+                    const pb_w = p_st.border.left.resolveOrZero(rec.parent_avail_w) + p_st.border.right.resolveOrZero(rec.parent_avail_w)
+                        + p_st.padding.left.resolveOrZero(rec.parent_avail_w) + p_st.padding.right.resolveOrZero(rec.parent_avail_w);
+                    const p_in_w = @max(0.0, p_lay_opt.size.width - pb_w);
+                    const p_cg = p_st.gap.width.resolveOrZero(p_in_w);
+                    const ec = td_expandedTrackCount(p_st.grid_template_columns, p_in_w, p_cg);
+                    if (ec > p_col_cnt) p_col_cnt = ec;
+                }
+            }
+            let p_row_cnt = td_countStaticTrackList(p_st.grid_template_rows);
+            if (td_hasAutoRepeatTrack(p_st.grid_template_rows)) {
+                if (p_lay_opt := ctx.taffy_tree.layout(rec.parent_tid) catch null) {
+                    const pb_h = p_st.border.top.resolveOrZero(rec.parent_avail_w) + p_st.border.bottom.resolveOrZero(rec.parent_avail_w)
+                        + p_st.padding.top.resolveOrZero(rec.parent_avail_w) + p_st.padding.bottom.resolveOrZero(rec.parent_avail_w);
+                    const p_in_h = @max(0.0, p_lay_opt.size.height - pb_h);
+                    const p_rg = p_st.gap.height.resolveOrZero(p_in_h);
+                    const ec = td_expandedTrackCount(p_st.grid_template_rows, p_in_h, p_rg);
+                    if (ec > p_row_cnt) p_row_cnt = ec;
+                }
+            }
+            let cn = @max(@max(p_col_cnt, area_col_n), @as(usize, rec.col_start_0 + rec.col_span));
+            let rn = @max(@max(p_row_cnt, p_st.grid_template_areas.len), @as(usize, rec.row_start_0 + rec.row_span));
             if (cn == 0) cn = 1;
             if (rn == 0) rn = 1;
             parents.append(ctx.allocator, ProbedParentTracks{
@@ -7927,8 +7982,8 @@ fn td_buildTaffySubtree(
             parent_avail_h,
             is_inline_grid,
         )?;
-        child_grid_cols = @intCast(style.grid_template_columns.len);
-        child_grid_rows = @intCast(style.grid_template_rows.len);
+        child_grid_cols = if (exp_lines.cols > 1) (exp_lines.cols - 1) else @intCast(td_countStaticTrackList(style.grid_template_columns));
+        child_grid_rows = if (exp_lines.rows > 1) (exp_lines.rows - 1) else @intCast(td_countStaticTrackList(style.grid_template_rows));
         child_exp_col_lines = exp_lines.cols;
         child_exp_row_lines = exp_lines.rows;
         child_col_names = style.grid_template_column_names;
@@ -8943,7 +8998,7 @@ fn td_buildTaffySubtree(
 
     let cleared_pct_val: f32? = null;
     let cleared_max_pct_val: f32? = null;
-    if (parent_avail_h == null && style.position != .Absolute && style.position != .Fixed) {
+    if (parent_avail_h == null && !parent_is_subgrid_rows && style.position != .Absolute && style.position != .Fixed) {
         if (style.size.height.kind == .Percent) {
             if (parent_stretched_box_id != NULL_BOX_ID) {
                 cleared_pct_val = style.size.height.value;
