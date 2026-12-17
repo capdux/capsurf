@@ -2588,8 +2588,44 @@ fn getActiveEditingRange(ctx: *JSContext, doc: JSValue): JSValue {
     return r;
 }
 
+fn getVerticalAlignState(ctx: *JSContext, node: JSValue): u8 {
+    if (!jsIsObj(node)) return 0;
+    const alloc = std.heap.c_allocator;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
+    let has_sub = false;
+    let has_sup = false;
+    while (jsIsObj(cur)) {
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
+        const tag = getNodeTagLower(ctx, cur, alloc);
+        if (std.mem.eql(u8, tag, "sub")) {
+            has_sub = true;
+        } else if (std.mem.eql(u8, tag, "sup")) {
+            has_sup = true;
+        }
+        if (tag.len > 0) alloc.free(tag);
+        if (has_sub && has_sup) {
+            JS_FreeValue(ctx, cur);
+            return 3;
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    if (has_sub) return 1;
+    if (has_sup) return 2;
+    return 0;
+}
+
 fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool {
     if (!jsIsObj(node)) return false;
+    if (std.mem.eql(u8, cmd, "subscript")) {
+        return getVerticalAlignState(ctx, node) == 1;
+    }
+    if (std.mem.eql(u8, cmd, "superscript")) {
+        return getVerticalAlignState(ctx, node) == 2;
+    }
     const alloc = std.heap.c_allocator;
     const nt = getPropInt(ctx, node, "nodeType", 0);
     let cur = if (nt == 1) JS_DupValue(ctx, node) else getPropCStr(ctx, node, "parentNode");
@@ -2758,39 +2794,11 @@ fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool
                 }
             }
         } else if (std.mem.eql(u8, cmd, "subscript")) {
-            if (jsIsObj(style_obj)) {
-                const va = getPropCStr(ctx, style_obj, "verticalAlign");
-                if (jsToBool(ctx, va)) {
-                    if (s := valueToLowerSlice(ctx, va, alloc)) {
-                        if (std.mem.eql(u8, s, "sub")) {
-                            matched = true;
-                        } else if (std.mem.eql(u8, s, "baseline") || std.mem.eql(u8, s, "super")) {
-                            explicit_false = true;
-                        }
-                        alloc.free(s);
-                    }
-                }
-                JS_FreeValue(ctx, va);
-            }
-            if (!matched && !explicit_false && std.mem.eql(u8, tag_s, "sub")) {
+            if (std.mem.eql(u8, tag_s, "sub")) {
                 matched = true;
             }
         } else if (std.mem.eql(u8, cmd, "superscript")) {
-            if (jsIsObj(style_obj)) {
-                const va = getPropCStr(ctx, style_obj, "verticalAlign");
-                if (jsToBool(ctx, va)) {
-                    if (s := valueToLowerSlice(ctx, va, alloc)) {
-                        if (std.mem.eql(u8, s, "super")) {
-                            matched = true;
-                        } else if (std.mem.eql(u8, s, "baseline") || std.mem.eql(u8, s, "sub")) {
-                            explicit_false = true;
-                        }
-                        alloc.free(s);
-                    }
-                }
-                JS_FreeValue(ctx, va);
-            }
-            if (!matched && !explicit_false && std.mem.eql(u8, tag_s, "sup")) {
+            if (std.mem.eql(u8, tag_s, "sup")) {
                 matched = true;
             }
         }
@@ -4916,8 +4924,9 @@ fn isStyleTagForCmd(tag: []const u8, cmd: []const u8): bool {
     if (std.mem.eql(u8, cmd, "italic")) return std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "em");
     if (std.mem.eql(u8, cmd, "underline")) return std.mem.eql(u8, tag, "u");
     if (std.mem.eql(u8, cmd, "strikethrough")) return std.mem.eql(u8, tag, "s") || std.mem.eql(u8, tag, "strike") || std.mem.eql(u8, tag, "del");
-    if (std.mem.eql(u8, cmd, "subscript")) return std.mem.eql(u8, tag, "sub");
-    if (std.mem.eql(u8, cmd, "superscript")) return std.mem.eql(u8, tag, "sup");
+    if (std.mem.eql(u8, cmd, "subscript") || std.mem.eql(u8, cmd, "superscript")) {
+        return std.mem.eql(u8, tag, "sub") || std.mem.eql(u8, tag, "sup");
+    }
     return false;
 }
 
@@ -4965,7 +4974,41 @@ fn isStyleSpanForCmd(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []con
                 if (std.mem.indexOf(u8, s, "line-through") != null) return true;
             }
         }
+    } else if (std.mem.eql(u8, cmd, "subscript") || std.mem.eql(u8, cmd, "superscript")) {
+        const va = getPropCStr(ctx, style_obj, "verticalAlign");
+        defer JS_FreeValue(ctx, va);
+        if (jsToBool(ctx, va)) {
+            if (s := valueToLowerSlice(ctx, va, alloc)) {
+                defer alloc.free(s);
+                if (std.mem.trim(u8, s, " \t\r\n").len > 0) return true;
+            }
+        }
     }
+    return false;
+}
+
+fn hasAnyVerticalAlignAncestor(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const alloc = std.heap.c_allocator;
+    const host = getEditingHost(ctx, node);
+    defer JS_FreeValue(ctx, host);
+    let cur = getPropCStr(ctx, node, "parentNode");
+    while (jsIsObj(cur)) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
+        const tag = getNodeTagLower(ctx, cur, alloc);
+        const hit = std.mem.eql(u8, tag, "sub") || std.mem.eql(u8, tag, "sup") ||
+            isStyleSpanForCmd(ctx, cur, tag, "subscript");
+        if (tag.len > 0) alloc.free(tag);
+        if (hit) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
     return false;
 }
 
@@ -5064,7 +5107,7 @@ fn isPureConvertibleStyleElem(ctx: *JSContext, elem: JSValue, tag: []const u8, c
         if (std.mem.eql(u8, cmd, "bold")) return std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong");
         if (std.mem.eql(u8, cmd, "italic")) return std.mem.eql(u8, tag, "i");
         if (std.mem.eql(u8, cmd, "underline")) return std.mem.eql(u8, tag, "u");
-        if (std.mem.eql(u8, cmd, "strikethrough")) return std.mem.eql(u8, tag, "s") || std.mem.eql(u8, tag, "strike");
+        if (std.mem.eql(u8, cmd, "strikethrough")) return std.mem.eql(u8, tag, "strike");
         return false;
     }
     if (!std.mem.eql(u8, tag, "span")) return false;
@@ -5171,6 +5214,158 @@ fn isPureNegatingStyleSpanForCmd(ctx: *JSContext, elem: JSValue, tag: []const u8
     return std.mem.indexOf(u8, trimmed_end, ";") == null;
 }
 
+fn subtreeContainsAnySelected(ctx: *JSContext, root: JSValue, selected_opt: (*const std.ArrayListUnmanaged(JSValue))?): bool {
+    if (!jsIsObj(root)) return false;
+    if (sel_list := selected_opt) {
+        let i: usize = 0;
+        while (i < sel_list.items.len) : (i += 1) {
+            if (jsStrictEq(root, sel_list.items[i])) return true;
+        }
+        if (getPropInt(ctx, root, "nodeType", 0) == 1) {
+            let ch = getPropCStr(ctx, root, "firstChild");
+            while (jsIsObj(ch)) {
+                if (subtreeContainsAnySelected(ctx, ch, selected_opt)) {
+                    JS_FreeValue(ctx, ch);
+                    return true;
+                }
+                const nch = getPropCStr(ctx, ch, "nextSibling");
+                JS_FreeValue(ctx, ch);
+                ch = nch;
+            }
+            JS_FreeValue(ctx, ch);
+        }
+    }
+    return false;
+}
+
+fn flattenSameSubSupChildren(ctx: *JSContext, parent_elem: JSValue, tag: []const u8, alloc: std.mem.Allocator) {
+    if (!std.mem.eql(u8, tag, "sub") && !std.mem.eql(u8, tag, "sup")) return;
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, parent_elem, &kids);
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        const ch = kids.items[i];
+        if (getPropInt(ctx, ch, "nodeType", 0) != 1) continue;
+        if (elemAttrCount(ctx, ch) != 0) continue;
+        const ctag = getNodeTagLower(ctx, ch, alloc);
+        const same = std.mem.eql(u8, ctag, tag);
+        if (ctag.len > 0) alloc.free(ctag);
+        if (same) {
+            unwrapPreservingChildren(ctx, ch);
+        }
+    }
+}
+
+fn pushDownStyleAlongPath(
+    ctx: *JSContext,
+    doc: JSValue,
+    top_elem: JSValue,
+    target_node: JSValue,
+    cmd: []const u8,
+    selected_opt: (*const std.ArrayListUnmanaged(JSValue))?,
+    style_with_css: bool,
+) {
+    const canonical_tag = commandTagName(cmd);
+    if (canonical_tag.len == 0) return;
+    let p = JS_DupValue(ctx, target_node);
+    while (jsIsObj(p)) {
+        const anc = getPropCStr(ctx, p, "parentNode");
+        if (!jsIsObj(anc)) {
+            JS_FreeValue(ctx, anc);
+            break;
+        }
+        let kids = std.ArrayListUnmanaged(JSValue).empty;
+        collectNodeChildren(ctx, anc, &kids);
+        const ins_fn = getPropCStr(ctx, anc, "insertBefore");
+        let ki: usize = 0;
+        while (ki < kids.items.len) : (ki += 1) {
+            const ch = kids.items[ki];
+            if (jsStrictEq(ch, p)) continue;
+            if (subtreeContainsAnySelected(ctx, ch, selected_opt)) continue;
+            const cnt = getPropInt(ctx, ch, "nodeType", 0);
+            if (cnt == 3 && isInvisibleWhitespaceTextNode(ctx, ch)) continue;
+            if (cnt != 1 && cnt != 3) continue;
+            if (isNodeStyledForCommand(ctx, ch, cmd)) continue;
+            const w = createStyleWrapperForCmd(ctx, doc, cmd, canonical_tag, style_with_css);
+            if (jsIsObj(w)) {
+                const app_fn = getPropCStr(ctx, w, "appendChild");
+                if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn)) {
+                    let ia: [2]JSValue = [w, ch];
+                    const ir = unsafe { JS_Call(ctx, ins_fn, anc, 2, @ptrCast(&ia[0])) };
+                    if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                    let aa: [1]JSValue = [ch];
+                    const ar = unsafe { JS_Call(ctx, app_fn, w, 1, @ptrCast(&aa[0])) };
+                    if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                }
+                JS_FreeValue(ctx, app_fn);
+                JS_FreeValue(ctx, w);
+            }
+        }
+        JS_FreeValue(ctx, ins_fn);
+        freeJSValueList(ctx, &kids);
+        const done = jsStrictEq(anc, top_elem);
+        JS_FreeValue(ctx, p);
+        p = anc;
+        if (done) break;
+    }
+    JS_FreeValue(ctx, p);
+}
+
+fn nonSpanHasTextDecoForCmd(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []const u8): bool {
+    if (std.mem.eql(u8, tag, "span")) return false;
+    if (!std.mem.eql(u8, cmd, "underline") && !std.mem.eql(u8, cmd, "strikethrough")) return false;
+    const needle: []const u8 = if (std.mem.eql(u8, cmd, "underline")) "underline" else "line-through";
+    const style_obj = getPropCStr(ctx, elem, "style");
+    defer JS_FreeValue(ctx, style_obj);
+    if (!jsIsObj(style_obj)) return false;
+    const alloc = std.heap.c_allocator;
+    const td = getPropCStr(ctx, style_obj, "textDecoration");
+    defer JS_FreeValue(ctx, td);
+    if (jsToBool(ctx, td)) {
+        if (s := valueToLowerSlice(ctx, td, alloc)) {
+            defer alloc.free(s);
+            if (std.mem.indexOf(u8, s, needle) != null) return true;
+        }
+    }
+    const tdl = getPropCStr(ctx, style_obj, "textDecorationLine");
+    defer JS_FreeValue(ctx, tdl);
+    if (jsToBool(ctx, tdl)) {
+        if (s := valueToLowerSlice(ctx, tdl, alloc)) {
+            defer alloc.free(s);
+            if (std.mem.indexOf(u8, s, needle) != null) return true;
+        }
+    }
+    return false;
+}
+
+fn clearTextDecoPropOnElem(ctx: *JSContext, elem: JSValue, cmd: []const u8, alloc: std.mem.Allocator) {
+    const style_obj = getPropCStr(ctx, elem, "style");
+    defer JS_FreeValue(ctx, style_obj);
+    if (!jsIsObj(style_obj)) return;
+    const other_tok: []const u8 = if (std.mem.eql(u8, cmd, "underline")) "line-through" else "underline";
+    let keep_other = false;
+    const td = getPropCStr(ctx, style_obj, "textDecoration");
+    if (jsToBool(ctx, td)) {
+        if (s := valueToLowerSlice(ctx, td, alloc)) {
+            if (std.mem.indexOf(u8, s, other_tok) != null) keep_other = true;
+            alloc.free(s);
+        }
+    }
+    JS_FreeValue(ctx, td);
+    if (keep_other) {
+        unsafe { * = JS_SetPropertyStr(ctx, style_obj, "textDecoration", jsNewString(ctx, other_tok)); }
+    } else {
+        unsafe { * = JS_SetPropertyStr(ctx, style_obj, "textDecoration", jsNewString(ctx, "")); }
+        unsafe { * = JS_SetPropertyStr(ctx, style_obj, "textDecorationLine", jsNewString(ctx, "")); }
+    }
+    if (sv := callGetAttributeLower(ctx, elem, "style", alloc)) {
+        const empty_s = std.mem.trim(u8, sv, " \t\r\n").len == 0;
+        alloc.free(sv);
+        if (empty_s) callRemoveAttribute(ctx, elem, "style");
+    }
+}
+
 fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, selected_opt: (*const std.ArrayListUnmanaged(JSValue))?, style_with_css: bool) {
     if (!jsIsObj(node)) return;
     const alloc = std.heap.c_allocator;
@@ -5185,11 +5380,19 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
         const matches_tag = isStyleTagForCmd(tag, cmd) || isStyleSpanForCmd(ctx, cur, tag, cmd);
         const is_negating = !matches_tag && isNegatingStyleSpanForCmd(ctx, cur, tag, cmd);
         const is_non_unwrap = !matches_tag && !is_negating && isNonUnwrappableStyledElem(tag, cmd);
+        const is_non_span_td = !matches_tag && !is_negating && !is_non_unwrap && nonSpanHasTextDecoForCmd(ctx, cur, tag, cmd);
         if (tag.len > 0) alloc.free(tag);
         if (is_negating) {
             JS_FreeValue(ctx, cur);
             JS_FreeValue(ctx, next);
             return;
+        }
+        if (is_non_span_td) {
+            clearTextDecoPropOnElem(ctx, cur, cmd, alloc);
+            pushDownStyleAlongPath(ctx, doc, cur, node, cmd, selected_opt, style_with_css);
+            JS_FreeValue(ctx, cur);
+            cur = next;
+            continue;
         }
         if (is_non_unwrap) {
             // Wrap node in <span style="font-style:normal"> or <span style="font-weight:normal">
@@ -5246,11 +5449,28 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
             if (can_full_unwrap) {
                 unwrapPreservingChildren(ctx, cur);
             } else {
-                // Split cur around node if node is a direct child of cur
-                const n_parent = getPropCStr(ctx, node, "parentNode");
-                const is_direct = jsIsObj(n_parent) && jsStrictEq(n_parent, cur);
-                JS_FreeValue(ctx, n_parent);
-                if (is_direct && jsIsObj(next)) {
+                // Find direct child `branch` of `cur` containing `node`
+                let branch = JS_DupValue(ctx, node);
+                let is_direct = false;
+                while (jsIsObj(branch)) {
+                    const bp = getPropCStr(ctx, branch, "parentNode");
+                    if (!jsIsObj(bp)) {
+                        JS_FreeValue(ctx, bp);
+                        break;
+                    }
+                    if (jsStrictEq(bp, cur)) {
+                        is_direct = jsStrictEq(branch, node);
+                        JS_FreeValue(ctx, bp);
+                        break;
+                    }
+                    JS_FreeValue(ctx, branch);
+                    branch = bp;
+                }
+                defer JS_FreeValue(ctx, branch);
+                const bp_check = getPropCStr(ctx, branch, "parentNode");
+                const found_branch = jsIsObj(bp_check) && jsStrictEq(bp_check, cur);
+                JS_FreeValue(ctx, bp_check);
+                if (found_branch && jsIsObj(next)) {
                     const ce_fn = getPropCStr(ctx, doc, "createElement");
                     const ins_p = getPropCStr(ctx, next, "insertBefore");
                     const rem_p = getPropCStr(ctx, next, "removeChild");
@@ -5259,11 +5479,11 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
                     const convert_mode = isPureConvertibleStyleElem(ctx, cur, cur_tag, cmd, style_with_css);
                     const canonical_tag = commandTagName(cmd);
                     if (JS_IsFunction(ctx, ce_fn) && JS_IsFunction(ctx, ins_p) && cur_tag.len > 0) {
-                        // Collect preceding siblings of node inside cur
+                        // Collect preceding siblings of branch inside cur
                         let before_kids = std.ArrayListUnmanaged(JSValue).empty;
                         defer freeJSValueList(ctx, &before_kids);
                         let k = getPropCStr(ctx, cur, "firstChild");
-                        while (jsIsObj(k) && !jsStrictEq(k, node)) {
+                        while (jsIsObj(k) && !jsStrictEq(k, branch)) {
                             before_kids.append(alloc, JS_DupValue(ctx, k)) catch {};
                             const nk = getPropCStr(ctx, k, "nextSibling");
                             JS_FreeValue(ctx, k);
@@ -5296,6 +5516,7 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
                                     }
                                 }
                                 JS_FreeValue(ctx, app_l);
+                                flattenSameSubSupChildren(ctx, left_clone, cur_tag, alloc);
                                 let ia: [2]JSValue = [left_clone, cur];
                                 const ir = unsafe { JS_Call(ctx, ins_p, next, 2, @ptrCast(&ia[0])) };
                                 if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
@@ -5304,8 +5525,8 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
                                 * = JS_GetException(ctx);
                             }
                         }
-                        // Move node before cur
-                        let ia2: [2]JSValue = [node, cur];
+                        // Move branch before cur
+                        let ia2: [2]JSValue = [branch, cur];
                         const ir2 = unsafe { JS_Call(ctx, ins_p, next, 2, @ptrCast(&ia2[0])) };
                         if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
                         // If cur now has no children, remove cur; otherwise convert cur if needed
@@ -5341,6 +5562,17 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
                                 if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
                                 JS_FreeValue(ctx, right_repl);
                             }
+                        } else if (!is_empty) {
+                            flattenSameSubSupChildren(ctx, cur, cur_tag, alloc);
+                        }
+                        if (!is_direct) {
+                            const push_cmd: []const u8 = if (std.mem.eql(u8, cur_tag, "sub"))
+                                "subscript"
+                            else if (std.mem.eql(u8, cur_tag, "sup"))
+                                "superscript"
+                            else
+                                cmd;
+                            pushDownStyleAlongPath(ctx, doc, branch, node, push_cmd, selected_opt, style_with_css);
                         }
                     }
                     if (cs := cur_style) alloc.free(cs);
@@ -5983,7 +6215,11 @@ fn isSamePureStyleElem(ctx: *JSContext, a: JSValue, b: JSValue, cmd: []const u8,
     const btag = getNodeTagLower(ctx, b, alloc);
     defer if (btag.len > 0) alloc.free(btag);
     if (atag.len == 0 || !std.mem.eql(u8, atag, btag)) return false;
-    if (!style_with_css) {
+    const use_css_span = style_with_css && (std.mem.eql(u8, cmd, "bold") ||
+        std.mem.eql(u8, cmd, "italic") ||
+        std.mem.eql(u8, cmd, "underline") ||
+        std.mem.eql(u8, cmd, "strikethrough"));
+    if (!use_css_span) {
         const expected_tag = commandTagName(cmd);
         if (expected_tag.len == 0 || !std.mem.eql(u8, atag, expected_tag)) return false;
         return elemAttrCount(ctx, a) == 0 && elemAttrCount(ctx, b) == 0;
@@ -7988,10 +8224,19 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsBool(false);
 
+        const is_sub_sup = std.mem.eql(u8, cmd, "subscript") || std.mem.eql(u8, cmd, "superscript");
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
-        if (texts.items.len < 2) return jsBool(false);
+        if (is_sub_sup && texts.items.len == 0) {
+            const sc_i = getPropCStr(ctx, range, "startContainer");
+            defer JS_FreeValue(ctx, sc_i);
+            if (isNodeEditable(ctx, sc_i) && getVerticalAlignState(ctx, sc_i) == 3) {
+                return jsBool(true);
+            }
+            return jsBool(false);
+        }
+        if (!is_sub_sup && texts.items.len < 2) return jsBool(false);
 
         let has_true = false;
         let has_false = false;
@@ -8000,6 +8245,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
             const t = texts.items[i];
             if (!isNodeEditable(ctx, t)) continue;
             if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
+            if (is_sub_sup && getVerticalAlignState(ctx, t) == 3) return jsBool(true);
             if (isNodeStyledForCommand(ctx, t, cmd)) has_true = true else has_false = true;
             if (has_true && has_false) return jsBool(true);
         }
@@ -8780,7 +9026,8 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             return jsBool(true);
         }
 
-        if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
+        const is_sub_sup_cmd = std.mem.eql(u8, cmd, "subscript") || std.mem.eql(u8, cmd, "superscript");
+        if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 3 && !(is_sub_sup_cmd && hasAnyVerticalAlignAncestor(ctx, sc))) {
             const text_node = sc;
             let parent = getPropCStr(ctx, text_node, "parentNode");
             defer JS_FreeValue(ctx, parent);
@@ -8809,22 +9056,94 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 if (so == 0 && eo == flen) {
                     const ptag_neg = getNodeTagLower(ctx, parent, alloc);
                     const is_pure_neg = isPureNegatingStyleSpanForCmd(ctx, parent, ptag_neg, cmd, alloc);
-                    if (ptag_neg.len > 0) alloc.free(ptag_neg);
-                    if (is_pure_neg) {
-                        const pfc_n = getPropCStr(ctx, parent, "firstChild");
-                        const plc_n = getPropCStr(ctx, parent, "lastChild");
-                        const sole_n = jsIsObj(pfc_n) && jsIsObj(plc_n) && jsStrictEq(pfc_n, plc_n);
-                        JS_FreeValue(ctx, pfc_n);
-                        JS_FreeValue(ctx, plc_n);
-                        if (sole_n) {
-                            unwrapPreservingChildren(ctx, parent);
-                            JS_FreeValue(ctx, parent);
-                            parent = getPropCStr(ctx, text_node, "parentNode");
-                            if (isNodeStyledForCommand(ctx, text_node, cmd)) {
-                                setRangeEndpoints(ctx, range, text_node, 0, text_node, flen);
-                                return jsBool(true);
+                    const pfc_n = getPropCStr(ctx, parent, "firstChild");
+                    const plc_n = getPropCStr(ctx, parent, "lastChild");
+                    const sole_n = jsIsObj(pfc_n) && jsIsObj(plc_n) && jsStrictEq(pfc_n, plc_n);
+                    JS_FreeValue(ctx, pfc_n);
+                    JS_FreeValue(ctx, plc_n);
+                    if (is_pure_neg && sole_n) {
+                        if (ptag_neg.len > 0) alloc.free(ptag_neg);
+                        unwrapPreservingChildren(ctx, parent);
+                        JS_FreeValue(ctx, parent);
+                        parent = getPropCStr(ctx, text_node, "parentNode");
+                        if (isNodeStyledForCommand(ctx, text_node, cmd)) {
+                            setRangeEndpoints(ctx, range, text_node, 0, text_node, flen);
+                            return jsBool(true);
+                        }
+                    } else if (sole_n && (std.mem.eql(u8, cmd, "underline") || std.mem.eql(u8, cmd, "strikethrough"))) {
+                        const other_td_cmd: []const u8 = if (std.mem.eql(u8, cmd, "underline")) "strikethrough" else "underline";
+                        const is_other_pure_span = isPureConvertibleStyleElem(ctx, parent, ptag_neg, other_td_cmd, false);
+                        const is_other_pure_tag = elemAttrCount(ctx, parent) == 0 &&
+                            ((std.mem.eql(u8, cmd, "strikethrough") && std.mem.eql(u8, ptag_neg, "u")) ||
+                            (std.mem.eql(u8, cmd, "underline") && (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike"))));
+                        if (ptag_neg.len > 0) alloc.free(ptag_neg);
+                        if (style_with_css_s && is_other_pure_span) {
+                            callSetAttribute(ctx, parent, "style", "text-decoration: underline line-through");
+                            setRangeEndpoints(ctx, range, text_node, 0, text_node, flen);
+                            return jsBool(true);
+                        } else if (style_with_css_s && is_other_pure_tag) {
+                            const gp = getPropCStr(ctx, parent, "parentNode");
+                            defer JS_FreeValue(ctx, gp);
+                            if (jsIsObj(gp)) {
+                                const sp_tj = jsNewString(ctx, "span");
+                                let sp_ca: [1]JSValue = [sp_tj];
+                                const sp_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&sp_ca[0])) };
+                                JS_FreeValue(ctx, sp_tj);
+                                if (jsIsObj(sp_el) && !jsIsException(sp_el)) {
+                                    callSetAttribute(ctx, sp_el, "style", "text-decoration: underline line-through");
+                                    const ins_gp = getPropCStr(ctx, gp, "insertBefore");
+                                    const rem_gp = getPropCStr(ctx, gp, "removeChild");
+                                    const app_sp = getPropCStr(ctx, sp_el, "appendChild");
+                                    if (JS_IsFunction(ctx, ins_gp) && JS_IsFunction(ctx, app_sp)) {
+                                        let ia_sp: [2]JSValue = [sp_el, parent];
+                                        const ir_sp = unsafe { JS_Call(ctx, ins_gp, gp, 2, @ptrCast(&ia_sp[0])) };
+                                        if (jsIsException(ir_sp)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir_sp);
+                                        let aa_sp: [1]JSValue = [text_node];
+                                        const ar_sp = unsafe { JS_Call(ctx, app_sp, sp_el, 1, @ptrCast(&aa_sp[0])) };
+                                        if (jsIsException(ar_sp)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar_sp);
+                                        if (JS_IsFunction(ctx, rem_gp)) {
+                                            let ra_sp: [1]JSValue = [parent];
+                                            const rr_sp = unsafe { JS_Call(ctx, rem_gp, gp, 1, @ptrCast(&ra_sp[0])) };
+                                            if (jsIsException(rr_sp)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr_sp);
+                                        }
+                                    }
+                                    JS_FreeValue(ctx, ins_gp);
+                                    JS_FreeValue(ctx, rem_gp);
+                                    JS_FreeValue(ctx, app_sp);
+                                    JS_FreeValue(ctx, sp_el);
+                                    setRangeEndpoints(ctx, range, text_node, 0, text_node, flen);
+                                    return jsBool(true);
+                                } else if (jsIsException(sp_el)) {
+                                    * = JS_GetException(ctx);
+                                }
+                            }
+                        } else if (!style_with_css_s && is_other_pure_span) {
+                            const gp = getPropCStr(ctx, parent, "parentNode");
+                            defer JS_FreeValue(ctx, gp);
+                            if (jsIsObj(gp)) {
+                                const w_outer = createStyleWrapperForCmd(ctx, doc, cmd, tag_name, false);
+                                if (jsIsObj(w_outer)) {
+                                    const ins_gp = getPropCStr(ctx, gp, "insertBefore");
+                                    const app_wo = getPropCStr(ctx, w_outer, "appendChild");
+                                    if (JS_IsFunction(ctx, ins_gp) && JS_IsFunction(ctx, app_wo)) {
+                                        let ia_wo: [2]JSValue = [w_outer, parent];
+                                        const ir_wo = unsafe { JS_Call(ctx, ins_gp, gp, 2, @ptrCast(&ia_wo[0])) };
+                                        if (jsIsException(ir_wo)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir_wo);
+                                        let aa_wo: [1]JSValue = [parent];
+                                        const ar_wo = unsafe { JS_Call(ctx, app_wo, w_outer, 1, @ptrCast(&aa_wo[0])) };
+                                        if (jsIsException(ar_wo)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar_wo);
+                                    }
+                                    JS_FreeValue(ctx, ins_gp);
+                                    JS_FreeValue(ctx, app_wo);
+                                    mergeAdjacentStyleWrapper(ctx, w_outer, cmd, false, alloc);
+                                    JS_FreeValue(ctx, w_outer);
+                                    setRangeEndpoints(ctx, range, text_node, 0, text_node, flen);
+                                    return jsBool(true);
+                                }
                             }
                         }
+                    } else {
+                        if (ptag_neg.len > 0) alloc.free(ptag_neg);
                     }
                 }
                 if (!jsIsObj(parent)) return jsBool(true);
@@ -8968,7 +9287,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             }
 
             if (!isNodeStyledForCommand(ctx, sel_t, cmd)) {
+                if (is_sub_sup_cmd) {
+                    unwrapStyleAncestorForNode(ctx, doc, sel_t, cmd, null, style_with_css_s);
+                }
                 let wrap_target = JS_DupValue(ctx, sel_t);
+                let reused_plain_span = false;
                 const t_parent = getPropCStr(ctx, sel_t, "parentNode");
                 if (!was_split && jsIsObj(t_parent) && (!jsIsObj(host_m) || !jsStrictEq(t_parent, host_m)) && !jsStrictEq(t_parent, sc) && !jsStrictEq(t_parent, ec)) {
                     const ptag = getNodeTagLower(ctx, t_parent, alloc);
@@ -8982,37 +9305,52 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                         JS_FreeValue(ctx, pfc);
                         JS_FreeValue(ctx, plc);
                         if (sole) {
-                            JS_FreeValue(ctx, wrap_target);
-                            wrap_target = JS_DupValue(ctx, t_parent);
+                            const reuse_td_span = is_plain_span && style_with_css_s &&
+                                (std.mem.eql(u8, cmd, "underline") || std.mem.eql(u8, cmd, "strikethrough")) &&
+                                !jsStrictEq(sel_t, sc) && !jsStrictEq(sel_t, ec);
+                            if (reuse_td_span) {
+                                if (std.mem.eql(u8, cmd, "underline")) {
+                                    callSetAttribute(ctx, t_parent, "style", "text-decoration: underline");
+                                } else {
+                                    callSetAttribute(ctx, t_parent, "style", "text-decoration: line-through");
+                                }
+                                mergeAdjacentStyleWrapper(ctx, t_parent, cmd, style_with_css_s, alloc);
+                                reused_plain_span = true;
+                            } else {
+                                JS_FreeValue(ctx, wrap_target);
+                                wrap_target = JS_DupValue(ctx, t_parent);
+                            }
                         }
                     }
                 }
                 JS_FreeValue(ctx, t_parent);
                 defer JS_FreeValue(ctx, wrap_target);
 
-                const wt_parent = getPropCStr(ctx, wrap_target, "parentNode");
-                if (jsIsObj(wt_parent) && JS_IsFunction(ctx, ce_fn)) {
-                    const wrapper = createStyleWrapperForCmd(ctx, doc, cmd, tag_name, style_with_css_s);
-                    if (jsIsObj(wrapper)) {
-                        const ins_fn = getPropCStr(ctx, wt_parent, "insertBefore");
-                        const app_fn = getPropCStr(ctx, wrapper, "appendChild");
-                        if (JS_IsFunction(ctx, ins_fn)) {
-                            let ia: [2]JSValue = [wrapper, wrap_target];
-                            const ir = unsafe { JS_Call(ctx, ins_fn, wt_parent, 2, @ptrCast(&ia[0])) };
-                            if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                if (!reused_plain_span) {
+                    const wt_parent = getPropCStr(ctx, wrap_target, "parentNode");
+                    if (jsIsObj(wt_parent) && JS_IsFunction(ctx, ce_fn)) {
+                        const wrapper = createStyleWrapperForCmd(ctx, doc, cmd, tag_name, style_with_css_s);
+                        if (jsIsObj(wrapper)) {
+                            const ins_fn = getPropCStr(ctx, wt_parent, "insertBefore");
+                            const app_fn = getPropCStr(ctx, wrapper, "appendChild");
+                            if (JS_IsFunction(ctx, ins_fn)) {
+                                let ia: [2]JSValue = [wrapper, wrap_target];
+                                const ir = unsafe { JS_Call(ctx, ins_fn, wt_parent, 2, @ptrCast(&ia[0])) };
+                                if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                            }
+                            if (JS_IsFunction(ctx, app_fn)) {
+                                let aa: [1]JSValue = [wrap_target];
+                                const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+                                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                            }
+                            JS_FreeValue(ctx, ins_fn);
+                            JS_FreeValue(ctx, app_fn);
+                            mergeAdjacentStyleWrapper(ctx, wrapper, cmd, style_with_css_s, alloc);
+                            JS_FreeValue(ctx, wrapper);
                         }
-                        if (JS_IsFunction(ctx, app_fn)) {
-                            let aa: [1]JSValue = [wrap_target];
-                            const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
-                            if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
-                        }
-                        JS_FreeValue(ctx, ins_fn);
-                        JS_FreeValue(ctx, app_fn);
-                        mergeAdjacentStyleWrapper(ctx, wrapper, cmd, style_with_css_s, alloc);
-                        JS_FreeValue(ctx, wrapper);
                     }
+                    JS_FreeValue(ctx, wt_parent);
                 }
-                JS_FreeValue(ctx, wt_parent);
             }
         }
         if (jsIsObj(first_sel_t) && jsIsObj(last_sel_t)) {

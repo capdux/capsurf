@@ -2339,6 +2339,12 @@ fn gcsBuildLiveComputedMap(
     defer JS_FreeValue(ctx, raw_map);
 
     const map = gcsNewMap(ctx, global_obj, raw_map);
+    const raw_cmw = JS_GetPropertyStr(ctx, raw_map, "_calcMixWidth");
+    if (JS_ToBool(ctx, raw_cmw) != 0) {
+        * = JS_SetPropertyStr(ctx, map, "_calcMixWidth", jsTrue());
+    }
+    JS_FreeValue(ctx, raw_cmw);
+
     let ap_args: [3]JSValue = [element, map, jp];
     const ap_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_args[0]) });
     JS_FreeValue(ctx, ap_r);

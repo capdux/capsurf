@@ -355,3 +355,7 @@
 ### Phase 1815 — 历史性突破 **`91.0%`** (`10,735 / 11,795`, `+11 PASS / +26 子测试 / 0 回退`)！ (2026-12-18)
 - **`shadow-dom/` 六连满贯（`+6 PASS / 0 回退` → `81/100`，退出 Top 12）**：`adoptSubtreeOnInsertHelper` 跨文档保留 `namespaceURI` + Ahem `<textarea>` 光标宽度 + `highlightsFromPoint` 前置块兄弟偏移，`Document-caretPositionFromPoint` (`14/14`)、`HighlightRegistry-highlightsFromPoint` (`4/4`)、`shadow-root-clonable` (`6/6`)、`attachShadow-with-ShadowRoot` (`2/2`)、`event-composed-path-with-related-target` (`13/13`)、`slots.html` (`26/26`) 全部一次通关。
 - **`css/css-grid/alignment/` 五连满贯（`+5 PASS / 0 回退` → `143/180`，退出 Top 12）**：`taffy_driver.cp` 修复 `height: auto`+`min/max-height` 对齐、`inline-grid` 百分比 `gap`、`vertical-*` `justify-self: baseline` 与替换元素百分比高度，`grid-content-alignment-overflow-001/002`、`grid-align-baseline-005`、`grid-gutters-016`、`grid-justify-baseline-001` 全部转绿（`subgrid` 65/99 零回退）。全库 **`10,735 / 11,795 = 91.01%`**（`FAIL = 1,060`, `subtests PASS = 1,647,692`）。
+
+### Phase 1816 — `10,738 / 11,795 (91.04%)` (`+3 PASS / +249 子测试 / 0 回退`)！ (2026-12-18)
+- **`css/css-values/attr-*` 双杀（`+2 PASS / 0 回退`）**：`resolveInlineStyleUrlsImpl` 跳过 `--*` URL 加引号 + `ccResolveAttrExpressionsDepth` 递归展开嵌套 `attr()`，`attr-css-wide-keywords` (**`21/21`**) 与 `attr-security-if` (**`14/14`**) 双双满贯。
+- **`editing/run/` `+241` 子测试零回退**：`underline.html?1-1000` (**`1000/1000 PASS`**)，`subscript` 飙升至 **`1235/1241`**（`+87`，仅差 6 项），`superscript` 飙升至 **`1267/1273`**（`+87`，仅差 6 项），`strikethrough?1-1000` 飙升至 **`996/1000`**（仅差 4 项）！全库 **`10,738 / 11,795 = 91.04%`**（`FAIL = 1,057`, `subtests PASS = 1,647,941`）。

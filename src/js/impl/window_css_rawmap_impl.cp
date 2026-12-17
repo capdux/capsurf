@@ -2037,18 +2037,85 @@ fn resolveInlineStyleUrlsImpl(ctx_raw: *JSContext!, global_obj: JSValue, alloc: 
     }
     if (base.len == 0) return raw;
 
-    const j_raw = jsNewString(ctx, raw);
-    const j_base = jsNewString(ctx, base);
-    defer JS_FreeValue(ctx, j_raw);
-    defer JS_FreeValue(ctx, j_base);
-    let args: [2]JSValue = [j_raw, j_base];
-    const out_v = JS_Call(ctx, res_fn, global_obj, 2, unsafe { @ptrCast(&args[0]) });
-    defer JS_FreeValue(ctx, out_v);
-    if (jsIsException(out_v)) {
-        rwClearEx(ctx);
-        return raw;
+    if (rwIndexOf(raw, "--") == null) {
+        const j_raw = jsNewString(ctx, raw);
+        const j_base = jsNewString(ctx, base);
+        defer JS_FreeValue(ctx, j_raw);
+        defer JS_FreeValue(ctx, j_base);
+        let args: [2]JSValue = [j_raw, j_base];
+        const out_v = JS_Call(ctx, res_fn, global_obj, 2, unsafe { @ptrCast(&args[0]) });
+        defer JS_FreeValue(ctx, out_v);
+        if (jsIsException(out_v)) {
+            rwClearEx(ctx);
+            return raw;
+        }
+        return rwToAllocStr(ctx, alloc, out_v) ?? raw;
     }
-    return rwToAllocStr(ctx, alloc, out_v) ?? raw;
+
+    // Preserve url(...) verbatim inside custom property (--*) declarations per CSS Variables spec.
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let start: usize = 0;
+    let p_depth: i32 = 0;
+    let b_depth: i32 = 0;
+    let c_depth: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i <= raw.len) : (i += 1) {
+        const at_end = (i == raw.len);
+        if (!at_end) {
+            const ch = raw[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < raw.len) {
+                    i += 1;
+                } else if (ch == in_q) {
+                    in_q = 0;
+                }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') {
+                in_q = ch;
+                continue;
+            }
+            if (ch == '(') { p_depth += 1; continue; }
+            if (ch == ')') { if (p_depth > 0) p_depth -= 1; continue; }
+            if (ch == '[') { b_depth += 1; continue; }
+            if (ch == ']') { if (b_depth > 0) b_depth -= 1; continue; }
+            if (ch == '{') { c_depth += 1; continue; }
+            if (ch == '}') { if (c_depth > 0) c_depth -= 1; continue; }
+        }
+        if (at_end || (p_depth == 0 && b_depth == 0 && c_depth == 0 && raw[i] == ';')) {
+            const seg = raw[start..i];
+            const seg_trim = rwTrim(seg);
+            let is_custom_decl = false;
+            if (colon := std.mem.indexOfScalar(u8, seg_trim, ':')) {
+                const pname = rwTrim(seg_trim[0..colon]);
+                if (rwStartsWith(pname, "--")) is_custom_decl = true;
+            }
+            if (!is_custom_decl && rwIndexOf(seg, "url(") != null) {
+                const j_seg = jsNewString(ctx, seg);
+                const j_base = jsNewString(ctx, base);
+                defer JS_FreeValue(ctx, j_seg);
+                defer JS_FreeValue(ctx, j_base);
+                let args: [2]JSValue = [j_seg, j_base];
+                const out_v = JS_Call(ctx, res_fn, global_obj, 2, unsafe { @ptrCast(&args[0]) });
+                defer JS_FreeValue(ctx, out_v);
+                if (jsIsException(out_v)) {
+                    rwClearEx(ctx);
+                    out.appendSlice(alloc, seg) catch return raw;
+                } else {
+                    const rep = rwToAllocStr(ctx, alloc, out_v) ?? seg;
+                    out.appendSlice(alloc, rep) catch return raw;
+                }
+            } else {
+                out.appendSlice(alloc, seg) catch return raw;
+            }
+            if (!at_end) {
+                out.append(alloc, ';') catch return raw;
+            }
+            start = i + 1;
+        }
+    }
+    return out.items;
 }
 
 // =========================================================================
@@ -6404,6 +6471,11 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                     if (rwIsValidObj(f_tpl) && rwGetIntProp(ctx, f_tpl, "size", 0) > 0) {
                         * = JS_SetPropertyStr(ctx, cloned, "_varTemplates", rwNewJsMap(ctx, global_obj, f_tpl));
                     }
+                    const f_cmw = rwGetPropStr(ctx, f_cache, "calcMixWidth");
+                    if (JS_ToBool(ctx, f_cmw) > 0) {
+                        * = JS_SetPropertyStr(ctx, cloned, "_calcMixWidth", jsBool(true));
+                    }
+                    JS_FreeValue(ctx, f_cmw);
                     return cloned;
                 }
             }
@@ -7218,6 +7290,9 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         const c_tpl = rwGetPropStr(ctx, computed_map, "_varTemplates");
         defer JS_FreeValue(ctx, c_tpl);
         const full_tpl = if (rwIsValidObj(c_tpl)) rwNewJsMap(ctx, global_obj, c_tpl) else jsNull();
+        const c_cmw = rwGetPropStr(ctx, computed_map, "_calcMixWidth");
+        const has_cmw = JS_ToBool(ctx, c_cmw) > 0;
+        JS_FreeValue(ctx, c_cmw);
 
         const f_obj = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, f_obj, "domEpoch", jsFloat(cur_dom_epoch));
@@ -7230,6 +7305,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, f_obj, "map", full_snap);
         * = JS_SetPropertyStr(ctx, f_obj, "impKeys", full_imp);
         * = JS_SetPropertyStr(ctx, f_obj, "varTemplates", full_tpl);
+        * = JS_SetPropertyStr(ctx, f_obj, "calcMixWidth", jsBool(has_cmw));
         * = JS_SetPropertyStr(ctx, element, full_cache_prop_opt.?, f_obj);
     } else if (full_cache_prop_opt != null && rwIsValidObj(element) && rwGetIntProp(ctx, element, "nodeType", 0) == 1) {
         rwDeletePropStr(ctx, element, full_cache_prop_opt.?);

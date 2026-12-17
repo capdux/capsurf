@@ -3083,6 +3083,17 @@ fn ccResolveAttrExpressionsDepth(
                             sub_av = ccTrim(sub_opt.?);
                         }
                     }
+                    if (!use_fb && ccHasAttrCall(sub_av)) {
+                        const sub_a = ccResolveAttrExpressionsDepth(cctx, el, sub_av, cascade, visited, cyclic_set, owner_prop, depth + 1, out_tainted);
+                        if (sub_a == null) {
+                            if (op := owner_prop) {
+                                if (cyclic_set.contains(op)) return null;
+                            }
+                            use_fb = true;
+                        } else {
+                            sub_av = ccTrim(sub_a.?);
+                        }
+                    }
                     if (!use_fb) {
                         if (is_custom_ident_type && !ccIsValidCustomIdent(sub_av)) {
                             use_fb = true;
