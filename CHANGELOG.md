@@ -435,3 +435,8 @@
 - `src/layout/taffy_driver.cp`: Support vertical writing-mode subgrid axis swapping, single-ident `<area>-end` line completion, out-of-flow subgrid named-line resolution, `grid-template-areas` parent track lock, and MBP deficit propagation (`css/css-grid/subgrid/` `54/99`, `0` reg).
 - `src/js/impl/fragment_shadow_impl.cp`, `src/js/impl/node_dom_core_impl.cp`: Add `ndcIsInShadowTree` for `document.currentScript`, `<slot>` fallback hit-walk, `ShadowRoot.elementFromPoint` retargeting, and native `CaretPosition`/`caretPositionFromPoint` (`DocumentOrShadowRoot-prototype-elementFromPoint.html` `19→25/41`, `+6` subtests / `0` reg).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,701/11,795 = 90.72%`, `FAIL=1,094`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,453`).
+
+### Phase 1806 — Subgrid `getComputedStyle` Line-Name Serialization (`+2 PASS, 0 Regressions -> 10,703`) (2026-12-18)
+- `src/js/impl/window_css_gcs_impl.cp`: Add `gcsFixSubgridComputedAxes` & `gcsSerializeSubgridTrackList` to preserve and expand `subgrid <line-name-list>` (`repeat(N, ...)` / `repeat(auto-fill, ...)`) to `span + 1` bracket groups in `getComputedStyle(subgrid)['grid-template-columns'|'rows']`, and fix `live_doc = JS_DupValue(ctx, rn)` move-safety (`line-names-001.html` `1/1 PASS`, `repeat-auto-fill-001.html` `1/1 PASS`, `subgrid/` `54→56/99`, `0` reg).
+- `GEMINI.md`: Added 3h Token & Efficiency Audit #19 (mandatory `timeout 30` on subagent `wpt_native_cli` probes).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,703/11,795 = 90.74%`, `FAIL=1,092`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,455`).

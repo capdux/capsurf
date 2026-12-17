@@ -1993,6 +1993,237 @@ fn gcsHasFontRelativeUnit(v: []const u8): bool {
     return false;
 }
 
+const GcsSubgridPlacementTok = struct {
+    is_span: bool,
+    has_int: bool,
+    val: i64,
+};
+
+fn gcsIsSubgridTrackList(raw: []const u8): bool {
+    const t = gcsTrim(raw);
+    if (t.len < 7) return false;
+    if (!gcsEqlCI(t[0..7], "subgrid")) return false;
+    return t.len == 7 || gcsIsWs(t[7]);
+}
+
+fn gcsParseSubgridPlacementTok(raw: []const u8): GcsSubgridPlacementTok {
+    const t = gcsTrim(raw);
+    if (t.len == 0 || gcsEqlCI(t, "auto")) {
+        return GcsSubgridPlacementTok{ is_span: false, has_int: false, val: 0 };
+    }
+    if (t.len >= 4 && gcsEqlCI(t[0..4], "span") && (t.len == 4 || gcsIsWs(t[4]))) {
+        const rest = gcsTrim(t[4..]);
+        const toks = gcsSplitWs(std.heap.page_allocator, rest);
+        defer std.heap.page_allocator.free(toks);
+        for (tk of toks) {
+            if (n := std.fmt.parseInt(i64, tk, 10) catch null) {
+                if (n > 0) return GcsSubgridPlacementTok{ is_span: true, has_int: true, val: n };
+            }
+        }
+        return GcsSubgridPlacementTok{ is_span: true, has_int: false, val: 1 };
+    }
+    const toks = gcsSplitWs(std.heap.page_allocator, t);
+    defer std.heap.page_allocator.free(toks);
+    for (tk of toks) {
+        if (n := std.fmt.parseInt(i64, tk, 10) catch null) {
+            if (n != 0) return GcsSubgridPlacementTok{ is_span: false, has_int: true, val: n };
+        }
+    }
+    return GcsSubgridPlacementTok{ is_span: false, has_int: false, val: 0 };
+}
+
+fn gcsComputeSubgridSpan(start_str: []const u8, end_str: []const u8): usize {
+    const s = gcsParseSubgridPlacementTok(start_str);
+    const e = gcsParseSubgridPlacementTok(end_str);
+    if (s.is_span && s.val > 0) return @intCast(s.val);
+    if (e.is_span && e.val > 0) return @intCast(e.val);
+    if (!s.is_span && s.has_int && s.val > 0 && !e.is_span && e.has_int && e.val > 0) {
+        const diff = if (e.val > s.val) e.val - s.val else s.val - e.val;
+        return if (diff > 0) @intCast(diff) else 1;
+    }
+    return 1;
+}
+
+fn gcsNormalizeSubgridLineGroup(alloc: std.mem.Allocator, inner: []const u8): []const u8 {
+    const toks = gcsSplitWs(alloc, inner);
+    if (toks.len == 0) return "[]";
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    * = out.append(alloc, '[') catch {};
+    let idx: usize = 0;
+    for (tk of toks) {
+        if (idx > 0) * = out.append(alloc, ' ') catch {};
+        * = out.appendSlice(alloc, tk) catch {};
+        idx += 1;
+    }
+    * = out.append(alloc, ']') catch {};
+    return out.items;
+}
+
+fn gcsAppendSubgridBracketGroups(alloc: std.mem.Allocator, src: []const u8, dst: *std.ArrayListUnmanaged([]const u8)) {
+    let i: usize = 0;
+    while (i < src.len) {
+        while (i < src.len && gcsIsWs(src[i])) : (i += 1) {}
+        if (i >= src.len) break;
+        if (src[i] == '[') {
+            const start = i + 1;
+            let j = start;
+            while (j < src.len && src[j] != ']') : (j += 1) {}
+            const norm = gcsNormalizeSubgridLineGroup(alloc, src[start..j]);
+            * = dst.append(alloc, norm) catch {};
+            i = if (j < src.len) j + 1 else src.len;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn gcsSerializeSubgridTrackList(alloc: std.mem.Allocator, raw_val: []const u8, span: usize): []const u8 {
+    const target_lines: usize = span + 1;
+    const t = gcsTrim(raw_val);
+    const rest = if (t.len > 7) gcsTrim(t[7..]) else "";
+
+    let before_auto: std.ArrayListUnmanaged([]const u8) = .empty;
+    let auto_pattern: std.ArrayListUnmanaged([]const u8) = .empty;
+    let after_auto: std.ArrayListUnmanaged([]const u8) = .empty;
+    let has_auto_fill = false;
+
+    let i: usize = 0;
+    while (i < rest.len) {
+        while (i < rest.len && gcsIsWs(rest[i])) : (i += 1) {}
+        if (i >= rest.len) break;
+        if (rest[i] == '[') {
+            const start = i + 1;
+            let j = start;
+            while (j < rest.len && rest[j] != ']') : (j += 1) {}
+            const norm = gcsNormalizeSubgridLineGroup(alloc, rest[start..j]);
+            if (has_auto_fill) {
+                * = after_auto.append(alloc, norm) catch {};
+            } else {
+                * = before_auto.append(alloc, norm) catch {};
+            }
+            i = if (j < rest.len) j + 1 else rest.len;
+        } else if (i + 7 <= rest.len && gcsEqlCI(rest[i .. i + 7], "repeat(")) {
+            const open_idx = i + 6;
+            let j = open_idx + 1;
+            let depth_p: usize = 1;
+            while (j < rest.len && depth_p > 0) : (j += 1) {
+                if (rest[j] == '(') {
+                    depth_p += 1;
+                } else if (rest[j] == ')') {
+                    depth_p -= 1;
+                }
+            }
+            const close_idx = if (depth_p == 0 && j > 0) j - 1 else rest.len;
+            const args = rest[open_idx + 1 .. close_idx];
+            if (comma := std.mem.indexOfScalar(u8, args, ',')) {
+                const cnt_str = gcsTrim(args[0..comma]);
+                const body_str = gcsTrim(args[comma + 1 ..]);
+                let body_groups: std.ArrayListUnmanaged([]const u8) = .empty;
+                gcsAppendSubgridBracketGroups(alloc, body_str, *body_groups);
+                if (gcsEqlCI(cnt_str, "auto-fill")) {
+                    has_auto_fill = true;
+                    for (bg of body_groups.items) {
+                        * = auto_pattern.append(alloc, bg) catch {};
+                    }
+                } else if (n := std.fmt.parseInt(usize, cnt_str, 10) catch null) {
+                    const cap_n = @min(n, target_lines + 16);
+                    let r_i: usize = 0;
+                    while (r_i < cap_n) : (r_i += 1) {
+                        for (bg of body_groups.items) {
+                            if (has_auto_fill) {
+                                * = after_auto.append(alloc, bg) catch {};
+                            } else {
+                                * = before_auto.append(alloc, bg) catch {};
+                            }
+                        }
+                    }
+                }
+            }
+            i = if (close_idx < rest.len) close_idx + 1 else rest.len;
+        } else {
+            i += 1;
+        }
+    }
+
+    let lines: std.ArrayListUnmanaged([]const u8) = .empty;
+    if (!has_auto_fill) {
+        for (bg of before_auto.items) {
+            if (lines.items.len >= target_lines) break;
+            * = lines.append(alloc, bg) catch {};
+        }
+        while (lines.items.len < target_lines) {
+            * = lines.append(alloc, "[]") catch {};
+        }
+    } else {
+        const fixed_len = before_auto.items.len + after_auto.items.len;
+        if (fixed_len >= target_lines) {
+            for (bg of before_auto.items) {
+                if (lines.items.len >= target_lines) break;
+                * = lines.append(alloc, bg) catch {};
+            }
+            for (bg of after_auto.items) {
+                if (lines.items.len >= target_lines) break;
+                * = lines.append(alloc, bg) catch {};
+            }
+        } else {
+            for (bg of before_auto.items) {
+                * = lines.append(alloc, bg) catch {};
+            }
+            const rem = target_lines - fixed_len;
+            if (auto_pattern.items.len > 0) {
+                const reps = rem / auto_pattern.items.len;
+                let r_i: usize = 0;
+                while (r_i < reps) : (r_i += 1) {
+                    for (bg of auto_pattern.items) {
+                        * = lines.append(alloc, bg) catch {};
+                    }
+                }
+            }
+            while (lines.items.len + after_auto.items.len < target_lines) {
+                * = lines.append(alloc, "[]") catch {};
+            }
+            for (bg of after_auto.items) {
+                * = lines.append(alloc, bg) catch {};
+            }
+        }
+    }
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    * = out.appendSlice(alloc, "subgrid") catch {};
+    for (ln of lines.items) {
+        * = out.append(alloc, ' ') catch {};
+        * = out.appendSlice(alloc, ln) catch {};
+    }
+    return out.items;
+}
+
+fn gcsFixSubgridComputedAxes(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    raw_map: JSValue,
+    map: JSValue,
+) {
+    const disp = gcsTrim(gcsMapGetOpt(ctx, alloc, map, "display") ?? "");
+    if (!std.mem.eql(u8, disp, "grid") && !std.mem.eql(u8, disp, "inline-grid")) return;
+
+    if (raw_cols := gcsMapGetOpt(ctx, alloc, raw_map, "grid-template-columns")) {
+        if (gcsIsSubgridTrackList(raw_cols)) {
+            const cs = gcsMapGetOpt(ctx, alloc, map, "grid-column-start") ?? "auto";
+            const ce = gcsMapGetOpt(ctx, alloc, map, "grid-column-end") ?? "auto";
+            const span = gcsComputeSubgridSpan(cs, ce);
+            gcsMapSetStr(ctx, map, "grid-template-columns", gcsSerializeSubgridTrackList(alloc, raw_cols, span));
+        }
+    }
+    if (raw_rows := gcsMapGetOpt(ctx, alloc, raw_map, "grid-template-rows")) {
+        if (gcsIsSubgridTrackList(raw_rows)) {
+            const rs = gcsMapGetOpt(ctx, alloc, map, "grid-row-start") ?? "auto";
+            const re = gcsMapGetOpt(ctx, alloc, map, "grid-row-end") ?? "auto";
+            const span = gcsComputeSubgridSpan(rs, re);
+            gcsMapSetStr(ctx, map, "grid-template-rows", gcsSerializeSubgridTrackList(alloc, raw_rows, span));
+        }
+    }
+}
+
 fn gcsBuildLiveComputedMap(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -2369,6 +2600,7 @@ fn gcsBuildLiveComputedMap(
             }
         }
     }
+    gcsFixSubgridComputedAxes(ctx, alloc, raw_map, map);
     return map;
 }
 
@@ -4387,17 +4619,16 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
         const rn = JS_Call(ctx, grn_fn, element, 0, unsafe { @ptrCast(&empty_grn[0]) });
         if (jsIsException(rn)) {
             gcsClearEx(ctx);
-        } else if (gcsIsObj(rn)) {
-            const rnt_v = JS_GetPropertyStr(ctx, rn, "nodeType");
-            let rnt: i32 = 0;
-            * = JS_ToInt32(ctx, &rnt, rnt_v);
-            JS_FreeValue(ctx, rnt_v);
-            if (rnt == 9) {
-                live_doc = rn;
-            } else {
-                JS_FreeValue(ctx, rn);
-            }
         } else {
+            if (gcsIsObj(rn)) {
+                const rnt_v = JS_GetPropertyStr(ctx, rn, "nodeType");
+                let rnt: i32 = 0;
+                * = JS_ToInt32(ctx, &rnt, rnt_v);
+                JS_FreeValue(ctx, rnt_v);
+                if (rnt == 9) {
+                    live_doc = JS_DupValue(ctx, rn);
+                }
+            }
             JS_FreeValue(ctx, rn);
         }
     }

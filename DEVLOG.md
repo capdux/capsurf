@@ -326,3 +326,6 @@
 ### Phase 1804–1805 — Shadow `elementFromPoint` +6 & `subgrid`/`css-lists` 零回退加固 (`subtests PASS = 1,647,453`) (2026-12-18)
 - **`fragment_shadow_impl.cp` + `node_dom_core_impl.cp`**：补全 `currentScript` Shadow 隔离、`<slot>` fallback 命中与 `ShadowRoot.elementFromPoint` retargeting，`DocumentOrShadowRoot-prototype-elementFromPoint.html` 升至 `25/41`（`+6` 子测试 / `0` 回退）。
 - **`taffy_driver.cp` + `layout.cp` + `box_builder.cp`**：补齐垂直书写模式 subgrid 轴交换、`grid-template-areas` 父轨道锁、`inline list-item` 标记与 `::before`/`::after` 计数器发射，全量 `subgrid`（`54/99`）与 `css-lists`（`158/182`）零回退。
+
+### Phase 1806 — Subgrid 计算值序列化 (`+2 PASS / 0 回退` → `10,703 / 11,795 = 90.74%`) (2026-12-18)
+- **`window_css_gcs_impl.cp`**：新增 `gcsFixSubgridComputedAxes` 与 `gcsSerializeSubgridTrackList`，按 CSS Grid Level 2 将 `subgrid` 命名线展开/截断为 `span + 1` 组并保留 `repeat(auto-fill, ...)`，`line-names-001.html` 与 `repeat-auto-fill-001.html` 双双转绿（`subgrid` `54→56/99`, `0` 回退）→ **`10,703 / 11,795 = 90.74%`**（`FAIL = 1,092`）。

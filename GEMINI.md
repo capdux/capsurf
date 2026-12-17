@@ -667,3 +667,8 @@
     - **`test/stats.db` 权威字段直查**：表名为 `test_files(suite, path, dir, status, subtests_passed, subtests_total, diff_pixels, elapsed_ms, phase, updated_at, note)`（`path` 不含前导 `/`），SQL 聚类直写正确列名，消除试错往返。
     - **重启恢复先查 `git status --short src/`**：`agy` 重启或切换账号后，先核对工作区已有未提交改动与 `cpc brief`，再向新子智能体分配增量任务，避免重复实现或覆盖前序成果。
 
+  - **定时审计 #19（2026-12-18，Phase 1797–1805，`+8 PASS / +358 子测试 / 0 新增回退` → `10,701/11,795 = 90.72%`，`FAIL=1,094 (<1,100!)`，`subtests PASS=1,647,453`）**：
+    - **子智能体自测强制 `timeout 30`**：给子智能体的 Prompt 必须要求任何 `wpt_native_cli` 诊断命令一律带 `timeout 30 env WPT_THREADS=1` + `ulimit -s unlimited`，彻底消除子智能体因后台探测挂起陷入 `waiting_for_dependents` 长耗时停滞（`1806B` 挂起 1h47m 实证）。
+    - **2s 回归门禁+早止损收益显著**：Phase 1799（`CSS2/tables`、`filter-effects`）与 Phase 1804（`animations_css_impl.cp` 超时）均在 1 轮内拦截回退，保持 `main` 全程零新增回归；WAMR 编译互斥（`multi-memory`/`memory64` vs `FAST_INTERP/SIMD`）一轮查明即止损，避免无效消耗。
+
+
