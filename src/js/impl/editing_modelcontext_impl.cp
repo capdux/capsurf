@@ -4775,7 +4775,76 @@ fn setRangeAroundSelectedNodes(ctx: *JSContext, range: JSValue, first_n: JSValue
 
 fn splitTextNodeBoundary(ctx: *JSContext, doc: JSValue, t: JSValue, sc: JSValue, so: i32, ec: JSValue, eo: i32): JSValue {
     if (!jsIsObj(t) || getPropInt(ctx, t, "nodeType", 0) != 3) return JS_DupValue(ctx, t);
-    if (jsStrictEq(sc, ec)) return JS_DupValue(ctx, t);
+    if (jsStrictEq(sc, ec)) {
+        if (!jsStrictEq(t, sc)) return JS_DupValue(ctx, t);
+        const alloc_s = std.heap.c_allocator;
+        const data_s = getPropCStr(ctx, t, "data");
+        let full_ss: []u8 = [];
+        if (!jsIsUndefined(data_s) && !jsIsNull(data_s)) {
+            if (s := valueToSlice(ctx, data_s, alloc_s)) full_ss = s;
+        }
+        JS_FreeValue(ctx, data_s);
+        defer if (full_ss.len > 0) alloc_s.free(full_ss);
+        const flen_s = utf16LenOfUtf8(full_ss);
+        const c_so = if (so < 0) @as(i32, 0) else if (so > flen_s) flen_s else so;
+        const c_eo = if (eo < c_so) c_so else if (eo > flen_s) flen_s else eo;
+        if (c_eo <= c_so || (c_so == 0 && c_eo == flen_s)) return JS_DupValue(ctx, t);
+        const par = getPropCStr(ctx, t, "parentNode");
+        defer JS_FreeValue(ctx, par);
+        const ct_s = getPropCStr(ctx, doc, "createTextNode");
+        const ins_s = getPropCStr(ctx, par, "insertBefore");
+        const rem_s = getPropCStr(ctx, par, "removeChild");
+        defer JS_FreeValue(ctx, ct_s);
+        defer JS_FreeValue(ctx, ins_s);
+        defer JS_FreeValue(ctx, rem_s);
+        if (!jsIsObj(par) || !JS_IsFunction(ctx, ct_s) || !JS_IsFunction(ctx, ins_s)) return JS_DupValue(ctx, t);
+        const u_so = utf16OffsetToUtf8Byte(full_ss, c_so);
+        const u_eo = utf16OffsetToUtf8Byte(full_ss, c_eo);
+        const before = full_ss[0..u_so];
+        const selected = full_ss[u_so..u_eo];
+        const after = full_ss[u_eo..full_ss.len];
+        if (before.len > 0) {
+            const bj = jsNewString(ctx, before);
+            let ba: [1]JSValue = [bj];
+            const bn = unsafe { JS_Call(ctx, ct_s, doc, 1, @ptrCast(&ba[0])) };
+            JS_FreeValue(ctx, bj);
+            if (!jsIsException(bn)) {
+                let ia: [2]JSValue = [bn, t];
+                const ir = unsafe { JS_Call(ctx, ins_s, par, 2, @ptrCast(&ia[0])) };
+                if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                JS_FreeValue(ctx, bn);
+            } else * = JS_GetException(ctx);
+        }
+        const sj = jsNewString(ctx, selected);
+        let sa: [1]JSValue = [sj];
+        const sn = unsafe { JS_Call(ctx, ct_s, doc, 1, @ptrCast(&sa[0])) };
+        JS_FreeValue(ctx, sj);
+        if (jsIsException(sn)) {
+            * = JS_GetException(ctx);
+            return JS_DupValue(ctx, t);
+        }
+        let ia2: [2]JSValue = [sn, t];
+        const ir2 = unsafe { JS_Call(ctx, ins_s, par, 2, @ptrCast(&ia2[0])) };
+        if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
+        if (after.len > 0) {
+            const aj = jsNewString(ctx, after);
+            let aa: [1]JSValue = [aj];
+            const an = unsafe { JS_Call(ctx, ct_s, doc, 1, @ptrCast(&aa[0])) };
+            JS_FreeValue(ctx, aj);
+            if (!jsIsException(an)) {
+                let ia3: [2]JSValue = [an, t];
+                const ir3 = unsafe { JS_Call(ctx, ins_s, par, 2, @ptrCast(&ia3[0])) };
+                if (jsIsException(ir3)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir3);
+                JS_FreeValue(ctx, an);
+            } else * = JS_GetException(ctx);
+        }
+        if (JS_IsFunction(ctx, rem_s)) {
+            let ra: [1]JSValue = [t];
+            const rr = unsafe { JS_Call(ctx, rem_s, par, 1, @ptrCast(&ra[0])) };
+            if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+        }
+        return sn;
+    }
     const alloc = std.heap.c_allocator;
     const is_start = jsStrictEq(t, sc) && so > 0;
     const is_end = jsStrictEq(t, ec) && eo > 0;
@@ -5240,6 +5309,7 @@ fn subtreeContainsAnySelected(ctx: *JSContext, root: JSValue, selected_opt: (*co
 
 fn flattenSameSubSupChildren(ctx: *JSContext, parent_elem: JSValue, tag: []const u8, alloc: std.mem.Allocator) {
     if (!std.mem.eql(u8, tag, "sub") && !std.mem.eql(u8, tag, "sup")) return;
+    const opp_tag: []const u8 = if (std.mem.eql(u8, tag, "sub")) "sup" else "sub";
     let kids = std.ArrayListUnmanaged(JSValue).empty;
     defer freeJSValueList(ctx, &kids);
     collectNodeChildren(ctx, parent_elem, &kids);
@@ -5255,6 +5325,32 @@ fn flattenSameSubSupChildren(ctx: *JSContext, parent_elem: JSValue, tag: []const
             unwrapPreservingChildren(ctx, ch);
         }
     }
+    if (elemAttrCount(ctx, parent_elem) == 0) {
+        let rem_kids = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &rem_kids);
+        collectNodeChildren(ctx, parent_elem, &rem_kids);
+        if (rem_kids.items.len > 0) {
+            let all_opp = true;
+            let ri: usize = 0;
+            while (ri < rem_kids.items.len) : (ri += 1) {
+                const rch = rem_kids.items[ri];
+                if (getPropInt(ctx, rch, "nodeType", 0) != 1) {
+                    all_opp = false;
+                    break;
+                }
+                const rtag = getNodeTagLower(ctx, rch, alloc);
+                const is_opp = std.mem.eql(u8, rtag, opp_tag);
+                if (rtag.len > 0) alloc.free(rtag);
+                if (!is_opp) {
+                    all_opp = false;
+                    break;
+                }
+            }
+            if (all_opp) {
+                unwrapPreservingChildren(ctx, parent_elem);
+            }
+        }
+    }
 }
 
 fn pushDownStyleAlongPath(
@@ -5265,6 +5361,7 @@ fn pushDownStyleAlongPath(
     cmd: []const u8,
     selected_opt: (*const std.ArrayListUnmanaged(JSValue))?,
     style_with_css: bool,
+    use_td_line: bool,
 ) {
     const canonical_tag = commandTagName(cmd);
     if (canonical_tag.len == 0) return;
@@ -5289,6 +5386,9 @@ fn pushDownStyleAlongPath(
             if (isNodeStyledForCommand(ctx, ch, cmd)) continue;
             const w = createStyleWrapperForCmd(ctx, doc, cmd, canonical_tag, style_with_css);
             if (jsIsObj(w)) {
+                if (use_td_line) {
+                    callSetAttribute(ctx, w, "style", "text-decoration-line: line-through");
+                }
                 const app_fn = getPropCStr(ctx, w, "appendChild");
                 if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn)) {
                     let ia: [2]JSValue = [w, ch];
@@ -5389,7 +5489,7 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
         }
         if (is_non_span_td) {
             clearTextDecoPropOnElem(ctx, cur, cmd, alloc);
-            pushDownStyleAlongPath(ctx, doc, cur, node, cmd, selected_opt, style_with_css);
+            pushDownStyleAlongPath(ctx, doc, cur, node, cmd, selected_opt, style_with_css, false);
             JS_FreeValue(ctx, cur);
             cur = next;
             continue;
@@ -5516,10 +5616,10 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
                                     }
                                 }
                                 JS_FreeValue(ctx, app_l);
-                                flattenSameSubSupChildren(ctx, left_clone, cur_tag, alloc);
                                 let ia: [2]JSValue = [left_clone, cur];
                                 const ir = unsafe { JS_Call(ctx, ins_p, next, 2, @ptrCast(&ia[0])) };
                                 if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                                flattenSameSubSupChildren(ctx, left_clone, cur_tag, alloc);
                                 JS_FreeValue(ctx, left_clone);
                             } else if (jsIsException(left_clone)) {
                                 * = JS_GetException(ctx);
@@ -5572,7 +5672,8 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
                                 "superscript"
                             else
                                 cmd;
-                            pushDownStyleAlongPath(ctx, doc, branch, node, push_cmd, selected_opt, style_with_css);
+                            const use_td_line = style_with_css && std.mem.eql(u8, cmd, "strikethrough") && std.mem.eql(u8, cur_tag, "s");
+                            pushDownStyleAlongPath(ctx, doc, branch, node, push_cmd, selected_opt, style_with_css, use_td_line);
                         }
                     }
                     if (cs := cur_style) alloc.free(cs);

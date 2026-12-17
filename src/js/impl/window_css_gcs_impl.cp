@@ -1376,6 +1376,8 @@ fn gcsTryNativeComputedProp(
     if (anim_style_attr.len > 0) {
         if (gcsContainsAsciiCI(anim_style_attr, "animation") || gcsContainsAsciiCI(anim_style_attr, "transition") ||
             gcsContainsAsciiCI(anim_style_attr, "var(") || gcsContainsAsciiCI(anim_style_attr, "env(") ||
+            gcsContainsAsciiCI(anim_style_attr, "attr(") || gcsContainsAsciiCI(anim_style_attr, "calc-mix(") ||
+            gcsContainsAsciiCI(anim_style_attr, "if(") ||
             gcsHasWordCI(anim_style_attr, "inherit") || gcsHasWordCI(anim_style_attr, "unset") ||
             gcsContainsAsciiCI(anim_style_attr, "revert")) {
             return null;
@@ -1616,6 +1618,7 @@ fn gcsTryNativeComputedProp(
         return null;
     }
     if (gcsContainsAsciiCI(res, "var(") || gcsContainsAsciiCI(res, "env(") ||
+        gcsContainsAsciiCI(res, "attr(") || gcsContainsAsciiCI(res, "calc-mix(") ||
         gcsContainsAsciiCI(res, "calc(") || gcsContainsAsciiCI(res, "min(") ||
         gcsContainsAsciiCI(res, "max(") || gcsContainsAsciiCI(res, "clamp(") ||
         gcsContainsAsciiCI(res, "round(") || gcsContainsAsciiCI(res, "mod(") ||
@@ -1677,7 +1680,7 @@ fn gcsTryNativeComputedProp(
 
     if (is_box_geom) {
         if (anim_style_attr.len > 0) {
-            if (gcsContainsAsciiCI(anim_style_attr, "calc(") || gcsContainsAsciiCI(anim_style_attr, "min(") ||
+            if (gcsContainsAsciiCI(anim_style_attr, "calc(") || gcsContainsAsciiCI(anim_style_attr, "calc-mix(") || gcsContainsAsciiCI(anim_style_attr, "min(") ||
                 gcsContainsAsciiCI(anim_style_attr, "max(") || gcsContainsAsciiCI(anim_style_attr, "clamp(") ||
                 gcsContainsAsciiCI(anim_style_attr, "round(") || gcsContainsAsciiCI(anim_style_attr, "mod(") ||
                 gcsContainsAsciiCI(anim_style_attr, "rem(") || gcsContainsAsciiCI(anim_style_attr, "abs(") ||
@@ -2344,6 +2347,11 @@ fn gcsBuildLiveComputedMap(
         * = JS_SetPropertyStr(ctx, map, "_calcMixWidth", jsTrue());
     }
     JS_FreeValue(ctx, raw_cmw);
+    const raw_arw = JS_GetPropertyStr(ctx, raw_map, "_attrResolvedWidth");
+    if (JS_ToBool(ctx, raw_arw) != 0) {
+        * = JS_SetPropertyStr(ctx, map, "_attrResolvedWidth", jsTrue());
+    }
+    JS_FreeValue(ctx, raw_arw);
 
     let ap_args: [3]JSValue = [element, map, jp];
     const ap_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_args[0]) });

@@ -2187,9 +2187,22 @@ fn hasCalcCall(s: []const u8): bool {
 fn hasVarOrEnvCall(s: []const u8): bool {
     if (s.len < 4) return false;
     let i: usize = 0;
-    while (i + 4 <= s.len) : (i += 1) {
+    let in_q: u8 = 0;
+    while (i < s.len) : (i += 1) {
         const ch = s[i];
-        if ((ch == 'v' || ch == 'V' || ch == 'e' || ch == 'E') &&
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i + 4 <= s.len && (ch == 'v' || ch == 'V' || ch == 'e' || ch == 'E') &&
             (ccStartsWithIgnoreCase(s[i..], "var(") || ccStartsWithIgnoreCase(s[i..], "env("))) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
         } else if (i + 6 <= s.len && (ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
@@ -2202,9 +2215,22 @@ fn hasVarOrEnvCall(s: []const u8): bool {
 fn ccHasAttrCall(s: []const u8): bool {
     if (s.len < 5) return false;
     let i: usize = 0;
-    while (i + 5 <= s.len) : (i += 1) {
+    let in_q: u8 = 0;
+    while (i < s.len) : (i += 1) {
         const ch = s[i];
-        if ((ch == 'a' || ch == 'A') && ccStartsWithIgnoreCase(s[i..], "attr(")) {
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i + 5 <= s.len && (ch == 'a' || ch == 'A') && ccStartsWithIgnoreCase(s[i..], "attr(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
         }
     }
@@ -3730,14 +3756,16 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
         let win_special = false;
         let win_has_var = false;
         let win_has_if = false;
+        let win_has_attr = false;
         if (w := win_opt) {
             win_has_if = ccHasIfCall(w.value);
+            win_has_attr = ccHasAttrCall(w.value);
             win_has_var = hasVarOrEnvCall(w.value);
             const wlow = ccToLowerAlloc(alloc, ccTrim(w.value));
             win_special = win_has_var || isWideKw(wlow);
         }
 
-        if (win_has_if && !(val_is_str && ccHasIfCall(val_s))) {
+        if ((win_has_if || win_has_attr) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s)))) {
             return JS_DupValue(ctx, val_js);
         }
 
@@ -3796,7 +3824,7 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
     const win_opt = findWinningDecl(cctx, el, prop, &cascade, 2.0e9, 2000000000, &empty_skip);
 
     if (win := win_opt) {
-        if (ccHasIfCall(win.value) && !(val_is_str && ccHasIfCall(val_s))) {
+        if ((ccHasIfCall(win.value) || ccHasAttrCall(win.value)) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s)))) {
             return JS_DupValue(ctx, val_js);
         }
         const wlow = ccToLowerAlloc(alloc, ccTrim(win.value));

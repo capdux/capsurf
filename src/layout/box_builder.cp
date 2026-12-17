@@ -21,7 +21,7 @@ import {
 pub const NULL_BOX_ID: u32 = 0;
 pub const MAX_BOX_TREE_DEPTH: u32 = 256;
 
-const DEFAULT_INITIAL_CV: stylo.ComputedValues = stylo.ComputedValues.initial();
+const default_initial_cv: stylo.ComputedValues = stylo.ComputedValues.initial();
 
 /// Normalized CSS layout box kind assigned during box construction.
 pub enum BoxKind: u8 {
@@ -599,7 +599,7 @@ fn bb_getComputedValues(styles: []const stylo.ComputedValues, dom_node: u32): *c
     if (idx < styles.len) {
         return &styles[idx];
     }
-    return &DEFAULT_INITIAL_CV;
+    return &default_initial_cv;
 }
 
 fn bb_anonymousTableStyle(parent: *const stylo.ComputedValues, display: LayoutDisplay): ResolvedLayoutStyle {

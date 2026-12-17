@@ -359,3 +359,7 @@
 ### Phase 1816 — `10,738 / 11,795 (91.04%)` (`+3 PASS / +249 子测试 / 0 回退`)！ (2026-12-18)
 - **`css/css-values/attr-*` 双杀（`+2 PASS / 0 回退`）**：`resolveInlineStyleUrlsImpl` 跳过 `--*` URL 加引号 + `ccResolveAttrExpressionsDepth` 递归展开嵌套 `attr()`，`attr-css-wide-keywords` (**`21/21`**) 与 `attr-security-if` (**`14/14`**) 双双满贯。
 - **`editing/run/` `+241` 子测试零回退**：`underline.html?1-1000` (**`1000/1000 PASS`**)，`subscript` 飙升至 **`1235/1241`**（`+87`，仅差 6 项），`superscript` 飙升至 **`1267/1273`**（`+87`，仅差 6 项），`strikethrough?1-1000` 飙升至 **`996/1000`**（仅差 4 项）！全库 **`10,738 / 11,795 = 91.04%`**（`FAIL = 1,057`, `subtests PASS = 1,647,941`）。
+
+### Phase 1818 — 突破 **`91.1%`** (`10,742 / 11,795`, `+5 / -1 = +4 净 PASS / +47 子测试`)！ (2026-12-18)
+- **`editing/run/` 三连满分通关（`+3 PASS / 0 回退` → `19/120`）**：`subscript.html` (**`1241/1241`**)、`superscript.html` (**`1273/1273`**)、`strikethrough.html?1-1000` (**`1000/1000`**) 全部一次收官。
+- **`css/css-values/` `calc-mix` 双满贯（`+2 PASS`）**：`gcsTryNativeFastPath` 对 `calc-mix(`/`attr(`/`if(` 正确 bailout，`calc-mix-computed` (**`53/53`**) 与 `calc-mix-serialize` (**`128/128`**) 双双满贯；`attr-all-types` 升至 `167/179` (`+14`)，`attr-cycle` 升至 **`36/37`** (`+16`，仅差 1 项；`attr-argument-grammar` 暂为 `14/15`)。全库 **`10,742 / 11,795 = 91.07% (91.1%)`**（`FAIL = 1,053`, `subtests PASS = 1,647,959`）。

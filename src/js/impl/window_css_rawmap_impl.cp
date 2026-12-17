@@ -3217,7 +3217,10 @@ fn rwMatchSingleAttrType(st: *VarResolverState, raw_branch: []const u8, sub_val:
     let br = rwTrim(raw_branch);
     if (br.len == 0) return null;
     const is_list = br[br.len - 1] == '+' || br[br.len - 1] == '#';
-    if (is_list) br = rwTrim(br[0 .. br.len - 1]);
+    if (is_list) {
+        if (br.len < 2 || rwIsWs(br[br.len - 2])) return null;
+        br = br[0 .. br.len - 1];
+    }
 
     if (std.mem.eql(u8, br, "*")) {
         if (sub_val.len > 0) {
@@ -3251,16 +3254,32 @@ fn rwMatchSingleAttrType(st: *VarResolverState, raw_branch: []const u8, sub_val:
         return null;
     }
     if (std.mem.eql(u8, br, "<integer>")) {
-        if (rwIsAttrIntegerStr(sub_val) || rwIsAttrMathFn(sub_val)) {
+        if (rwIsAttrIntegerStr(sub_val)) {
             out_tainted.* = true;
             return sub_val;
+        }
+        if (rwIsAttrMathFn(sub_val)) {
+            if (mres := rwEvalCssMathFull(st.alloc, sub_val, 16.0, 1.0, 1.0)) {
+                if (mres.unit == .none && !mres.has_px && !mres.has_pct) {
+                    out_tainted.* = true;
+                    return sub_val;
+                }
+            }
         }
         return null;
     }
     if (std.mem.eql(u8, br, "<number>")) {
-        if (rwIsAttrNumericStr(sub_val) || rwIsAttrMathFn(sub_val)) {
+        if (rwIsAttrNumericStr(sub_val)) {
             out_tainted.* = true;
             return sub_val;
+        }
+        if (rwIsAttrMathFn(sub_val)) {
+            if (mres := rwEvalCssMathFull(st.alloc, sub_val, 16.0, 1.0, 1.0)) {
+                if (mres.unit == .none && !mres.has_px && !mres.has_pct) {
+                    out_tainted.* = true;
+                    return sub_val;
+                }
+            }
         }
         return null;
     }
@@ -3268,8 +3287,23 @@ fn rwMatchSingleAttrType(st: *VarResolverState, raw_branch: []const u8, sub_val:
         std.mem.eql(u8, br, "<angle>") || std.mem.eql(u8, br, "<time>")) {
         if (sub_val.len == 0) return null;
         if (rwIsAttrMathFn(sub_val)) {
-            out_tainted.* = true;
-            return sub_val;
+            if (mres := rwEvalCssMathFull(st.alloc, sub_val, 16.0, 1.0, 1.0)) {
+                const ok_m = if (std.mem.eql(u8, br, "<length>"))
+                    (mres.unit == .px && !mres.has_pct)
+                else if (std.mem.eql(u8, br, "<percentage>"))
+                    (mres.unit == .pct && !mres.has_px)
+                else if (std.mem.eql(u8, br, "<length-percentage>"))
+                    (mres.unit == .px || mres.unit == .pct)
+                else if (std.mem.eql(u8, br, "<angle>"))
+                    (mres.unit == .deg)
+                else
+                    (mres.unit == .sec);
+                if (ok_m) {
+                    out_tainted.* = true;
+                    return sub_val;
+                }
+            }
+            return null;
         }
         if (nu := rwParseAttrNumAndUnit(sub_val)) {
             const unit_low = rwToLowerAlloc(st.alloc, nu.unit);
@@ -3518,6 +3552,14 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
         if (rwIsQuotedCssString(sub_val)) return sub_val;
         return rwQuoteEscapeAttrStr(st.alloc, attr_val.?);
     }
+    if (rwIsAttrUnitType(type_part)) {
+        if (sub_val.len > 0 && rwIsAttrNumericStr(sub_val)) {
+            const suffix = if (std.mem.eql(u8, type_part, "q")) "Q" else type_part;
+            out_tainted.* = true;
+            return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ sub_val, suffix }) catch null;
+        }
+        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
+    }
     if (!rwHasBalancedSyntax(sub_val)) {
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
@@ -3530,8 +3572,7 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
         * = st.visiting_set.remove(attr_visit_key);
         if (sub_tainted) out_tainted.* = true;
         if (sub_res_opt == null) {
-            if (st.cycled_custom.contains(attr_visit_key) ||
-                (st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]))) {
+            if (st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1])) {
                 return null;
             }
             return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
@@ -3554,15 +3595,6 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
                 }
                 b_start = bi + 1;
             }
-        }
-        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
-    }
-
-    if (rwIsAttrUnitType(type_part)) {
-        if (sub_val.len > 0 && rwIsAttrNumericStr(sub_val)) {
-            const suffix = if (std.mem.eql(u8, type_part, "q")) "Q" else type_part;
-            out_tainted.* = true;
-            return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ sub_val, suffix }) catch null;
         }
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
@@ -3900,7 +3932,8 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 d -= 1;
             }
         }
-        if ((is_ident || is_random_item || is_attr || is_if) && d != 0) return null;
+        if ((is_ident || is_random_item || is_if) && d != 0) return null;
+        if (is_attr && d != 0 && j < val.len) return null;
         const inside = if (d == 0) val[idx + prefix_len .. j - 1] else val[idx + prefix_len .. j];
 
         if (is_random_item) {
@@ -4661,8 +4694,25 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         } else {
                             invalid = true;
                         }
-                    } else if (rwIsStandardComputedLonghand(item.key) && !rwHasMathOrSiblingOrAttrFn(res_opt.?) && !rwCssSupports2(ctx, global_obj, item.key, res_opt.?)) {
-                        invalid = true;
+                    } else if (rwIsStandardComputedLonghand(item.key)) {
+                        if (!rwHasMathOrSiblingOrAttrFn(res_opt.?)) {
+                            if (!rwCssSupports2(ctx, global_obj, item.key, res_opt.?)) {
+                                invalid = true;
+                            }
+                        } else if (rwIsAttrMathFn(res_opt.?)) {
+                            if (rwEqlIgnoreCase(item.key, "font-style")) {
+                                invalid = true;
+                            } else if (rwEqlIgnoreCase(item.key, "width") || rwEqlIgnoreCase(item.key, "height") ||
+                                rwEqlIgnoreCase(item.key, "min-width") || rwEqlIgnoreCase(item.key, "max-width") ||
+                                rwEqlIgnoreCase(item.key, "min-height") || rwEqlIgnoreCase(item.key, "max-height") ||
+                                rwEqlIgnoreCase(item.key, "font-size")) {
+                                if (mres := rwEvalCssMathFull(alloc, res_opt.?, 16.0, 1.0, 1.0)) {
+                                    if (mres.unit == .none && !mres.has_px && !mres.has_pct) {
+                                        invalid = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -4678,6 +4728,9 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
             } else {
                 const res = res_opt.?;
                 rwMapSetStr(ctx, computed_map, item.key, res);
+                if (rwEqlIgnoreCase(item.key, "width") && rwIndexOfIgnoreCase(item.str_val, "attr(") != null) {
+                    * = JS_SetPropertyStr(ctx, computed_map, "_attrResolvedWidth", jsBool(true));
+                }
                 if (has_exp_fn) {
                     const j_k = jsNewString(ctx, item.key);
                     const j_r = jsNewString(ctx, res);
@@ -6476,6 +6529,11 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                         * = JS_SetPropertyStr(ctx, cloned, "_calcMixWidth", jsBool(true));
                     }
                     JS_FreeValue(ctx, f_cmw);
+                    const f_arw = rwGetPropStr(ctx, f_cache, "attrResolvedWidth");
+                    if (JS_ToBool(ctx, f_arw) > 0) {
+                        * = JS_SetPropertyStr(ctx, cloned, "_attrResolvedWidth", jsBool(true));
+                    }
+                    JS_FreeValue(ctx, f_arw);
                     return cloned;
                 }
             }
@@ -7293,6 +7351,9 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         const c_cmw = rwGetPropStr(ctx, computed_map, "_calcMixWidth");
         const has_cmw = JS_ToBool(ctx, c_cmw) > 0;
         JS_FreeValue(ctx, c_cmw);
+        const c_arw = rwGetPropStr(ctx, computed_map, "_attrResolvedWidth");
+        const has_arw = JS_ToBool(ctx, c_arw) > 0;
+        JS_FreeValue(ctx, c_arw);
 
         const f_obj = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, f_obj, "domEpoch", jsFloat(cur_dom_epoch));
@@ -7306,6 +7367,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, f_obj, "impKeys", full_imp);
         * = JS_SetPropertyStr(ctx, f_obj, "varTemplates", full_tpl);
         * = JS_SetPropertyStr(ctx, f_obj, "calcMixWidth", jsBool(has_cmw));
+        * = JS_SetPropertyStr(ctx, f_obj, "attrResolvedWidth", jsBool(has_arw));
         * = JS_SetPropertyStr(ctx, element, full_cache_prop_opt.?, f_obj);
     } else if (full_cache_prop_opt != null && rwIsValidObj(element) && rwGetIntProp(ctx, element, "nodeType", 0) == 1) {
         rwDeletePropStr(ctx, element, full_cache_prop_opt.?);
