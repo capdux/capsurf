@@ -393,3 +393,7 @@
 - `src/eval/wpt_native_runner.cp`: Implement `/common/dispatcher/dispatcher.py`, `/remote-context-helper/resources/executor-window.py`, `/support/download_stash.py`, `__capsurf_open_popup`, and `allow-downloads` sandbox checks.
 - `src/js/impl/html_image_iframe_impl.cp`: Support `_isTopLevelPopup` and `CSP sandbox` header propagation (`iframe_sandbox_anchor_download_allow_downloads.tentative.html` `6/6 PASS`, `sandbox-top-navigation-*.tentative.sub.window.html` `9/10 PASS` — **+10 PASS / +15 subtests / 0 reg**).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,686/11,795 = 90.60%`, `FAIL=1,109`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,070`).
+
+### Phase 1793 — CSS Values `attr()` Validation & Fallback (`90.62%`, `0` Regressions) (2026-12-18)
+- `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/css_style_decl_impl.cp`, `src/js/impl/cssom_style_decl_impl.cp`, `src/js/impl/window_css_rawmap_impl.cp`: Add CSS Values 5 `attr(...)` grammar validation (`isValidAttrSyntaxType`/`isValidAttrCalls`), inline style & CSSOM bypasses, `var()` head substitution, and fallback on unknown types (`attr-pseudo-element-placeholder.html` `1/1 PASS`, `attr-revert-rule.html` `1/1 PASS`, `attr-all-types.html` `103→115/179`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,688/11,795 = 90.62%`, `FAIL=1,107`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,084`).

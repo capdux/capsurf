@@ -2272,6 +2272,127 @@ fn isValidIdentFnCalls(raw: []const u8): bool {
     return found;
 }
 
+fn isValidAttrSyntaxType(raw_syn: []const u8): bool {
+    const syn = trimCss(raw_syn);
+    if (syn.len == 0) return false;
+    if (std.mem.eql(u8, syn, "*")) return true;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= syn.len) : (i += 1) {
+        if (i == syn.len || syn[i] == '|') {
+            const branch = trimCss(syn[start..i]);
+            if (branch.len == 0) return false;
+            if (eqlIgnoreCase(branch, "string")) return false;
+            let b = branch;
+            if (b.len > 1 && (b[b.len - 1] == '+' || b[b.len - 1] == '#')) {
+                b = trimCss(b[0 .. b.len - 1]);
+                if (b.len == 0) return false;
+            }
+            if (b[0] == '<') {
+                if (b.len < 3 || b[b.len - 1] != '>') return false;
+                const inner = b[1 .. b.len - 1];
+                const known: [17][]const u8 = [
+                    "length", "number", "percentage", "length-percentage", "color",
+                    "image", "url", "integer", "angle", "time", "resolution",
+                    "transform-function", "transform-list", "custom-ident", "ident",
+                    "string", "syntax",
+                ];
+                let ok = false;
+                for (k of known) {
+                    if (eqlIgnoreCase(inner, k)) { ok = true; break; }
+                }
+                if (!ok) return false;
+            }
+            start = i + 1;
+        }
+    }
+    return true;
+}
+
+fn isValidSingleAttrBody(inner: []const u8): bool {
+    let comma_idx: usize? = null;
+    let cd: i32 = 0;
+    let csq = false;
+    let cdq = false;
+    let k: usize = 0;
+    while (k < inner.len) : (k += 1) {
+        const ch = inner[k];
+        if (csq) { if (ch == '\\' && k + 1 < inner.len) { k += 1; continue; } if (ch == '\'') csq = false; continue; }
+        if (cdq) { if (ch == '\\' && k + 1 < inner.len) { k += 1; continue; } if (ch == '"') cdq = false; continue; }
+        if (ch == '\'') { csq = true; continue; }
+        if (ch == '"') { cdq = true; continue; }
+        if (ch == '(' || ch == '[' || ch == '{') { cd += 1; continue; }
+        if (ch == ')' || ch == ']' || ch == '}') { if (cd > 0) cd -= 1; continue; }
+        if (ch == ',' && cd == 0) { comma_idx = k; break; }
+    }
+    const head = trimCss(if (ci := comma_idx) inner[0..ci] else inner);
+    if (head.len == 0) return false;
+    let pos: usize = 0;
+    if (startsWithIgnoreCase(head, "var(")) {
+        let vd: i32 = 1;
+        pos = 4;
+        while (pos < head.len && vd > 0) : (pos += 1) {
+            if (head[pos] == '(') vd += 1 else if (head[pos] == ')') vd -= 1;
+        }
+        if (vd != 0) return false;
+    } else {
+        while (pos < head.len && !isCssWs(head[pos])) : (pos += 1) {}
+        const aname = head[0..pos];
+        if (aname.len == 0) return false;
+        for (ac of aname) {
+            if (!isIdentChar(ac) && ac != '|' && ac != '*' && ac < 0x80) return false;
+        }
+    }
+    const rest = trimCss(head[pos..]);
+    if (rest.len == 0) return true;
+    if (startsWithIgnoreCase(rest, "var(")) return true;
+    if (eqlIgnoreCase(rest, "raw-string")) return true;
+    if (eqlIgnoreCase(rest, "string")) return false;
+    if (startsWithIgnoreCase(rest, "type(") && rest[rest.len - 1] == ')') {
+        return isValidAttrSyntaxType(rest[5 .. rest.len - 1]);
+    }
+    if (rest[0] == '%') return rest.len == 1;
+    for (rc of rest) {
+        if (!isIdentChar(rc) && rc < 0x80) return false;
+    }
+    return true;
+}
+
+fn isValidAttrCalls(raw: []const u8): bool {
+    let i: usize = 0;
+    let found = false;
+    while (i + 5 <= raw.len) : (i += 1) {
+        if (eqlIgnoreCase(raw[i .. i + 5], "attr(") && (i == 0 || !isIdentChar(raw[i - 1]))) {
+            found = true;
+            let d: i32 = 1;
+            let in_sq = false;
+            let in_dq = false;
+            let j: usize = i + 5;
+            while (j < raw.len && d > 0) : (j += 1) {
+                const c = raw[j];
+                if (in_sq) {
+                    if (c == '\\' && j + 1 < raw.len) { j += 1; continue; }
+                    if (c == '\'') in_sq = false;
+                    continue;
+                }
+                if (in_dq) {
+                    if (c == '\\' && j + 1 < raw.len) { j += 1; continue; }
+                    if (c == '"') in_dq = false;
+                    continue;
+                }
+                if (c == '\'') { in_sq = true; continue; }
+                if (c == '"') { in_dq = true; continue; }
+                if (c == '(') d += 1
+                else if (c == ')') d -= 1;
+            }
+            if (d != 0 || in_sq || in_dq) return false;
+            if (!isValidSingleAttrBody(raw[i + 5 .. j - 1])) return false;
+            i = j - 1;
+        }
+    }
+    return found;
+}
+
 fn isValidInheritCalls(raw: []const u8): bool {
     let i: usize = 0;
     let found = false;
@@ -4916,6 +5037,9 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (containsFuncIgnoreCase(trimmed, "ident")) {
         return isValidCustomDeclValue(trimmed, false) && isValidIdentFnCalls(trimmed);
+    }
+    if (containsFuncIgnoreCase(trimmed, "attr") && !std.mem.eql(u8, prop, "content")) {
+        return isValidCustomDeclValue(trimmed, false) && isValidAttrCalls(trimmed);
     }
     if (!startsWith(prop, "--") && containsStr(trimmed, "%") &&
         !containsFuncIgnoreCase(trimmed, "var") && !containsFuncIgnoreCase(trimmed, "env") && !containsFuncIgnoreCase(trimmed, "attr")) {
@@ -8030,7 +8154,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             if (startsWithIgnoreCase(tk, "counters(") || startsWithIgnoreCase(tk, "counter(")) {
                 if (!isValidCounterFunction(vctx.alloc, tk)) return false;
             } else if (startsWithIgnoreCase(tk, "attr(") && endsWith(tk, ")")) {
-                if (trimCss(tk[5 .. tk.len - 1]).len == 0) return false;
+                if (!isValidAttrCalls(tk)) return false;
             } else if (eqlIgnoreCase(tk, "none") || eqlIgnoreCase(tk, "normal")) {
                 if (main_toks.len > 1) return false;
             }

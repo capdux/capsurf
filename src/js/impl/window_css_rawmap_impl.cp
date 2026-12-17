@@ -2387,15 +2387,44 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const
         }
     }
 
-    const main_part = rwTrim(if (c := comma_idx) inside[0..c] else inside);
+    let main_part = rwTrim(if (c := comma_idx) inside[0..c] else inside);
     const has_fallback = comma_idx != null;
     const fallback = if (c := comma_idx) rwStripLeadingWsAndComments(inside[c + 1 ..]) else "";
 
     if (main_part.len == 0) return null;
+    if (rwHasVarOrEnvCall(main_part)) {
+        const sub_main_opt = rwSubstituteStr(st, main_part, depth + 1);
+        if (sub_main_opt == null) return null;
+        const sm = rwTrim(sub_main_opt.?);
+        if (sm.len == 0) return null;
+        // Comma introduced by var() expansion in attr() argument head is invalid
+        let mq: u8 = 0;
+        let md: i32 = 0;
+        let mi: usize = 0;
+        while (mi < sm.len) : (mi += 1) {
+            const mc = sm[mi];
+            if (mq != 0) {
+                if (mc == '\\' && mi + 1 < sm.len) { mi += 1; continue; }
+                if (mc == mq) mq = 0;
+            } else if (mc == '"' || mc == '\'') {
+                mq = mc;
+            } else if (mc == '(') {
+                md += 1;
+            } else if (mc == ')') {
+                if (md > 0) md -= 1;
+            } else if (mc == ',' && md == 0) {
+                return null;
+            }
+        }
+        main_part = sm;
+    }
     let ti: usize = 0;
     while (ti < main_part.len && !rwIsWs(main_part[ti])) : (ti += 1) {}
     const attr_name = main_part[0..ti];
     if (attr_name.len == 0) return null;
+    for (ac of attr_name) {
+        if (!rwIsIdentChar(ac) && ac != '|' && ac != '*' && ac < 0x80) return null;
+    }
 
     const rest_raw = rwTrim(main_part[ti..]);
     const type_part = rwToLowerAlloc(st.alloc, rest_raw);
@@ -2480,7 +2509,11 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const
 
     const sub_val = rwTrim(sub_res.?);
     if (std.mem.eql(u8, type_part, "type(*)")) {
+        if (rwIndexOf(type_part, "color") != null || rwIndexOf(type_part, "image") != null ||
+        rwIndexOf(type_part, "resolution") != null || rwIndexOf(type_part, "transform") != null) {
         return sub_val;
+    }
+    return rwEvalAttrFallback(st, has_fallback, fallback, depth);
     }
     if (rwIndexOf(type_part, "string") != null) {
         if (rwIsQuotedCssString(sub_val)) return sub_val;
@@ -2520,7 +2553,11 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const
         }
         return rwEvalAttrFallback(st, has_fallback, fallback, depth);
     }
-    return sub_val;
+    if (rwIndexOf(type_part, "color") != null || rwIndexOf(type_part, "image") != null ||
+        rwIndexOf(type_part, "resolution") != null || rwIndexOf(type_part, "transform") != null) {
+        return sub_val;
+    }
+    return rwEvalAttrFallback(st, has_fallback, fallback, depth);
 }
 
 fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const u8)? {

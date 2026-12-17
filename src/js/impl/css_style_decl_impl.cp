@@ -96,6 +96,10 @@ fn hasVarCall(s: []const u8): bool {
     return containsIgnoreCase(s, "var(");
 }
 
+fn hasAttrCall(s: []const u8): bool {
+    return containsIgnoreCase(s, "attr(");
+}
+
 fn hasEnvCall(s: []const u8): bool {
     return containsIgnoreCase(s, "env(");
 }
@@ -337,7 +341,7 @@ fn isValidInlinePropValue(ctx: *JSContext, global_obj: JSValue, key: []const u8,
 }
 
 fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, v: []const u8, out: *([]const u8)) {
-    if (std.mem.startsWith(u8, key, "--") || hasVarCall(v)) {
+    if (std.mem.startsWith(u8, key, "--") || hasVarCall(v) || hasAttrCall(v)) {
         out.* = alloc.dupe(u8, v) catch "";
         return;
     }
@@ -744,7 +748,7 @@ fn setEntryWithShorthand(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
     }
     if (!std.mem.startsWith(u8, key, "--")) {
         let expanded_opt = callExpandShorthand(ctx, alloc, global_obj, key, norm_v);
-        const is_pending_var = hasVarCall(norm_v);
+        const is_pending_var = hasVarCall(norm_v) || hasAttrCall(norm_v);
         if (expanded_opt == null && is_pending_var) {
             if (lhs := getShorthandLonghands(ctx, alloc, global_obj, key)) {
                 let tmp = std.ArrayListUnmanaged(ExpandedPair).empty;
@@ -948,7 +952,7 @@ fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue,
         if (v.len == 0) continue;
         if (v[0] == ':') continue;
         if (!isCssPropSupported(ctx, global_obj, k) && lookupLegacyAlias(k) == null) continue;
-        if (hasVarCall(v) && !isValidInlinePropValue(ctx, global_obj, k, v)) continue;
+        if ((hasVarCall(v) || hasAttrCall(v)) && !isValidInlinePropValue(ctx, global_obj, k, v)) continue;
         if (std.mem.eql(u8, k, "all") || std.mem.eql(u8, k, "place-self") ||
             std.mem.eql(u8, k, "place-items") || std.mem.eql(u8, k, "place-content"))
         {
@@ -959,7 +963,7 @@ fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue,
             std.mem.eql(u8, k, "columns") || std.mem.eql(u8, k, "border-color") ||
             std.mem.eql(u8, k, "border-style") || std.mem.eql(u8, k, "border-width") ||
             std.mem.eql(u8, k, "overscroll-behavior") || std.mem.eql(u8, k, "overflow") ||
-            (hasVarCall(v) && (std.mem.eql(u8, k, "margin") || std.mem.eql(u8, k, "padding") || getShorthandLonghands(ctx, alloc, global_obj, k) != null)))
+            ((hasVarCall(v) || hasAttrCall(v)) && (std.mem.eql(u8, k, "margin") || std.mem.eql(u8, k, "padding") || getShorthandLonghands(ctx, alloc, global_obj, k) != null)))
         {
             setEntryWithShorthand(ctx, alloc, global_obj, &map, k, raw_key, v, pri);
         } else {

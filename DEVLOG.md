@@ -294,3 +294,7 @@
 ### Phase 1792 — 突破 **`90.60%`** (`10,686 / 11,795`)！ (2026-12-18)
 - **`RemoteContextHelper` + `sandbox-top-navigation-*` 一发十杀（`+10 PASS / +15 子测试 / 0 回退`）** → **`10,686 / 11,795 = 90.60%`**（`FAIL=1,109`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,070`）。
 - 原生打通 `/common/dispatcher/dispatcher.py`、`executor-window.py`、`__capsurf_open_popup`、`_isTopLevelPopup` 与 `CSP sandbox`，一次翻盘 `sandbox-top-navigation-*` `9/10` + `iframe_sandbox_anchor_download_allow_downloads` `6/6`。
+
+### Phase 1793 (2026-12-18)
+- 再斩 **`+2 PASS / +14 子测试 / 0 回退`** → **`10,688 / 11,795 = 90.62%`**（`FAIL=1,107`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,084`）：`attr-pseudo-element-placeholder.html`、`attr-revert-rule.html`、`attr-all-types.html` (`+12`)。
+- `painter.cp` 单行表步进修改因触发 `table-anonymous-objects-073..206` 46 处回退已立即回退，保持 0 新增回退。

@@ -655,6 +655,7 @@ fn hasUnquotedBracesAndInvalidBlock(val: []const u8): bool {
     }
     if (!has_brace) return false;
     if (!containsCallIgnoreCase(val, "var(") && !containsCallIgnoreCase(val, "env(") &&
+        !containsCallIgnoreCase(val, "attr(") &&
         !containsCallIgnoreCase(val, "random-item(") && !containsCallIgnoreCase(val, "ident(")) return true;
     const vt = trimAscii(val);
     if (vt.len < 2 || vt[0] != '{' || vt[vt.len - 1] != '}') return true;
@@ -1683,6 +1684,7 @@ fn ruleParseInitial(ctx: *JSContext, global_obj: JSValue, data: *RuleStyleDeclDa
         if (std.mem.eql(u8, data.context, "style") && !std.mem.startsWith(u8, key, "--") &&
             !isCssWideKeyword(trimAscii(v5)) &&
             !containsCallIgnoreCase(v5, "var(") && !containsCallIgnoreCase(v5, "env(") &&
+            !containsCallIgnoreCase(v5, "attr(") &&
             !containsCallIgnoreCase(v5, "random-item(") && !containsCallIgnoreCase(v5, "ident(") &&
             !callGlobalBool2(ctx, global_obj, "__capsurf_isValidCssValue", key, v5, true)) {
             continue;
@@ -1944,7 +1946,7 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
     if (std.mem.eql(u8, data.context, "font-face")) {
         if (std.mem.startsWith(u8, p, "--")) return;
         if (!isFontFaceDescriptor(alloc, key)) return;
-        if (containsCallIgnoreCase(v0, "var(")) return;
+        if (containsCallIgnoreCase(v0, "var(") || containsCallIgnoreCase(v0, "attr(")) return;
         if (std.mem.eql(u8, key, "font-width")) key = "font-stretch";
     }
     let v = v0;
