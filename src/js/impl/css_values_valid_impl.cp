@@ -5130,6 +5130,9 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     if (containsFuncIgnoreCase(trimmed, "attr") && !std.mem.eql(u8, prop, "content")) {
         return isValidCustomDeclValue(trimmed, false) && isValidAttrCalls(trimmed);
     }
+    if (containsFuncIgnoreCase(trimmed, "if")) {
+        return isValidCustomDeclValue(trimmed, false);
+    }
     if (!startsWith(prop, "--") && containsStr(trimmed, "%") &&
         !containsFuncIgnoreCase(trimmed, "var") && !containsFuncIgnoreCase(trimmed, "env") && !containsFuncIgnoreCase(trimmed, "attr")) {
         let mi: usize = 0;

@@ -1193,8 +1193,45 @@ fn stripLeadingTrailingComments(alloc: std.mem.Allocator, raw: []const u8): []co
 fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, raw: []const u8): StyleMap {
     let map = StyleMap{};
     if (raw.len == 0) return map;
-    let it = std.mem.splitScalar(u8, raw, ';');
-    while (part := it.next()) {
+    let start: usize = 0;
+    let idx: usize = 0;
+    let p_depth: i32 = 0;
+    let b_depth: i32 = 0;
+    let c_depth: i32 = 0;
+    let in_q: u8 = 0;
+    while (idx <= raw.len) : (idx += 1) {
+        let is_split = (idx == raw.len);
+        if (!is_split) {
+            const ch = raw[idx];
+            if (in_q != 0) {
+                if (ch == '\\' && idx + 1 < raw.len) {
+                    idx += 1;
+                } else if (ch == in_q) {
+                    in_q = 0;
+                }
+            } else {
+                if (ch == '"' || ch == '\'') {
+                    in_q = ch;
+                } else if (ch == '(') {
+                    p_depth += 1;
+                } else if (ch == ')' && p_depth > 0) {
+                    p_depth -= 1;
+                } else if (ch == '[') {
+                    b_depth += 1;
+                } else if (ch == ']' && b_depth > 0) {
+                    b_depth -= 1;
+                } else if (ch == '{') {
+                    c_depth += 1;
+                } else if (ch == '}' && c_depth > 0) {
+                    c_depth -= 1;
+                } else if (ch == ';' && p_depth == 0 && b_depth == 0 && c_depth == 0) {
+                    is_split = true;
+                }
+            }
+        }
+        if (!is_split) continue;
+        const part = raw[start..idx];
+        start = idx + 1;
         const p = std.mem.trim(u8, part, " \t\n\r\x0c");
         if (p.len == 0) continue;
         const colon = std.mem.indexOfScalar(u8, p, ':') ?? continue;

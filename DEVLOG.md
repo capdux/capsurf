@@ -347,3 +347,7 @@
 ### Phase 1813 — `10,721 / 11,795 (90.90%)` (`+4 PASS / +19 子测试 / 0 回退`)！ (2026-12-18)
 - **`css/css-grid/subgrid/` 三连杀（`+3 PASS / 0 回退` → `65/99`）**：`taffy_driver.cp` 精准修复多跨度 `edge-MBP` spacer 与单值 `calc(<length>)` 轨道折叠，`grid-gap-002`、`grid-gap-005`、`grid-gap-010` 全部转绿且保住 `subgrid-no-items-on-edges-001/002`。
 - **`shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html` `41/41` 满分通关（`+1 PASS`）**：`Document-caretPositionFromPoint` 升至 **`13/14`**（仅差 1 项！），全库 **`10,721 / 11,795 = 90.90%`**（`FAIL = 1,074`, `subtests PASS = 1,647,617`）。
+
+### Phase 1814 — `editing/run/` 三连满分通关 (`+3 PASS / +49 子测试 / 0 回退` → `10,724 / 11,795 = 90.92%`)！ (2026-12-18)
+- **`editing_modelcontext_impl.cp`**：`forecolor.html?1-1000` (**`1000/1000`**)、`italic.html?1-1000` (**`1000/1000`**)、`hilitecolor.html` (**`1218/1218`**) 三连满分通关（`editing/run/` 升至 `15/120`），`italic?1001-2000` 升至 `978/1000`。
+- **`css_style_decl_impl.cp` + `css_values_valid_impl.cp` + `cascade.cp`**：补全 `parseStyleMap` 括号/引号深度感知拆 `;`、`if(` 校验放行与 `subgrid` 非法轨道尺寸声明拒收；`cssom_cascade_impl.cp` 因 `win_has_var` 引入 `attr-length-specified` 回退已即时回退。全库 **`10,724 / 11,795 = 90.92%`**（`FAIL = 1,071`, `subtests PASS = 1,647,666`）。

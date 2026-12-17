@@ -68,6 +68,48 @@ fn isCssRevertKeyword(s: []const u8): bool {
         std.ascii.eqlIgnoreCase(s, "revert-rule");
 }
 
+fn isSubgridTrackListStart(trimmed: []const u8): bool {
+    if (trimmed.len < 7) return false;
+    if (!std.ascii.startsWithIgnoreCase(trimmed, "subgrid")) return false;
+    if (trimmed.len == 7) return true;
+    const c = trimmed[7];
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\x0c' || c == '[';
+}
+
+fn isValidSubgridTrackList(trimmed: []const u8): bool {
+    if (!isSubgridTrackListStart(trimmed)) return false;
+    let i: usize = 7;
+    while (i < trimmed.len) {
+        const c = trimmed[i];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\x0c') {
+            i += 1;
+            continue;
+        }
+        if (c == '[') {
+            i += 1;
+            while (i < trimmed.len && trimmed[i] != ']') : (i += 1) {}
+            if (i >= trimmed.len) return false;
+            i += 1;
+            continue;
+        }
+        if (i + 7 <= trimmed.len && std.ascii.startsWithIgnoreCase(trimmed[i..], "repeat(")) {
+            i += 7;
+            let depth: i32 = 1;
+            while (i < trimmed.len && depth > 0) : (i += 1) {
+                if (trimmed[i] == '(') {
+                    depth += 1;
+                } else if (trimmed[i] == ')') {
+                    depth -= 1;
+                }
+            }
+            if (depth != 0) return false;
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
 fn hasCssMathOrEnvFunc(s: []const u8): bool {
     if (s.len < 4) return false;
     let i: usize = 0;
@@ -10173,6 +10215,9 @@ pub struct ComputedStyle {
         // Grid template rows (e.g. `40px 40px` or `repeat(2, 40px)`)
         if (std.ascii.eqlIgnoreCase(name, "grid-template-rows")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
+            if (isSubgridTrackListStart(trimmed) && !isValidSubgridTrackList(trimmed)) {
+                return;
+            }
             if (_.tryClaimSlot(PROP_GRID_ROWS, weight)) {
                 _.setGridTemplateRows(trimmed);
                 if (std.ascii.eqlIgnoreCase(trimmed, "none") || trimmed.len == 0) {
@@ -10223,6 +10268,9 @@ pub struct ComputedStyle {
         // Grid template columns (e.g. `repeat(3, 1fr)` or `100px 200px`)
         if (std.ascii.eqlIgnoreCase(name, "grid-template-columns")) {
             const trimmed = std.mem.trim(u8, val, " \t\r\n");
+            if (isSubgridTrackListStart(trimmed) && !isValidSubgridTrackList(trimmed)) {
+                return;
+            }
             if (std.ascii.eqlIgnoreCase(trimmed, "none") || trimmed.len == 0) {
                 if (_.tryClaimSlot(PROP_GRID_COLS, weight)) {
                     _.setGridTemplateColumns("none");

@@ -5062,7 +5062,7 @@ fn isPureConvertibleStyleElem(ctx: *JSContext, elem: JSValue, tag: []const u8, c
     if (style_with_css) {
         if (elemAttrCount(ctx, elem) != 0) return false;
         if (std.mem.eql(u8, cmd, "bold")) return std.mem.eql(u8, tag, "b") || std.mem.eql(u8, tag, "strong");
-        if (std.mem.eql(u8, cmd, "italic")) return std.mem.eql(u8, tag, "i") || std.mem.eql(u8, tag, "em");
+        if (std.mem.eql(u8, cmd, "italic")) return std.mem.eql(u8, tag, "i");
         if (std.mem.eql(u8, cmd, "underline")) return std.mem.eql(u8, tag, "u");
         if (std.mem.eql(u8, cmd, "strikethrough")) return std.mem.eql(u8, tag, "s") || std.mem.eql(u8, tag, "strike");
         return false;
@@ -6015,6 +6015,7 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
     defer JS_FreeValue(ctx, target);
 
     const prev = getPropCStr(ctx, target, "previousSibling");
+    let merged_prev = false;
     if (isSamePureStyleElem(ctx, prev, target, cmd, style_with_css, alloc)) {
         const app_prev = getPropCStr(ctx, prev, "appendChild");
         if (JS_IsFunction(ctx, app_prev)) {
@@ -6033,8 +6034,42 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
             if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
             JS_FreeValue(ctx, target);
             target = JS_DupValue(ctx, prev);
+            merged_prev = true;
         }
         JS_FreeValue(ctx, app_prev);
+    }
+    if (!merged_prev && jsIsObj(prev) && getPropInt(ctx, prev, "nodeType", 0) == 1 && std.mem.eql(u8, cmd, "italic")) {
+        const ptag = getNodeTagLower(ctx, prev, alloc);
+        const is_inline_non_unwrap = std.mem.eql(u8, ptag, "cite") || std.mem.eql(u8, ptag, "dfn") || std.mem.eql(u8, ptag, "var");
+        if (ptag.len > 0) alloc.free(ptag);
+        if (is_inline_non_unwrap) {
+            const prev2 = getPropCStr(ctx, prev, "previousSibling");
+            if (isSamePureStyleElem(ctx, prev2, target, cmd, style_with_css, alloc)) {
+                const app_prev2 = getPropCStr(ctx, prev2, "appendChild");
+                if (JS_IsFunction(ctx, app_prev2)) {
+                    let pa: [1]JSValue = [prev];
+                    const pr = unsafe { JS_Call(ctx, app_prev2, prev2, 1, @ptrCast(&pa[0])) };
+                    if (jsIsException(pr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, pr);
+                    let ch = getPropCStr(ctx, target, "firstChild");
+                    while (jsIsObj(ch)) {
+                        const nch = getPropCStr(ctx, ch, "nextSibling");
+                        let aa: [1]JSValue = [ch];
+                        const ar = unsafe { JS_Call(ctx, app_prev2, prev2, 1, @ptrCast(&aa[0])) };
+                        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                        JS_FreeValue(ctx, ch);
+                        ch = nch;
+                    }
+                    JS_FreeValue(ctx, ch);
+                    let ra: [1]JSValue = [target];
+                    const rr = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra[0])) };
+                    if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+                    JS_FreeValue(ctx, target);
+                    target = JS_DupValue(ctx, prev2);
+                }
+                JS_FreeValue(ctx, app_prev2);
+            }
+            JS_FreeValue(ctx, prev2);
+        }
     }
     JS_FreeValue(ctx, prev);
 
@@ -6602,6 +6637,33 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     if (sole) {
                         setFontAttrForCmd(ctx, parent, cmd, val, alloc);
                         return true;
+                    }
+                }
+            }
+            // If entire text node is sole child of a styled <font> or <span> for hilitecolor/backcolor, set backgroundColor in place
+            if (is_bg && c_so == 0 && c_eo == flen) {
+                const host_bg = getEditingHost(ctx, sc);
+                defer JS_FreeValue(ctx, host_bg);
+                if (!jsIsObj(host_bg) || !jsStrictEq(parent, host_bg)) {
+                    const ptag_bg = getNodeTagLower(ctx, parent, alloc);
+                    const is_span_or_font = std.mem.eql(u8, ptag_bg, "span") || std.mem.eql(u8, ptag_bg, "font");
+                    const has_own_bg = elemHasOwnInlineValueProp(ctx, parent, ptag_bg, cmd, alloc);
+                    if (ptag_bg.len > 0) alloc.free(ptag_bg);
+                    if (is_span_or_font && !has_own_bg && elemAttrCount(ctx, parent) > 0) {
+                        const pfc_bg = getPropCStr(ctx, parent, "firstChild");
+                        const plc_bg = getPropCStr(ctx, parent, "lastChild");
+                        const sole_bg = jsIsObj(pfc_bg) && jsIsObj(plc_bg) && jsStrictEq(pfc_bg, plc_bg);
+                        JS_FreeValue(ctx, pfc_bg);
+                        JS_FreeValue(ctx, plc_bg);
+                        if (sole_bg) {
+                            const st_bg = getPropCStr(ctx, parent, "style");
+                            if (jsIsObj(st_bg)) {
+                                unsafe { * = JS_SetPropertyStr(ctx, st_bg, "backgroundColor", jsNewString(ctx, css_val)); }
+                                JS_FreeValue(ctx, st_bg);
+                                return true;
+                            }
+                            JS_FreeValue(ctx, st_bg);
+                        }
                     }
                 }
             }
@@ -9018,6 +9080,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         }
         defer if (val_s.len > 0) alloc.free(val_s);
         if (std.mem.eql(u8, cmd, "forecolor") || std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor")) {
+            if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, val_s, " \t\r\n"), "currentcolor")) return jsBool(false);
             if (val_s.len == 0 || parseCssColorRgba(val_s) == null) return jsBool(true);
         }
         syncOverridesWithRange(ctx, st, range);
