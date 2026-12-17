@@ -100,6 +100,33 @@ pub fn parseAttrExpr(expr: []const u8): ParsedAttr {
         };
     }
 
+    // If attr() argument head contains var()/env()/if(), defer evaluation until after var() substitution.
+    let hi: usize = 0;
+    while (hi < head.len) : (hi += 1) {
+        if ((hi + 4 <= head.len && (std.ascii.eqlIgnoreCase(head[hi .. hi + 4], "var(") || std.ascii.eqlIgnoreCase(head[hi .. hi + 4], "env("))) ||
+            (hi + 3 <= head.len && std.ascii.eqlIgnoreCase(head[hi .. hi + 3], "if(")))
+        {
+            return ParsedAttr{
+                attr_name: "",
+                type_name: "",
+                fallback: null,
+                is_valid: false,
+            };
+        }
+    }
+
+    // Reject clearly invalid attribute names (e.g. `attr(())`, `attr(!)`).
+    for (ac of attr_name) {
+        if (ac == '(' || ac == ')' || ac == '!' || ac == ',' || ac == ';' || ac == '"' || ac == '\'') {
+            return ParsedAttr{
+                attr_name: "",
+                type_name: "",
+                fallback: null,
+                is_valid: false,
+            };
+        }
+    }
+
     return ParsedAttr{
         attr_name: attr_name,
         type_name: type_name,

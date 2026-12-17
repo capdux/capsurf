@@ -339,3 +339,7 @@
 - **`the-iframe-element/`（`+4 / -2`，净 `+2 PASS` → `126/152`）**：`html_image_iframe_impl.cp` 打通 `srcdoc_change_hash`、`iframe_sandbox_anchor_download_block_downloads` (`5/5`)、`iframe_sandbox_block_modals-4` 与 `iframe_sandbox_allow_top_navigation_by_user_activation_without_user_gesture`。
 - **`css/css-grid/subgrid/`（`+4 / -2`，净 `+2 PASS` → `62/99`）**：`taffy_driver.cp` + `window_css_gcs_impl.cp` 打通 `abs-pos-002`、`subgrid-no-items-on-edges-001/002`、`writing-directions-001`。
 - **`editing/run/`（`+35` 子测试 / `0` 回退）与 `shadow-dom/`（`+16` 子测试 / `0` 回退）**：`backcolor.html` 达 `1024/1026`、`forecolor?1-1000` 达 `993/1000`、`HighlightRegistry-highlightsFromPoint` 达 `3/4`、`caretPositionFromPoint` `0→8/14`、`elementFromPoint` `25→30/41`。全库 `PASS = 10,713 (90.83%)`，`FAIL = 1,082`，`subtests PASS = 1,647,578`。
+
+### Phase 1811–1812 — 突破 **`90.9%`** (`10,717 / 11,795`, `+4 PASS / 0 文件回归`)！ (2026-12-18)
+- **`css/css-values/attr-*` 三连杀（`+3 PASS / 0 文件回归`）**：`attr_evaluator.cp` + `window_css_rawmap_impl.cp` + `cssom_cascade_impl.cp` 打通 `attr()` 类型校验、引号转义、环检测、`::part()` 宿主求值与 `var()` 污点传播，`attr-argument-grammar` (**`15/15`**)、`attr-security` (**`33/33`**)、`attr-universal-selector` (**`1/1`**) 全绿（`attr-css-wide-keywords` `20/21`、`attr-all-types` `152/179`）。
+- **`editing/run/backcolor.html` `1026/1026` 满分通关（`+1 PASS`）**：`forecolor?1-1000` 升至 **`999/1000`**（仅差 1 项！）。全库 **`10,717 / 11,795 = 90.86% (90.9%)`**（`FAIL = 1,078`, `subtests PASS = 1,647,598`）。

@@ -366,8 +366,9 @@ struct StdInitialPair {
     val: []const u8;
 }
 
-const STD_INITIAL_VALUES: [47]StdInitialPair = [
+const STD_INITIAL_VALUES: [48]StdInitialPair = [
     StdInitialPair{ prop: "display", val: "inline" },
+    StdInitialPair{ prop: "font-weight", val: "400" },
     StdInitialPair{ prop: "text-size-adjust", val: "auto" },
     StdInitialPair{ prop: "dynamic-range-limit", val: "no-limit" },
     StdInitialPair{ prop: "interpolate-size", val: "numeric-only" },
@@ -2184,18 +2185,114 @@ fn hasCalcCall(s: []const u8): bool {
 }
 
 fn hasVarOrEnvCall(s: []const u8): bool {
+    if (s.len < 4) return false;
+    let i: usize = 0;
+    while (i + 4 <= s.len) : (i += 1) {
+        const ch = s[i];
+        if ((ch == 'v' || ch == 'V' || ch == 'e' || ch == 'E') &&
+            (ccStartsWithIgnoreCase(s[i..], "var(") || ccStartsWithIgnoreCase(s[i..], "env("))) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        } else if (i + 6 <= s.len && (ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        }
+    }
+    return false;
+}
+
+fn ccHasAttrCall(s: []const u8): bool {
+    if (s.len < 5) return false;
+    let i: usize = 0;
+    while (i + 5 <= s.len) : (i += 1) {
+        const ch = s[i];
+        if ((ch == 'a' || ch == 'A') && ccStartsWithIgnoreCase(s[i..], "attr(")) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        }
+    }
+    return false;
+}
+
+fn ccHasIfCall(s: []const u8): bool {
     if (s.len < 3) return false;
     let i: usize = 0;
     while (i + 3 <= s.len) : (i += 1) {
         const ch = s[i];
-        if ((ch == 'v' || ch == 'V' || ch == 'e' || ch == 'E') &&
-            i + 4 <= s.len &&
-            (ccStartsWithIgnoreCase(s[i..], "var(") || ccStartsWithIgnoreCase(s[i..], "env("))) {
+        if ((ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "if(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
-        } else if ((ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "if(")) {
-            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
-        } else if (i + 6 <= s.len && (ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
-            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        }
+    }
+    return false;
+}
+
+fn ccHasUrlOrImageSetFunc(s: []const u8): bool {
+    const fns: [5][]const u8 = ["url(", "src(", "image-set(", "-webkit-image-set(", "image("];
+    for (f of fns) {
+        let i: usize = 0;
+        while (i + f.len <= s.len) : (i += 1) {
+            if (ccStartsWithIgnoreCase(s[i..], f)) {
+                if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn ccQuoteCssString(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    out.append(alloc, '"') catch {};
+    for (ch of s) {
+        if (ch == '\\' || ch == '"') {
+            out.append(alloc, '\\') catch {};
+            out.append(alloc, ch) catch {};
+        } else if (ch == '\n') {
+            out.appendSlice(alloc, "\\a ") catch {};
+        } else {
+            out.append(alloc, ch) catch {};
+        }
+    }
+    out.append(alloc, '"') catch {};
+    return out.items;
+}
+
+fn ccIsValidCustomIdent(s: []const u8): bool {
+    const t = ccTrim(s);
+    if (t.len == 0) return false;
+    if (std.ascii.eqlIgnoreCase(t, "initial") ||
+        std.ascii.eqlIgnoreCase(t, "inherit") ||
+        std.ascii.eqlIgnoreCase(t, "unset") ||
+        std.ascii.eqlIgnoreCase(t, "revert") ||
+        std.ascii.eqlIgnoreCase(t, "revert-layer") ||
+        std.ascii.eqlIgnoreCase(t, "revert-rule") ||
+        std.ascii.eqlIgnoreCase(t, "default")) {
+        return false;
+    }
+    if (ccIsDigit(t[0])) return false;
+    if (t.len >= 2 && t[0] == '-' && ccIsDigit(t[1])) return false;
+    for (c of t) {
+        if (!ccIsIdentChar(c) && c < 0x80) return false;
+    }
+    return true;
+}
+
+fn ccHasTopLevelComma(s: []const u8): bool {
+    let mq: u8 = 0;
+    let md: i32 = 0;
+    let mi: usize = 0;
+    while (mi < s.len) : (mi += 1) {
+        const mc = s[mi];
+        if (mq != 0) {
+            if (mc == '\\' && mi + 1 < s.len) {
+                mi += 1;
+                continue;
+            }
+            if (mc == mq) mq = 0;
+        } else if (mc == '"' || mc == '\'') {
+            mq = mc;
+        } else if (mc == '(') {
+            md += 1;
+        } else if (mc == ')') {
+            if (md > 0) md -= 1;
+        } else if (mc == ',' && md == 0) {
+            return true;
         }
     }
     return false;
@@ -2719,6 +2816,19 @@ fn substituteVarsWithCascade(
     cyclic_set: *std.StringHashMapUnmanaged(u8),
     owner_prop: ([]const u8)?,
 ): ([]const u8)? {
+    return substituteVarsWithCascadeTainted(cctx, el, val, cascade, visited, cyclic_set, owner_prop, null);
+}
+
+fn substituteVarsWithCascadeTainted(
+    cctx: CascadeCtx,
+    el: JSValue,
+    val: []const u8,
+    cascade: *const CascadeData,
+    visited: *std.StringHashMapUnmanaged(u8),
+    cyclic_set: *std.StringHashMapUnmanaged(u8),
+    owner_prop: ([]const u8)?,
+    out_tainted: (*bool)?,
+): ([]const u8)? {
     if (val.len == 0 || !hasVarOrEnvCall(val)) return val;
     let res = val;
     let guard: i32 = 0;
@@ -2747,7 +2857,7 @@ fn substituteVarsWithCascade(
             has_rep = true;
         } else {
             const sub_vn_opt: ([]const u8)? = if (hasVarOrEnvCall(call.name))
-                substituteVarsWithCascade(cctx, el, call.name, cascade, visited, cyclic_set, owner_prop)
+                substituteVarsWithCascadeTainted(cctx, el, call.name, cascade, visited, cyclic_set, owner_prop, out_tainted)
             else
                 call.name;
             if (sub_vn_opt == null) return null;
@@ -2763,34 +2873,39 @@ fn substituteVarsWithCascade(
                     return null;
                 }
                 let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
-                if (resolved := resolvePropCascade(cctx, el, var_name, cascade, 2.0e9, 2000000000, visited, false, cyclic_set, &empty_skip)) {
+                let sub_tainted = false;
+                if (resolved := resolvePropCascadeFiltered(cctx, el, var_name, cascade, 2.0e9, 2000000000, visited, false, cyclic_set, &empty_skip, 1.0e12, -1.0e12, true, &sub_tainted)) {
                     replacement = resolved;
                     has_rep = true;
+                    if (sub_tainted) {
+                        if (ot := out_tainted) ot.* = true;
+                    }
                 }
             }
             if (!has_rep) {
                 if (op := owner_prop) {
                     if (cyclic_set.contains(op)) {
                         if (hasVarOrEnvCall(res[call.end..])) {
-                            * = substituteVarsWithCascade(cctx, el, res[call.end..], cascade, visited, cyclic_set, owner_prop);
+                            * = substituteVarsWithCascadeTainted(cctx, el, res[call.end..], cascade, visited, cyclic_set, owner_prop, out_tainted);
                         }
                         return null;
                     }
                 }
                 if (!call.has_fb) {
                     if (hasVarOrEnvCall(res[call.end..])) {
-                        * = substituteVarsWithCascade(cctx, el, res[call.end..], cascade, visited, cyclic_set, owner_prop);
+                        * = substituteVarsWithCascadeTainted(cctx, el, res[call.end..], cascade, visited, cyclic_set, owner_prop, out_tainted);
                     }
                     return null;
                 }
                 const fb_trim = ccTrim(call.fb);
-                replacement = if (call.start == 0 && call.end == res.len && fb_trim.len > 0) fb_trim else call.fb;
+                const after_open_paren = call.start > 0 && res[call.start - 1] == '(';
+                replacement = if (((call.start == 0 && call.end == res.len) || after_open_paren) && fb_trim.len > 0) fb_trim else call.fb;
                 has_rep = true;
             }
         }
 
         if (has_rep && hasVarOrEnvCall(replacement)) {
-            if (sub := substituteVarsWithCascade(cctx, el, replacement, cascade, visited, cyclic_set, owner_prop)) {
+            if (sub := substituteVarsWithCascadeTainted(cctx, el, replacement, cascade, visited, cyclic_set, owner_prop, out_tainted)) {
                 replacement = sub;
             } else {
                 return null;
@@ -2822,17 +2937,19 @@ fn substituteVarsWithCascade(
     return res;
 }
 
-fn ccResolveAttrExpressionsDepth(cctx: CascadeCtx, el: JSValue, val: []const u8, depth: i32): []const u8 {
+fn ccResolveAttrExpressionsDepth(
+    cctx: CascadeCtx,
+    el: JSValue,
+    val: []const u8,
+    cascade: *const CascadeData,
+    visited: *std.StringHashMapUnmanaged(u8),
+    cyclic_set: *std.StringHashMapUnmanaged(u8),
+    owner_prop: ([]const u8)?,
+    depth: i32,
+    out_tainted: (*bool)?,
+): ([]const u8)? {
     if (depth > 8) return val;
-    let has_attr = false;
-    let scan: usize = 0;
-    while (scan + 5 <= val.len) : (scan += 1) {
-        if (std.ascii.eqlIgnoreCase(val[scan .. scan + 5], "attr(") && (scan == 0 || !ccIsIdentChar(val[scan - 1]))) {
-            has_attr = true;
-            break;
-        }
-    }
-    if (!has_attr) return val;
+    if (!ccHasAttrCall(val)) return val;
 
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
@@ -2868,27 +2985,139 @@ fn ccResolveAttrExpressionsDepth(cctx: CascadeCtx, el: JSValue, val: []const u8,
             j += 1;
         }
         if (depth_p == 0 && j > idx + 5) {
-            const expr = val[idx..j];
+            let expr = val[idx..j];
+            const inner = expr[5 .. expr.len - 1];
+            let comma_pos_opt: usize? = null;
+            let pd: i32 = 0;
+            let iq: u8 = 0;
+            let ci: usize = 0;
+            while (ci < inner.len) : (ci += 1) {
+                const cc = inner[ci];
+                if (iq != 0) {
+                    if (cc == '\\' && ci + 1 < inner.len) {
+                        ci += 1;
+                        continue;
+                    }
+                    if (cc == iq) iq = 0;
+                } else if (cc == '"' || cc == '\'') {
+                    iq = cc;
+                } else if (cc == '(') {
+                    pd += 1;
+                } else if (cc == ')') {
+                    if (pd > 0) pd -= 1;
+                } else if (cc == ',' && pd == 0) {
+                    comma_pos_opt = ci;
+                    break;
+                }
+            }
+            const head_raw = ccTrim(if (cp := comma_pos_opt) inner[0..cp] else inner);
+            const has_fb = comma_pos_opt != null;
+            const fb_raw = if (cp := comma_pos_opt) inner[cp + 1 ..] else "";
+            if (hasVarOrEnvCall(head_raw)) {
+                const sub_head_opt = substituteVarsWithCascadeTainted(cctx, el, head_raw, cascade, visited, cyclic_set, owner_prop, out_tainted);
+                if (sub_head_opt == null) return null;
+                const sub_head = ccTrim(sub_head_opt.?);
+                if (sub_head.len == 0 || ccHasTopLevelComma(sub_head)) return null;
+                let ebuf: std.ArrayListUnmanaged(u8) = .empty;
+                ebuf.appendSlice(cctx.alloc, "attr(") catch {};
+                ebuf.appendSlice(cctx.alloc, sub_head) catch {};
+                if (has_fb) {
+                    ebuf.append(cctx.alloc, ',') catch {};
+                    ebuf.appendSlice(cctx.alloc, fb_raw) catch {};
+                }
+                ebuf.append(cctx.alloc, ')') catch {};
+                expr = ebuf.items;
+            }
+
             const parsed = parseAttrExpr(expr);
-            if (parsed.is_valid) {
-                let attr_val: ([]const u8)? = null;
-                if (parsed.attr_name.len > 0) {
-                    const j_an = jsNewString(cctx.ctx, parsed.attr_name);
-                    defer JS_FreeValue(cctx.ctx, j_an);
-                    const attr_js = qjsCallMethod1(cctx.ctx, el, "getAttribute", j_an);
-                    defer JS_FreeValue(cctx.ctx, attr_js);
-                    if (attr_js.tag == JS_TAG_STRING) {
-                        attr_val = qjsToAllocStr(cctx.ctx, cctx.alloc, attr_js);
+            if (!parsed.is_valid) {
+                return null;
+            }
+
+            let attr_val: ([]const u8)? = null;
+            if (parsed.attr_name.len > 0) {
+                const j_an = jsNewString(cctx.ctx, parsed.attr_name);
+                defer JS_FreeValue(cctx.ctx, j_an);
+                const attr_js = qjsCallMethod1(cctx.ctx, el, "getAttribute", j_an);
+                defer JS_FreeValue(cctx.ctx, attr_js);
+                if (attr_js.tag == JS_TAG_STRING) {
+                    attr_val = qjsToAllocStr(cctx.ctx, cctx.alloc, attr_js);
+                }
+            }
+
+            const type_low = ccToLowerAlloc(cctx.alloc, ccTrim(parsed.type_name));
+            const is_bare_or_raw = type_low.len == 0 || std.mem.eql(u8, type_low, "raw-string");
+            const is_str_type = std.mem.eql(u8, type_low, "string") || std.mem.eql(u8, type_low, "type(<string>)");
+            const is_star_type = std.mem.eql(u8, type_low, "type(*)") || std.mem.eql(u8, type_low, "*");
+            const is_custom_ident_type = std.mem.eql(u8, type_low, "type(<custom-ident>)") || std.mem.eql(u8, type_low, "<custom-ident>");
+
+            if (is_bare_or_raw || is_str_type) {
+                if (attr_val != null) {
+                    if (ot := out_tainted) ot.* = true;
+                    const t_av = ccTrim(attr_val.?);
+                    if (is_str_type && t_av.len >= 2 && ((t_av[0] == '"' && t_av[t_av.len - 1] == '"') || (t_av[0] == '\'' && t_av[t_av.len - 1] == '\''))) {
+                        out.appendSlice(cctx.alloc, t_av) catch {};
+                    } else {
+                        out.appendSlice(cctx.alloc, ccQuoteCssString(cctx.alloc, attr_val.?)) catch {};
+                    }
+                } else if (parsed.fallback != null) {
+                    const fb_res = ccResolveAttrExpressionsDepth(cctx, el, parsed.fallback.?, cascade, visited, cyclic_set, owner_prop, depth + 1, out_tainted);
+                    if (fb_res == null) return null;
+                    out.appendSlice(cctx.alloc, fb_res.?) catch {};
+                } else {
+                    if (ot := out_tainted) ot.* = true;
+                    out.appendSlice(cctx.alloc, "\"\"") catch {};
+                }
+            } else if (is_star_type || is_custom_ident_type) {
+                let use_fb = false;
+                if (attr_val != null) {
+                    let sub_av = ccTrim(attr_val.?);
+                    if (hasVarOrEnvCall(sub_av)) {
+                        const sub_opt = substituteVarsWithCascadeTainted(cctx, el, sub_av, cascade, visited, cyclic_set, owner_prop, out_tainted);
+                        if (sub_opt == null) {
+                            if (op := owner_prop) {
+                                if (cyclic_set.contains(op)) return null;
+                            }
+                            use_fb = true;
+                        } else {
+                            sub_av = ccTrim(sub_opt.?);
+                        }
+                    }
+                    if (!use_fb) {
+                        if (is_custom_ident_type && !ccIsValidCustomIdent(sub_av)) {
+                            use_fb = true;
+                        } else {
+                            if (ot := out_tainted) ot.* = true;
+                            out.appendSlice(cctx.alloc, sub_av) catch {};
+                        }
+                    }
+                } else {
+                    use_fb = true;
+                }
+                if (use_fb) {
+                    if (parsed.fallback != null) {
+                        const fb_res = ccResolveAttrExpressionsDepth(cctx, el, parsed.fallback.?, cascade, visited, cyclic_set, owner_prop, depth + 1, out_tainted);
+                        if (fb_res == null) return null;
+                        out.appendSlice(cctx.alloc, fb_res.?) catch {};
+                    } else {
+                        return null;
                     }
                 }
-                const repl_raw = evaluateCssAttr(expr, attr_val);
-                const repl = if (repl_raw.len >= 5 && !std.mem.eql(u8, repl_raw, expr))
-                    ccResolveAttrExpressionsDepth(cctx, el, repl_raw, depth + 1)
-                else
-                    repl_raw;
-                out.appendSlice(cctx.alloc, repl) catch {};
             } else {
-                out.appendSlice(cctx.alloc, expr) catch {};
+                const repl_raw = evaluateCssAttr(expr, attr_val);
+                if (repl_raw.len == 0 && parsed.fallback == null) {
+                    return null;
+                }
+                if (attr_val != null && repl_raw.len > 0) {
+                    if (ot := out_tainted) ot.* = true;
+                }
+                if (repl_raw.len >= 5 && !std.mem.eql(u8, repl_raw, expr) && ccHasAttrCall(repl_raw)) {
+                    const rec_opt = ccResolveAttrExpressionsDepth(cctx, el, repl_raw, cascade, visited, cyclic_set, owner_prop, depth + 1, out_tainted);
+                    if (rec_opt == null) return null;
+                    out.appendSlice(cctx.alloc, rec_opt.?) catch {};
+                } else {
+                    out.appendSlice(cctx.alloc, repl_raw) catch {};
+                }
             }
             i = j;
         } else {
@@ -2899,8 +3128,88 @@ fn ccResolveAttrExpressionsDepth(cctx: CascadeCtx, el: JSValue, val: []const u8,
     return out.items;
 }
 
-fn ccResolveAttrExpressions(cctx: CascadeCtx, el: JSValue, val: []const u8): []const u8 {
-    return ccResolveAttrExpressionsDepth(cctx, el, val, 0);
+fn ccResolveAttrExpressions(
+    cctx: CascadeCtx,
+    el: JSValue,
+    val: []const u8,
+    cascade: *const CascadeData,
+    visited: *std.StringHashMapUnmanaged(u8),
+    cyclic_set: *std.StringHashMapUnmanaged(u8),
+    owner_prop: ([]const u8)?,
+    out_tainted: (*bool)?,
+): ([]const u8)? {
+    return ccResolveAttrExpressionsDepth(cctx, el, val, cascade, visited, cyclic_set, owner_prop, 0, out_tainted);
+}
+
+fn ccResolveDeclValue(
+    cctx: CascadeCtx,
+    el: JSValue,
+    raw_val: []const u8,
+    is_custom: bool,
+    prop: []const u8,
+    reg_opt: RegPropInfo?,
+    cascade: *const CascadeData,
+    visited: *std.StringHashMapUnmanaged(u8),
+    cyclic_set: *std.StringHashMapUnmanaged(u8),
+    out_tainted: *bool,
+): ([]const u8)? {
+    const owner_p: ([]const u8)? = if (is_custom) prop else null;
+    const attr_opt = ccResolveAttrExpressions(cctx, el, raw_val, cascade, visited, cyclic_set, owner_p, out_tainted);
+    if (attr_opt == null) {
+        if (is_custom && reg_opt == null) return null;
+        if (is_custom && reg_opt != null) {
+            const syn_t = ccTrim(reg_opt.?.syntax);
+            if (syn_t.len == 0 || std.mem.eql(u8, syn_t, "*")) return "";
+        }
+        return "unset";
+    }
+    const step1 = attr_opt.?;
+    if (hasVarOrEnvCall(step1)) {
+        const sub_opt = substituteVarsWithCascadeTainted(cctx, el, step1, cascade, visited, cyclic_set, owner_p, out_tainted);
+        if (sub_opt == null) {
+            if (is_custom && reg_opt == null) return null;
+            if (is_custom && reg_opt != null) {
+                const syn_t = ccTrim(reg_opt.?.syntax);
+                if (syn_t.len == 0 || std.mem.eql(u8, syn_t, "*")) return "";
+            }
+            return "unset";
+        }
+        const sub0 = sub_opt.?;
+        let sub_final: []const u8 = sub0;
+        if (ccHasAttrCall(sub0)) {
+            const sub_attr = ccResolveAttrExpressions(cctx, el, sub0, cascade, visited, cyclic_set, owner_p, out_tainted);
+            if (sub_attr == null) {
+                if (is_custom && reg_opt == null) return null;
+                if (is_custom && reg_opt != null) {
+                    const syn_t = ccTrim(reg_opt.?.syntax);
+                    if (syn_t.len == 0 || std.mem.eql(u8, syn_t, "*")) return "";
+                }
+                sub_final = "unset";
+            } else {
+                sub_final = sub_attr.?;
+            }
+        }
+        if (is_custom && reg_opt != null) {
+            const sub_r = if (ccHasInheritCall(sub_final)) ccResolveInheritCalls(cctx, el, sub_final, cascade, 0) else sub_final;
+            const syn_t = ccTrim(reg_opt.?.syntax);
+            const sub_low = ccToLowerAlloc(cctx.alloc, ccTrim(sub_r));
+            if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(sub_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub_r, false)) {
+                return "unset";
+            }
+            return sub_r;
+        }
+        return sub_final;
+    }
+    if (is_custom && reg_opt != null) {
+        const step2 = if (ccHasInheritCall(step1)) ccResolveInheritCalls(cctx, el, step1, cascade, 0) else step1;
+        const syn_t = ccTrim(reg_opt.?.syntax);
+        const val_low = ccToLowerAlloc(cctx.alloc, ccTrim(step2));
+        if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(val_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, step2, false)) {
+            return "unset";
+        }
+        return step2;
+    }
+    return step1;
 }
 
 fn resolvePropCascade(
@@ -2915,7 +3224,7 @@ fn resolvePropCascade(
     cyclic_set: *std.StringHashMapUnmanaged(u8),
     skip_decls: *const std.StringHashMapUnmanaged(u8),
 ): ([]const u8)? {
-    return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, is_inherited_walk, cyclic_set, skip_decls, 1.0e12, -1.0e12, true);
+    return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, is_inherited_walk, cyclic_set, skip_decls, 1.0e12, -1.0e12, true, null);
 }
 
 fn resolvePropCascadeFiltered(
@@ -2932,6 +3241,7 @@ fn resolvePropCascadeFiltered(
     norm_lt: f64,
     imp_gt: f64,
     allow_imp: bool,
+    out_tainted: (*bool)?,
 ): ([]const u8)? {
     if (qjsGetIntProp(cctx.ctx, el, "nodeType", 0) != 1) return null;
     const is_custom = ccStartsWith(prop, "--");
@@ -2980,41 +3290,23 @@ fn resolvePropCascadeFiltered(
     }
 
     const d = d_opt.?;
-    let val = ccResolveAttrExpressions(cctx, el, d.value);
-    if (hasVarOrEnvCall(val)) {
-        const owner_p: ([]const u8)? = if (is_custom) prop else null;
-        const sub_opt = substituteVarsWithCascade(cctx, el, val, cascade, visited, cyclic_set, owner_p);
-        if (sub_opt == null) {
-            if (is_custom && reg_opt == null) return null;
-            if (is_custom && reg_opt != null) {
-                const syn_t = ccTrim(reg_opt.?.syntax);
-                if (syn_t.len == 0 || std.mem.eql(u8, syn_t, "*")) return "";
-            }
-            val = "unset";
-        } else {
-            const sub = sub_opt.?;
-            if (is_custom && reg_opt != null) {
-                const sub_r = if (ccHasInheritCall(sub)) ccResolveInheritCalls(cctx, el, sub, cascade, 0) else sub;
-                const syn_t = ccTrim(reg_opt.?.syntax);
-                const sub_low = ccToLowerAlloc(cctx.alloc, ccTrim(sub_r));
-                if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(sub_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, sub_r, false)) {
-                    val = "unset";
-                } else {
-                    val = sub_r;
-                }
-            } else {
-                val = sub;
+    let prop_tainted = false;
+    const val_opt = ccResolveDeclValue(cctx, el, d.value, is_custom, prop, reg_opt, cascade, visited, cyclic_set, &prop_tainted);
+    if (val_opt == null) return null;
+    if (prop_tainted) {
+        if (ot := out_tainted) ot.* = true;
+    }
+    let val = val_opt.?;
+    if (!is_custom && prop_tainted && ccHasUrlOrImageSetFunc(val)) {
+        if (isInheritedStdProp(prop)) {
+            const parent = getParentEl(cctx.ctx, el);
+            defer JS_FreeValue(cctx.ctx, parent);
+            if (qjsGetIntProp(cctx.ctx, parent, "nodeType", 0) == 1) {
+                let empty_skip: std.StringHashMapUnmanaged(u8) = .empty;
+                return resolvePropCascade(cctx, parent, prop, cascade, 2.0e9, 2000000000, visited, true, cyclic_set, &empty_skip);
             }
         }
-    } else if (is_custom && reg_opt != null) {
-        if (ccHasInheritCall(val)) {
-            val = ccResolveInheritCalls(cctx, el, val, cascade, 0);
-        }
-        const syn_t = ccTrim(reg_opt.?.syntax);
-        const val_low = ccToLowerAlloc(cctx.alloc, ccTrim(val));
-        if (syn_t.len > 0 && !std.mem.eql(u8, syn_t, "*") && !isWideKw(val_low) && !checkValidRegisteredPropValue(cctx, reg_opt.?.syntax, val, false)) {
-            val = "unset";
-        }
+        return getStdInitialValue(prop);
     }
 
     const low = ccToLowerAlloc(cctx.alloc, ccTrim(val));
@@ -3086,15 +3378,15 @@ fn resolvePropCascadeFiltered(
             const d_imp = std.mem.eql(u8, d.priority, "important");
             if (d_imp) {
                 const next_imp_gt = @max(imp_gt, d.layer_order);
-                return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &empty_skip, norm_lt, next_imp_gt, true);
+                return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &empty_skip, norm_lt, next_imp_gt, true, out_tainted);
             } else {
                 const next_norm_lt = @min(norm_lt, d.layer_order);
-                return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &empty_skip, next_norm_lt, imp_gt, false);
+                return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &empty_skip, next_norm_lt, imp_gt, false, out_tainted);
             }
         }
         if (std.mem.eql(u8, low, "revert-rule")) {
             if (d.layer_order >= 2.0e9) {
-                return resolvePropCascadeFiltered(cctx, el, prop, cascade, 1.0e9, 2000000000, visited, true, cyclic_set, skip_decls, norm_lt, imp_gt, allow_imp);
+                return resolvePropCascadeFiltered(cctx, el, prop, cascade, 1.0e9, 2000000000, visited, true, cyclic_set, skip_decls, norm_lt, imp_gt, allow_imp, out_tainted);
             }
             let next_skip: std.StringHashMapUnmanaged(u8) = .empty;
             let sit = skip_decls.iterator();
@@ -3102,7 +3394,7 @@ fn resolvePropCascadeFiltered(
                 next_skip.put(cctx.alloc, sentry.key_ptr.*, 1) catch {};
             }
             next_skip.put(cctx.alloc, makeDeclKey(cctx.alloc, d), 1) catch {};
-            return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &next_skip, norm_lt, imp_gt, allow_imp);
+            return resolvePropCascadeFiltered(cctx, el, prop, cascade, max_layer_order, max_rule_order, visited, true, cyclic_set, &next_skip, norm_lt, imp_gt, allow_imp, out_tainted);
         }
     }
 
@@ -3426,10 +3718,16 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
 
         let win_special = false;
         let win_has_var = false;
+        let win_has_if = false;
         if (w := win_opt) {
+            win_has_if = ccHasIfCall(w.value);
             win_has_var = hasVarOrEnvCall(w.value);
             const wlow = ccToLowerAlloc(alloc, ccTrim(w.value));
             win_special = win_has_var || isWideKw(wlow);
+        }
+
+        if (win_has_if && !(val_is_str && ccHasIfCall(val_s))) {
+            return JS_DupValue(ctx, val_js);
         }
 
         const val_falsy = JS_ToBool(ctx, val_js) <= 0;
@@ -3487,6 +3785,9 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
     const win_opt = findWinningDecl(cctx, el, prop, &cascade, 2.0e9, 2000000000, &empty_skip);
 
     if (win := win_opt) {
+        if (ccHasIfCall(win.value) && !(val_is_str && ccHasIfCall(val_s))) {
+            return JS_DupValue(ctx, val_js);
+        }
         const wlow = ccToLowerAlloc(alloc, ccTrim(win.value));
         const should_resolve = hasVarOrEnvCall(win.value) ||
             isWideKw(wlow) ||

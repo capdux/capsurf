@@ -3036,7 +3036,232 @@ fn rwIsValidAttrIdent(s: []const u8): bool {
     for (c of t) {
         if (!rwIsIdentChar(c) && c < 0x80) return false;
     }
+    if (rwEqlIgnoreCase(t, "initial") || rwEqlIgnoreCase(t, "inherit") || rwEqlIgnoreCase(t, "unset") ||
+        rwEqlIgnoreCase(t, "revert") || rwEqlIgnoreCase(t, "revert-layer") || rwEqlIgnoreCase(t, "revert-rule") ||
+        rwEqlIgnoreCase(t, "default")) {
+        return false;
+    }
     return true;
+}
+
+fn rwHasBalancedSyntax(s: []const u8): bool {
+    let p_depth: i32 = 0;
+    let b_depth: i32 = 0;
+    let c_depth: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+        } else if (ch == '(') {
+            p_depth += 1;
+        } else if (ch == ')') {
+            if (p_depth == 0) return false;
+            p_depth -= 1;
+        } else if (ch == '[') {
+            b_depth += 1;
+        } else if (ch == ']') {
+            if (b_depth == 0) return false;
+            b_depth -= 1;
+        } else if (ch == '{') {
+            c_depth += 1;
+        } else if (ch == '}') {
+            if (c_depth == 0) return false;
+            c_depth -= 1;
+        }
+    }
+    return in_q == 0 && p_depth == 0 && b_depth == 0 && c_depth == 0;
+}
+
+fn rwIsQuotedCssStringList(s: []const u8): bool {
+    const t = rwTrim(s);
+    if (t.len < 2) return false;
+    let i: usize = 0;
+    let count: usize = 0;
+    while (i < t.len) {
+        while (i < t.len && rwIsWs(t[i])) : (i += 1) {}
+        if (i >= t.len) break;
+        const q = t[i];
+        if (q != '"' && q != '\'') return false;
+        i += 1;
+        let closed = false;
+        while (i < t.len) : (i += 1) {
+            if (t[i] == '\\' && i + 1 < t.len) {
+                i += 1;
+                continue;
+            }
+            if (t[i] == q) {
+                closed = true;
+                i += 1;
+                break;
+            }
+        }
+        if (!closed) return false;
+        count += 1;
+    }
+    return count > 0;
+}
+
+fn rwIsAttrLengthUnit(u: []const u8): bool {
+    const units: [49][]const u8 = [
+        "em", "ex", "ch", "cap", "ic", "rem", "lh", "rlh", "rcap", "rch", "rex", "ric",
+        "px", "cm", "mm", "q", "in", "pt", "pc", "vw", "vh", "vi", "vb", "vmin", "vmax",
+        "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax",
+        "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax",
+    ];
+    for (lu of units) {
+        if (std.mem.eql(u8, u, lu)) return true;
+    }
+    return false;
+}
+
+fn rwIsAttrAngleUnit(u: []const u8): bool {
+    return std.mem.eql(u8, u, "deg") || std.mem.eql(u8, u, "rad") || std.mem.eql(u8, u, "grad") || std.mem.eql(u8, u, "turn");
+}
+
+fn rwIsAttrTimeUnit(u: []const u8): bool {
+    return std.mem.eql(u8, u, "s") || std.mem.eql(u8, u, "ms");
+}
+
+fn rwIsAttrMathFn(s: []const u8): bool {
+    const t = rwTrim(s);
+    if (t.len < 6 || t[t.len - 1] != ')') return false;
+    return rwStartsWithIgnoreCase(t, "calc(") || rwStartsWithIgnoreCase(t, "min(") ||
+        rwStartsWithIgnoreCase(t, "max(") || rwStartsWithIgnoreCase(t, "clamp(") ||
+        rwStartsWithIgnoreCase(t, "abs(") || rwStartsWithIgnoreCase(t, "sign(") ||
+        rwStartsWithIgnoreCase(t, "round(") || rwStartsWithIgnoreCase(t, "mod(") ||
+        rwStartsWithIgnoreCase(t, "rem(") || rwStartsWithIgnoreCase(t, "sin(") ||
+        rwStartsWithIgnoreCase(t, "cos(") || rwStartsWithIgnoreCase(t, "tan(") ||
+        rwStartsWithIgnoreCase(t, "pow(") || rwStartsWithIgnoreCase(t, "sqrt(") ||
+        rwStartsWithIgnoreCase(t, "hypot(") || rwStartsWithIgnoreCase(t, "log(") ||
+        rwStartsWithIgnoreCase(t, "exp(");
+}
+
+fn rwMatchSingleAttrType(st: *VarResolverState, raw_branch: []const u8, sub_val: []const u8, out_tainted: *bool): ([]const u8)? {
+    let br = rwTrim(raw_branch);
+    if (br.len == 0) return null;
+    const is_list = br[br.len - 1] == '+' || br[br.len - 1] == '#';
+    if (is_list) br = rwTrim(br[0 .. br.len - 1]);
+
+    if (std.mem.eql(u8, br, "*")) {
+        if (sub_val.len > 0) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<url>")) {
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<string>")) {
+        if (is_list) {
+            if (rwIsQuotedCssStringList(sub_val)) {
+                out_tainted.* = true;
+                return sub_val;
+            }
+            return null;
+        }
+        if (rwIsQuotedCssString(sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<custom-ident>") || std.mem.eql(u8, br, "<ident>")) {
+        if (rwIsValidAttrIdent(sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<integer>")) {
+        if (rwIsAttrIntegerStr(sub_val) || rwIsAttrMathFn(sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<number>")) {
+        if (rwIsAttrNumericStr(sub_val) || rwIsAttrMathFn(sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<length>") || std.mem.eql(u8, br, "<percentage>") || std.mem.eql(u8, br, "<length-percentage>") ||
+        std.mem.eql(u8, br, "<angle>") || std.mem.eql(u8, br, "<time>")) {
+        if (sub_val.len == 0) return null;
+        if (rwIsAttrMathFn(sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        if (nu := rwParseAttrNumAndUnit(sub_val)) {
+            const unit_low = rwToLowerAlloc(st.alloc, nu.unit);
+            const ok = if (std.mem.eql(u8, br, "<length>"))
+                rwIsAttrLengthUnit(unit_low)
+            else if (std.mem.eql(u8, br, "<percentage>"))
+                std.mem.eql(u8, unit_low, "%")
+            else if (std.mem.eql(u8, br, "<length-percentage>"))
+                (rwIsAttrLengthUnit(unit_low) || std.mem.eql(u8, unit_low, "%"))
+            else if (std.mem.eql(u8, br, "<angle>"))
+                rwIsAttrAngleUnit(unit_low)
+            else
+                rwIsAttrTimeUnit(unit_low);
+            if (!ok) return null;
+            out_tainted.* = true;
+            if (fv := std.fmt.parseFloat(f64, nu.num) catch null) {
+                if (std.math.isFinite(fv)) {
+                    return std.fmt.allocPrint(st.alloc, "{d}{s}", .{ fv, unit_low }) catch null;
+                }
+            }
+            return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ nu.num, unit_low }) catch null;
+        }
+        if ((std.mem.eql(u8, sub_val, "0") || std.mem.eql(u8, sub_val, "+0") || std.mem.eql(u8, sub_val, "-0")) &&
+            (std.mem.eql(u8, br, "<length>") || std.mem.eql(u8, br, "<length-percentage>"))) {
+            out_tainted.* = true;
+            return "0px";
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<color>")) {
+        if (sub_val.len > 0 && !rwIsAttrNumericStr(sub_val) && rwParseAttrNumAndUnit(sub_val) == null && rwCssSupports2(st.ctx, st.global_obj, "color", sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<image>")) {
+        if (sub_val.len > 0 && rwCssSupports2(st.ctx, st.global_obj, "background-image", sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    if (std.mem.eql(u8, br, "<resolution>") || std.mem.eql(u8, br, "<transform-function>") || std.mem.eql(u8, br, "<transform-list>")) {
+        if (sub_val.len > 0) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    // Literal CSS keyword in type(...) (e.g. type(italic), type(invalid | blue), type(<number> | lighter | bold))
+    if (br[0] != '<' && rwIsValidAttrIdent(br)) {
+        if (rwEqlIgnoreCase(sub_val, br)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return null;
+    }
+    return null;
 }
 
 fn rwIsQuotedCssString(s: []const u8): bool {
@@ -3216,63 +3441,56 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
 
-    const sub_val = rwTrim(attr_val.?);
+    let sub_val = rwTrim(attr_val.?);
     if (std.mem.eql(u8, type_part, "raw-string")) {
         out_tainted.* = true;
         return rwQuoteEscapeAttrStr(st.alloc, attr_val.?);
     }
-    if (std.mem.eql(u8, type_part, "type(*)")) {
-        if (sub_val.len > 0) {
-            out_tainted.* = true;
-            return sub_val;
-        }
-        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
-    }
-    if (rwIndexOf(type_part, "string") != null) {
+    if (std.mem.eql(u8, type_part, "string")) {
         out_tainted.* = true;
         if (rwIsQuotedCssString(sub_val)) return sub_val;
-        return rwQuoteEscapeAttrStr(st.alloc, sub_val);
+        return rwQuoteEscapeAttrStr(st.alloc, attr_val.?);
     }
-    if (rwIndexOf(type_part, "custom-ident") != null || rwIndexOf(type_part, "ident") != null) {
-        if (rwIsValidAttrIdent(sub_val)) {
-            out_tainted.* = true;
-            return sub_val;
-        }
+    if (!rwHasBalancedSyntax(sub_val)) {
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
-    if (rwIndexOf(type_part, "integer") != null) {
-        if (rwIsAttrIntegerStr(sub_val)) {
-            out_tainted.* = true;
-            return sub_val;
+    if (rwHasVarOrEnvCall(sub_val)) {
+        st.visiting_stack.append(st.alloc, attr_visit_key) catch return null;
+        st.visiting_set.put(st.alloc, attr_visit_key, 1) catch return null;
+        let sub_tainted = false;
+        const sub_res_opt = rwSubstituteStrTainted(st, sub_val, depth + 1, &sub_tainted);
+        * = st.visiting_stack.pop();
+        * = st.visiting_set.remove(attr_visit_key);
+        if (sub_tainted) out_tainted.* = true;
+        if (sub_res_opt == null) {
+            if (st.cycled_custom.contains(attr_visit_key) ||
+                (st.visiting_stack.items.len > 0 && st.cycled_custom.contains(st.visiting_stack.items[st.visiting_stack.items.len - 1]))) {
+                return null;
+            }
+            return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
         }
-        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
+        sub_val = rwTrim(sub_res_opt.?);
     }
-    if (rwIndexOf(type_part, "number") != null) {
-        if (rwIsAttrNumericStr(sub_val)) {
-            out_tainted.* = true;
-            return sub_val;
-        }
-        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
-    }
-    if (rwIndexOf(type_part, "length") != null || rwIndexOf(type_part, "angle") != null || rwIndexOf(type_part, "time") != null || rwIndexOf(type_part, "percentage") != null) {
-        if (sub_val.len > 0) {
-            if (nu := rwParseAttrNumAndUnit(sub_val)) {
-                const unit_low = rwToLowerAlloc(st.alloc, nu.unit);
-                out_tainted.* = true;
-                if (fv := std.fmt.parseFloat(f64, nu.num) catch null) {
-                    if (std.math.isFinite(fv)) {
-                        return std.fmt.allocPrint(st.alloc, "{d}{s}", .{ fv, unit_low }) catch null;
+
+    if (rwStartsWith(type_part, "type(") && type_part[type_part.len - 1] == ')') {
+        const inner_t = rwTrim(type_part[5 .. type_part.len - 1]);
+        if (inner_t.len == 0) return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
+        let b_start: usize = 0;
+        let bi: usize = 0;
+        while (bi <= inner_t.len) : (bi += 1) {
+            if (bi == inner_t.len || inner_t[bi] == '|') {
+                const br = rwTrim(inner_t[b_start..bi]);
+                if (br.len > 0) {
+                    if (matched := rwMatchSingleAttrType(st, br, sub_val, out_tainted)) {
+                        return matched;
                     }
                 }
-                return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ nu.num, unit_low }) catch null;
-            }
-            if (std.mem.eql(u8, sub_val, "0") && rwIndexOf(type_part, "length") != null) {
-                out_tainted.* = true;
-                return "0px";
+                b_start = bi + 1;
             }
         }
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
+
     if (rwIsAttrUnitType(type_part)) {
         if (sub_val.len > 0 && rwIsAttrNumericStr(sub_val)) {
             const suffix = if (std.mem.eql(u8, type_part, "q")) "Q" else type_part;
@@ -3280,24 +3498,6 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
             return std.fmt.allocPrint(st.alloc, "{s}{s}", .{ sub_val, suffix }) catch null;
         }
         return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
-    }
-    if (rwIndexOf(type_part, "color") != null) {
-        if (sub_val.len > 0 && rwCssSupports2(st.ctx, st.global_obj, "color", sub_val)) {
-            out_tainted.* = true;
-            return sub_val;
-        }
-        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
-    }
-    if (rwIndexOf(type_part, "image") != null) {
-        if (sub_val.len > 0 && rwCssSupports2(st.ctx, st.global_obj, "background-image", sub_val)) {
-            out_tainted.* = true;
-            return sub_val;
-        }
-        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
-    }
-    if (rwIndexOf(type_part, "resolution") != null || rwIndexOf(type_part, "transform") != null) {
-        out_tainted.* = true;
-        return sub_val;
     }
     return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
 }
@@ -4308,7 +4508,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                             } else {
                                 invalid = true;
                             }
-                        } else if (rwEqlIgnoreCase(kw, "inherit") || ((rwEqlIgnoreCase(kw, "unset") || rwEqlIgnoreCase(kw, "revert")) && rwIsInheritedCssProp(item.key))) {
+                        } else if (rwEqlIgnoreCase(kw, "inherit") || (rwEqlIgnoreCase(kw, "unset") && rwIsInheritedCssProp(item.key))) {
                             if (has_inh_snap && rwMapHas(ctx, inh_snap, item.key)) {
                                 const iv = rwMapGet(ctx, inh_snap, item.key);
                                 rwMapSetVal(ctx, computed_map, item.key, iv);
@@ -4959,7 +5159,83 @@ fn rwVisitScopedRules(
                     }
                 } else {
                     if (rwIndexOfIgnoreCase(sel, "::part(") != null && rwMatchPartSelector(ctx, global_obj, alloc, element, normalized_pseudo, exposed_parts, sel, slot_or_host, scope_node, require_host_pseudo)) {
-                        out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
+                        let resolved_decl = decl_text;
+                        if (rwIndexOfIgnoreCase(decl_text, "attr(") != null && rwIsValidObj(slot_or_host)) {
+                            let host_st = VarResolverState{
+                                ctx: ctx,
+                                global_obj: global_obj,
+                                alloc: alloc,
+                                computed_map: jsUndefined(),
+                                element: slot_or_host,
+                                inh_snap: jsUndefined(),
+                                has_inh_snap: false,
+                                prev_layer_snap: jsUndefined(),
+                                has_prev_layer_snap: false,
+                                prev_rule_snap: jsUndefined(),
+                                has_prev_rule_snap: false,
+                                custom_raw: .empty,
+                                resolved_custom: .empty,
+                                cycled_custom: .empty,
+                                visiting_set: .empty,
+                                visiting_stack: .empty,
+                                track_visited: false,
+                                visited_custom_for_prop: .empty,
+                                attr_tainted_custom: .empty,
+                            };
+                            let out_d: std.ArrayListUnmanaged(u8) = .empty;
+                            let di: usize = 0;
+                            let d_in_q: u8 = 0;
+                            while (di < decl_text.len) {
+                                const dch = decl_text[di];
+                                if (d_in_q != 0) {
+                                    out_d.append(alloc, dch) catch break;
+                                    if (dch == '\\' && di + 1 < decl_text.len) {
+                                        di += 1;
+                                        out_d.append(alloc, decl_text[di]) catch break;
+                                    } else if (dch == d_in_q) {
+                                        d_in_q = 0;
+                                    }
+                                    di += 1;
+                                    continue;
+                                }
+                                if (dch == '"' || dch == '\'') {
+                                    d_in_q = dch;
+                                    out_d.append(alloc, dch) catch break;
+                                    di += 1;
+                                    continue;
+                                }
+                                if (di + 5 <= decl_text.len && rwEqlIgnoreCase(decl_text[di .. di + 5], "attr(") && (di == 0 || !rwIsIdentChar(decl_text[di - 1]))) {
+                                    let pd: i32 = 1;
+                                    let dj: usize = di + 5;
+                                    let pq: u8 = 0;
+                                    while (dj < decl_text.len && pd > 0) : (dj += 1) {
+                                        const pc = decl_text[dj];
+                                        if (pq != 0) {
+                                            if (pc == '\\' && dj + 1 < decl_text.len) { dj += 1; } else if (pc == pq) { pq = 0; }
+                                        } else if (pc == '"' || pc == '\'') {
+                                            pq = pc;
+                                        } else if (pc == '(') {
+                                            pd += 1;
+                                        } else if (pc == ')') {
+                                            pd -= 1;
+                                        }
+                                    }
+                                    if (pd == 0 && dj > di + 5) {
+                                        const a_inside = decl_text[di + 5 .. dj - 1];
+                                        let a_tainted = false;
+                                        if (a_res := rwEvalAttrFn(&host_st, a_inside, 0, &a_tainted)) {
+                                            out_d.appendSlice(alloc, a_res) catch break;
+                                            di = dj;
+                                            continue;
+                                        }
+                                    }
+                                }
+                                out_d.append(alloc, dch) catch break;
+                                di += 1;
+                            }
+                            if (out_d.items.len > 0) resolved_decl = out_d.items;
+                        }
+                        out_decls.append(alloc, RwScopedDecl{ decl: resolved_decl, layer: layer_prefix, order: ls.decl_seq }) catch {};
                         ls.decl_seq += 1;
                         break;
                     }

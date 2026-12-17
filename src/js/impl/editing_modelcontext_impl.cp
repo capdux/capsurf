@@ -4358,7 +4358,7 @@ fn formatCssColorRgba(c: *const CssRgba, alloc: std.mem.Allocator): []u8 {
         return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ c.r, c.g, c.b }) catch [];
     }
     if (c.a <= 0.001) {
-        return alloc.dupe(u8, "rgba(0, 0, 0, 0)") catch [];
+        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, 0)", .{ c.r, c.g, c.b }) catch [];
     }
     return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {d})", .{ c.r, c.g, c.b, c.a }) catch [];
 }
@@ -6115,7 +6115,7 @@ fn copyPureInlineValueAttr(ctx: *JSContext, dst: JSValue, src: JSValue, tag: []c
     }
 }
 
-fn splitOutOfPureInlineValueParent(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, alloc: std.mem.Allocator) {
+fn splitOutOfPureInlineValueParent(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, val: []const u8, alloc: std.mem.Allocator) {
     if (!jsIsObj(node)) return;
     const host = getEditingHost(ctx, node);
     defer JS_FreeValue(ctx, host);
@@ -6153,7 +6153,7 @@ fn splitOutOfPureInlineValueParent(ctx: *JSContext, doc: JSValue, node: JSValue,
         const ns_chk = getPropCStr(ctx, node, "nextSibling");
         const has_after = jsIsObj(ns_chk);
         JS_FreeValue(ctx, ns_chk);
-        if (before_kids.items.len > 0 || has_after) return;
+        if ((before_kids.items.len > 0 || has_after) && !(val.len > 0 && ancestorMatchesInlineValue(ctx, parent, cmd, val, alloc))) return;
     }
 
     if (before_kids.items.len > 0) {
@@ -6468,7 +6468,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
     let css_color_norm: []u8 = [];
     defer if (css_color_norm.len > 0) alloc.free(css_color_norm);
     if (is_color_cmd) {
-        const parsed = parseCssColorRgba(val) orelse return false;
+        const parsed = parseCssColorRgba(val) orelse return true;
         css_color_norm = formatCssColorRgba(&parsed, alloc);
     }
     const css_val: []const u8 = if (css_color_norm.len > 0) css_color_norm else val;
@@ -6651,7 +6651,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                             }
                             const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
                             defer JS_FreeValue(ctx, next_sib);
-                            splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, alloc);
+                            splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, val, alloc);
                             if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
                                 unwrapPreservingChildren(ctx, wrapper);
                             } else {
@@ -6741,7 +6741,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
             }
             const fc = getPropCStr(ctx, wrapper, "firstChild");
             defer JS_FreeValue(ctx, fc);
-            splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, alloc);
+            splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, val, alloc);
             // If wrapper now sits inside an ancestor that already matches val, unwrap wrapper
             if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
                 unwrapPreservingChildren(ctx, wrapper);
@@ -6799,7 +6799,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
         const sel_t = sel_nodes.items[i];
         const was_split = if (i < was_split_arr.items.len) was_split_arr.items[i] else false;
 
-        splitOutOfPureInlineValueParent(ctx, doc, sel_t, cmd, alloc);
+        splitOutOfPureInlineValueParent(ctx, doc, sel_t, cmd, val, alloc);
 
         if (nodeAlreadyHasInlineValue(ctx, sel_t, cmd, val, alloc)) {
             continue;
@@ -6864,7 +6864,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     JS_FreeValue(ctx, ins_fn);
                     JS_FreeValue(ctx, app_fn);
                     const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
-                    splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, alloc);
+                    splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, val, alloc);
                     if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
                         unwrapPreservingChildren(ctx, wrapper);
                     } else {
@@ -8095,13 +8095,21 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
         let target_node = jsNull();
+        let fallback_editable = jsNull();
         let i: usize = 0;
         while (i < texts.items.len) : (i += 1) {
             if (isNodeEditable(ctx, texts.items[i])) {
-                target_node = JS_DupValue(ctx, texts.items[i]);
-                break;
+                if (!jsIsObj(fallback_editable)) fallback_editable = JS_DupValue(ctx, texts.items[i]);
+                if (!isInvisibleWhitespaceTextNode(ctx, texts.items[i])) {
+                    target_node = JS_DupValue(ctx, texts.items[i]);
+                    break;
+                }
             }
         }
+        if (!jsIsObj(target_node) && jsIsObj(fallback_editable)) {
+            target_node = JS_DupValue(ctx, fallback_editable);
+        }
+        JS_FreeValue(ctx, fallback_editable);
         if (!jsIsObj(target_node)) {
             target_node = getPropCStr(ctx, range, "startContainer");
         }
@@ -8132,13 +8140,21 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
         let target_node = jsNull();
+        let fallback_editable = jsNull();
         let i: usize = 0;
         while (i < texts.items.len) : (i += 1) {
             if (isNodeEditable(ctx, texts.items[i])) {
-                target_node = JS_DupValue(ctx, texts.items[i]);
-                break;
+                if (!jsIsObj(fallback_editable)) fallback_editable = JS_DupValue(ctx, texts.items[i]);
+                if (!isInvisibleWhitespaceTextNode(ctx, texts.items[i])) {
+                    target_node = JS_DupValue(ctx, texts.items[i]);
+                    break;
+                }
             }
         }
+        if (!jsIsObj(target_node) && jsIsObj(fallback_editable)) {
+            target_node = JS_DupValue(ctx, fallback_editable);
+        }
+        JS_FreeValue(ctx, fallback_editable);
         if (!jsIsObj(target_node)) {
             target_node = getPropCStr(ctx, range, "startContainer");
         }
@@ -8170,13 +8186,21 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
         let target_node = jsNull();
+        let fallback_editable = jsNull();
         let i: usize = 0;
         while (i < texts.items.len) : (i += 1) {
             if (isNodeEditable(ctx, texts.items[i])) {
-                target_node = JS_DupValue(ctx, texts.items[i]);
-                break;
+                if (!jsIsObj(fallback_editable)) fallback_editable = JS_DupValue(ctx, texts.items[i]);
+                if (!isInvisibleWhitespaceTextNode(ctx, texts.items[i])) {
+                    target_node = JS_DupValue(ctx, texts.items[i]);
+                    break;
+                }
             }
         }
+        if (!jsIsObj(target_node) && jsIsObj(fallback_editable)) {
+            target_node = JS_DupValue(ctx, fallback_editable);
+        }
+        JS_FreeValue(ctx, fallback_editable);
         if (!jsIsObj(target_node)) {
             target_node = getPropCStr(ctx, range, "startContainer");
         }
@@ -8994,7 +9018,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         }
         defer if (val_s.len > 0) alloc.free(val_s);
         if (std.mem.eql(u8, cmd, "forecolor") || std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor")) {
-            if (val_s.len == 0 || parseCssColorRgba(val_s) == null) return jsBool(false);
+            if (val_s.len == 0 || parseCssColorRgba(val_s) == null) return jsBool(true);
         }
         syncOverridesWithRange(ctx, st, range);
         const so_v = getPropInt(ctx, range, "startOffset", 0);
