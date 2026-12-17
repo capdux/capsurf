@@ -600,6 +600,71 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
     return res;
 }
 
+fn fsAddPendingSlotToHost(ctx: *JSContext, host: JSValue, slot_el: JSValue) {
+    let pset = JS_GetPropertyStr(ctx, host, "_pendingSlotSet");
+    if (pset.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, pset);
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const set_ctor = JS_GetPropertyStr(ctx, g, "Set");
+        defer JS_FreeValue(ctx, set_ctor);
+        if (!JS_IsFunction(ctx, set_ctor)) return;
+        let dummy: [1]JSValue = [jsUndefined()];
+        pset = unsafe { JS_CallConstructor(ctx, set_ctor, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(pset)) {
+            fsClearException(ctx);
+            return;
+        }
+        * = JS_SetPropertyStr(ctx, host, "_pendingSlotSet", JS_DupValue(ctx, pset));
+    }
+    defer JS_FreeValue(ctx, pset);
+    const add_fn = JS_GetPropertyStr(ctx, pset, "add");
+    defer JS_FreeValue(ctx, add_fn);
+    if (JS_IsFunction(ctx, add_fn)) {
+        let aargs: [1]JSValue = [slot_el];
+        const r = unsafe { JS_Call(ctx, add_fn, pset, 1, @ptrCast(&aargs[0])) };
+        if (jsIsException(r)) fsClearException(ctx) else JS_FreeValue(ctx, r);
+    }
+}
+
+fn fsCollectSlotsInSubtreeForHost(ctx: *JSContext, node: JSValue, host: JSValue, depth: u32): bool {
+    if (depth > 32 || node.tag != JS_TAG_OBJECT) return false;
+    const nt = fsGetIntProp(ctx, node, "nodeType", 0);
+    if (nt != ELEMENT_NODE && nt != DOCUMENT_FRAGMENT_NODE) return false;
+    let found = false;
+    if (nt == ELEMENT_NODE) {
+        let tag_v = JS_GetPropertyStr(ctx, node, "localName");
+        if (jsIsUndefined(tag_v) || jsIsNull(tag_v)) {
+            JS_FreeValue(ctx, tag_v);
+            tag_v = JS_GetPropertyStr(ctx, node, "tagName");
+        }
+        const alloc = std.heap.c_allocator;
+        if (raw_tag := fsValToAllocSlice(ctx, tag_v, alloc)) {
+            if (ltag := fsAsciiLowerAlloc(alloc, raw_tag)) {
+                if (std.mem.eql(u8, ltag, "slot")) {
+                    fsAddPendingSlotToHost(ctx, host, node);
+                    found = true;
+                }
+                alloc.free(ltag);
+            }
+            alloc.free(raw_tag);
+        }
+        JS_FreeValue(ctx, tag_v);
+    }
+    const kids = JS_GetPropertyStr(ctx, node, "childNodes");
+    defer JS_FreeValue(ctx, kids);
+    if (kids.tag == JS_TAG_OBJECT) {
+        const len = fsGetArrayLen(ctx, kids);
+        let i: u32 = 0;
+        while (i < len) : (i += 1) {
+            const k = JS_GetPropertyUint32(ctx, kids, i);
+            if (fsCollectSlotsInSubtreeForHost(ctx, k, host, depth + 1)) found = true;
+            JS_FreeValue(ctx, k);
+        }
+    }
+    return found;
+}
+
 @c fn qjs_df_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (child.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, child);
@@ -740,6 +805,20 @@ fn fsDetachFromOwnerFragmentAndParent(ctx: *JSContext, child: JSValue, target_pa
         }
         JS_FreeValue(ctx, notify_fn);
         JS_FreeValue(ctx, mr_ctor);
+    }
+
+    const sr_host = JS_GetPropertyStr(ctx, this_val, "host");
+    defer JS_FreeValue(ctx, sr_host);
+    if (sr_host.tag == JS_TAG_OBJECT) {
+        if (fsCollectSlotsInSubtreeForHost(ctx, child, sr_host, 0)) {
+            const sched_fn = JS_GetPropertyStr(ctx, global, "__capsurf_scheduleSlotChange");
+            if (JS_IsFunction(ctx, sched_fn)) {
+                let sargs: [1]JSValue = [sr_host];
+                const sr_res = unsafe { JS_Call(ctx, sched_fn, global, 1, @ptrCast(&sargs[0])) };
+                if (jsIsException(sr_res)) fsClearException(ctx) else JS_FreeValue(ctx, sr_res);
+            }
+            JS_FreeValue(ctx, sched_fn);
+        }
     }
 
     return JS_DupValue(ctx, child);

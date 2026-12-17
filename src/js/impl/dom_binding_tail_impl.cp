@@ -4117,59 +4117,31 @@ fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs
     return false;
 }
 
-@c fn dtlOffsetParentGetter(
-    ctx: *JSContext,
-    this_val: JSValue,
-    argc: i32,
-    argv: [*]const JSValue!,
-    magic: i32,
-    func_data: [*]JSValue!,
-): JSValue {
-    * = argc;
-    * = argv;
-    * = magic;
-    const wrapped_gcs = unsafe { func_data[0] };
-    if (!dtlIsObj(this_val)) return jsNull();
-    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
-    let nt: i32 = 0;
-    const is_el = dtlIsNum(nt_v) && JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 1;
-    JS_FreeValue(ctx, nt_v);
-    if (!is_el) return jsNull();
-
-    const ic = JS_GetPropertyStr(ctx, this_val, "isConnected");
-    const conn = jsToBool(ctx, ic);
-    JS_FreeValue(ctx, ic);
-    if (!conn) return jsNull();
-
+fn dtlFindOffsetParent(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue, box: JSValue): JSValue {
     let tbuf: [64]u8 = undefined;
-    const tag = tbuf[0..dtlGetTagLower(ctx, this_val, &tbuf)];
+    const tag = tbuf[0..dtlGetTagLower(ctx, el, &tbuf)];
     if (std.mem.eql(u8, tag, "body")) return jsNull();
     if (std.mem.eql(u8, tag, "html")) {
-        const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
         let is_root = false;
         if (dtlIsObj(od)) {
             const doc_el = JS_GetPropertyStr(ctx, od, "documentElement");
-            is_root = dtlIsObj(doc_el) && doc_el.u.uint64 == this_val.u.uint64;
+            is_root = dtlIsObj(doc_el) && doc_el.u.uint64 == el.u.uint64;
             JS_FreeValue(ctx, doc_el);
         }
         JS_FreeValue(ctx, od);
         if (is_root) return jsNull();
     }
 
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-
-    const box = dtlGetLayoutBox(ctx, global, this_val);
-    defer JS_FreeValue(ctx, box);
-    if (dtlIsNoBox(ctx, global, wrapped_gcs, this_val, box)) return jsNull();
+    if (dtlIsNoBox(ctx, global, wrapped_gcs, el, box)) return jsNull();
 
     let pbuf: [32]u8 = undefined;
-    const pos = pbuf[0..dtlGetPos(ctx, global, wrapped_gcs, this_val, box, &pbuf)];
+    const pos = pbuf[0..dtlGetPos(ctx, global, wrapped_gcs, el, box, &pbuf)];
     const is_self_fixed = std.mem.eql(u8, pos, "fixed");
 
     if (is_self_fixed) {
         // Fixed element only has an offsetParent if a fixed-position containing block exists.
-        let anc = dtlGetFlatTreeParentElement(ctx, this_val);
+        let anc = dtlGetFlatTreeParentElement(ctx, el);
         let found_cb = false;
         let hops: u32 = 0;
         while (dtlIsObj(anc) && hops < 128) : (hops += 1) {
@@ -4186,10 +4158,10 @@ fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs
                 }
                 if (dtlIsFixedContainingBlock(ctx, global, wrapped_gcs, anc)) {
                     found_cb = true;
-                    if (dtlIsShadowIncludingAncestor(ctx, anc, this_val)) return anc;
+                    if (dtlIsShadowIncludingAncestor(ctx, anc, el)) return anc;
                 }
             } else {
-                if (dtlIsShadowIncludingAncestor(ctx, anc, this_val)) {
+                if (dtlIsShadowIncludingAncestor(ctx, anc, el)) {
                     if (std.mem.eql(u8, atag, "body")) return anc;
                     const abox = dtlGetLayoutBox(ctx, global, anc);
                     let apbuf: [32]u8 = undefined;
@@ -4207,7 +4179,7 @@ fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs
         return jsNull();
     }
 
-    let anc = dtlGetFlatTreeParentElement(ctx, this_val);
+    let anc = dtlGetFlatTreeParentElement(ctx, el);
     let hops: u32 = 0;
     while (dtlIsObj(anc) && hops < 128) : (hops += 1) {
         let abuf: [64]u8 = undefined;
@@ -4217,7 +4189,7 @@ fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs
         const apos = apbuf[0..dtlGetPos(ctx, global, wrapped_gcs, anc, abox, &apbuf)];
         JS_FreeValue(ctx, abox);
 
-        const is_shadow_inc = dtlIsShadowIncludingAncestor(ctx, anc, this_val);
+        const is_shadow_inc = dtlIsShadowIncludingAncestor(ctx, anc, el);
         if (!is_shadow_inc) {
             if (std.mem.eql(u8, apos, "fixed")) {
                 if (!dtlHasFixedContainingBlockAbove(ctx, global, wrapped_gcs, anc)) {
@@ -4242,6 +4214,129 @@ fn dtlHasFixedContainingBlockAbove(ctx: *JSContext, global: JSValue, wrapped_gcs
     }
     JS_FreeValue(ctx, anc);
     return jsNull();
+}
+
+@c fn dtlOffsetParentGetter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const wrapped_gcs = unsafe { func_data[0] };
+    if (!dtlIsObj(this_val)) return jsNull();
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    let nt: i32 = 0;
+    const is_el = dtlIsNum(nt_v) && JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 1;
+    JS_FreeValue(ctx, nt_v);
+    if (!is_el) return jsNull();
+
+    const ic = JS_GetPropertyStr(ctx, this_val, "isConnected");
+    const conn = jsToBool(ctx, ic);
+    JS_FreeValue(ctx, ic);
+    if (!conn) return jsNull();
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const box = dtlGetLayoutBox(ctx, global, this_val);
+    defer JS_FreeValue(ctx, box);
+    return dtlFindOffsetParent(ctx, global, wrapped_gcs, this_val, box);
+}
+
+fn dtlBoxGetF64(ctx: *JSContext, box: JSValue, key: [*:0]const u8): f64 {
+    const v = JS_GetPropertyStr(ctx, box, key);
+    defer JS_FreeValue(ctx, v);
+    let out: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &out, v) != 0 || std.math.isNan(out) || std.math.isInf(out)) return 0.0;
+    return out;
+}
+
+fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y: bool): JSValue {
+    if (!dtlIsObj(this_val)) return jsFloat(0.0);
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    let nt: i32 = 0;
+    const is_el = dtlIsNum(nt_v) && JS_ToInt32(ctx, &nt, nt_v) == 0 && nt == 1;
+    JS_FreeValue(ctx, nt_v);
+    if (!is_el) return jsFloat(0.0);
+
+    const ic = JS_GetPropertyStr(ctx, this_val, "isConnected");
+    const conn = jsToBool(ctx, ic);
+    JS_FreeValue(ctx, ic);
+    if (!conn) return jsFloat(0.0);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const box = dtlGetLayoutBox(ctx, global, this_val);
+    defer JS_FreeValue(ctx, box);
+    if (!dtlIsObj(box) || dtlIsNoBox(ctx, global, wrapped_gcs, this_val, box)) return jsFloat(0.0);
+
+    let tbuf: [64]u8 = undefined;
+    const tag = tbuf[0..dtlGetTagLower(ctx, this_val, &tbuf)];
+    if (std.mem.eql(u8, tag, "body")) return jsFloat(0.0);
+    if (std.mem.eql(u8, tag, "html")) {
+        const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        let is_root = false;
+        if (dtlIsObj(od)) {
+            const doc_el = JS_GetPropertyStr(ctx, od, "documentElement");
+            is_root = dtlIsObj(doc_el) && doc_el.u.uint64 == this_val.u.uint64;
+            JS_FreeValue(ctx, doc_el);
+        }
+        JS_FreeValue(ctx, od);
+        if (is_root) return jsFloat(0.0);
+    }
+
+    const el_coord = dtlBoxGetF64(ctx, box, if (is_y) "y" else "x");
+    const op = dtlFindOffsetParent(ctx, global, wrapped_gcs, this_val, box);
+    defer JS_FreeValue(ctx, op);
+    if (!dtlIsObj(op)) return jsFloat(@round(el_coord));
+
+    const op_box = dtlGetLayoutBox(ctx, global, op);
+    defer JS_FreeValue(ctx, op_box);
+    if (!dtlIsObj(op_box)) return jsFloat(@round(el_coord));
+
+    let op_tbuf: [64]u8 = undefined;
+    const op_tag = op_tbuf[0..dtlGetTagLower(ctx, op, &op_tbuf)];
+    let op_pbuf: [32]u8 = undefined;
+    const op_pos = op_pbuf[0..dtlGetPos(ctx, global, wrapped_gcs, op, op_box, &op_pbuf)];
+    if (std.mem.eql(u8, op_tag, "body") && std.mem.eql(u8, op_pos, "static")) {
+        return jsFloat(@round(el_coord));
+    }
+
+    const op_coord = dtlBoxGetF64(ctx, op_box, if (is_y) "y" else "x");
+    const op_border = dtlBoxGetF64(ctx, op_box, if (is_y) "borderTop" else "borderLeft");
+    return jsFloat(@round(el_coord - (op_coord + op_border)));
+}
+
+@c fn dtlOffsetLeftGetter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    return dtlOffsetCoord(ctx, this_val, unsafe { func_data[0] }, false);
+}
+
+@c fn dtlOffsetTopGetter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    return dtlOffsetCoord(ctx, this_val, unsafe { func_data[0] }, true);
 }
 
 fn dtlIsWideCp(cp: u21): bool {
@@ -4551,6 +4646,20 @@ fn dtlRegisterCssGcsPatches(ctx: *JSContext, global: JSValue) {
         const rc = JS_DefinePropertyGetSet(ctx, op_proto, atom, op_get, jsUndefined(), JS_PROP_CONFIGURABLE);
         if (rc < 0) dtlClearExc(ctx);
         JS_FreeAtom(ctx, atom);
+
+        let ol_data: [1]JSValue = [wrapped_gcs];
+        const ol_get = JS_NewCFunctionData2(ctx, dtlOffsetLeftGetter, "get offsetLeft", 0, 0, 1, unsafe { @ptrCast(&ol_data[0]) });
+        const ol_atom = JS_NewAtom(ctx, "offsetLeft");
+        const ol_rc = JS_DefinePropertyGetSet(ctx, op_proto, ol_atom, ol_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        if (ol_rc < 0) dtlClearExc(ctx);
+        JS_FreeAtom(ctx, ol_atom);
+
+        let ot_data: [1]JSValue = [wrapped_gcs];
+        const ot_get = JS_NewCFunctionData2(ctx, dtlOffsetTopGetter, "get offsetTop", 0, 0, 1, unsafe { @ptrCast(&ot_data[0]) });
+        const ot_atom = JS_NewAtom(ctx, "offsetTop");
+        const ot_rc = JS_DefinePropertyGetSet(ctx, op_proto, ot_atom, ot_get, jsUndefined(), JS_PROP_CONFIGURABLE);
+        if (ot_rc < 0) dtlClearExc(ctx);
+        JS_FreeAtom(ctx, ot_atom);
     }
     JS_FreeValue(ctx, op_proto);
     JS_FreeValue(ctx, wrapped_gcs);

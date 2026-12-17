@@ -286,3 +286,7 @@
 - **`css/css-grid/alignment/self-baseline/` 7 连杀（`13/42 → 20/42`, `0` 回退 / 271 Grid+Subgrid 文件全绿守护）** → **`10,673 / 11,795 = 90.5%`**（`FAIL=1,122`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,051`）。
 - 1790B（`shadow-dom/` 7 文件改动）因引入 3 处回退（`slots.html`、`slotchange.html`、`event-composed-path-with-related-target.html`）已干净回退，确保 `main` 零新增回退；待配额恢复后拆解合入无回归部分。
 - 近三批大集群（Phase 1788 → 1790）累计 **`+27 PASS / +323 子测试 / 0 回退`**；本会话恢复以来累计 **`+52 PASS`**（`10,621 → 10,673`）。应用户指示已完成本轮保存提交并暂停测试。
+
+### Phase 1791 (2026-12-18)
+- 再斩 **`+3 PASS / +8 子测试`** → **`10,676 / 11,795 = 90.51%`**（`FAIL=1,119`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,059`）：`imperative-slot-api-slotchange.html` (`13/13`)、`cross_origin_parentage.sub.html` (`3/3`)、`same_origin_parentage.html` (`3/3`)。
+- 已精准回退引起回退的 `taffy_driver.cp` 与 `html_media_track_impl.cp`。

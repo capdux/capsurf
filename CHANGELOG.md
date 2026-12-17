@@ -382,3 +382,9 @@
 ### Phase 1790 — CSS Grid Self-Baseline 7-File Cluster Slam (`90.5%`!) (2026-12-16)
 - `src/css/cascade.cp`, `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: Support inherited `text-orientation: sideways` alphabetic baseline, avoid double-subtracting bottom padding/border on `.Block` in `td_applyIfcChildVerticalAlign`, transpose vertical writing-mode Grid logical axes & `vertical-rl` right-edge baseline shim, and add Pass 2 `td_applyVerticalIfcBaselineAlignment` (`css/css-grid/alignment/self-baseline/` `13/42 → 20/42`, `+7 PASS`, `0` regressions across 271 Grid/Alignment/Subgrid files).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,673/11,795 = 90.5%`, `FAIL=1,122`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,051`).
+
+### Phase 1791 — `stash.py` Cross-Origin Iframe & `ShadowRoot.removeChild` Slotchange (`90.51%`) (2026-12-18)
+- `src/eval/wpt_native_runner.cp`: Handle `/the-iframe-element/stash.py` (`stash.py?id=...`) POST/GET in `wptDispatchRawHttpRequest` (`cross_origin_parentage.sub.html` `0/3 → 3/3 PASS`, `same_origin_parentage.html` `0/3 → 3/3 PASS`).
+- `src/js/impl/fragment_shadow_impl.cp`: Collect removed `<slot>` subtrees in `qjs_df_remove_child` and notify `host._pendingSlotSet` (`shadow-dom/imperative-slot-api-slotchange.html` `11/13 → 13/13 PASS`).
+- `src/js/impl/dom_binding_tail_impl.cp`: Implement shadow-aware `offsetLeft`/`offsetTop` getters on `HTMLElement.prototype` (`offsetParent-across-shadow-boundaries.html` `16/22 → 18/22`).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,676/11,795 = 90.51%`, `FAIL=1,119`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,059`).

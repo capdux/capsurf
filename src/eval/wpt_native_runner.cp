@@ -5530,6 +5530,25 @@ fn wptDispatchRawHttpRequest(
         query = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
     }
 
+    // /html/semantics/embedded-content/the-iframe-element/stash.py
+    if (std.mem.endsWith(u8, path_no_q, "/the-iframe-element/stash.py") ||
+        std.mem.endsWith(u8, path_no_q, "/stash.py"))
+    {
+        const id_opt = wptQueryParamAlloc(alloc, query, "id");
+        if (id_opt == null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", "");
+        }
+        const id_key = id_opt.?;
+        defer alloc.free(id_key);
+        if (std.ascii.eqlIgnoreCase(req_method_s, "POST")) {
+            wptStashSetStr(alloc, id_key, req_body_s);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", "");
+        }
+        const taken = wptStashTakeStr(alloc, id_key);
+        defer if (t := taken) alloc.free(t);
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", taken ?? "");
+    }
+
     // /fetch/http-cache/resources/http-cache.py
     if (std.mem.endsWith(u8, path_no_q, "/fetch/http-cache/resources/http-cache.py") ||
         std.mem.endsWith(u8, path_no_q, "/http-cache/resources/http-cache.py"))
