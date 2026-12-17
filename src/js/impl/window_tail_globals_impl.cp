@@ -9773,6 +9773,15 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                                     }
                                     JS_FreeValue(ctx, ae);
                                 }
+                                if (btn == 0) {
+                                    const pcp_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_place_caret_at_point") };
+                                    if (JS_IsFunction(ctx, pcp_fn)) {
+                                        const pargs: [3]JSValue = [hit, jsFloat(cx), jsFloat(cy)];
+                                        const pr = unsafe { JS_Call(ctx, pcp_fn, global, 3, @ptrCast(&pargs[0])) };
+                                        if (jsIsException(pr)) wtgClearExc(ctx) else JS_FreeValue(ctx, pr);
+                                    }
+                                    JS_FreeValue(ctx, pcp_fn);
+                                }
                             }
                             unsafe {
                                 * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", JS_DupValue(ctx, hit));
@@ -9863,10 +9872,24 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\xbd") || std.mem.eql(u8, val_s, "Meta")) {
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "metaKey", jsBool(is_down)); }
                     key_name = "Meta";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x83")) {
+                    key_name = "Backspace";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x84")) {
+                    key_name = "Tab";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x86") || std.mem.eql(u8, val_s, "\xee\x80\x87")) {
+                    key_name = "Enter";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x8c")) {
+                    key_name = "Escape";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x8d")) {
+                    key_name = " ";
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\x8f")) {
                     key_name = "PageDown";
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\x8e")) {
                     key_name = "PageUp";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x90")) {
+                    key_name = "End";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x91")) {
+                    key_name = "Home";
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\x95")) {
                     key_name = "ArrowDown";
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\x93")) {
@@ -9875,6 +9898,8 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                     key_name = "ArrowRight";
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\x92")) {
                     key_name = "ArrowLeft";
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x97")) {
+                    key_name = "Delete";
                 }
                 let ktarget = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
                 if (!wtgIsObj(ktarget)) {
@@ -9886,39 +9911,72 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                     ktarget = JS_DupValue(ctx, win);
                 }
                 defer JS_FreeValue(ctx, ktarget);
-                const kdisp = unsafe { JS_GetPropertyStr(ctx, ktarget, "dispatchEvent") };
-                defer JS_FreeValue(ctx, kdisp);
-                const kctor = unsafe { JS_GetPropertyStr(ctx, win, "KeyboardEvent") };
-                defer JS_FreeValue(ctx, kctor);
-                let not_canceled = true;
-                if (JS_IsFunction(ctx, kdisp) && JS_IsFunction(ctx, kctor)) {
-                    const kinit = JS_NewObject(ctx);
-                    defer JS_FreeValue(ctx, kinit);
-                    unsafe {
-                        * = JS_SetPropertyStr(ctx, kinit, "key", jsNewString(ctx, key_name));
-                        * = JS_SetPropertyStr(ctx, kinit, "bubbles", jsBool(true));
-                        * = JS_SetPropertyStr(ctx, kinit, "cancelable", jsBool(true));
-                        * = JS_SetPropertyStr(ctx, kinit, "ctrlKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "ctrlKey")));
-                        * = JS_SetPropertyStr(ctx, kinit, "shiftKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "shiftKey")));
-                        * = JS_SetPropertyStr(ctx, kinit, "altKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "altKey")));
-                        * = JS_SetPropertyStr(ctx, kinit, "metaKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "metaKey")));
+                const disp_key_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_dispatch_key_event") };
+                defer JS_FreeValue(ctx, disp_key_fn);
+                if (JS_IsFunction(ctx, disp_key_fn)) {
+                    const alt_b = wtgTdGetBoolProp(ctx, td_state, "altKey");
+                    const ctrl_b = wtgTdGetBoolProp(ctx, td_state, "ctrlKey");
+                    const meta_b = wtgTdGetBoolProp(ctx, td_state, "metaKey");
+                    const shift_b = wtgTdGetBoolProp(ctx, td_state, "shiftKey");
+                    const mods: i32 = (if (alt_b) @as(i32, 1) else 0) |
+                        (if (ctrl_b) @as(i32, 2) else 0) |
+                        (if (meta_b) @as(i32, 4) else 0) |
+                        (if (shift_b) @as(i32, 8) else 0);
+                    const ev_type = jsNewString(ctx, if (is_down) "keydown" else "keyup");
+                    const k_js = jsNewString(ctx, key_name);
+                    const c_js = jsNewString(ctx, key_name);
+                    defer JS_FreeValue(ctx, ev_type);
+                    defer JS_FreeValue(ctx, k_js);
+                    defer JS_FreeValue(ctx, c_js);
+                    const dargs: [5]JSValue = [ev_type, k_js, c_js, jsInt(mods), jsBool(false)];
+                    const dr = unsafe { JS_Call(ctx, disp_key_fn, global, 5, @ptrCast(&dargs[0])) };
+                    if (jsIsException(dr)) wtgClearExc(ctx) else JS_FreeValue(ctx, dr);
+                    if (is_down && !ctrl_b && !meta_b && (key_name.len == 1 || std.mem.eql(u8, key_name, "Enter"))) {
+                        const kp_type = jsNewString(ctx, "keypress");
+                        defer JS_FreeValue(ctx, kp_type);
+                        const kp_args: [5]JSValue = [kp_type, k_js, c_js, jsInt(mods), jsBool(false)];
+                        const kpr = unsafe { JS_Call(ctx, disp_key_fn, global, 5, @ptrCast(&kp_args[0])) };
+                        if (jsIsException(kpr)) wtgClearExc(ctx) else JS_FreeValue(ctx, kpr);
                     }
-                    const ktype = jsNewString(ctx, if (is_down) "keydown" else "keyup");
-                    defer JS_FreeValue(ctx, ktype);
-                    const kargs: [2]JSValue = [ktype, kinit];
-                    const kev = unsafe { JS_CallConstructor(ctx, kctor, 2, @ptrCast(&kargs[0])) };
-                    if (!jsIsException(kev)) {
-                        const kd_args: [1]JSValue = [kev];
-                        const kr = unsafe { JS_Call(ctx, kdisp, ktarget, 1, @ptrCast(&kd_args[0])) };
-                        if (jsIsException(kr)) wtgClearExc(ctx) else JS_FreeValue(ctx, kr);
-                        not_canceled = !wtgTdGetBoolProp(ctx, kev, "defaultPrevented");
-                        JS_FreeValue(ctx, kev);
-                    } else {
-                        wtgClearExc(ctx);
+                    const not_prev = !wtgTdGetBoolProp(ctx, global, "__capsurf_last_key_prevented");
+                    if (is_down && not_prev) {
+                        wtgTdScrollForKey(ctx, alloc, win, doc, global, ktarget, key_name);
                     }
-                }
-                if (is_down && not_canceled) {
-                    wtgTdScrollForKey(ctx, alloc, win, doc, global, ktarget, key_name);
+                } else {
+                    const kdisp = unsafe { JS_GetPropertyStr(ctx, ktarget, "dispatchEvent") };
+                    defer JS_FreeValue(ctx, kdisp);
+                    const kctor = unsafe { JS_GetPropertyStr(ctx, win, "KeyboardEvent") };
+                    defer JS_FreeValue(ctx, kctor);
+                    let not_canceled = true;
+                    if (JS_IsFunction(ctx, kdisp) && JS_IsFunction(ctx, kctor)) {
+                        const kinit = JS_NewObject(ctx);
+                        defer JS_FreeValue(ctx, kinit);
+                        unsafe {
+                            * = JS_SetPropertyStr(ctx, kinit, "key", jsNewString(ctx, key_name));
+                            * = JS_SetPropertyStr(ctx, kinit, "bubbles", jsBool(true));
+                            * = JS_SetPropertyStr(ctx, kinit, "cancelable", jsBool(true));
+                            * = JS_SetPropertyStr(ctx, kinit, "ctrlKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "ctrlKey")));
+                            * = JS_SetPropertyStr(ctx, kinit, "shiftKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "shiftKey")));
+                            * = JS_SetPropertyStr(ctx, kinit, "altKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "altKey")));
+                            * = JS_SetPropertyStr(ctx, kinit, "metaKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "metaKey")));
+                        }
+                        const ktype = jsNewString(ctx, if (is_down) "keydown" else "keyup");
+                        defer JS_FreeValue(ctx, ktype);
+                        const kargs: [2]JSValue = [ktype, kinit];
+                        const kev = unsafe { JS_CallConstructor(ctx, kctor, 2, @ptrCast(&kargs[0])) };
+                        if (!jsIsException(kev)) {
+                            const kd_args: [1]JSValue = [kev];
+                            const kr = unsafe { JS_Call(ctx, kdisp, ktarget, 1, @ptrCast(&kd_args[0])) };
+                            if (jsIsException(kr)) wtgClearExc(ctx) else JS_FreeValue(ctx, kr);
+                            not_canceled = !wtgTdGetBoolProp(ctx, kev, "defaultPrevented");
+                            JS_FreeValue(ctx, kev);
+                        } else {
+                            wtgClearExc(ctx);
+                        }
+                    }
+                    if (is_down && not_canceled) {
+                        wtgTdScrollForKey(ctx, alloc, win, doc, global, ktarget, key_name);
+                    }
                 }
             } else if (std.mem.eql(u8, type_s, "scroll")) {
                 const off_x = wtgTdGetNumProp(ctx, act, "x", 0.0);

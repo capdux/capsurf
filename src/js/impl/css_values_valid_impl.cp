@@ -647,7 +647,7 @@ const SL_111: [5][]const u8 = ["center", "start", "end", "flex-start", "flex-end
 const SL_112: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_113: [10][]const u8 = ["ray", "path", "shape", "url", "inset", "circle", "ellipse", "polygon", "xywh", "rect"];
 const SL_114: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env"];
-const SL_115: [21][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign"];
+const SL_115: [22][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "calc-mix"];
 const SL_116: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_117: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_118: [4][]const u8 = ["calc", "min", "max", "clamp"];
@@ -747,7 +747,7 @@ fn isCalcUnit(u: []const u8): bool {
 }
 
 fn isMathFuncName(name: []const u8): bool {
-    const FUNCS: [26][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "sibling-index", "sibling-count", "progress", "media-progress", "container-progress"];
+    const FUNCS: [27][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "calc-mix", "sibling-index", "sibling-count", "progress", "media-progress", "container-progress"];
     return inStringListIgnoreCase(name, FUNCS[0..]);
 }
 
@@ -1578,8 +1578,23 @@ fn hasResXUnit(tok: []const u8): bool {
 
 fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
     let tok = raw_tok;
-    if (containsWordIgnoreCase(raw_tok, "none")) {
-        if (cleaned := stripValidClampNone(vctx.alloc, raw_tok, "0px")) {
+    let bal: i32 = 0;
+    for (ch of tok) {
+        if (ch == '(') { bal += 1; }
+        else if (ch == ')') {
+            bal -= 1;
+            if (bal < 0) return false;
+        }
+    }
+    if (bal > 0) {
+        let buf = vctx.alloc.alloc(u8, tok.len + @as(usize, @intCast(bal))) catch return false;
+        @memcpy(buf[0..tok.len], tok);
+        let bk: usize = 0;
+        while (bk < @as(usize, @intCast(bal))) : (bk += 1) buf[tok.len + bk] = ')';
+        tok = buf;
+    }
+    if (containsWordIgnoreCase(tok, "none")) {
+        if (cleaned := stripValidClampNone(vctx.alloc, tok, "0px")) {
             tok = cleaned;
         } else {
             return false;
@@ -1594,6 +1609,8 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         !containsWordIgnoreCase(tok, "container-progress") &&
         !containsWordIgnoreCase(tok, "calc-mix") &&
         !containsWordIgnoreCase(tok, "calc-size") &&
+        !containsWordIgnoreCase(tok, "infinity") &&
+        !containsWordIgnoreCase(tok, "nan") &&
         !containsFuncIgnoreCase(tok, "anchor") &&
         !containsFuncIgnoreCase(tok, "anchor-size") &&
         !hasNewViewportUnit(tok) &&
@@ -1602,6 +1619,11 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
     }
     if (startsWithIgnoreCase(tok, "env(")) return isValidEnvSyntax(vctx.alloc, tok);
     if (startsWithAnyFuncIgnoreCase(tok, SL_1[0..])) return true;
+    if (startsWithIgnoreCase(tok, "calc-mix(")) {
+        if (!endsWith(tok, ")")) return false;
+        if (containsFuncIgnoreCase(tok, "var") || containsFuncIgnoreCase(tok, "env") || containsFuncIgnoreCase(tok, "attr")) return true;
+        return checkMathExprDim(vctx.alloc, tok).ok;
+    }
 
     let fn_name: []const u8 = "";
     if (startsWithIgnoreCase(tok, "calc(")) fn_name = "calc"
@@ -1673,6 +1695,12 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
             expect_val = false;
             continue;
         }
+        if (rest[0] == '-' || rest[0] == '+') {
+            if (rest.len > 1 && rest[1] == '(') {
+                i += 1;
+                continue;
+            }
+        }
         if (isAlpha(rest[0]) || rest[0] == '_' || rest[0] == '-') {
             let id_end: usize = 1;
             while (id_end < rest.len && isIdentChar(rest[id_end])) : (id_end += 1) {}
@@ -1686,6 +1714,19 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
                         else if (rest[k] == ')') pd -= 1;
                     }
                     if (pd != 0) return false;
+                    i += k;
+                    expect_val = false;
+                    continue;
+                }
+                if (eqlIgnoreCase(id_slice, "calc-mix")) {
+                    let pd: i32 = 1;
+                    let k = id_end + 1;
+                    while (k < rest.len && pd > 0) : (k += 1) {
+                        if (rest[k] == '(') pd += 1
+                        else if (rest[k] == ')') pd -= 1;
+                    }
+                    if (pd != 0) return false;
+                    if (!checkMathExprDim(vctx.alloc, rest[0..k]).ok) return false;
                     i += k;
                     expect_val = false;
                     continue;
@@ -2096,7 +2137,6 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
             !containsFuncIgnoreCase(tok, "progress") &&
             !containsFuncIgnoreCase(tok, "media-progress") &&
             !containsFuncIgnoreCase(tok, "container-progress") &&
-            !containsFuncIgnoreCase(tok, "calc-mix") &&
             !containsFuncIgnoreCase(tok, "calc-size") &&
             !containsFuncIgnoreCase(tok, "anchor") &&
             !containsFuncIgnoreCase(tok, "anchor-size")) {
@@ -2117,6 +2157,8 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
         !containsFuncIgnoreCase(tok, "container-progress") &&
         !containsFuncIgnoreCase(tok, "calc-mix") &&
         !containsFuncIgnoreCase(tok, "calc-size") &&
+        !containsWordIgnoreCase(tok, "infinity") &&
+        !containsWordIgnoreCase(tok, "nan") &&
         !containsFuncIgnoreCase(tok, "anchor") &&
         !containsFuncIgnoreCase(tok, "anchor-size") &&
         !containsFuncIgnoreCase(tok, "sibling-index") &&
@@ -4464,6 +4506,45 @@ struct MathParser {
                     }
                     return MathRes{ ok: false, dim: .unknown };
                 }
+                if (std.mem.eql(u8, fn_name, "calc-mix")) {
+                    let cm_args: std.ArrayListUnmanaged(MathRes) = .empty;
+                    while (_.p < _.src.len) {
+                        _.skip();
+                        if (_.p >= _.src.len || _.src[_.p] == ')' || _.src[_.p] == ',') return MathRes{ ok: false, dim: .unknown };
+                        const val_res = _.parseE();
+                        if (!val_res.ok) return val_res;
+                        _.skip();
+                        if (_.p < _.src.len && _.src[_.p] != ',' && _.src[_.p] != ')') {
+                            const w_start = _.p;
+                            const w_res = _.parseF();
+                            if (!w_res.ok || (w_res.dim != .pct && w_res.dim != .unknown)) return MathRes{ ok: false, dim: .unknown };
+                            const w_slice = trimCss(_.src[w_start.._.p]);
+                            if (!containsStr(w_slice, "(")) {
+                                if (!endsWith(w_slice, "%")) return MathRes{ ok: false, dim: .unknown };
+                                const pv = parseFloatSlice(w_slice[0 .. w_slice.len - 1]) orelse return MathRes{ ok: false, dim: .unknown };
+                                if (!std.math.isFinite(pv) || pv < 0.0 || pv > 100.0) return MathRes{ ok: false, dim: .unknown };
+                            }
+                            _.skip();
+                        }
+                        cm_args.append(_.alloc, val_res) catch return MathRes{ ok: false, dim: .unknown };
+                        if (_.p < _.src.len && _.src[_.p] == ',') {
+                            _.p += 1;
+                            _.skip();
+                            if (_.p >= _.src.len || _.src[_.p] == ')') return MathRes{ ok: false, dim: .unknown };
+                            continue;
+                        }
+                        if (_.p < _.src.len && _.src[_.p] == ')') { _.p += 1; break; }
+                        return MathRes{ ok: false, dim: .unknown };
+                    }
+                    if (cm_args.items.len == 0) return MathRes{ ok: false, dim: .unknown };
+                    let cur = cm_args.items[0];
+                    let k: usize = 1;
+                    while (k < cm_args.items.len) : (k += 1) {
+                        cur = mathCombineAdd(cur, cm_args.items[k]);
+                        if (!cur.ok) return cur;
+                    }
+                    return cur;
+                }
                 let args: std.ArrayListUnmanaged(MathRes) = .empty;
                 _.skip();
                 if (_.p >= _.src.len || _.src[_.p] == ')') return MathRes{ ok: false, dim: .unknown };
@@ -4587,7 +4668,8 @@ struct MathParser {
 
 fn isValidCalcNumber(vctx: CssValCtx, tok: []const u8): bool {
     if (!startsWithIgnoreCase(tok, "calc(") && !startsWithIgnoreCase(tok, "min(") &&
-        !startsWithIgnoreCase(tok, "max(") && !startsWithIgnoreCase(tok, "clamp(")) return false;
+        !startsWithIgnoreCase(tok, "max(") && !startsWithIgnoreCase(tok, "clamp(") &&
+        !startsWithIgnoreCase(tok, "calc-mix(")) return false;
     if (!isValidCalcSyntax(vctx, tok)) return false;
     const mres = checkMathExprDim(vctx.alloc, tok);
     return mres.ok && mres.dim == .number;
@@ -5738,6 +5820,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
             if (containsFuncIgnoreCase(v_lower, mf)) { has_extra_math = true; break; }
         }
         if (!has_extra_math && !containsIgnoreCase(v_lower, "cqw") && !containsIgnoreCase(v_lower, "cqh") &&
+            !containsWordIgnoreCase(v_lower, "infinity") && !containsWordIgnoreCase(v_lower, "nan") && !containsStr(v_lower, "/") &&
             !(std.mem.eql(u8, prop, "transition-duration") && (containsFuncIgnoreCase(v_lower, "calc") || containsFuncIgnoreCase(v_lower, "min") || containsFuncIgnoreCase(v_lower, "max") || containsFuncIgnoreCase(v_lower, "clamp")))) {
             if (r := callGlobalBool1Bool2(vctx, "__capsurf_is_valid_css_time_list", v_lower, allow_neg, allow_auto)) return r;
         }
@@ -6331,13 +6414,22 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             while (k < @as(usize, @intCast(sc_open))) : (k += 1) buf[sc_arg.len + k] = ')';
             sc_arg = buf;
         }
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_scale", sc_arg)) return r;
-        const toks = splitCssTokens(vctx.alloc, v_lower);
+        if (!containsWordIgnoreCase(sc_arg, "calc-mix") && !containsWordIgnoreCase(sc_arg, "infinity") && !containsWordIgnoreCase(sc_arg, "nan")) {
+            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_scale", sc_arg)) return r;
+        }
+        const toks = splitCssTokens(vctx.alloc, sc_arg);
         if (toks.len == 1 && std.mem.eql(u8, toks[0], "none")) return true;
         if (toks.len < 1 || toks.len > 3) return false;
         for (t of toks) {
             if (startsWith(t, "var(") || startsWith(t, "env(")) continue;
-            if (startsWithAnyFuncIgnoreCase(t, SL_115[0..])) continue;
+            if (startsWithAnyFuncIgnoreCase(t, SL_115[0..])) {
+                if (!isValidCalcSyntax(vctx, t)) return false;
+                if (!containsFuncIgnoreCase(t, "var") && !containsFuncIgnoreCase(t, "env") && !containsFuncIgnoreCase(t, "attr")) {
+                    const mres = checkMathExprDim(vctx.alloc, t);
+                    if (!mres.ok || (mres.dim != .number && mres.dim != .pct && mres.dim != .unknown)) return false;
+                }
+                continue;
+            }
             if (endsWith(t, "%")) { if (!isPlainNumber(t[0 .. t.len - 1])) return false; }
             else if (!isPlainNumber(t)) return false;
         }

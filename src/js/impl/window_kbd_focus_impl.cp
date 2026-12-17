@@ -2108,6 +2108,284 @@ fn wkfCEGetPosForCol(ctx: *JSContext, alloc: std.mem.Allocator, block: JSValue, 
     out_off.* = first_o;
 }
 
+const WkfCEVisSeg = struct {
+    node: JSValue,
+    start_off: i32,
+    end_off: i32,
+};
+
+const WkfCEVisLine = struct {
+    blk_idx: usize,
+    segs: std.ArrayListUnmanaged(WkfCEVisSeg),
+    total_chars: i32,
+};
+
+fn wkfCEParseCssPx(s: []const u8, default_v: f64): f64 {
+    let i: usize = 0;
+    while (i < s.len && (s[i] == ' ' || s[i] == '\t')) : (i += 1) {}
+    let num_end = i;
+    while (num_end < s.len && ((s[num_end] >= '0' && s[num_end] <= '9') || s[num_end] == '.' || s[num_end] == '-')) : (num_end += 1) {}
+    if (num_end == i) return default_v;
+    return std.fmt.parseFloat(f64, s[i..num_end]) catch default_v;
+}
+
+fn wkfCEPreserveWs(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocator, el: JSValue): bool {
+    const cs = wkfCallMethod1(ctx, global, "getComputedStyle", el);
+    if (!wkfIsObj(cs)) {
+        JS_FreeValue(ctx, cs);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    const ws = wkfGetPropSlice(ctx, alloc, cs, "whiteSpace");
+    defer alloc.free(ws);
+    return wkfEql(ws, "pre") || wkfEql(ws, "pre-wrap") || wkfEql(ws, "pre-line") || wkfEql(ws, "break-spaces");
+}
+
+fn wkfCEBuildVisLinesRec(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    node: JSValue,
+    blk_idx: usize,
+    max_chars: i32,
+    preserve_ws: bool,
+    out_lines: *std.ArrayListUnmanaged(WkfCEVisLine),
+    cur_line: *WkfCEVisLine,
+    pending_wbr: *bool,
+    depth: u32,
+) {
+    if (depth > 32 || !wkfIsObj(node)) return;
+    const clist = wkfGetStrProp(ctx, node, "childNodes");
+    if (!wkfIsObj(clist)) {
+        JS_FreeValue(ctx, clist);
+        return;
+    }
+    defer JS_FreeValue(ctx, clist);
+    const clen = wkfGetPropI32(ctx, clist, "length", 0);
+    let i: i32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, clist, @as(u32, @intCast(i)));
+        const nt = wkfGetNodeType(ctx, ch);
+        if (nt == 3) {
+            const td = wkfGetTextData(ctx, alloc, ch);
+            const u16_len = @as(i32, @intCast(wkfUtf8U16Len(td)));
+            const ws_only = wkfCEIsWsOnly(td);
+            alloc.free(td);
+            if (u16_len > 0 && (preserve_ws || !ws_only)) {
+                if (pending_wbr.* && cur_line.total_chars > 0 && (cur_line.total_chars + u16_len > max_chars || cur_line.total_chars >= max_chars)) {
+                    out_lines.append(alloc, cur_line.*) catch {};
+                    cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+                }
+                pending_wbr.* = false;
+                let pos: i32 = 0;
+                while (pos < u16_len) {
+                    if (cur_line.total_chars >= max_chars && cur_line.total_chars > 0) {
+                        out_lines.append(alloc, cur_line.*) catch {};
+                        cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+                    }
+                    const avail = if (max_chars > cur_line.total_chars) (max_chars - cur_line.total_chars) else max_chars;
+                    const take = @min(u16_len - pos, avail);
+                    cur_line.segs.append(alloc, WkfCEVisSeg{
+                        node: JS_DupValue(ctx, ch),
+                        start_off: pos,
+                        end_off: pos + take,
+                    }) catch {};
+                    cur_line.total_chars += take;
+                    pos += take;
+                }
+            }
+        } else if (nt == 1) {
+            const ctag = wkfGetTagLower(ctx, alloc, ch);
+            const is_br = wkfEql(ctag, "br");
+            const is_wbr = wkfEql(ctag, "wbr");
+            alloc.free(ctag);
+            if (is_br) {
+                pending_wbr.* = false;
+                out_lines.append(alloc, cur_line.*) catch {};
+                cur_line.* = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+            } else if (is_wbr) {
+                pending_wbr.* = true;
+            } else {
+                wkfCEBuildVisLinesRec(ctx, alloc, ch, blk_idx, max_chars, preserve_ws, out_lines, cur_line, pending_wbr, depth + 1);
+            }
+        }
+        JS_FreeValue(ctx, ch);
+    }
+}
+
+fn wkfCECollectVisualLinesInBlock(
+    ctx: *JSContext,
+    global: JSValue,
+    alloc: std.mem.Allocator,
+    blk: JSValue,
+    blk_idx: usize,
+    out_lines: *std.ArrayListUnmanaged(WkfCEVisLine),
+) {
+    let max_chars: i32 = 0x3fffffff;
+    let preserve_ws = false;
+    let pad_l: f64 = 0.0;
+    let pad_r: f64 = 0.0;
+    let font_px: f64 = 16.0;
+    const cs = wkfCallMethod1(ctx, global, "getComputedStyle", blk);
+    if (wkfIsObj(cs)) {
+        const pl_s = wkfGetPropSlice(ctx, alloc, cs, "paddingLeft");
+        const pr_s = wkfGetPropSlice(ctx, alloc, cs, "paddingRight");
+        const fs_s = wkfGetPropSlice(ctx, alloc, cs, "fontSize");
+        const ws_s = wkfGetPropSlice(ctx, alloc, cs, "whiteSpace");
+        pad_l = wkfCEParseCssPx(pl_s, 0.0);
+        pad_r = wkfCEParseCssPx(pr_s, 0.0);
+        font_px = wkfCEParseCssPx(fs_s, 16.0);
+        preserve_ws = wkfEql(ws_s, "pre") || wkfEql(ws_s, "pre-wrap") || wkfEql(ws_s, "pre-line") || wkfEql(ws_s, "break-spaces");
+        const no_wrap = wkfEql(ws_s, "nowrap") || wkfEql(ws_s, "pre");
+        alloc.free(pl_s);
+        alloc.free(pr_s);
+        alloc.free(fs_s);
+        alloc.free(ws_s);
+        if (!no_wrap) {
+            const rect = wkfCallMethod0(ctx, blk, "getBoundingClientRect");
+            if (wkfIsObj(rect)) {
+                const rw = wkfGetPropF64(ctx, rect, "width", 0.0);
+                const content_w = rw - pad_l - pad_r;
+                const ch_w = if (font_px > 0.0) font_px * 0.5 else 8.0;
+                if (content_w > 0.5 && ch_w > 0.0) {
+                    max_chars = @max(@as(i32, 1), @as(i32, @intFromFloat(@floor(content_w / ch_w + 0.001))));
+                }
+            }
+            JS_FreeValue(ctx, rect);
+        }
+    }
+    JS_FreeValue(ctx, cs);
+
+    let cur_line = WkfCEVisLine{ blk_idx: blk_idx, segs: .empty, total_chars: 0 };
+    let pending_wbr = false;
+    wkfCEBuildVisLinesRec(ctx, alloc, blk, blk_idx, max_chars, preserve_ws, out_lines, &cur_line, &pending_wbr, 0);
+    if (cur_line.segs.items.len > 0 || out_lines.items.len == 0) {
+        out_lines.append(alloc, cur_line) catch {};
+    } else {
+        cur_line.segs.deinit(alloc);
+    }
+}
+
+fn wkfCEFreeVisLines(ctx: *JSContext, alloc: std.mem.Allocator, lines: *std.ArrayListUnmanaged(WkfCEVisLine)) {
+    for (*ln of lines.items) {
+        for (sg of ln.segs.items) JS_FreeValue(ctx, sg.node);
+        ln.segs.deinit(alloc);
+    }
+    lines.deinit(alloc);
+}
+
+fn wkfCEPosInVisLine(ctx: *JSContext, line: *const WkfCEVisLine, target_col: i32, out_node: *JSValue, out_off: *i32) {
+    if (line.segs.items.len == 0) {
+        out_node.* = jsNull();
+        out_off.* = 0;
+        return;
+    }
+    const clamped = if (target_col <= 0) 0 else if (target_col >= line.total_chars) line.total_chars else target_col;
+    let acc: i32 = 0;
+    for (sg of line.segs.items) {
+        const slen = sg.end_off - sg.start_off;
+        if (clamped <= acc + slen) {
+            out_node.* = JS_DupValue(ctx, sg.node);
+            out_off.* = sg.start_off + (clamped - acc);
+            return;
+        }
+        acc += slen;
+    }
+    const last_sg = line.segs.items[line.segs.items.len - 1];
+    out_node.* = JS_DupValue(ctx, last_sg.node);
+    out_off.* = last_sg.end_off;
+}
+
+fn wkfFindClickCaretPosXY(
+    ctx: *JSContext,
+    global: JSValue,
+    alloc: std.mem.Allocator,
+    target: JSValue,
+    x: f64,
+    y: f64,
+    out_node: *JSValue,
+    out_off: *i32,
+    out_vis_line: *i32,
+): bool {
+    out_vis_line.* = -1;
+    if (wkfIsTargetContentEditable(ctx, target)) {
+        let host = wkfFindEditingHost(ctx, target);
+        if (!wkfIsObj(host)) {
+            JS_FreeValue(ctx, host);
+            host = JS_DupValue(ctx, target);
+        }
+        defer JS_FreeValue(ctx, host);
+
+        let lines: std.ArrayListUnmanaged(WkfCEVisLine) = .empty;
+        defer wkfCEFreeVisLines(ctx, alloc, &lines);
+        wkfCECollectVisualLinesInBlock(ctx, global, alloc, host, 0, &lines);
+        if (lines.items.len > 0 && lines.items[0].segs.items.len > 0) {
+            let pad_l: f64 = 0.0;
+            let pad_r: f64 = 0.0;
+            let pad_t: f64 = 0.0;
+            let font_px: f64 = 16.0;
+            let line_h: f64 = 20.0;
+            const cs = wkfCallMethod1(ctx, global, "getComputedStyle", host);
+            if (wkfIsObj(cs)) {
+                const pl_s = wkfGetPropSlice(ctx, alloc, cs, "paddingLeft");
+                const pr_s = wkfGetPropSlice(ctx, alloc, cs, "paddingRight");
+                const pt_s = wkfGetPropSlice(ctx, alloc, cs, "paddingTop");
+                const fs_s = wkfGetPropSlice(ctx, alloc, cs, "fontSize");
+                const lh_s = wkfGetPropSlice(ctx, alloc, cs, "lineHeight");
+                pad_l = wkfCEParseCssPx(pl_s, 0.0);
+                pad_r = wkfCEParseCssPx(pr_s, 0.0);
+                pad_t = wkfCEParseCssPx(pt_s, 0.0);
+                font_px = wkfCEParseCssPx(fs_s, 16.0);
+                line_h = wkfCEParseCssPx(lh_s, font_px * 1.25);
+                if (line_h <= 0.0) line_h = 20.0;
+                alloc.free(pl_s);
+                alloc.free(pr_s);
+                alloc.free(pt_s);
+                alloc.free(fs_s);
+                alloc.free(lh_s);
+            }
+            JS_FreeValue(ctx, cs);
+
+            const rect = wkfCallMethod0(ctx, host, "getBoundingClientRect");
+            if (wkfIsObj(rect)) {
+                const rl = wkfGetPropF64(ctx, rect, "left", 0.0);
+                const rt = wkfGetPropF64(ctx, rect, "top", 0.0);
+                const rw = wkfGetPropF64(ctx, rect, "width", 0.0);
+                JS_FreeValue(ctx, rect);
+                const rel_y = y - rt - pad_t;
+                const raw_li = @as(i32, @intFromFloat(@floor(rel_y / line_h)));
+                const max_li = @as(i32, @intCast(lines.items.len - 1));
+                const li: i32 = @max(@as(i32, 0), @min(max_li, raw_li));
+                const ln = &lines.items[@as(usize, @intCast(li))];
+                if (ln.segs.items.len > 0) {
+                    const content_w = rw - pad_l - pad_r;
+                    const rel_x = x - rl - pad_l;
+                    const ch_w = if (font_px > 0.0) font_px * 0.5 else 8.0;
+                    let col: i32 = 0;
+                    if (rel_x <= 4.0) {
+                        col = 0;
+                    } else if (content_w > 0.0 && rel_x >= content_w - 4.0) {
+                        col = ln.total_chars;
+                    } else {
+                        col = @max(@as(i32, 0), @min(ln.total_chars, @as(i32, @intFromFloat(@round(rel_x / ch_w)))));
+                    }
+                    let nn = jsNull();
+                    let no: i32 = 0;
+                    wkfCEPosInVisLine(ctx, ln, col, &nn, &no);
+                    if (wkfIsObj(nn)) {
+                        out_node.* = nn;
+                        out_off.* = no;
+                        out_vis_line.* = li;
+                        return true;
+                    }
+                }
+            } else {
+                JS_FreeValue(ctx, rect);
+            }
+        }
+    }
+    return wkfFindClickCaretPos(ctx, alloc, target, x, out_node, out_off);
+}
+
 fn wkfCEUpdateGoalCol(ctx: *JSContext, host: JSValue, col: i32, node: JSValue, off: i32) {
     unsafe {
         * = JS_SetPropertyStr(ctx, host, "_ceGoalCol", jsInt(col));
@@ -2151,6 +2429,9 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
         blocks.deinit(alloc);
     }
     wkfCECollectLineBlocks(ctx, alloc, host, &blocks, 0);
+    if (blocks.items.len == 0) {
+        blocks.append(alloc, JS_DupValue(ctx, host)) catch {};
+    }
     if (blocks.items.len == 0) return;
 
     let b_idx: usize = blocks.items.len;
@@ -2179,6 +2460,90 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
     }
 
     if (is_up || is_down) {
+        let vis_lines: std.ArrayListUnmanaged(WkfCEVisLine) = .empty;
+        defer wkfCEFreeVisLines(ctx, alloc, &vis_lines);
+        let bki: usize = 0;
+        while (bki < blocks.items.len) : (bki += 1) {
+            wkfCECollectVisualLinesInBlock(ctx, global, alloc, blocks.items[bki], bki, &vis_lines);
+        }
+        if (vis_lines.items.len >= 2) {
+            const last_node = wkfGetStrProp(ctx, host, "_ceLastNode");
+            const last_off = wkfGetPropI32(ctx, host, "_ceLastOff", -1);
+            const last_vl = wkfGetPropI32(ctx, host, "_ceVisLine", -1);
+            const same_last = wkfIsObj(last_node) && wkfCEIsSameObj(last_node, cur_node) && last_off == cur_off;
+            JS_FreeValue(ctx, last_node);
+
+            let v_idx: usize = vis_lines.items.len;
+            if (same_last && last_vl >= 0 && @as(usize, @intCast(last_vl)) < vis_lines.items.len) {
+                const cand_ln = &vis_lines.items[@as(usize, @intCast(last_vl))];
+                for (sg of cand_ln.segs.items) {
+                    if (wkfCEIsSameObj(sg.node, cur_node) && cur_off >= sg.start_off && cur_off <= sg.end_off) {
+                        v_idx = @as(usize, @intCast(last_vl));
+                        break;
+                    }
+                }
+            }
+            if (v_idx >= vis_lines.items.len) {
+                let vi: usize = 0;
+                while (vi < vis_lines.items.len) : (vi += 1) {
+                    const ln = &vis_lines.items[vi];
+                    for (sg of ln.segs.items) {
+                        if (wkfCEIsSameObj(sg.node, cur_node) && cur_off >= sg.start_off && cur_off <= sg.end_off) {
+                            if (v_idx >= vis_lines.items.len || is_up) {
+                                v_idx = vi;
+                            }
+                            if (is_down) break;
+                        }
+                    }
+                    if (is_down && v_idx < vis_lines.items.len) break;
+                }
+            }
+            if (v_idx >= vis_lines.items.len) {
+                let vi2: usize = 0;
+                while (vi2 < vis_lines.items.len) : (vi2 += 1) {
+                    if (vis_lines.items[vi2].blk_idx == b_idx) {
+                        v_idx = vi2;
+                        if (is_down) break;
+                    }
+                }
+            }
+            if (v_idx < vis_lines.items.len) {
+                if (is_down && v_idx + 1 >= vis_lines.items.len) return;
+                if (is_up && v_idx == 0) return;
+                const tgt_v_idx = if (is_down) v_idx + 1 else v_idx - 1;
+                const cur_ln = &vis_lines.items[v_idx];
+                const tgt_ln = &vis_lines.items[tgt_v_idx];
+                let cur_local_col: i32 = 0;
+                let found_col = false;
+                for (sg of cur_ln.segs.items) {
+                    if (wkfCEIsSameObj(sg.node, cur_node) && cur_off >= sg.start_off && cur_off <= sg.end_off) {
+                        cur_local_col += cur_off - sg.start_off;
+                        found_col = true;
+                        break;
+                    }
+                    cur_local_col += sg.end_off - sg.start_off;
+                }
+                if (!found_col) cur_local_col = if (wkfGetNodeType(ctx, cur_node) == 3) cur_off else 0;
+                const cur_margin = wkfCEGetBlockMarginCh(ctx, global, alloc, blocks.items[cur_ln.blk_idx]);
+                let goal_col = cur_margin + cur_local_col;
+                if (same_last) {
+                    goal_col = wkfGetPropI32(ctx, host, "_ceGoalCol", goal_col);
+                }
+                const tgt_margin = wkfCEGetBlockMarginCh(ctx, global, alloc, blocks.items[tgt_ln.blk_idx]);
+                const tgt_local = if (goal_col > tgt_margin) (goal_col - tgt_margin) else 0;
+                let nn = jsNull();
+                let no: i32 = 0;
+                wkfCEPosInVisLine(ctx, tgt_ln, tgt_local, &nn, &no);
+                defer JS_FreeValue(ctx, nn);
+                if (wkfIsObj(nn)) {
+                    if (is_shift) wkfSelExtend(ctx, sel, nn, no) else wkfSelCollapse(ctx, sel, nn, no);
+                    wkfCEUpdateGoalCol(ctx, host, goal_col, nn, no);
+                    unsafe { * = JS_SetPropertyStr(ctx, host, "_ceVisLine", jsInt(@as(i32, @intCast(tgt_v_idx)))); }
+                }
+                return;
+            }
+        }
+
         let tgt_idx: usize = 0;
         if (is_down) {
             if (b_idx + 1 >= blocks.items.len) return;
@@ -2257,6 +2622,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                         for (tn of tnodes.items) JS_FreeValue(ctx, tn);
                         tnodes.deinit(alloc);
                     }
+                    const pws = wkfCEPreserveWs(ctx, global, alloc, blocks.items[b_idx]);
                     wkfCollectTextNodesIn(ctx, alloc, blocks.items[b_idx], &tnodes, 0);
                     let ti: usize = 0;
                     while (ti < tnodes.items.len) : (ti += 1) {
@@ -2265,8 +2631,9 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                             while (nj < tnodes.items.len) : (nj += 1) {
                                 const ntd = wkfGetTextData(ctx, alloc, tnodes.items[nj]);
                                 const nl = @as(i32, @intCast(wkfUtf8U16Len(ntd)));
+                                const ws_only = wkfCEIsWsOnly(ntd);
                                 alloc.free(ntd);
-                                if (nl > 0) {
+                                if (nl > 0 && (pws || !ws_only)) {
                                     new_node = JS_DupValue(ctx, tnodes.items[nj]);
                                     new_off = 1;
                                     moved = true;
@@ -2373,6 +2740,7 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                         for (tn of tnodes.items) JS_FreeValue(ctx, tn);
                         tnodes.deinit(alloc);
                     }
+                    const pws = wkfCEPreserveWs(ctx, global, alloc, blocks.items[b_idx]);
                     wkfCollectTextNodesIn(ctx, alloc, blocks.items[b_idx], &tnodes, 0);
                     let ti: usize = 0;
                     while (ti < tnodes.items.len) : (ti += 1) {
@@ -2382,8 +2750,9 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                                 pj -= 1;
                                 const ptd = wkfGetTextData(ctx, alloc, tnodes.items[pj]);
                                 const pl = @as(i32, @intCast(wkfUtf8U16Len(ptd)));
+                                const ws_only = wkfCEIsWsOnly(ptd);
                                 alloc.free(ptd);
-                                if (pl > 0) {
+                                if (pl > 0 && (pws || !ws_only)) {
                                     new_node = JS_DupValue(ctx, tnodes.items[pj]);
                                     new_off = pl - 1;
                                     moved = true;
@@ -2434,9 +2803,48 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
                             }
                         }
                         JS_FreeValue(ctx, prev);
-                    } else if (b_idx > 0) {
-                        wkfCEGetLastPosInBlock(ctx, alloc, blocks.items[b_idx - 1], &new_node, &new_off);
-                        moved = wkfIsObj(new_node);
+                    } else {
+                        const blk_p = wkfGetStrProp(ctx, blocks.items[b_idx], "parentNode");
+                        if (wkfIsObj(blk_p)) {
+                            const b_ci = wkfCEFindChildIndex(ctx, blk_p, blocks.items[b_idx]);
+                            const b_clist = wkfGetStrProp(ctx, blk_p, "childNodes");
+                            if (b_ci > 0 && wkfIsObj(b_clist)) {
+                                let k = b_ci;
+                                while (k > 0) {
+                                    k -= 1;
+                                    const psib = JS_GetPropertyUint32(ctx, b_clist, @as(u32, @intCast(k)));
+                                    const pnt = wkfGetNodeType(ctx, psib);
+                                    if (pnt == 3) {
+                                        const ptd = wkfGetTextData(ctx, alloc, psib);
+                                        const ws_only = wkfCEIsWsOnly(ptd);
+                                        alloc.free(ptd);
+                                        JS_FreeValue(ctx, psib);
+                                        if (ws_only) continue;
+                                        break;
+                                    } else if (pnt == 1) {
+                                        const ptag = wkfGetTagLower(ctx, alloc, psib);
+                                        const p_is_br = wkfEql(ptag, "br");
+                                        alloc.free(ptag);
+                                        JS_FreeValue(ctx, psib);
+                                        if (p_is_br) {
+                                            new_node = JS_DupValue(ctx, blk_p);
+                                            new_off = k;
+                                            moved = true;
+                                        }
+                                        break;
+                                    } else {
+                                        JS_FreeValue(ctx, psib);
+                                        break;
+                                    }
+                                }
+                            }
+                            JS_FreeValue(ctx, b_clist);
+                        }
+                        JS_FreeValue(ctx, blk_p);
+                        if (!moved && b_idx > 0) {
+                            wkfCEGetLastPosInBlock(ctx, alloc, blocks.items[b_idx - 1], &new_node, &new_off);
+                            moved = wkfIsObj(new_node);
+                        }
                     }
                 }
                 JS_FreeValue(ctx, clist);
@@ -2461,8 +2869,63 @@ fn wkfHandleCEArrowKey(ctx: *JSContext, global: JSValue, doc: JSValue, target: J
     }
 }
 
-fn wkfApplyCEBackspace(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSValue) {
+fn wkfCEHasVisibleContent(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, depth: u32): bool {
+    if (depth > 32 || !wkfIsObj(node)) return false;
+    const clist = wkfGetStrProp(ctx, node, "childNodes");
+    if (!wkfIsObj(clist)) {
+        JS_FreeValue(ctx, clist);
+        return false;
+    }
+    defer JS_FreeValue(ctx, clist);
+    const clen = wkfGetPropI32(ctx, clist, "length", 0);
+    let i: i32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, clist, @as(u32, @intCast(i)));
+        const nt = wkfGetNodeType(ctx, ch);
+        if (nt == 3) {
+            const td = wkfGetTextData(ctx, alloc, ch);
+            const non_empty = td.len > 0;
+            alloc.free(td);
+            if (non_empty) {
+                JS_FreeValue(ctx, ch);
+                return true;
+            }
+        } else if (nt == 1) {
+            const ctag = wkfGetTagLower(ctx, alloc, ch);
+            const is_void_vis = wkfEql(ctag, "br") || wkfEql(ctag, "img") || wkfEql(ctag, "hr") ||
+                wkfEql(ctag, "input") || wkfEql(ctag, "textarea") || wkfEql(ctag, "select") ||
+                wkfEql(ctag, "video") || wkfEql(ctag, "audio") || wkfEql(ctag, "canvas") ||
+                wkfEql(ctag, "svg") || wkfEql(ctag, "iframe");
+            alloc.free(ctag);
+            if (is_void_vis || wkfCEHasVisibleContent(ctx, alloc, ch, depth + 1)) {
+                JS_FreeValue(ctx, ch);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return false;
+}
+
+fn wkfCENormalizeEmptyHost(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator, host: JSValue, sel: JSValue) {
+    if (!wkfIsObj(host) || !wkfIsObj(doc)) return;
+    if (wkfCEHasVisibleContent(ctx, alloc, host, 0)) return;
+    const empty_js = jsNewString(ctx, "");
+    unsafe { * = JS_SetPropertyStr(ctx, host, "textContent", empty_js); }
+    const br_tag = jsNewString(ctx, "br");
+    const br_el = wkfCallMethod1(ctx, doc, "createElement", br_tag);
+    JS_FreeValue(ctx, br_tag);
+    if (wkfIsObj(br_el)) {
+        const ar = wkfCallMethod1(ctx, host, "appendChild", br_el);
+        JS_FreeValue(ctx, ar);
+        JS_FreeValue(ctx, br_el);
+    }
+    wkfSelCollapse(ctx, sel, host, 0);
+}
+
+fn wkfApplyCEBackspace(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, range: JSValue) {
     if (!wkfIsObj(range)) return;
+    const alloc = std.heap.page_allocator;
     if (!wkfGetPropBool(ctx, range, "collapsed")) {
         const dr = wkfCallMethod0(ctx, range, "deleteContents");
         JS_FreeValue(ctx, dr);
@@ -2470,12 +2933,12 @@ fn wkfApplyCEBackspace(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSVa
         defer JS_FreeValue(ctx, sc);
         const so = wkfGetPropI32(ctx, range, "startOffset", 0);
         wkfSelCollapse(ctx, sel, sc, so);
+        wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
         return;
     }
     const sc = wkfGetStrProp(ctx, range, "startContainer");
     defer JS_FreeValue(ctx, sc);
     const so = wkfGetPropI32(ctx, range, "startOffset", 0);
-    const alloc = std.heap.page_allocator;
     if (wkfGetNodeType(ctx, sc) == 3 && so > 0) {
         const cur = wkfGetTextData(ctx, alloc, sc);
         defer alloc.free(cur);
@@ -2489,6 +2952,7 @@ fn wkfApplyCEBackspace(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSVa
             defer alloc.free(next);
             wkfSetTextData(ctx, sc, next);
             wkfSelCollapse(ctx, sel, sc, @as(i32, @intCast(so_u - 1)));
+            wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
         }
         return;
     }
@@ -2513,6 +2977,7 @@ fn wkfApplyCEBackspace(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSVa
                         wkfSetTextData(ctx, ptn, cur[0..b_prev]);
                         alloc.free(cur);
                         wkfSelCollapse(ctx, sel, ptn, @as(i32, @intCast(u16_len - 1)));
+                        wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
                         return;
                     }
                     alloc.free(cur);
@@ -2523,8 +2988,9 @@ fn wkfApplyCEBackspace(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSVa
     }
 }
 
-fn wkfApplyCEDelete(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSValue) {
+fn wkfApplyCEDelete(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, range: JSValue) {
     if (!wkfIsObj(range)) return;
+    const alloc = std.heap.page_allocator;
     if (!wkfGetPropBool(ctx, range, "collapsed")) {
         const dr = wkfCallMethod0(ctx, range, "deleteContents");
         JS_FreeValue(ctx, dr);
@@ -2532,12 +2998,12 @@ fn wkfApplyCEDelete(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSValue
         defer JS_FreeValue(ctx, sc);
         const so = wkfGetPropI32(ctx, range, "startOffset", 0);
         wkfSelCollapse(ctx, sel, sc, so);
+        wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
         return;
     }
     const sc = wkfGetStrProp(ctx, range, "startContainer");
     defer JS_FreeValue(ctx, sc);
     const so = wkfGetPropI32(ctx, range, "startOffset", 0);
-    const alloc = std.heap.page_allocator;
     if (wkfGetNodeType(ctx, sc) == 3 && so >= 0) {
         const cur = wkfGetTextData(ctx, alloc, sc);
         defer alloc.free(cur);
@@ -2551,10 +3017,39 @@ fn wkfApplyCEDelete(ctx: *JSContext, host: JSValue, sel: JSValue, range: JSValue
             defer alloc.free(next);
             wkfSetTextData(ctx, sc, next);
             wkfSelCollapse(ctx, sel, sc, so);
+            wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
             return;
         }
     }
-    * = host;
+    if (wkfGetNodeType(ctx, sc) == 3 && wkfIsObj(host)) {
+        let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
+        defer {
+            for (tn of tnodes.items) JS_FreeValue(ctx, tn);
+            tnodes.deinit(alloc);
+        }
+        wkfCollectTextNodesIn(ctx, alloc, host, &tnodes, 0);
+        let ti: usize = 0;
+        while (ti < tnodes.items.len) : (ti += 1) {
+            if (wkfCEIsSameObj(tnodes.items[ti], sc)) {
+                let nj = ti + 1;
+                while (nj < tnodes.items.len) : (nj += 1) {
+                    const ntn = tnodes.items[nj];
+                    const cur = wkfGetTextData(ctx, alloc, ntn);
+                    const u16_len = wkfUtf8U16Len(cur);
+                    if (u16_len > 0) {
+                        const b_nxt = wkfU16OffsetToByteIdx(cur, 1);
+                        wkfSetTextData(ctx, ntn, cur[b_nxt..]);
+                        alloc.free(cur);
+                        wkfSelCollapse(ctx, sel, ntn, 0);
+                        wkfCENormalizeEmptyHost(ctx, doc, alloc, host, sel);
+                        return;
+                    }
+                    alloc.free(cur);
+                }
+                break;
+            }
+        }
+    }
 }
 
 fn wkfApplyCEInsertParagraph(ctx: *JSContext, doc: JSValue, host: JSValue, sel: JSValue, range: JSValue) {
@@ -3235,7 +3730,8 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                 }
             }
 
-            if (is_ce && is_bs_del) {
+            const is_cut = is_ce && (is_ctrl || is_meta) && !is_alt && (wkfEql(key_s, "x") || wkfEql(key_s, "X"));
+            if (is_ce && (is_bs_del || is_cut)) {
                 let host = wkfFindEditingHost(ctx, target);
                 if (!wkfIsObj(host)) {
                     JS_FreeValue(ctx, host);
@@ -3248,7 +3744,11 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                 defer JS_FreeValue(ctx, sel);
                 defer JS_FreeValue(ctx, range);
 
-                const input_type: []const u8 = if (wkfEql(key_s, "Backspace")) "deleteContentBackward" else "deleteContentForward";
+                if (is_cut && (!wkfIsObj(range) || wkfGetPropBool(ctx, range, "collapsed"))) {
+                    return jsInt(wkfGetActiveNid(ctx, doc));
+                }
+
+                const input_type: []const u8 = if (is_cut) "deleteByCut" else if (wkfEql(key_s, "Backspace")) "deleteContentBackward" else "deleteContentForward";
                 const tr_arr = JS_NewArray(ctx);
                 if (wkfIsObj(range)) {
                     const sc = wkfGetStrProp(ctx, range, "startContainer");
@@ -3277,8 +3777,8 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                 const bi_prev = wkfGetPropBool(ctx, bi_evt, "defaultPrevented");
                 JS_FreeValue(ctx, bi_evt);
                 if (!bi_prev) {
-                    if (wkfEql(key_s, "Backspace")) wkfApplyCEBackspace(ctx, host, sel, range)
-                    else wkfApplyCEDelete(ctx, host, sel, range);
+                    if (is_cut || wkfEql(key_s, "Backspace")) wkfApplyCEBackspace(ctx, doc, host, sel, range)
+                    else wkfApplyCEDelete(ctx, doc, host, sel, range);
                     const empty_arr = JS_NewArray(ctx);
                     const in_evt = wkfCreateContentEditableInputEvent(ctx, global, "input", false, input_type, jsNull(), empty_arr);
                     JS_FreeValue(ctx, empty_arr);
@@ -5543,13 +6043,27 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
                     if (!wkfIsUserSelectNone(ctx, global, alloc, target)) {
                         let caret_node = jsNull();
                         let caret_off: i32 = 0;
-                        if (wkfFindClickCaretPos(ctx, alloc, target, x, &caret_node, &caret_off)) {
+                        let vis_line: i32 = -1;
+                        if (wkfFindClickCaretPosXY(ctx, global, alloc, target, x, y, &caret_node, &caret_off, &vis_line)) {
                             defer JS_FreeValue(ctx, caret_node);
                             const sel = wkfCallMethod0(ctx, doc, "getSelection");
                             defer JS_FreeValue(ctx, sel);
                             if (wkfIsObj(sel)) {
                                 if (detail <= 1) {
                                     wkfSelCollapse(ctx, sel, caret_node, caret_off);
+                                    if (vis_line >= 0 && wkfIsTargetContentEditable(ctx, target)) {
+                                        let host = wkfFindEditingHost(ctx, target);
+                                        if (!wkfIsObj(host)) {
+                                            JS_FreeValue(ctx, host);
+                                            host = JS_DupValue(ctx, target);
+                                        }
+                                        unsafe {
+                                            * = JS_SetPropertyStr(ctx, host, "_ceVisLine", jsInt(vis_line));
+                                            * = JS_SetPropertyStr(ctx, host, "_ceLastNode", JS_DupValue(ctx, caret_node));
+                                            * = JS_SetPropertyStr(ctx, host, "_ceLastOff", jsInt(caret_off));
+                                        }
+                                        JS_FreeValue(ctx, host);
+                                    }
                                     wkf_drag_sel_active = true;
                                 } else if (detail == 2 && wkfGetNodeType(ctx, caret_node) == 3) {
                                     const td = wkfGetTextData(ctx, alloc, caret_node);
@@ -6372,6 +6886,48 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
 // Entry Point & Installer
 // ============================================================================
 
+@c fn wkfPlaceCaretAtPointFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 3) return jsUndefined();
+    const target = unsafe { argv[0] };
+    if (!wkfIsObj(target)) return jsUndefined();
+    const x = wkfToF64(ctx, unsafe { argv[1] }, 0.0);
+    const y = wkfToF64(ctx, unsafe { argv[2] }, 0.0);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const doc = wkfGetDoc(ctx, global);
+    defer JS_FreeValue(ctx, doc);
+    if (!wkfIsObj(doc)) return jsUndefined();
+    if (!wkfIsTargetContentEditable(ctx, target)) return jsUndefined();
+    const alloc = std.heap.page_allocator;
+    if (wkfIsUserSelectNone(ctx, global, alloc, target)) return jsUndefined();
+    let caret_node = jsNull();
+    let caret_off: i32 = 0;
+    let vis_line: i32 = -1;
+    if (wkfFindClickCaretPosXY(ctx, global, alloc, target, x, y, &caret_node, &caret_off, &vis_line)) {
+        defer JS_FreeValue(ctx, caret_node);
+        const sel = wkfCallMethod0(ctx, doc, "getSelection");
+        defer JS_FreeValue(ctx, sel);
+        if (wkfIsObj(sel)) {
+            wkfSelCollapse(ctx, sel, caret_node, caret_off);
+            if (vis_line >= 0) {
+                let host = wkfFindEditingHost(ctx, target);
+                if (!wkfIsObj(host)) {
+                    JS_FreeValue(ctx, host);
+                    host = JS_DupValue(ctx, target);
+                }
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, host, "_ceVisLine", jsInt(vis_line));
+                    * = JS_SetPropertyStr(ctx, host, "_ceLastNode", JS_DupValue(ctx, caret_node));
+                    * = JS_SetPropertyStr(ctx, host, "_ceLastOff", jsInt(caret_off));
+                }
+                JS_FreeValue(ctx, host);
+            }
+        }
+    }
+    return jsUndefined();
+}
+
 @c fn installWindowKbdFocusFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -6393,6 +6949,10 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
     const kbd_fn = JS_NewCFunction2(ctx, wkfDispatchKeyEventFn, "__capsurf_dispatch_key_event", 5, JS_CFUNC_generic, 0);
     wkfSetOnAllGlobals(ctx, global, "__capsurf_dispatch_key_event", kbd_fn);
     JS_FreeValue(ctx, kbd_fn);
+
+    const pcp_fn = JS_NewCFunction2(ctx, wkfPlaceCaretAtPointFn, "__capsurf_place_caret_at_point", 3, JS_CFUNC_generic, 0);
+    wkfSetOnAllGlobals(ctx, global, "__capsurf_place_caret_at_point", pcp_fn);
+    JS_FreeValue(ctx, pcp_fn);
 
     const stk = wkfGetActiveWindowStack(ctx, global);
     JS_FreeValue(ctx, stk);

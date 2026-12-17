@@ -318,3 +318,7 @@
 ### Phase 1802 — 单批斩获 `+156` 子测试零回退 (`subtests PASS = 1,647,287`) (2026-12-18)
 - **`window_css_rawmap_impl.cp`**：新增 `RwCssMathParser` 全功能数学求值器（完整支持 IEEE 754 `±0.0` 除零、`infinity`/`NaN`、`calc-mix()`、`sign()` 与 `transform` 无限角度归一化），`calc-infinity-nan-computed.html` 从 `15/65` 暴涨至 **`64/65`**（`+49` 子测试 / `0` 回退）。
 - **`editing_modelcontext_impl.cp`**：补全 `performDeleteOrForwardDelete` 空文本/空内联祖先清理与跨块合并 `delMergeBlocks`，`delete.html?1-1000` (`+20`) 与 `1001-2000` (`+87`) 共增 **`+107` 子测试 / `0` 回退**。
+
+### Phase 1803 — 突破 **`10,701 / 11,795 (90.72%)`** (`+2 PASS / +160 子测试 / 0 回退`) (2026-12-18)
+- **`css/css-values/` `calc-infinity-nan` 65/65 满分通关 + `calc-mix` +150 子测试**：在 `css_values_valid_impl.cp`、`css_style_decl_impl.cp`、`cssom_style_decl_impl.cp` 补全 `calc-mix()` 语法/维度校验与 `cmSimplifyAll` 化简序列化，`calc-infinity-nan-computed` **`65/65 PASS`**、`calc-mix-computed` `0→46/53`、`calc-mix-serialize` `5→109/128`。
+- **`editing/run/` 键盘导航与空宿主规范化**：在 `window_kbd_focus_impl.cp`、`window_tail_globals_impl.cp` 接入 WebDriver PUA 键码、视觉行 `(x, y)` 光标定位与 `Backspace`/`Delete`/`Cut` 空宿主 `<br>` 补全，`caretnavigation.html` **`2/2 PASS`**、`delete-to-make-editing-host-empty.html` `3→10/12`。全库 **`10,701 / 11,795`**（`FAIL=1,094`, `subtests PASS=1,647,447`）。

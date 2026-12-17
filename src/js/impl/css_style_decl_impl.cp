@@ -340,16 +340,284 @@ fn isValidInlinePropValue(ctx: *JSContext, global_obj: JSValue, key: []const u8,
     return true;
 }
 
+struct CmMixItem {
+    val_expr: []const u8,
+    has_weight: bool,
+    weight: f64,
+}
+
+struct CmNumUnit {
+    ok: bool,
+    num: f64,
+    unit: []const u8,
+}
+
+fn cmTrim(s: []const u8): []const u8 {
+    return std.mem.trim(u8, s, " \t\n\r\x0c");
+}
+
+fn cmIsIdentCh(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+fn cmSplitComma(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
+    let out: std.ArrayListUnmanaged([]const u8) = .empty;
+    let depth: i32 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '(') depth += 1
+        else if (s[i] == ')' && depth > 0) depth -= 1
+        else if (s[i] == ',' && depth == 0) {
+            out.append(alloc, cmTrim(s[start..i])) catch {};
+            start = i + 1;
+        }
+    }
+    out.append(alloc, cmTrim(s[start..])) catch {};
+    return out.items;
+}
+
+fn cmParseSimpleNumUnit(alloc: std.mem.Allocator, raw: []const u8): CmNumUnit {
+    const s = cmTrim(raw);
+    if (s.len == 0) return CmNumUnit{ ok: false, num: 0.0, unit: "" };
+    for (ch of s) {
+        if (isWs(ch) || ch == '(' || ch == ')' || ch == '*' || ch == '/') {
+            return CmNumUnit{ ok: false, num: 0.0, unit: "" };
+        }
+    }
+    let idx: usize = 0;
+    if (s[idx] == '+' || s[idx] == '-') idx += 1;
+    let has_digit = false;
+    while (idx < s.len && s[idx] >= '0' && s[idx] <= '9') : (idx += 1) { has_digit = true; }
+    if (idx < s.len && s[idx] == '.') {
+        idx += 1;
+        while (idx < s.len && s[idx] >= '0' && s[idx] <= '9') : (idx += 1) { has_digit = true; }
+    }
+    if (idx < s.len && (s[idx] == 'e' || s[idx] == 'E') && idx + 1 < s.len) {
+        let ep = idx + 1;
+        if (s[ep] == '+' || s[ep] == '-') ep += 1;
+        if (ep < s.len && s[ep] >= '0' && s[ep] <= '9') {
+            while (ep < s.len && s[ep] >= '0' && s[ep] <= '9') : (ep += 1) {}
+            idx = ep;
+        }
+    }
+    if (!has_digit || idx == 0) return CmNumUnit{ ok: false, num: 0.0, unit: "" };
+    const n = std.fmt.parseFloat(f64, s[0..idx]) catch return CmNumUnit{ ok: false, num: 0.0, unit: "" };
+    if (!std.math.isFinite(n)) return CmNumUnit{ ok: false, num: 0.0, unit: "" };
+    const raw_u = s[idx..];
+    for (uc of raw_u) {
+        if (!((uc >= 'a' && uc <= 'z') || (uc >= 'A' && uc <= 'Z') || uc == '%')) {
+            return CmNumUnit{ ok: false, num: 0.0, unit: "" };
+        }
+    }
+    const low_u = std.ascii.allocLowerString(alloc, raw_u) catch raw_u;
+    return CmNumUnit{ ok: true, num: n, unit: low_u };
+}
+
+fn cmInferZeroUnit(s: []const u8): []const u8 {
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            let j = i;
+            while (j < s.len && ((s[j] >= '0' && s[j] <= '9') || s[j] == '.')) : (j += 1) {}
+            if (j < s.len) {
+                if (s[j] == '%') return "%";
+                if ((s[j] >= 'a' && s[j] <= 'z') || (s[j] >= 'A' && s[j] <= 'Z')) return "px";
+            }
+            i = j;
+        }
+    }
+    return "";
+}
+
+struct CmValWeight {
+    val_expr: []const u8,
+    weight_expr: ([]const u8)?,
+}
+
+fn cmSplitItemValWeight(item: []const u8): CmValWeight {
+    let depth: i32 = 0;
+    let last_split: usize? = null;
+    let last_after: usize = 0;
+    let i: usize = 0;
+    while (i < item.len) : (i += 1) {
+        const c = item[i];
+        if (c == '(') { depth += 1; continue; }
+        if (c == ')' && depth > 0) { depth -= 1; continue; }
+        if (depth == 0 && isWs(c)) {
+            let l = i;
+            while (l > 0 && isWs(item[l - 1])) : (l -= 1) {}
+            let r = i + 1;
+            while (r < item.len && isWs(item[r])) : (r += 1) {}
+            if (l > 0 && r < item.len) {
+                const lc = item[l - 1];
+                const rc = item[r];
+                const left_op = (lc == '+' || lc == '-' || lc == '*' || lc == '/');
+                const right_op = (rc == '+' || rc == '-' || rc == '*' || rc == '/');
+                if (!left_op && !right_op) {
+                    last_split = l;
+                    last_after = r;
+                }
+            }
+            i = if (r > i) r - 1 else i;
+        }
+    }
+    if (sp := last_split) {
+        return CmValWeight{ val_expr: cmTrim(item[0..sp]), weight_expr: cmTrim(item[last_after..]) };
+    }
+    return CmValWeight{ val_expr: item, weight_expr: null };
+}
+
+fn cmSimplifySingle(alloc: std.mem.Allocator, slice: []const u8, in_math_ctx: bool): []const u8 {
+    if (slice.len < 10 || !std.ascii.eqlIgnoreCase(slice[0..9], "calc-mix(") || slice[slice.len - 1] != ')') return slice;
+    const inner = cmTrim(slice[9 .. slice.len - 1]);
+    if (inner.len == 0) return slice;
+    const raw_items = cmSplitComma(alloc, inner);
+    if (raw_items.len == 0) return slice;
+
+    let items: std.ArrayListUnmanaged(CmMixItem) = .empty;
+    let all_w_ok = true;
+    let sum_given: f64 = 0.0;
+    let missing_cnt: usize = 0;
+
+    for (ri of raw_items) {
+        if (ri.len == 0) return slice;
+        const parts = cmSplitItemValWeight(ri);
+        if (w_raw := parts.weight_expr) {
+            if (std.mem.indexOfScalar(u8, w_raw, '(') != null || !std.mem.endsWith(u8, w_raw, "%")) {
+                all_w_ok = false;
+                items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+            } else {
+                const pv = std.fmt.parseFloat(f64, w_raw[0 .. w_raw.len - 1]) catch {
+                    all_w_ok = false;
+                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                    continue;
+                };
+                if (!std.math.isFinite(pv)) {
+                    all_w_ok = false;
+                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+                } else {
+                    sum_given += pv;
+                    items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: true, weight: pv }) catch return slice;
+                }
+            }
+        } else {
+            missing_cnt += 1;
+            items.append(alloc, CmMixItem{ val_expr: parts.val_expr, has_weight: false, weight: 0.0 }) catch return slice;
+        }
+    }
+
+    if (!all_w_ok) return slice;
+
+    if (missing_cnt > 0) {
+        const fill_w = if (sum_given >= 100.0) 0.0 else (100.0 - sum_given) / @as(f64, @floatFromInt(missing_cnt));
+        for (*it of items.items) {
+            if (!it.has_weight) it.weight = fill_w;
+        }
+    }
+
+    let total_w: f64 = 0.0;
+    for (it of items.items) total_w += it.weight;
+    if (total_w == 0.0) {
+        const zu = cmInferZeroUnit(items.items[0].val_expr);
+        return if (in_math_ctx)
+            (std.fmt.allocPrint(alloc, "0{s}", .{ zu }) catch slice)
+        else
+            (std.fmt.allocPrint(alloc, "calc(0{s})", .{ zu }) catch slice);
+    }
+
+    if (total_w > 100.0) {
+        for (*it of items.items) it.weight = (it.weight * 100.0) / total_w;
+    }
+
+    let kept: std.ArrayListUnmanaged(CmMixItem) = .empty;
+    for (it of items.items) {
+        if (it.weight > 0.0) kept.append(alloc, it) catch return slice;
+    }
+    if (kept.items.len == 0) return slice;
+
+    let all_simple = true;
+    let common_unit: []const u8 = "";
+    let acc_val: f64 = 0.0;
+    let idx: usize = 0;
+    while (idx < kept.items.len) : (idx += 1) {
+        const parsed = cmParseSimpleNumUnit(alloc, kept.items[idx].val_expr);
+        if (!parsed.ok) {
+            all_simple = false;
+            break;
+        }
+        if (idx == 0) {
+            common_unit = parsed.unit;
+        } else if (!std.mem.eql(u8, common_unit, parsed.unit)) {
+            all_simple = false;
+            break;
+        }
+        acc_val += parsed.num * (kept.items[idx].weight / 100.0);
+    }
+
+    if (all_simple) {
+        const v_str = std.fmt.allocPrint(alloc, "{d}{s}", .{ acc_val, common_unit }) catch return slice;
+        return if (in_math_ctx) v_str else (std.fmt.allocPrint(alloc, "calc({s})", .{ v_str }) catch slice);
+    }
+
+    if (kept.items.len == 1 && @abs(kept.items[0].weight - 100.0) < 1.0e-9) {
+        return if (in_math_ctx) kept.items[0].val_expr else (std.fmt.allocPrint(alloc, "calc({s})", .{ kept.items[0].val_expr }) catch slice);
+    }
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    out.appendSlice(alloc, "calc-mix(") catch return slice;
+    let k: usize = 0;
+    while (k < kept.items.len) : (k += 1) {
+        if (k > 0) out.appendSlice(alloc, ", ") catch return slice;
+        const item_s = std.fmt.allocPrint(alloc, "{s} {d}%", .{ kept.items[k].val_expr, kept.items[k].weight }) catch return slice;
+        out.appendSlice(alloc, item_s) catch return slice;
+    }
+    out.append(alloc, ')') catch return slice;
+    return out.items;
+}
+
+fn cmSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    if (!containsIgnoreCase(raw, "calc-mix(")) return raw;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let depth: i32 = 0;
+    let i: usize = 0;
+    while (i < raw.len) {
+        if (i + 9 <= raw.len && std.ascii.eqlIgnoreCase(raw[i .. i + 9], "calc-mix(") &&
+            (i == 0 || !cmIsIdentCh(raw[i - 1]))) {
+            let pd: i32 = 1;
+            let j: usize = i + 9;
+            while (j < raw.len && pd > 0) : (j += 1) {
+                if (raw[j] == '(') pd += 1
+                else if (raw[j] == ')') pd -= 1;
+            }
+            if (pd == 0) {
+                const inner_simp = cmSimplifyAll(alloc, raw[i + 9 .. j - 1]);
+                const rebuilt = std.fmt.allocPrint(alloc, "calc-mix({s})", .{ inner_simp }) catch raw[i..j];
+                const simp = cmSimplifySingle(alloc, rebuilt, depth > 0);
+                out.appendSlice(alloc, simp) catch return raw;
+                i = j;
+                continue;
+            }
+        }
+        if (raw[i] == '(') depth += 1
+        else if (raw[i] == ')' && depth > 0) depth -= 1;
+        out.append(alloc, raw[i]) catch return raw;
+        i += 1;
+    }
+    return out.items;
+}
+
 fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, v: []const u8, out: *([]const u8)) {
     if (std.mem.startsWith(u8, key, "--") || hasVarCall(v) || hasAttrCall(v)) {
         out.* = alloc.dupe(u8, v) catch "";
         return;
     }
-    if (res := callGlobalStr2(ctx, alloc, global_obj, "__capsurf_normalizeCssValue", key, v)) {
+    const pre = if (containsIgnoreCase(v, "calc-mix(")) cmSimplifyAll(alloc, v) else v;
+    if (res := callGlobalStr2(ctx, alloc, global_obj, "__capsurf_normalizeCssValue", key, pre)) {
         out.* = res;
         return;
     }
-    out.* = alloc.dupe(u8, v) catch "";
+    out.* = alloc.dupe(u8, pre) catch "";
 }
 
 fn parseLegacyNoneNum(s: []const u8): f64? {
@@ -542,6 +810,10 @@ fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, glob
         (containsIgnoreCase(v, "rgb(") || containsIgnoreCase(v, "rgba(") || containsIgnoreCase(v, "hsl(") || containsIgnoreCase(v, "hsla(") || containsIgnoreCase(v, "hwb(")))
     {
         return alloc.dupe(u8, rewriteLegacyNoneColors(alloc, v)) catch v;
+    }
+    if (containsIgnoreCase(v, "calc-mix(")) {
+        const simp = cmSimplifyAll(alloc, v);
+        return alloc.dupe(u8, simp) catch "";
     }
     return std.mem.trim(u8, val, " \t\n\r\x0c");
 }
