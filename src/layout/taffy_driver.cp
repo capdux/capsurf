@@ -1155,14 +1155,18 @@ fn td_stripLineNameBrackets(allocator: std.mem.Allocator, raw: []const u8, owned
 
 fn td_resolveGridTrackUnits(allocator: std.mem.Allocator, raw: []const u8, font_px: f32, owned: *OwnedGridSlices): ([]const u8)! {
     let has_em = false;
+    let has_calc = false;
     let k: usize = 0;
     while (k + 1 < raw.len) : (k += 1) {
         if ((raw[k] == 'e' || raw[k] == 'E') && (raw[k + 1] == 'm' || raw[k + 1] == 'M')) {
             has_em = true;
-            break;
         }
+        if (!has_calc && k + 5 <= raw.len && std.ascii.eqlIgnoreCase(raw[k .. k + 5], "calc(")) {
+            has_calc = true;
+        }
+        if (has_em && has_calc) break;
     }
-    if (!has_em) return raw;
+    if (!has_em && !has_calc) return raw;
     let out = std.ArrayListUnmanaged(u8).empty;
     errdefer out.deinit(allocator);
     let in_bracket = false;
@@ -1181,6 +1185,50 @@ fn td_resolveGridTrackUnits(allocator: std.mem.Allocator, raw: []const u8, font_
             out.append(allocator, ch)?;
             i += 1;
             continue;
+        }
+        if (!in_bracket && has_calc && i + 5 <= raw.len && std.ascii.eqlIgnoreCase(raw[i .. i + 5], "calc(")) {
+            const prev_ok = (i == 0 || td_isAsciiSpace(raw[i - 1]) || raw[i - 1] == '(' || raw[i - 1] == ',' || raw[i - 1] == ']');
+            if (prev_ok) {
+                let depth_c: usize = 1;
+                let j: usize = i + 5;
+                while (j < raw.len && depth_c > 0) : (j += 1) {
+                    if (raw[j] == '(') {
+                        depth_c += 1;
+                    } else if (raw[j] == ')') {
+                        depth_c -= 1;
+                    }
+                }
+                if (depth_c == 0 && j > i + 5) {
+                    const inner = td_trimAscii(raw[i + 5 .. j - 1]);
+                    let folded_px: f32? = null;
+                    if (inner.len > 3 && std.ascii.eqlIgnoreCase(inner[inner.len - 3 ..], "rem")) {
+                        if (v := std.fmt.parseFloat(f32, td_trimAscii(inner[0 .. inner.len - 3])) catch null) {
+                            folded_px = v * 16.0;
+                        }
+                    } else if (inner.len > 2 && std.ascii.eqlIgnoreCase(inner[inner.len - 2 ..], "em")) {
+                        if (v := std.fmt.parseFloat(f32, td_trimAscii(inner[0 .. inner.len - 2])) catch null) {
+                            folded_px = v * font_px;
+                        }
+                    } else if (inner.len > 2 && std.ascii.eqlIgnoreCase(inner[inner.len - 2 ..], "px")) {
+                        if (v := std.fmt.parseFloat(f32, td_trimAscii(inner[0 .. inner.len - 2])) catch null) {
+                            folded_px = v;
+                        }
+                    } else if (v := std.fmt.parseFloat(f32, inner) catch null) {
+                        if (v == 0.0) {
+                            folded_px = 0.0;
+                        }
+                    }
+                    if (px_val := folded_px) {
+                        let buf: [48]u8 = [0; 48];
+                        if (fmt_s := std.fmt.bufPrint(&buf, "{d}px", .{ @max(@as(f32, 0.0), px_val) }) catch null) {
+                            out.appendSlice(allocator, fmt_s)?;
+                            i = j;
+                            changed = true;
+                            continue;
+                        }
+                    }
+                }
+            }
         }
         if (!in_bracket && ((ch >= '0' && ch <= '9') || ch == '.')) {
             const prev_ok = (i == 0 || td_isAsciiSpace(raw[i - 1]) || raw[i - 1] == '(' || raw[i - 1] == ',' || raw[i - 1] == ']');
@@ -6397,7 +6445,9 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, ptid)?;
         }
 
-        // Inject edge-MBP and interior gap-diff spacer proxies so empty subgrid tracks still size for MBP & gutters.
+        // Inject edge-MBP spacer proxies so empty first/last subgrid tracks still size for MBP.
+        // Note: `half_diff` is only contributed by actual subgrid items (and nested 1-track subgrids via `mbp_*_total`),
+        // never unconditionally on empty tracks (CSS Grid 2 §2.5; prevents regressing grid-gap-002 / grid-gap-010).
         let sp_row_anchor = eff_s_row;
         if (rec_subgrid_rows) {
             sp_row_anchor.start = taffy.GridPlacement.line(@intCast(row_off_total + 1));
@@ -6423,44 +6473,28 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                     ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
                 }
             } else {
-                const hd_c: f32 = @max(0.0, half_diff_col);
-                if (mbp_l_total + hd_c > 0.0) {
+                if (mbp_l_total > 0.0) {
                     let sp_st = taffy.Style{};
                     sp_st.grid_column.start = taffy.GridPlacement.line(@intCast(col_off_total + 1));
                     sp_st.grid_column.end = taffy.GridPlacement.line(@intCast(col_off_total + 2));
                     sp_st.grid_row = sp_row_anchor;
-                    sp_st.size.width = taffy.Dimension.length(mbp_l_total + hd_c);
+                    sp_st.size.width = taffy.Dimension.length(mbp_l_total);
                     sp_st.size.height = taffy.Dimension.length(0.0);
                     const stid = ctx.taffy_tree.newLeaf(sp_st)?;
                     ctx.taffy_tree.addChild(target_parent_tid, stid)?;
                     ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
                 }
-                if (mbp_r_total + hd_c > 0.0) {
+                if (mbp_r_total > 0.0) {
                     let sp_st = taffy.Style{};
                     const last_c: i16 = @intCast(col_off_total + rec_col_span);
                     sp_st.grid_column.start = taffy.GridPlacement.line(last_c);
                     sp_st.grid_column.end = taffy.GridPlacement.line(last_c + 1);
                     sp_st.grid_row = sp_row_anchor;
-                    sp_st.size.width = taffy.Dimension.length(mbp_r_total + hd_c);
+                    sp_st.size.width = taffy.Dimension.length(mbp_r_total);
                     sp_st.size.height = taffy.Dimension.length(0.0);
                     const stid = ctx.taffy_tree.newLeaf(sp_st)?;
                     ctx.taffy_tree.addChild(target_parent_tid, stid)?;
                     ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
-                }
-                if (hd_c > 0.0 && rec_col_span > 2) {
-                    let ik: u32 = 1;
-                    while (ik + 1 < rec_col_span) : (ik += 1) {
-                        let sp_st = taffy.Style{};
-                        const mid_c: i16 = @intCast(col_off_total + ik + 1);
-                        sp_st.grid_column.start = taffy.GridPlacement.line(mid_c);
-                        sp_st.grid_column.end = taffy.GridPlacement.line(mid_c + 1);
-                        sp_st.grid_row = sp_row_anchor;
-                        sp_st.size.width = taffy.Dimension.length(hd_c * 2.0);
-                        sp_st.size.height = taffy.Dimension.length(0.0);
-                        const stid = ctx.taffy_tree.newLeaf(sp_st)?;
-                        ctx.taffy_tree.addChild(target_parent_tid, stid)?;
-                        ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
-                    }
                 }
             }
         }
@@ -6479,44 +6513,28 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                     ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
                 }
             } else {
-                const hd_r: f32 = @max(0.0, half_diff_row);
-                if (mbp_t_total + hd_r > 0.0) {
+                if (mbp_t_total > 0.0) {
                     let sp_st = taffy.Style{};
                     sp_st.grid_row.start = taffy.GridPlacement.line(@intCast(row_off_total + 1));
                     sp_st.grid_row.end = taffy.GridPlacement.line(@intCast(row_off_total + 2));
                     sp_st.grid_column = sp_col_anchor;
                     sp_st.size.width = taffy.Dimension.length(0.0);
-                    sp_st.size.height = taffy.Dimension.length(mbp_t_total + hd_r);
+                    sp_st.size.height = taffy.Dimension.length(mbp_t_total);
                     const stid = ctx.taffy_tree.newLeaf(sp_st)?;
                     ctx.taffy_tree.addChild(target_parent_tid, stid)?;
                     ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
                 }
-                if (mbp_b_total + hd_r > 0.0) {
+                if (mbp_b_total > 0.0) {
                     let sp_st = taffy.Style{};
                     const last_r: i16 = @intCast(row_off_total + rec_row_span);
                     sp_st.grid_row.start = taffy.GridPlacement.line(last_r);
                     sp_st.grid_row.end = taffy.GridPlacement.line(last_r + 1);
                     sp_st.grid_column = sp_col_anchor;
                     sp_st.size.width = taffy.Dimension.length(0.0);
-                    sp_st.size.height = taffy.Dimension.length(mbp_b_total + hd_r);
+                    sp_st.size.height = taffy.Dimension.length(mbp_b_total);
                     const stid = ctx.taffy_tree.newLeaf(sp_st)?;
                     ctx.taffy_tree.addChild(target_parent_tid, stid)?;
                     ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
-                }
-                if (hd_r > 0.0 && rec_row_span > 2) {
-                    let ik: u32 = 1;
-                    while (ik + 1 < rec_row_span) : (ik += 1) {
-                        let sp_st = taffy.Style{};
-                        const mid_r: i16 = @intCast(row_off_total + ik + 1);
-                        sp_st.grid_row.start = taffy.GridPlacement.line(mid_r);
-                        sp_st.grid_row.end = taffy.GridPlacement.line(mid_r + 1);
-                        sp_st.grid_column = sp_col_anchor;
-                        sp_st.size.width = taffy.Dimension.length(0.0);
-                        sp_st.size.height = taffy.Dimension.length(hd_r * 2.0);
-                        const stid = ctx.taffy_tree.newLeaf(sp_st)?;
-                        ctx.taffy_tree.addChild(target_parent_tid, stid)?;
-                        ctx.subgrids.items[target_sg_idx].proxy_tids.append(ctx.allocator, stid)?;
-                    }
                 }
             }
         }

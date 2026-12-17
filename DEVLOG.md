@@ -343,3 +343,7 @@
 ### Phase 1811–1812 — 突破 **`90.9%`** (`10,717 / 11,795`, `+4 PASS / 0 文件回归`)！ (2026-12-18)
 - **`css/css-values/attr-*` 三连杀（`+3 PASS / 0 文件回归`）**：`attr_evaluator.cp` + `window_css_rawmap_impl.cp` + `cssom_cascade_impl.cp` 打通 `attr()` 类型校验、引号转义、环检测、`::part()` 宿主求值与 `var()` 污点传播，`attr-argument-grammar` (**`15/15`**)、`attr-security` (**`33/33`**)、`attr-universal-selector` (**`1/1`**) 全绿（`attr-css-wide-keywords` `20/21`、`attr-all-types` `152/179`）。
 - **`editing/run/backcolor.html` `1026/1026` 满分通关（`+1 PASS`）**：`forecolor?1-1000` 升至 **`999/1000`**（仅差 1 项！）。全库 **`10,717 / 11,795 = 90.86% (90.9%)`**（`FAIL = 1,078`, `subtests PASS = 1,647,598`）。
+
+### Phase 1813 — `10,721 / 11,795 (90.90%)` (`+4 PASS / +19 子测试 / 0 回退`)！ (2026-12-18)
+- **`css/css-grid/subgrid/` 三连杀（`+3 PASS / 0 回退` → `65/99`）**：`taffy_driver.cp` 精准修复多跨度 `edge-MBP` spacer 与单值 `calc(<length>)` 轨道折叠，`grid-gap-002`、`grid-gap-005`、`grid-gap-010` 全部转绿且保住 `subgrid-no-items-on-edges-001/002`。
+- **`shadow-dom/DocumentOrShadowRoot-prototype-elementFromPoint.html` `41/41` 满分通关（`+1 PASS`）**：`Document-caretPositionFromPoint` 升至 **`13/14`**（仅差 1 项！），全库 **`10,721 / 11,795 = 90.90%`**（`FAIL = 1,074`, `subtests PASS = 1,647,617`）。

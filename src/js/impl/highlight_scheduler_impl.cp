@@ -946,8 +946,164 @@ fn hregRectContains(ctx: *JSContext, rect: JSValue, vx: f64, vy: f64): bool {
     return vx >= l && vx <= r && vy >= t && vy <= b;
 }
 
-fn hregTextSliceHitsPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, s_off: i32, e_off: i32, vx: f64, vy: f64): bool {
+fn hregGetInternalShadowRoot(ctx: *JSContext, el: JSValue): JSValue {
+    if (el.tag != JS_TAG_OBJECT) return jsNull();
+    let sr = JS_GetPropertyStr(ctx, el, "_shadowRoot");
+    if (hregIsShadowRoot(ctx, sr)) return sr;
+    JS_FreeValue(ctx, sr);
+    sr = JS_GetPropertyStr(ctx, el, "shadowRoot");
+    if (hregIsShadowRoot(ctx, sr)) return sr;
+    JS_FreeValue(ctx, sr);
+    return jsNull();
+}
+
+fn hregHasShadowRoot(ctx: *JSContext, el: JSValue): bool {
+    const sr = hregGetInternalShadowRoot(ctx, el);
+    const ok = sr.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, sr);
+    return ok;
+}
+
+fn hregSlotTreeContainsAssignedNode(ctx: *JSContext, root: JSValue, target: JSValue): bool {
+    if (root.tag != JS_TAG_OBJECT) return false;
+    let kids = JS_GetPropertyStr(ctx, root, "children");
+    if (kids.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, kids);
+        kids = JS_GetPropertyStr(ctx, root, "childNodes");
+    }
+    defer JS_FreeValue(ctx, kids);
+    if (kids.tag != JS_TAG_OBJECT) return false;
+    const klen = hregGetArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const k = JS_GetPropertyUint32(ctx, kids, i);
+        if (hregGetIntProp(ctx, k, "nodeType", 0) == 1) {
+            const tag_v = JS_GetPropertyStr(ctx, k, "localName");
+            let is_slot = false;
+            let tlen: usize = 0;
+            const cstr = JS_ToCStringLen2(ctx, &tlen, tag_v, 0);
+            if (cstr != null) {
+                is_slot = std.mem.eql(u8, unsafe { cstr.?[0..tlen] }, "slot");
+                JS_FreeCString(ctx, cstr);
+            }
+            JS_FreeValue(ctx, tag_v);
+            if (is_slot) {
+                const an = hregCallMethod0(ctx, k, "assignedNodes");
+                if (an.tag == JS_TAG_OBJECT) {
+                    const alen = hregGetArrayLen(ctx, an);
+                    let ai: u32 = 0;
+                    while (ai < alen) : (ai += 1) {
+                        const ak = JS_GetPropertyUint32(ctx, an, ai);
+                        const eq = hregStrictEq(ak, target);
+                        JS_FreeValue(ctx, ak);
+                        if (eq) {
+                            JS_FreeValue(ctx, an);
+                            JS_FreeValue(ctx, k);
+                            return true;
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, an);
+            }
+            if (hregSlotTreeContainsAssignedNode(ctx, k, target)) {
+                JS_FreeValue(ctx, k);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, k);
+    }
+    return false;
+}
+
+fn hregIsUnslottedLightChild(ctx: *JSContext, node: JSValue): bool {
+    let cur = JS_DupValue(ctx, node);
+    let guard: i32 = 0;
+    while (cur.tag == JS_TAG_OBJECT && guard < 128) : (guard += 1) {
+        const pn = JS_GetPropertyStr(ctx, cur, "parentNode");
+        if (pn.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, pn);
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        if (hregGetIntProp(ctx, pn, "nodeType", 0) == 1) {
+            const sr = hregGetInternalShadowRoot(ctx, pn);
+            if (sr.tag == JS_TAG_OBJECT) {
+                const aslot = JS_GetPropertyStr(ctx, cur, "assignedSlot");
+                let is_slotted = aslot.tag == JS_TAG_OBJECT;
+                JS_FreeValue(ctx, aslot);
+                if (!is_slotted) {
+                    is_slotted = hregSlotTreeContainsAssignedNode(ctx, sr, cur);
+                }
+                JS_FreeValue(ctx, sr);
+                if (!is_slotted) {
+                    JS_FreeValue(ctx, pn);
+                    JS_FreeValue(ctx, cur);
+                    return true;
+                }
+            } else {
+                JS_FreeValue(ctx, sr);
+            }
+        }
+        JS_FreeValue(ctx, cur);
+        cur = pn;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn hregIsDescendantOf(ctx: *JSContext, node: JSValue, ancestor: JSValue): bool {
+    if (node.tag != JS_TAG_OBJECT || ancestor.tag != JS_TAG_OBJECT) return false;
+    let cur = JS_DupValue(ctx, node);
+    let guard: i32 = 0;
+    while (cur.tag == JS_TAG_OBJECT && guard < 128) : (guard += 1) {
+        if (hregStrictEq(cur, ancestor)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const pn = JS_GetPropertyStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = pn;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn hregPointInSiblingShadowHost(ctx: *JSContext, text_node: JSValue, vx: f64, vy: f64): bool {
+    const pn = JS_GetPropertyStr(ctx, text_node, "parentNode");
+    defer JS_FreeValue(ctx, pn);
+    if (pn.tag != JS_TAG_OBJECT) return false;
+    const cn = JS_GetPropertyStr(ctx, pn, "childNodes");
+    defer JS_FreeValue(ctx, cn);
+    if (cn.tag != JS_TAG_OBJECT) return false;
+    const clen = hregGetArrayLen(ctx, cn);
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, cn, i);
+        if (hregGetIntProp(ctx, ch, "nodeType", 0) == 1 && hregHasShadowRoot(ctx, ch)) {
+            const hr = hregCallMethod0(ctx, ch, "getBoundingClientRect");
+            const hit = hregRectContains(ctx, hr, vx, vy);
+            JS_FreeValue(ctx, hr);
+            if (hit) {
+                JS_FreeValue(ctx, ch);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return false;
+}
+
+fn hregTextSliceHitsPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, s_off: i32, e_off: i32, vx: f64, vy: f64, in_shadow_root: bool, hit_el: JSValue): bool {
     if (e_off <= s_off) return false;
+    if (hregIsUnslottedLightChild(ctx, text_node)) return false;
+    if (!in_shadow_root) {
+        if (hit_el.tag == JS_TAG_OBJECT && hregHasShadowRoot(ctx, hit_el) && !hregIsDescendantOf(ctx, text_node, hit_el)) {
+            return false;
+        }
+        if (hregPointInSiblingShadowHost(ctx, text_node, vx, vy)) {
+            return false;
+        }
+    }
     const tmp = hregCallMethod0(ctx, doc, "createRange");
     if (tmp.tag != JS_TAG_OBJECT) {
         JS_FreeValue(ctx, tmp);
@@ -1008,6 +1164,8 @@ fn hregWalkRangeHitsPoint(
     eo: i32,
     vx: f64,
     vy: f64,
+    in_shadow_root: bool,
+    hit_el: JSValue,
     in_range: *bool,
     done: *bool,
 ): bool {
@@ -1019,19 +1177,19 @@ fn hregWalkRangeHitsPoint(
         const is_e = hregStrictEq(node, ec);
         if (is_s && is_e) {
             done.* = true;
-            return hregTextSliceHitsPoint(ctx, doc, node, so, eo, vx, vy);
+            return hregTextSliceHitsPoint(ctx, doc, node, so, eo, vx, vy, in_shadow_root, hit_el);
         }
         if (is_s) {
             in_range.* = true;
-            return hregTextSliceHitsPoint(ctx, doc, node, so, tlen, vx, vy);
+            return hregTextSliceHitsPoint(ctx, doc, node, so, tlen, vx, vy, in_shadow_root, hit_el);
         }
         if (is_e) {
             in_range.* = false;
             done.* = true;
-            return hregTextSliceHitsPoint(ctx, doc, node, 0, eo, vx, vy);
+            return hregTextSliceHitsPoint(ctx, doc, node, 0, eo, vx, vy, in_shadow_root, hit_el);
         }
         if (in_range.*) {
-            return hregTextSliceHitsPoint(ctx, doc, node, 0, tlen, vx, vy);
+            return hregTextSliceHitsPoint(ctx, doc, node, 0, tlen, vx, vy, in_shadow_root, hit_el);
         }
         return false;
     }
@@ -1065,7 +1223,7 @@ fn hregWalkRangeHitsPoint(
         }
         if (ci < clen) {
             const ch = JS_GetPropertyUint32(ctx, cn, ci);
-            const hit = hregWalkRangeHitsPoint(ctx, doc, ch, sc, so, ec, eo, vx, vy, in_range, done);
+            const hit = hregWalkRangeHitsPoint(ctx, doc, ch, sc, so, ec, eo, vx, vy, in_shadow_root, hit_el, in_range, done);
             JS_FreeValue(ctx, ch);
             if (hit) return true;
             if (done.*) return false;
@@ -1074,7 +1232,7 @@ fn hregWalkRangeHitsPoint(
     return false;
 }
 
-fn hregRangeHitsPoint(ctx: *JSContext, doc: JSValue, range_obj: JSValue, vx: f64, vy: f64, allowed_srs: []const JSValue): bool {
+fn hregRangeHitsPoint(ctx: *JSContext, doc: JSValue, range_obj: JSValue, vx: f64, vy: f64, allowed_srs: []const JSValue, hit_el: JSValue): bool {
     if (range_obj.tag != JS_TAG_OBJECT) return false;
     const sc = JS_GetPropertyStr(ctx, range_obj, "startContainer");
     const ec = JS_GetPropertyStr(ctx, range_obj, "endContainer");
@@ -1097,7 +1255,8 @@ fn hregRangeHitsPoint(ctx: *JSContext, doc: JSValue, range_obj: JSValue, vx: f64
     defer JS_FreeValue(ctx, e_root);
     if (!hregStrictEq(s_root, e_root)) return false;
 
-    if (hregIsShadowRoot(ctx, s_root)) {
+    const in_shadow_root = hregIsShadowRoot(ctx, s_root);
+    if (in_shadow_root) {
         let allowed = false;
         for (asr of allowed_srs) {
             if (hregStrictEq(asr, s_root)) {
@@ -1109,12 +1268,12 @@ fn hregRangeHitsPoint(ctx: *JSContext, doc: JSValue, range_obj: JSValue, vx: f64
     }
 
     if (hregStrictEq(sc, ec) && hregGetIntProp(ctx, sc, "nodeType", 0) == 3) {
-        return hregTextSliceHitsPoint(ctx, doc, sc, so, eo, vx, vy);
+        return hregTextSliceHitsPoint(ctx, doc, sc, so, eo, vx, vy, in_shadow_root, hit_el);
     }
 
     let in_range = false;
     let done = false;
-    return hregWalkRangeHitsPoint(ctx, doc, s_root, sc, so, ec, eo, vx, vy, &in_range, &done);
+    return hregWalkRangeHitsPoint(ctx, doc, s_root, sc, so, ec, eo, vx, vy, in_shadow_root, hit_el, &in_range, &done);
 }
 
 struct HighlightHitCandidate {
@@ -1182,6 +1341,9 @@ struct HighlightHitCandidate {
     defer JS_FreeValue(ctx, doc);
     if (doc.tag != JS_TAG_OBJECT) return out;
 
+    const hit_el = hregCallMethod2(ctx, doc, "elementFromPoint", jsFloat(vx), jsFloat(vy));
+    defer JS_FreeValue(ctx, hit_el);
+
     let hits: std.ArrayListUnmanaged(HighlightHitCandidate) = .empty;
     defer {
         for (h of hits.items) {
@@ -1200,7 +1362,7 @@ struct HighlightHitCandidate {
         let matched_arr = jsUndefined();
         let m_count: u32 = 0;
         for (rng of hl_data.items.items) {
-            if (hregRangeHitsPoint(ctx, doc, rng, vx, vy, allowed_srs.items)) {
+            if (hregRangeHitsPoint(ctx, doc, rng, vx, vy, allowed_srs.items, hit_el)) {
                 if (matched_arr.tag != JS_TAG_OBJECT) {
                     matched_arr = JS_NewArray(ctx);
                 }
