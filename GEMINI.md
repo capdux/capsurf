@@ -663,3 +663,7 @@
     - **子智能体步数上限 `<= 35` 步与只读死循环早熔断**：发现某路子智能体超过 ~60 步仍 0 编辑（如 `1788A` 达 236 步 / 249k 缓存）必须立即 `kill` 止损并换新子智能体；显式约束 `<= 35` 步的 `1788B`/`1788C`/`1789A` 均一次高效交付 6–8 文件级修复。
     - **禁止重叠触发 `fast_build.sh`**：上一轮构建若 `CompileFailed` 仍在后台跑 `zig build-exe`，必须等其退出或显式终止后再启动下一轮，防止损坏 `.cap/ws/.../zig-cache`（`bad decl abbrev code`）。
 
+  - **定时审计 #18（2026-12-17，Phase 1789–1796，`+35 PASS / +108 子测试 / 0 新增回退` → `10,693/11,795 = 90.66%`，`FAIL=1,102`，`TIMEOUT=0`）**：
+    - **`test/stats.db` 权威字段直查**：表名为 `test_files(suite, path, dir, status, subtests_passed, subtests_total, diff_pixels, elapsed_ms, phase, updated_at, note)`（`path` 不含前导 `/`），SQL 聚类直写正确列名，消除试错往返。
+    - **重启恢复先查 `git status --short src/`**：`agy` 重启或切换账号后，先核对工作区已有未提交改动与 `cpc brief`，再向新子智能体分配增量任务，避免重复实现或覆盖前序成果。
+

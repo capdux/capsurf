@@ -302,3 +302,7 @@
 ### Phase 1794–1796 — 突破 `90.66%` (`10,693 / 11,795`, `FAIL < 1,105`)！ (2026-12-18)
 - **`css/css-values/attr-*` 5 连杀（`0` 文件级回归）** + `editing/run/` `+16` 子测试 → **`10,693 / 11,795 = 90.66%`**（`FAIL=1,102`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,085`）：`attr-IACVT`、`attr-dynamic-marker-content`、`attr-security-animation`、`attr-security-transition-interpolated`、`attr-serialization`、`attr-style-sharing-5`（`attr-all-types` `115→142/179`）。
 - 1796 其余两路（`taffy_driver.cp` `writing-directions-002` 回退、`painter.cp` `backdrop-root` 回退）已按 2s 门禁干净回退，保持 `main` 零新增回退。
+
+### Phase 1797 — 突破 **`90.71%`** (`10,698 / 11,795`, `FAIL = 1,097 < 1,100`!) (2026-12-18)
+- **`wasm/jsapi/esm-integration/` 原生 ES 模块化打通（`+5 PASS / 0 回退`）**：补齐 `.wasm` Export Section 解析、QuickJS ES 模块循环链接、`WebAssembly.namespaceInstance`、`v128` TDZ (`JS_UNINITIALIZED`) 与 `import.source` / `import source` source-phase 支持，`exports` / `js-wasm-cycle` / `reserved-import-names` / `source-phase` / `wasm-import-wasm-export` 全部一次转绿。
+- **`shadow-dom/` `offsetParent` + `TouchEvent` 跨 Shadow 重定向（`+2 PASS`）**：扣除祖先 `transform` 平移并严格按 flat-tree 校验 `offsetParent`，补齐 `Touch.target` 跨 Shadow 重定向，`offsetParent-across-shadow-boundaries` (`22/22`) 与 `touch-event-retargeting-leak` (`1/1`) 转绿；全库 `PASS` 升至 **`10,698 / 11,795 (90.71%)`**，`FAIL` 首次跌破 `1,100`（`1,097`），`TIMEOUT = 0`。

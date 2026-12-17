@@ -2,6 +2,7 @@
 // Native CP implementation for Event, CustomEvent, EventTarget, and DOM Event Dispatch Engine
 
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
+import { isTouchEventObject, retargetTouchEventLists } from "./ui_events_impl.cp";
 import {
     JSRuntime,
     JSContext,
@@ -3019,6 +3020,9 @@ fn invokePhaseEntry(
             * = JS_SetPropertyStr(ctx, event, "eventPhase", jsInt(eff_phase));
         }
     }
+    if (isTouchEventObject(ctx, event)) {
+        retargetTouchEventLists(ctx, event, entry, false, retargetEventTarget);
+    }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -3472,6 +3476,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
     let post_path = jsNull();
     let post_orig_related = jsNull();
     let post_final_related = jsUndefined();
+    let post_final_target = jsUndefined();
     let post_skip_all = false;
     let post_composed = false;
     let post_target = JS_DupValue(ctx, target);
@@ -3491,7 +3496,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             }
         }
         const out_root = getNodeRoot(ctx, outermost);
-        const clear_target = post_skip_all || (post_target_in_shadow && (jsSameObj(out_root, post_target_root) || !post_composed)) || post_related_in_shadow;
+        const clear_target = post_skip_all || (post_target_in_shadow && (jsSameObj(out_root, post_target_root) || !post_composed)) || (post_related_in_shadow && jsSameObj(out_root, post_related_root));
         if (s := ev_state) {
             s.is_dispatching = false;
             s.event_phase = PHASE_NONE;
@@ -3504,10 +3509,16 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             if (clear_target) {
                 JS_FreeValue(ctx, s.target);
                 s.target = jsNull();
+            } else if (!jsIsUndefined(post_final_target)) {
+                JS_FreeValue(ctx, s.target);
+                s.target = JS_DupValue(ctx, post_final_target);
             } else {
                 const rt_tgt = retargetEventTarget(ctx, post_target, outermost);
                 JS_FreeValue(ctx, s.target);
                 s.target = rt_tgt;
+            }
+            if (isTouchEventObject(ctx, event)) {
+                retargetTouchEventLists(ctx, event, outermost, clear_target, retargetEventTarget);
             }
             if (jsToBool(ctx, post_orig_related)) {
                 if (clear_target || (post_related_in_shadow && jsSameObj(out_root, post_related_root))) {
@@ -3538,6 +3549,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         JS_FreeValue(ctx, post_path);
         JS_FreeValue(ctx, post_orig_related);
         JS_FreeValue(ctx, post_final_related);
+        JS_FreeValue(ctx, post_final_target);
         JS_FreeValue(ctx, post_target);
         JS_FreeValue(ctx, post_target_root);
         JS_FreeValue(ctx, post_related_root);
@@ -3867,6 +3879,12 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             JS_FreeValue(ctx, pre_outer);
         }
     }
+    if (path_idx > 0) {
+        const pre_outer_t = JS_GetPropertyUint32(ctx, path, path_idx - 1);
+        JS_FreeValue(ctx, post_final_target);
+        post_final_target = retargetEventTarget(ctx, post_target, pre_outer_t);
+        JS_FreeValue(ctx, pre_outer_t);
+    }
 
     JS_FreeValue(ctx, post_path);
     post_path = JS_DupValue(ctx, path);
@@ -4026,8 +4044,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             pre_out = JS_GetPropertyUint32(ctx, post_path, path_idx - 1);
         }
         const pre_out_root = getNodeRoot(ctx, pre_out);
-        const pre_t_root = getNodeRoot(ctx, post_target);
-        const pre_clear = (isShadowRootNode(ctx, pre_t_root) && (jsSameObj(pre_out_root, pre_t_root) || !post_composed)) || post_related_in_shadow;
+        const pre_clear = (post_target_in_shadow && (jsSameObj(pre_out_root, post_target_root) || !post_composed)) || (post_related_in_shadow && jsSameObj(pre_out_root, post_related_root));
         if (s := ev_state) {
             s.event_phase = PHASE_NONE;
             JS_FreeValue(ctx, s.current_target);
@@ -4040,13 +4057,12 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             }
             if (jsToBool(ctx, post_orig_related)) {
                 const pre_r_root = getNodeRoot(ctx, post_orig_related);
-                if (pre_clear || (isShadowRootNode(ctx, pre_r_root) && jsSameObj(pre_out_root, pre_r_root))) {
+                if (pre_clear || (post_related_in_shadow && jsSameObj(pre_out_root, post_related_root))) {
                     setRetargetedRelated(ctx, event, ev_state, jsNull());
                 }
                 JS_FreeValue(ctx, pre_r_root);
             }
         }
-        JS_FreeValue(ctx, pre_t_root);
         JS_FreeValue(ctx, pre_out_root);
         JS_FreeValue(ctx, pre_out);
     }

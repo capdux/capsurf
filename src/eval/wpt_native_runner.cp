@@ -4,6 +4,7 @@
 // with zero subprocess / zero WebSocket overhead, reporting both file-level and subtest counts.
 
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
+import { WasmBinaryImport, WasmBinaryExport, wasmParseBinaryImports, wasmParseBinaryExports } from "../js/wasm_rt.cp";
 import { getHostMilliTimestamp } from "./host_clock.cp";
 import { StyleSheet, Cascade, ComputedStyle } from "../css/cascade.cp";
 import { LayoutTree, Rect } from "../layout/layout.cp";
@@ -14,6 +15,7 @@ import {
     JSContext,
     JSModuleDef,
     JSValue,
+    JSValueUnion,
     JS_Eval,
     JS_EvalFunction,
     JS_DupValue,
@@ -68,6 +70,8 @@ import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hoo
     fn usleep(usec: u32): i32;
     fn js_strdup(ctx: *JSContext, str: [*c]const u8): [*c]u8;
     fn JS_ThrowTypeError(ctx: *JSContext, fmt: [*c]const u8): JSValue;
+    fn JS_GetModuleNamespace(ctx: *JSContext, m: *JSModuleDef): JSValue;
+    fn JS_SetModuleExport(ctx: *JSContext, m: *JSModuleDef, export_name: [*c]const u8, val: JSValue): i32;
 }
 
 @tls let g_wpt_fixture_root: []const u8 = "";
@@ -88,8 +92,14 @@ struct WptImScope {
     entries: std.ArrayListUnmanaged(WptImEntry),
 }
 
+struct WptWasmModEntry {
+    m: *JSModuleDef,
+    url: []u8,
+}
+
 @tls let g_wpt_im_imports: std.ArrayListUnmanaged(WptImEntry) = .empty;
 @tls let g_wpt_im_scopes: std.ArrayListUnmanaged(WptImScope) = .empty;
+@tls let g_wpt_wasm_mods: std.ArrayListUnmanaged(WptWasmModEntry) = .empty;
 @tls let g_wpt_csp_policies: [8]CspPolicy = [CspPolicy{}; 8];
 @tls let g_wpt_csp_count: usize = 0;
 
@@ -137,6 +147,11 @@ fn wptResetImportMapAndCsp() {
     }
     g_wpt_im_scopes.deinit(alloc);
     g_wpt_im_scopes = .empty;
+    for (wm of g_wpt_wasm_mods.items) {
+        alloc.free(wm.url);
+    }
+    g_wpt_wasm_mods.deinit(alloc);
+    g_wpt_wasm_mods = .empty;
     g_wpt_csp_count = 0;
     g_wpt_doc_base_url_len = 0;
     g_wpt_doc_origin_len = 0;
@@ -3568,6 +3583,7 @@ fn wptExecuteReftestScripts(
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
         const bin_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadBinaryFixture, "__capsurf_native_load_binary_fixture", 1, JS_CFUNC_generic, 0);
         * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
+        wptRegisterWasmNamespaceInstance(ctx.raw_ctx);
         let base_buf = std.ArrayListUnmanaged(u8).empty;
         defer base_buf.deinit(allocator);
         let trimmed_name = rel_path;
@@ -4751,6 +4767,446 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
     return cur_buf;
 }
 
+@c fn wptNativeWasmNamespaceInstance(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return JS_ThrowTypeError(ctx, "WebAssembly.namespaceInstance: 1 argument required");
+    const arg = unsafe { argv[0] };
+    if (arg.tag != JS_TAG_OBJECT) {
+        return JS_ThrowTypeError(ctx, "WebAssembly.namespaceInstance: argument must be a WebAssembly module namespace");
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const inst_map = unsafe { JS_GetPropertyStr(ctx, global, "__capWasmInsts") };
+    defer JS_FreeValue(ctx, inst_map);
+
+    for (entry of g_wpt_wasm_mods.items) {
+        const ns = JS_GetModuleNamespace(ctx, entry.m);
+        if (!jsIsException(ns)) {
+            const matched = ns.tag == JS_TAG_OBJECT && unsafe { ns.u.uint64 == arg.u.uint64 };
+            JS_FreeValue(ctx, ns);
+            if (matched) {
+                if (inst_map.tag == JS_TAG_OBJECT) {
+                    let key_z = std.heap.c_allocator.alloc(u8, entry.url.len + 1) catch return jsUndefined();
+                    defer std.heap.c_allocator.free(key_z);
+                    if (entry.url.len > 0) @memcpy(key_z[0..entry.url.len], entry.url);
+                    key_z[entry.url.len] = 0;
+                    const inst_val = unsafe { JS_GetPropertyStr(ctx, inst_map, key_z.ptr) };
+                    if (!jsIsException(inst_val) && !jsIsUndefined(inst_val)) {
+                        return inst_val;
+                    }
+                    JS_FreeValue(ctx, inst_val);
+                }
+                return jsUndefined();
+            }
+        } else {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+        }
+    }
+    return JS_ThrowTypeError(ctx, "WebAssembly.namespaceInstance: argument must be a WebAssembly module namespace");
+}
+
+@c fn wptNativeWasmSetTdz(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const url_v = unsafe { argv[0] };
+    const name_v = unsafe { argv[1] };
+    let ulen: usize = 0;
+    const uptr = JS_ToCStringLen2(ctx, &ulen, url_v, 0);
+    if (uptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, uptr);
+    const url_s = unsafe { uptr.?[0..ulen] };
+
+    let nlen: usize = 0;
+    const nptr = JS_ToCStringLen2(ctx, &nlen, name_v, 0);
+    if (nptr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, nptr);
+
+    const tdz_val = JSValue{ u: JSValueUnion{ uint64: 0 }, tag: 4 };
+    for (entry of g_wpt_wasm_mods.items) {
+        if (std.mem.eql(u8, entry.url, url_s)) {
+            * = JS_SetModuleExport(ctx, entry.m, nptr.?, tdz_val);
+            break;
+        }
+    }
+    return jsUndefined();
+}
+
+fn wptRegisterWasmNamespaceInstance(ctx: *JSContext) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const wasm = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
+    defer JS_FreeValue(ctx, wasm);
+    if (wasm.tag == JS_TAG_OBJECT) {
+        const fn_val = JS_NewCFunction2(ctx, wptNativeWasmNamespaceInstance, "namespaceInstance", 1, JS_CFUNC_generic, 0);
+        * = JS_SetPropertyStr(ctx, wasm, "namespaceInstance", fn_val);
+    }
+    const tdz_fn = JS_NewCFunction2(ctx, wptNativeWasmSetTdz, "__capWasmSetTdz", 2, JS_CFUNC_generic, 0);
+    * = JS_SetPropertyStr(ctx, global, "__capWasmSetTdz", tdz_fn);
+    const setup_js =
+        "if (typeof WebAssembly === 'object' && WebAssembly && typeof WebAssembly.Module === 'function') {\n" ++
+        "  const __p = Object.getPrototypeOf(WebAssembly.Module);\n" ++
+        "  if (!__p || __p.name !== 'AbstractModuleSource') {\n" ++
+        "    class AbstractModuleSource {}\n" ++
+        "    Object.setPrototypeOf(WebAssembly.Module, AbstractModuleSource);\n" ++
+        "    Object.setPrototypeOf(WebAssembly.Module.prototype, AbstractModuleSource.prototype);\n" ++
+        "  }\n" ++
+        "}\n" ++
+        "if (typeof globalThis.__capImportSource !== 'function') {\n" ++
+        "  globalThis.__capImportSource = function(base, spec) {\n" ++
+        "    const u = new URL(spec, base || (globalThis.location && globalThis.location.href) || 'http://web-platform.test:8000/').href;\n" ++
+        "    return import(u + (u.indexOf('?') >= 0 ? '&' : '?') + '__cap_source_phase=1').then((ns) => ns.default);\n" ++
+        "  };\n" ++
+        "}\n";
+    const sv = JS_Eval(ctx, setup_js.ptr, setup_js.len, "<wasm-esm-setup>", 0);
+    if (jsIsException(sv)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        JS_FreeValue(ctx, sv);
+    }
+}
+
+fn wptAppendJsStr(alloc: std.mem.Allocator, out: *std.ArrayList(u8), s: []const u8)! {
+    const hex = "0123456789abcdef";
+    out.append(alloc, '"')?;
+    for (b of s) {
+        if (b == '"') {
+            out.appendSlice(alloc, "\\\"")?;
+        } else if (b == '\\') {
+            out.appendSlice(alloc, "\\\\")?;
+        } else if (b == '\n') {
+            out.appendSlice(alloc, "\\n")?;
+        } else if (b == '\r') {
+            out.appendSlice(alloc, "\\r")?;
+        } else if (b == '\t') {
+            out.appendSlice(alloc, "\\t")?;
+        } else if (b < 0x20) {
+            out.appendSlice(alloc, "\\u00")?;
+            out.append(alloc, hex[(b >> 4) & 0xf])?;
+            out.append(alloc, hex[b & 0xf])?;
+        } else {
+            out.append(alloc, b)?;
+        }
+    }
+    out.append(alloc, '"')?;
+}
+
+fn wptIsWasmReservedName(name: []const u8): bool {
+    return std.mem.startsWith(u8, name, "wasm:") || std.mem.startsWith(u8, name, "wasm-js:");
+}
+
+fn wptIsWasmBuiltinModule(mod_name: []const u8): bool {
+    return std.mem.eql(u8, mod_name, "wasm:js-string") || std.mem.eql(u8, mod_name, "wasm:js/string-constants");
+}
+
+fn wptBuildWasmEsmJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8)! {
+    const imports = wasmParseBinaryImports(alloc, raw_code);
+    defer if (imports.len > 0) alloc.free(imports);
+    const exports = wasmParseBinaryExports(alloc, raw_code);
+    defer if (exports.len > 0) alloc.free(exports);
+
+    for (imp of imports) {
+        if (wptIsWasmReservedName(imp.module_name) && !wptIsWasmBuiltinModule(imp.module_name)) {
+            return alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm import module\");\n");
+        }
+        if (wptIsWasmReservedName(imp.name)) {
+            return alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm import name\");\n");
+        }
+    }
+    for (exp of exports) {
+        if (wptIsWasmReservedName(exp.name)) {
+            return alloc.dupe(u8, "throw new WebAssembly.LinkError(\"Reserved wasm export name\");\n");
+        }
+    }
+
+    let out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(alloc);
+
+    let dep_mods: std.ArrayList([]const u8) = .empty;
+    defer dep_mods.deinit(alloc);
+    for (imp of imports) {
+        if (wptIsWasmBuiltinModule(imp.module_name)) continue;
+        let found = false;
+        for (dm of dep_mods.items) {
+            if (std.mem.eql(u8, dm, imp.module_name)) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) dep_mods.append(alloc, imp.module_name)?;
+    }
+
+    let mi: usize = 0;
+    while (mi < dep_mods.items.len) : (mi += 1) {
+        let num_buf: [32]u8 = undefined;
+        const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ mi })?;
+        out.appendSlice(alloc, "import * as __imp_")?;
+        out.appendSlice(alloc, idx_s)?;
+        out.appendSlice(alloc, " from ")?;
+        wptAppendJsStr(alloc, *out, dep_mods.items[mi])?;
+        out.appendSlice(alloc, ";\n")?;
+    }
+
+    out.appendSlice(alloc, "if (!globalThis.__capWasmSourceMods) globalThis.__capWasmSourceMods = Object.create(null);\n")?;
+    out.appendSlice(alloc, "let __wasm_mod = globalThis.__capWasmSourceMods[import.meta.url];\n")?;
+    out.appendSlice(alloc, "if (!__wasm_mod) {\n")?;
+    out.appendSlice(alloc, "  const __wasm_bytes = new Uint8Array([")?;
+    let bi: usize = 0;
+    while (bi < raw_code.len) : (bi += 1) {
+        if (bi > 0) out.append(alloc, ',')?;
+        let num_buf: [16]u8 = undefined;
+        const b_s = std.fmt.bufPrint(&num_buf, "{d}", .{ raw_code[bi] })?;
+        out.appendSlice(alloc, b_s)?;
+    }
+    out.appendSlice(alloc, "]);\n")?;
+    out.appendSlice(alloc, "  __wasm_mod = new WebAssembly.Module(__wasm_bytes, { builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" });\n")?;
+    out.appendSlice(alloc, "  globalThis.__capWasmSourceMods[import.meta.url] = __wasm_mod;\n")?;
+    out.appendSlice(alloc, "}\n")?;
+    out.appendSlice(alloc, "const __import_obj = {};\n")?;
+
+    mi = 0;
+    while (mi < dep_mods.items.len) : (mi += 1) {
+        let num_buf: [32]u8 = undefined;
+        const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ mi })?;
+        out.appendSlice(alloc, "const __io_")?;
+        out.appendSlice(alloc, idx_s)?;
+        out.appendSlice(alloc, " = {};\nconst __winst_")?;
+        out.appendSlice(alloc, idx_s)?;
+        out.appendSlice(alloc, " = globalThis.__capWasmInsts && globalThis.__capWasmInsts[import.meta.resolve(")?;
+        wptAppendJsStr(alloc, *out, dep_mods.items[mi])?;
+        out.appendSlice(alloc, ")];\n")?;
+
+        for (imp of imports) {
+            if (!std.mem.eql(u8, imp.module_name, dep_mods.items[mi])) continue;
+            out.appendSlice(alloc, "__io_")?;
+            out.appendSlice(alloc, idx_s)?;
+            out.append(alloc, '[')?;
+            wptAppendJsStr(alloc, *out, imp.name)?;
+            out.appendSlice(alloc, "] = ")?;
+            if (imp.kind == 3) {
+                out.appendSlice(alloc, "(__winst_")?;
+                out.appendSlice(alloc, idx_s)?;
+                out.appendSlice(alloc, " && __winst_")?;
+                out.appendSlice(alloc, idx_s)?;
+                out.appendSlice(alloc, ".exports[")?;
+                wptAppendJsStr(alloc, *out, imp.name)?;
+                out.appendSlice(alloc, "]) || ")?;
+            }
+            out.appendSlice(alloc, "__imp_")?;
+            out.appendSlice(alloc, idx_s)?;
+            out.append(alloc, '[')?;
+            wptAppendJsStr(alloc, *out, imp.name)?;
+            out.appendSlice(alloc, "];\n")?;
+        }
+        out.appendSlice(alloc, "__import_obj[")?;
+        wptAppendJsStr(alloc, *out, dep_mods.items[mi])?;
+        out.appendSlice(alloc, "] = __io_")?;
+        out.appendSlice(alloc, idx_s)?;
+        out.appendSlice(alloc, ";\n")?;
+    }
+
+    out.appendSlice(alloc, "const __inst = new WebAssembly.Instance(__wasm_mod, __import_obj);\n")?;
+    out.appendSlice(alloc, "if (!globalThis.__capWasmInsts) globalThis.__capWasmInsts = Object.create(null);\n")?;
+    out.appendSlice(alloc, "globalThis.__capWasmInsts[import.meta.url] = __inst;\n")?;
+    out.appendSlice(alloc, "if (!globalThis.__capWasmSyncFns) globalThis.__capWasmSyncFns = [];\n")?;
+
+    let ei: usize = 0;
+    while (ei < exports.len) : (ei += 1) {
+        let num_buf: [32]u8 = undefined;
+        const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ ei })?;
+        out.appendSlice(alloc, "let __exp_")?;
+        out.appendSlice(alloc, idx_s)?;
+        out.appendSlice(alloc, "; export { __exp_")?;
+        out.appendSlice(alloc, idx_s)?;
+        out.appendSlice(alloc, " as ")?;
+        wptAppendJsStr(alloc, *out, exports[ei].name)?;
+        out.appendSlice(alloc, " };\n")?;
+
+        if (exports[ei].kind == 0) {
+            out.appendSlice(alloc, "const __raw_fn_")?;
+            out.appendSlice(alloc, idx_s)?;
+            out.appendSlice(alloc, " = __inst.exports[")?;
+            wptAppendJsStr(alloc, *out, exports[ei].name)?;
+            out.appendSlice(alloc, "];\n__exp_")?;
+            out.appendSlice(alloc, idx_s)?;
+            out.appendSlice(alloc, " = function(...__args) { try { return __raw_fn_")?;
+            out.appendSlice(alloc, idx_s)?;
+            out.appendSlice(alloc, ".apply(this, __args); } finally { for (const __sf of globalThis.__capWasmSyncFns) __sf(); } };\n")?;
+        } else if (exports[ei].kind != 3) {
+            out.appendSlice(alloc, "__exp_")?;
+            out.appendSlice(alloc, idx_s)?;
+            out.appendSlice(alloc, " = __inst.exports[")?;
+            wptAppendJsStr(alloc, *out, exports[ei].name)?;
+            out.appendSlice(alloc, "];\n")?;
+        }
+    }
+
+    out.appendSlice(alloc, "let __tdz_done = false;\nfunction __sync() {\n")?;
+    ei = 0;
+    while (ei < exports.len) : (ei += 1) {
+        if (exports[ei].kind != 3) continue;
+        let num_buf: [32]u8 = undefined;
+        const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ ei })?;
+        out.appendSlice(alloc, "  try { const __g = __inst.exports[")?;
+        wptAppendJsStr(alloc, *out, exports[ei].name)?;
+        out.appendSlice(alloc, "]; __exp_")?;
+        out.appendSlice(alloc, idx_s)?;
+        out.appendSlice(alloc, " = (__g instanceof WebAssembly.Global) ? __g.value : __g; } catch (__e) { if (!__tdz_done && __e && String(__e.message).indexOf(\"v128\") >= 0 && typeof globalThis.__capWasmSetTdz === \"function\") globalThis.__capWasmSetTdz(import.meta.url, ")?;
+        wptAppendJsStr(alloc, *out, exports[ei].name)?;
+        out.appendSlice(alloc, "); }\n")?;
+    }
+    out.appendSlice(alloc, "  __tdz_done = true;\n}\n__sync();\nglobalThis.__capWasmSyncFns.push(__sync);\n")?;
+    return out.toOwnedSlice(alloc);
+}
+
+fn wptBuildWasmSourceJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8)! {
+    let out: std.ArrayList(u8) = .empty;
+    errdefer out.deinit(alloc);
+    out.appendSlice(alloc, "const __canon = import.meta.url.replace(/[?&]__cap_source_phase=1/, \"\");\n")?;
+    out.appendSlice(alloc, "if (!globalThis.__capWasmSourceMods) globalThis.__capWasmSourceMods = Object.create(null);\n")?;
+    out.appendSlice(alloc, "let __m = globalThis.__capWasmSourceMods[__canon];\n")?;
+    out.appendSlice(alloc, "if (!__m) {\n")?;
+    out.appendSlice(alloc, "  const __bytes = new Uint8Array([")?;
+    let bi: usize = 0;
+    while (bi < raw_code.len) : (bi += 1) {
+        if (bi > 0) out.append(alloc, ',')?;
+        let num_buf: [16]u8 = undefined;
+        const b_s = std.fmt.bufPrint(&num_buf, "{d}", .{ raw_code[bi] })?;
+        out.appendSlice(alloc, b_s)?;
+    }
+    out.appendSlice(alloc, "]);\n")?;
+    out.appendSlice(alloc, "  __m = new WebAssembly.Module(__bytes, { builtins: [\"js-string\"], importedStringConstants: \"wasm:js/string-constants\" });\n")?;
+    out.appendSlice(alloc, "  globalThis.__capWasmSourceMods[__canon] = __m;\n")?;
+    out.appendSlice(alloc, "}\nexport default __m;\n")?;
+    return out.toOwnedSlice(alloc);
+}
+
+fn wptIsIdentChar(ch: u8): bool {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '$';
+}
+
+fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_url: []const u8): ([]u8)? {
+    if (std.mem.indexOf(u8, code, "import.source") == null && std.mem.indexOf(u8, code, "import source") == null) {
+        return null;
+    }
+    let out: std.ArrayList(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < code.len) {
+        const cur_b = code[i];
+        // Skip string literals
+        if (cur_b == '"' || cur_b == '\'' || cur_b == '`') {
+            const q = cur_b;
+            out.append(alloc, q) catch { out.deinit(alloc); return null; };
+            i += 1;
+            while (i < code.len) {
+                const ch = code[i];
+                out.append(alloc, ch) catch { out.deinit(alloc); return null; };
+                i += 1;
+                if (ch == '\\' && i < code.len) {
+                    out.append(alloc, code[i]) catch { out.deinit(alloc); return null; };
+                    i += 1;
+                } else if (ch == q) {
+                    break;
+                }
+            }
+            continue;
+        }
+        // Skip line comments
+        if (cur_b == '/' && i + 1 < code.len && code[i + 1] == '/') {
+            while (i < code.len && code[i] != '\n') {
+                out.append(alloc, code[i]) catch { out.deinit(alloc); return null; };
+                i += 1;
+            }
+            continue;
+        }
+        // Skip block comments
+        if (cur_b == '/' && i + 1 < code.len && code[i + 1] == '*') {
+            out.appendSlice(alloc, "/*") catch { out.deinit(alloc); return null; };
+            i += 2;
+            while (i + 1 < code.len && !(code[i] == '*' && code[i + 1] == '/')) {
+                out.append(alloc, code[i]) catch { out.deinit(alloc); return null; };
+                i += 1;
+            }
+            if (i + 1 < code.len) {
+                out.appendSlice(alloc, "*/") catch { out.deinit(alloc); return null; };
+                i += 2;
+            }
+            continue;
+        }
+        // Check `import` keyword boundary
+        const prev_ok = i == 0 || !wptIsIdentChar(code[i - 1]);
+        if (prev_ok && i + 6 <= code.len && std.mem.eql(u8, code[i .. i + 6], "import")) {
+            // Case 1: `import.source(`
+            if (i + 13 <= code.len && std.mem.eql(u8, code[i + 6 .. i + 13], ".source")) {
+                let p = i + 13;
+                while (p < code.len && (code[p] == ' ' || code[p] == '\t' || code[p] == '\n' || code[p] == '\r')) p += 1;
+                if (p < code.len && code[p] == '(') {
+                    out.appendSlice(alloc, "globalThis.__capImportSource(") catch { out.deinit(alloc); return null; };
+                    wptAppendJsStr(alloc, *out, base_url) catch { out.deinit(alloc); return null; };
+                    out.appendSlice(alloc, ", ") catch { out.deinit(alloc); return null; };
+                    i = p + 1;
+                    changed = true;
+                    continue;
+                }
+            }
+            // Case 2: `import source <ident> from <quote><spec><quote>`
+            let p = i + 6;
+            if (p < code.len && (code[p] == ' ' || code[p] == '\t')) {
+                while (p < code.len && (code[p] == ' ' || code[p] == '\t')) p += 1;
+                if (p + 6 <= code.len && std.mem.eql(u8, code[p .. p + 6], "source") && (p + 6 < code.len && (code[p + 6] == ' ' || code[p + 6] == '\t'))) {
+                    p += 6;
+                    while (p < code.len && (code[p] == ' ' || code[p] == '\t')) p += 1;
+                    const id_start = p;
+                    while (p < code.len && wptIsIdentChar(code[p])) p += 1;
+                    const id_end = p;
+                    if (id_end > id_start) {
+                        while (p < code.len && (code[p] == ' ' || code[p] == '\t')) p += 1;
+                        if (p + 4 <= code.len && std.mem.eql(u8, code[p .. p + 4], "from")) {
+                            p += 4;
+                            while (p < code.len && (code[p] == ' ' || code[p] == '\t')) p += 1;
+                            if (p < code.len && (code[p] == '\'' || code[p] == '"')) {
+                                const sq = code[p];
+                                p += 1;
+                                const spec_start = p;
+                                while (p < code.len && code[p] != sq && code[p] != '\n') p += 1;
+                                if (p < code.len && code[p] == sq) {
+                                    const spec = code[spec_start..p];
+                                    const ident = code[id_start..id_end];
+                                    const sep = if (std.mem.indexOfScalar(u8, spec, '?') != null) "&" else "?";
+                                    out.appendSlice(alloc, "import __cap_sp_") catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, ident) catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, " from ") catch { out.deinit(alloc); return null; };
+                                    out.append(alloc, sq) catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, spec) catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, sep) catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, "__cap_source_phase=1") catch { out.deinit(alloc); return null; };
+                                    out.append(alloc, sq) catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, "; const ") catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, ident) catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, " = __cap_sp_") catch { out.deinit(alloc); return null; };
+                                    out.appendSlice(alloc, ident) catch { out.deinit(alloc); return null; };
+                                    i = p + 1;
+                                    changed = true;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.append(alloc, cur_b) catch { out.deinit(alloc); return null; };
+        i += 1;
+    }
+    if (!changed) {
+        out.deinit(alloc);
+        return null;
+    }
+    return out.toOwnedSlice(alloc) catch null;
+}
+
 @c fn wptNativeModuleLoader(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?): (*JSModuleDef)? {
     * = opaque_ptr;
     if (g_wpt_fixture_root.len == 0) return null;
@@ -4779,6 +5235,34 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
     defer allocator.free(full_path);
     const raw_code = wptReadFileAlloc(allocator, full_path) catch return null;
     defer allocator.free(raw_code);
+
+    if (std.mem.endsWith(u8, rel, ".wasm")) {
+        const is_source_phase = std.mem.indexOf(u8, raw_name, "__cap_source_phase=1") != null;
+        const wcode = if (is_source_phase)
+            (wptBuildWasmSourceJsAlloc(allocator, raw_code) catch return null)
+        else
+            (wptBuildWasmEsmJsAlloc(allocator, raw_code) catch return null);
+        defer allocator.free(wcode);
+        let wbuf = allocator.alloc(u8, wcode.len + 1) catch return null;
+        defer allocator.free(wbuf);
+        @memcpy(wbuf[0..wcode.len], wcode);
+        wbuf[wcode.len] = 0;
+        const wval = JS_Eval(raw_ctx, wbuf[0..wcode.len].ptr, wcode.len, module_name, 33);
+        if (jsIsException(wval)) return null;
+        const wptr = @as(usize, @intCast(wval.u.uint64));
+        const wm: *JSModuleDef = unsafe { @ptrFromInt(wptr) };
+        wptSetModuleImportMeta(raw_ctx, wm, raw_name);
+        if (!is_source_phase) {
+            if (url_copy := std.heap.c_allocator.dupe(u8, raw_name) catch null) {
+                g_wpt_wasm_mods.append(std.heap.c_allocator, WptWasmModEntry{ m: wm, url: url_copy }) catch {
+                    std.heap.c_allocator.free(url_copy);
+                };
+            }
+        }
+        JS_FreeValue(raw_ctx, wval);
+        return wm;
+    }
+
     let code: []const u8 = raw_code;
     let sub_code: ([]u8)? = wptApplySubVarsAlloc(allocator, raw_name, raw_code);
     if (sc := sub_code) code = sc;
@@ -4804,6 +5288,10 @@ fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body:
         JS_FreeValue(raw_ctx, jval);
         return jm;
     }
+
+    let rw_code: ([]u8)? = wptRewriteImportSourceAlloc(allocator, code, raw_name);
+    if (rc := rw_code) code = rc;
+    defer if (rc := rw_code) allocator.free(rc);
 
     let zbuf = allocator.alloc(u8, code.len + 1) catch return null;
     defer allocator.free(zbuf);
@@ -8768,6 +9256,7 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_fixture", fix_fn);
             const bin_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeLoadBinaryFixture, "__capsurf_native_load_binary_fixture", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_native_load_binary_fixture", bin_fn);
+            wptRegisterWasmNamespaceInstance(ctx.raw_ctx);
             const http_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeHttpRequest, "__capsurf_http_request", 5, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_http_request", http_fn);
             const sync_xhr_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeSyncXhr, "__capsurf_sync_xhr", 5, JS_CFUNC_generic, 0);
@@ -9041,6 +9530,13 @@ pub struct WptNativeRunner {
                     ctx.freeValue(sv);
                 }
             }
+            let eval_code: []const u8 = trimmed;
+            let rw_script_url_buf: [1024]u8 = undefined;
+            const rw_base = std.fmt.bufPrint(&rw_script_url_buf, "http://web-platform.test:8000/{s}", .{ name }) catch "http://web-platform.test:8000/";
+            let rw_script: ([]u8)? = wptRewriteImportSourceAlloc(allocator, trimmed, rw_base);
+            if (rs := rw_script) eval_code = rs;
+            defer if (rs := rw_script) allocator.free(rs);
+
             if (is_module) {
                 let mod_fname = wptDocBaseUrl();
                 if (rp := rel_src_path) {
@@ -9053,12 +9549,12 @@ pub struct WptNativeRunner {
                 @memcpy(fname_z[0..mod_fname.len], mod_fname);
                 fname_z[mod_fname.len] = 0;
 
-                let code_z = allocator.alloc(u8, trimmed.len + 1)?;
+                let code_z = allocator.alloc(u8, eval_code.len + 1)?;
                 defer allocator.free(code_z);
-                @memcpy(code_z[0..trimmed.len], trimmed);
-                code_z[trimmed.len] = 0;
+                @memcpy(code_z[0..eval_code.len], eval_code);
+                code_z[eval_code.len] = 0;
 
-                const compiled = JS_Eval(ctx.raw_ctx, code_z[0..trimmed.len].ptr, trimmed.len, fname_z[0..mod_fname.len].ptr, 33);
+                const compiled = JS_Eval(ctx.raw_ctx, code_z[0..eval_code.len].ptr, eval_code.len, fname_z[0..mod_fname.len].ptr, 33);
                 if (jsIsException(compiled)) {
                     const exc_mod = ctx.getException();
                     ctx.freeValue(exc_mod);
@@ -9078,7 +9574,7 @@ pub struct WptNativeRunner {
                 let fname_z = allocator.allocSentinel(u8, scr_fname.len, 0)?;
                 defer allocator.free(fname_z);
                 @memcpy(fname_z[0..scr_fname.len], scr_fname);
-                eval_val = ctx.evalWithFilename(trimmed, fname_z);
+                eval_val = ctx.evalWithFilename(eval_code, fname_z);
             }
             {
                 const rv = ctx.eval("if (typeof document !== 'undefined' && Array.isArray(globalThis.__capsurf_wpt_cs_stack) && globalThis.__capsurf_wpt_cs_stack.length > 0) document._currentScript = globalThis.__capsurf_wpt_cs_stack.pop();");

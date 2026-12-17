@@ -8908,34 +8908,103 @@ fn wtgTdDispatchTouch(
     global: JSValue,
     target: JSValue,
     ev_type: []const u8,
+    cx: f64,
+    cy: f64,
 ): bool {
     if (!wtgIsObj(target)) return true;
     const disp = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
     defer JS_FreeValue(ctx, disp);
     if (!JS_IsFunction(ctx, disp)) return true;
 
-    let ev_ctor = if (wtgIsObj(win)) unsafe { JS_GetPropertyStr(ctx, win, "Event") } else jsUndefined();
-    if (!JS_IsFunction(ctx, ev_ctor)) {
-        JS_FreeValue(ctx, ev_ctor);
-        ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    let te_ctor = if (wtgIsObj(win)) unsafe { JS_GetPropertyStr(ctx, win, "TouchEvent") } else jsUndefined();
+    if (!JS_IsFunction(ctx, te_ctor)) {
+        JS_FreeValue(ctx, te_ctor);
+        te_ctor = unsafe { JS_GetPropertyStr(ctx, global, "TouchEvent") };
     }
-    defer JS_FreeValue(ctx, ev_ctor);
-    if (!JS_IsFunction(ctx, ev_ctor)) return true;
+    defer JS_FreeValue(ctx, te_ctor);
 
-    const init_obj = JS_NewObject(ctx);
-    defer JS_FreeValue(ctx, init_obj);
-    unsafe {
-        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
-        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
-        * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+    let t_ctor = if (wtgIsObj(win)) unsafe { JS_GetPropertyStr(ctx, win, "Touch") } else jsUndefined();
+    if (!JS_IsFunction(ctx, t_ctor)) {
+        JS_FreeValue(ctx, t_ctor);
+        t_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Touch") };
     }
-    const type_js = jsNewString(ctx, ev_type);
-    defer JS_FreeValue(ctx, type_js);
-    const e_args: [2]JSValue = [type_js, init_obj];
-    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&e_args[0])) };
-    if (jsIsException(ev)) {
-        wtgClearExc(ctx);
-        return true;
+    defer JS_FreeValue(ctx, t_ctor);
+
+    let ev = jsUndefined();
+    if (JS_IsFunction(ctx, te_ctor) && JS_IsFunction(ctx, t_ctor)) {
+        const t_init = JS_NewObject(ctx);
+        defer JS_FreeValue(ctx, t_init);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, t_init, "identifier", jsInt(0));
+            * = JS_SetPropertyStr(ctx, t_init, "target", JS_DupValue(ctx, target));
+            * = JS_SetPropertyStr(ctx, t_init, "clientX", jsFloat(cx));
+            * = JS_SetPropertyStr(ctx, t_init, "clientY", jsFloat(cy));
+            * = JS_SetPropertyStr(ctx, t_init, "screenX", jsFloat(cx));
+            * = JS_SetPropertyStr(ctx, t_init, "screenY", jsFloat(cy));
+            * = JS_SetPropertyStr(ctx, t_init, "pageX", jsFloat(cx));
+            * = JS_SetPropertyStr(ctx, t_init, "pageY", jsFloat(cy));
+        }
+        const t_args: [1]JSValue = [t_init];
+        const touch_obj = unsafe { JS_CallConstructor(ctx, t_ctor, 1, @ptrCast(&t_args[0])) };
+        if (!jsIsException(touch_obj)) {
+            const changed_arr = JS_NewArray(ctx);
+            * = JS_SetPropertyUint32(ctx, changed_arr, 0, JS_DupValue(ctx, touch_obj));
+            const is_end = std.mem.eql(u8, ev_type, "touchend") || std.mem.eql(u8, ev_type, "touchcancel");
+            const active_arr = JS_NewArray(ctx);
+            const target_arr = JS_NewArray(ctx);
+            if (!is_end) {
+                * = JS_SetPropertyUint32(ctx, active_arr, 0, JS_DupValue(ctx, touch_obj));
+                * = JS_SetPropertyUint32(ctx, target_arr, 0, JS_DupValue(ctx, touch_obj));
+            }
+            JS_FreeValue(ctx, touch_obj);
+
+            const init_obj = JS_NewObject(ctx);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+                * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
+                * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+                * = JS_SetPropertyStr(ctx, init_obj, "touches", active_arr);
+                * = JS_SetPropertyStr(ctx, init_obj, "targetTouches", target_arr);
+                * = JS_SetPropertyStr(ctx, init_obj, "changedTouches", changed_arr);
+            }
+            const type_js = jsNewString(ctx, ev_type);
+            const e_args: [2]JSValue = [type_js, init_obj];
+            ev = unsafe { JS_CallConstructor(ctx, te_ctor, 2, @ptrCast(&e_args[0])) };
+            JS_FreeValue(ctx, type_js);
+            JS_FreeValue(ctx, init_obj);
+            if (jsIsException(ev)) {
+                wtgClearExc(ctx);
+                ev = jsUndefined();
+            }
+        } else {
+            wtgClearExc(ctx);
+        }
+    }
+
+    if (jsIsUndefined(ev)) {
+        let ev_ctor = if (wtgIsObj(win)) unsafe { JS_GetPropertyStr(ctx, win, "Event") } else jsUndefined();
+        if (!JS_IsFunction(ctx, ev_ctor)) {
+            JS_FreeValue(ctx, ev_ctor);
+            ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+        }
+        defer JS_FreeValue(ctx, ev_ctor);
+        if (!JS_IsFunction(ctx, ev_ctor)) return true;
+
+        const init_obj = JS_NewObject(ctx);
+        defer JS_FreeValue(ctx, init_obj);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+        }
+        const type_js = jsNewString(ctx, ev_type);
+        defer JS_FreeValue(ctx, type_js);
+        const e_args: [2]JSValue = [type_js, init_obj];
+        ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&e_args[0])) };
+        if (jsIsException(ev)) {
+            wtgClearExc(ctx);
+            return true;
+        }
     }
     defer JS_FreeValue(ctx, ev);
 
@@ -9561,7 +9630,7 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                         const scroll_dy = -(target_y - touch_last_y);
                         touch_last_x = target_x;
                         touch_last_y = target_y;
-                        const not_canceled = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchmove");
+                        const not_canceled = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchmove", target_x, target_y);
                         if (not_canceled && (scroll_dx != 0.0 || scroll_dy != 0.0) && wtgIsObj(touch_target)) {
                             let empty_f: [0]JSValue = [];
                             wtgTdPerformWheelScroll(
@@ -9645,7 +9714,7 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                     touch_last_x = cx;
                     touch_last_y = cy;
                     if (wtgIsObj(touch_target)) {
-                        * = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchstart");
+                        * = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchstart", cx, cy);
                         * = wtgTdDispatchMouse(ctx, touch_win, touch_target, "pointerdown", true, true, cx, cy, 0, 1, 1, jsNull(), td_state);
                     }
                 } else {
@@ -9717,7 +9786,7 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                 const cy = wtgTdGetNumProp(ctx, td_state, "curY", 0.0);
                 if (is_touch_src) {
                     if (wtgIsObj(touch_target)) {
-                        * = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchend");
+                        * = wtgTdDispatchTouch(ctx, touch_win, global, touch_target, "touchend", cx, cy);
                         * = wtgTdDispatchMouse(ctx, touch_win, touch_target, "pointerup", true, true, cx, cy, 0, 0, 1, jsNull(), td_state);
                     }
                     touch_active = false;

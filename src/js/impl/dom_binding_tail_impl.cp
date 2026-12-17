@@ -3997,6 +3997,13 @@ fn dtlGetFlatTreeParentElement(ctx: *JSContext, el: JSValue): JSValue {
     if (pnt == 1) {
         const sr = JS_GetPropertyStr(ctx, p, "_shadowRoot");
         if (dtlIsObj(sr)) {
+            const as_v = JS_GetPropertyStr(ctx, el, "_assignedSlot");
+            if (dtlIsObj(as_v)) {
+                JS_FreeValue(ctx, sr);
+                JS_FreeValue(ctx, p);
+                return as_v;
+            }
+            JS_FreeValue(ctx, as_v);
             const alloc = std.heap.c_allocator;
             const ga = JS_GetPropertyStr(ctx, el, "getAttribute");
             let want_sl: []u8 = "";
@@ -4017,12 +4024,10 @@ fn dtlGetFlatTreeParentElement(ctx: *JSContext, el: JSValue): JSValue {
             const slot_el = dtlFindSlotInShadowSubtree(ctx, sr, want_sl, 0);
             if (want_sl.len > 0) alloc.free(want_sl);
             JS_FreeValue(ctx, sr);
-            if (dtlIsObj(slot_el)) {
-                JS_FreeValue(ctx, p);
-                return slot_el;
-            }
+            JS_FreeValue(ctx, p);
+            if (dtlIsObj(slot_el)) return slot_el;
             JS_FreeValue(ctx, slot_el);
-            return p;
+            return jsNull();
         }
         JS_FreeValue(ctx, sr);
         return p;
@@ -4216,6 +4221,25 @@ fn dtlFindOffsetParent(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, e
     return jsNull();
 }
 
+fn dtlIsInFlatTree(ctx: *JSContext, el: JSValue): bool {
+    if (!dtlIsObj(el)) return false;
+    let cur = JS_DupValue(ctx, el);
+    let hops: u32 = 0;
+    while (dtlIsObj(cur) && hops < 256) : (hops += 1) {
+        let tbuf: [64]u8 = undefined;
+        const tag = tbuf[0..dtlGetTagLower(ctx, cur, &tbuf)];
+        if (std.mem.eql(u8, tag, "html") || std.mem.eql(u8, tag, "body")) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const next = dtlGetFlatTreeParentElement(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 @c fn dtlOffsetParentGetter(
     ctx: *JSContext,
     this_val: JSValue,
@@ -4239,6 +4263,7 @@ fn dtlFindOffsetParent(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, e
     const conn = jsToBool(ctx, ic);
     JS_FreeValue(ctx, ic);
     if (!conn) return jsNull();
+    if (!dtlIsInFlatTree(ctx, this_val)) return jsNull();
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -4255,6 +4280,97 @@ fn dtlBoxGetF64(ctx: *JSContext, box: JSValue, key: [*:0]const u8): f64 {
     return out;
 }
 
+fn dtlParseNumPrefix(s: []const u8): f64 {
+    let i: usize = 0;
+    while (i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == ',')) : (i += 1) {}
+    let end = i;
+    if (end < s.len && (s[end] == '-' || s[end] == '+')) end += 1;
+    let has_digit = false;
+    while (end < s.len && ((s[end] >= '0' && s[end] <= '9') || s[end] == '.')) : (end += 1) {
+        if (s[end] >= '0' && s[end] <= '9') has_digit = true;
+    }
+    if (!has_digit) return 0.0;
+    return std.fmt.parseFloat(f64, s[i..end]) catch 0.0;
+}
+
+fn dtlParseNthArg(args_str: []const u8, idx: usize): f64 {
+    let cur_idx: usize = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i <= args_str.len) : (i += 1) {
+        if (i == args_str.len || args_str[i] == ',') {
+            if (cur_idx == idx) {
+                return dtlParseNumPrefix(args_str[start..i]);
+            }
+            cur_idx += 1;
+            start = i + 1;
+        }
+    }
+    return 0.0;
+}
+
+fn dtlGetTransformTranslate(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, el: JSValue, is_y: bool): f64 {
+    let args: [1]JSValue = [el];
+    const cs = JS_Call(ctx, wrapped_gcs, global, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(cs)) {
+        dtlClearExc(ctx);
+        return 0.0;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (!dtlIsObj(cs)) return 0.0;
+    const tv = JS_GetPropertyStr(ctx, cs, "transform");
+    defer JS_FreeValue(ctx, tv);
+    if (!dtlIsStr(tv)) return 0.0;
+    const alloc = std.heap.c_allocator;
+    const sl = dtlToOwnedSlice(ctx, alloc, tv);
+    defer if (sl.len > 0) alloc.free(sl);
+    const trimmed = dtlTrimAscii(sl);
+    if (trimmed.len == 0 || dtlAsciiLowerEql(trimmed, "none")) return 0.0;
+
+    let sum: f64 = 0.0;
+    let pos: usize = 0;
+    while (pos < trimmed.len) {
+        if (lp := std.mem.indexOfPos(u8, trimmed, pos, "(")) {
+            const rp = std.mem.indexOfPos(u8, trimmed, lp + 1, ")") ?? trimmed.len;
+            const fname = dtlTrimAscii(trimmed[pos..lp]);
+            const fargs = trimmed[lp + 1 .. rp];
+            if (dtlAsciiLowerEql(fname, "translate") || dtlAsciiLowerEql(fname, "translate3d")) {
+                sum += dtlParseNthArg(fargs, if (is_y) 1 else 0);
+            } else if (dtlAsciiLowerEql(fname, "translatex")) {
+                if (!is_y) sum += dtlParseNthArg(fargs, 0);
+            } else if (dtlAsciiLowerEql(fname, "translatey")) {
+                if (is_y) sum += dtlParseNthArg(fargs, 0);
+            } else if (dtlAsciiLowerEql(fname, "matrix")) {
+                sum += dtlParseNthArg(fargs, if (is_y) 5 else 4);
+            } else if (dtlAsciiLowerEql(fname, "matrix3d")) {
+                sum += dtlParseNthArg(fargs, if (is_y) 13 else 12);
+            }
+            pos = if (rp < trimmed.len) rp + 1 else trimmed.len;
+        } else {
+            break;
+        }
+    }
+    return sum;
+}
+
+fn dtlSumTransformTranslateUpTo(ctx: *JSContext, global: JSValue, wrapped_gcs: JSValue, start_el: JSValue, stop_op: JSValue, is_y: bool): f64 {
+    let sum: f64 = 0.0;
+    let cur = JS_DupValue(ctx, start_el);
+    let hops: u32 = 0;
+    while (dtlIsObj(cur) && hops < 128) : (hops += 1) {
+        if (dtlIsObj(stop_op) && cur.u.uint64 == stop_op.u.uint64) {
+            JS_FreeValue(ctx, cur);
+            return sum;
+        }
+        sum += dtlGetTransformTranslate(ctx, global, wrapped_gcs, cur, is_y);
+        const next = dtlGetFlatTreeParentElement(ctx, cur);
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return sum;
+}
+
 fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y: bool): JSValue {
     if (!dtlIsObj(this_val)) return jsFloat(0.0);
     const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
@@ -4267,6 +4383,7 @@ fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y
     const conn = jsToBool(ctx, ic);
     JS_FreeValue(ctx, ic);
     if (!conn) return jsFloat(0.0);
+    if (!dtlIsInFlatTree(ctx, this_val)) return jsFloat(0.0);
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -4292,23 +4409,31 @@ fn dtlOffsetCoord(ctx: *JSContext, this_val: JSValue, wrapped_gcs: JSValue, is_y
     const el_coord = dtlBoxGetF64(ctx, box, if (is_y) "y" else "x");
     const op = dtlFindOffsetParent(ctx, global, wrapped_gcs, this_val, box);
     defer JS_FreeValue(ctx, op);
-    if (!dtlIsObj(op)) return jsFloat(@round(el_coord));
+    if (!dtlIsObj(op)) {
+        const tx = dtlSumTransformTranslateUpTo(ctx, global, wrapped_gcs, this_val, jsNull(), is_y);
+        return jsFloat(@round(el_coord - tx));
+    }
 
     const op_box = dtlGetLayoutBox(ctx, global, op);
     defer JS_FreeValue(ctx, op_box);
-    if (!dtlIsObj(op_box)) return jsFloat(@round(el_coord));
+    if (!dtlIsObj(op_box)) {
+        const tx = dtlSumTransformTranslateUpTo(ctx, global, wrapped_gcs, this_val, jsNull(), is_y);
+        return jsFloat(@round(el_coord - tx));
+    }
 
     let op_tbuf: [64]u8 = undefined;
     const op_tag = op_tbuf[0..dtlGetTagLower(ctx, op, &op_tbuf)];
     let op_pbuf: [32]u8 = undefined;
     const op_pos = op_pbuf[0..dtlGetPos(ctx, global, wrapped_gcs, op, op_box, &op_pbuf)];
     if (std.mem.eql(u8, op_tag, "body") && std.mem.eql(u8, op_pos, "static")) {
-        return jsFloat(@round(el_coord));
+        const tx = dtlSumTransformTranslateUpTo(ctx, global, wrapped_gcs, this_val, jsNull(), is_y);
+        return jsFloat(@round(el_coord - tx));
     }
 
+    const tx = dtlSumTransformTranslateUpTo(ctx, global, wrapped_gcs, this_val, op, is_y);
     const op_coord = dtlBoxGetF64(ctx, op_box, if (is_y) "y" else "x");
     const op_border = dtlBoxGetF64(ctx, op_box, if (is_y) "borderTop" else "borderLeft");
-    return jsFloat(@round(el_coord - (op_coord + op_border)));
+    return jsFloat(@round((el_coord - tx) - (op_coord + op_border)));
 }
 
 @c fn dtlOffsetLeftGetter(

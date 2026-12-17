@@ -2352,3 +2352,57 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
     }
     return [];
 }
+
+pub struct WasmBinaryExport {
+    name: []const u8;
+    kind: u8;
+    index: u32;
+}
+
+pub fn wasmParseBinaryExports(alloc: std.mem.Allocator, bytes: []const u8): []WasmBinaryExport {
+    if (bytes.len < 8) return [];
+    if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return [];
+
+    let pos: usize = 8;
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen_res = wasmReadUleb32(bytes, pos);
+        if (!slen_res.ok) return [];
+        pos = slen_res.next;
+        const slen: usize = @as(usize, slen_res.val);
+        if (pos + slen > bytes.len) return [];
+        const payload = bytes[pos .. pos + slen];
+        pos += slen;
+
+        if (sid != 7) continue;
+
+        const ec_res = wasmReadUleb32(payload, 0);
+        if (!ec_res.ok) return [];
+        const count: usize = @as(usize, ec_res.val);
+        if (count == 0) return [];
+        let list = alloc.alloc(WasmBinaryExport, count) catch return [];
+        let ep: usize = ec_res.next;
+        let i: usize = 0;
+        while (i < count) : (i += 1) {
+            const nl_res = wasmReadUleb32(payload, ep);
+            if (!nl_res.ok) { alloc.free(list); return []; }
+            const n_start = nl_res.next;
+            const n_end = n_start + @as(usize, nl_res.val);
+            if (n_end >= payload.len) { alloc.free(list); return []; }
+
+            const kind = payload[n_end];
+            const idx_res = wasmReadUleb32(payload, n_end + 1);
+            if (!idx_res.ok) { alloc.free(list); return []; }
+            ep = idx_res.next;
+
+            list[i] = WasmBinaryExport{
+                name: payload[n_start..n_end],
+                kind: kind,
+                index: idx_res.val,
+            };
+        }
+        return list;
+    }
+    return [];
+}

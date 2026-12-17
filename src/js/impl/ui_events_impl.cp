@@ -2094,6 +2094,7 @@ struct DragEventData {
 struct TouchData {
     identifier: i32,
     target: JSValue,
+    unretargeted_target: JSValue,
     client_x: f64,
     client_y: f64,
     screen_x: f64,
@@ -2136,6 +2137,7 @@ fn readTouchFiniteNum(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, fround
     if (ptr := JS_GetOpaque(val, g_touch_class_id)) {
         const data = unsafe { @as(*TouchData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.target);
+        JS_FreeValueRT(rt, data.unretargeted_target);
         std.heap.c_allocator.destroy(data);
     }
 }
@@ -2144,6 +2146,7 @@ fn readTouchFiniteNum(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, fround
     if (ptr := JS_GetOpaque(val, g_touch_class_id)) {
         const data = unsafe { @as(*TouchData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.target, mark_func);
+        JS_MarkValue(rt, data.unretargeted_target, mark_func);
     }
 }
 
@@ -2191,6 +2194,7 @@ fn readTouchFiniteNum(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, fround
     };
     let ok = true;
     data.identifier = identifier;
+    data.unretargeted_target = JS_DupValue(ctx, target_val);
     data.target = target_val;
     data.client_x = readTouchFiniteNum(ctx, init, "clientX", false, &ok);
     data.client_y = readTouchFiniteNum(ctx, init, "clientY", false, &ok);
@@ -2205,6 +2209,7 @@ fn readTouchFiniteNum(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, fround
 
     if (!ok) {
         JS_FreeValue(ctx, data.target);
+        JS_FreeValue(ctx, data.unretargeted_target);
         alloc.destroy(data);
         JS_FreeValue(ctx, obj);
         return jsException();
@@ -2583,6 +2588,55 @@ fn toTouchList(ctx: *JSContext, input: JSValue, ok: *bool): JSValue {
     if (ptr == null) return jsException();
     const d = unsafe { @as(*TouchEventData, @ptrCast(ptr.?)) };
     return jsBool(d.shift_key);
+}
+
+pub fn isTouchEventObject(ctx: *JSContext, ev: JSValue): bool {
+    return g_touchevent_class_id != 0 && JS_GetOpaque(ev, g_touchevent_class_id) != null;
+}
+
+fn retargetSingleTouchList(
+    ctx: *JSContext,
+    tl_val: JSValue,
+    current_target: JSValue,
+    clear_to_null: bool,
+    retarget_fn: *const fn (*JSContext, JSValue, JSValue): JSValue,
+) {
+    if (g_touchlist_class_id == 0 || g_touch_class_id == 0) return;
+    const tl_ptr = JS_GetOpaque(tl_val, g_touchlist_class_id);
+    if (tl_ptr == null) return;
+    const tl = unsafe { @as(*TouchListData, @ptrCast(tl_ptr.?)) };
+    const len = getArrayLength(ctx, tl.items);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const t_val = JS_GetPropertyUint32(ctx, tl.items, i);
+        const t_ptr = JS_GetOpaque(t_val, g_touch_class_id);
+        if (t_ptr != null) {
+            const td = unsafe { @as(*TouchData, @ptrCast(t_ptr.?)) };
+            JS_FreeValue(ctx, td.target);
+            if (clear_to_null) {
+                td.target = jsNull();
+            } else {
+                td.target = retarget_fn(ctx, td.unretargeted_target, current_target);
+            }
+        }
+        JS_FreeValue(ctx, t_val);
+    }
+}
+
+pub fn retargetTouchEventLists(
+    ctx: *JSContext,
+    ev: JSValue,
+    current_target: JSValue,
+    clear_to_null: bool,
+    retarget_fn: *const fn (*JSContext, JSValue, JSValue): JSValue,
+) {
+    if (g_touchevent_class_id == 0) return;
+    const te_ptr = JS_GetOpaque(ev, g_touchevent_class_id);
+    if (te_ptr == null) return;
+    const te = unsafe { @as(*TouchEventData, @ptrCast(te_ptr.?)) };
+    retargetSingleTouchList(ctx, te.touches, current_target, clear_to_null, retarget_fn);
+    retargetSingleTouchList(ctx, te.target_touches, current_target, clear_to_null, retarget_fn);
+    retargetSingleTouchList(ctx, te.changed_touches, current_target, clear_to_null, retarget_fn);
 }
 
 // ---------------------------------------------------------------------------
