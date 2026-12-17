@@ -2434,7 +2434,12 @@ fn isValidAttrCalls(raw: []const u8): bool {
                 if (c == '(') d += 1
                 else if (c == ')') d -= 1;
             }
-            if (d != 0 || in_sq || in_dq) return false;
+            if (in_sq || in_dq) return false;
+            if (d != 0) {
+                if (j != raw.len) return false;
+                if (!isValidSingleAttrBody(raw[i + 5 .. j])) return false;
+                break;
+            }
             if (!isValidSingleAttrBody(raw[i + 5 .. j - 1])) return false;
             i = j - 1;
         }

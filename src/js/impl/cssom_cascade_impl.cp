@@ -3010,8 +3010,17 @@ fn ccResolveAttrExpressionsDepth(
             }
             j += 1;
         }
-        if (depth_p == 0 && j > idx + 5) {
+        if ((depth_p == 0 || j == val.len) && j > idx + 5) {
             let expr = val[idx..j];
+            if (depth_p > 0) {
+                let cbuf: std.ArrayListUnmanaged(u8) = .empty;
+                cbuf.appendSlice(cctx.alloc, expr) catch {};
+                let pi: i32 = 0;
+                while (pi < depth_p) : (pi += 1) {
+                    cbuf.append(cctx.alloc, ')') catch {};
+                }
+                expr = cbuf.items;
+            }
             const inner = expr[5 .. expr.len - 1];
             let comma_pos_opt: usize? = null;
             let pd: i32 = 0;
@@ -3074,10 +3083,34 @@ fn ccResolveAttrExpressionsDepth(
             const type_low = ccToLowerAlloc(cctx.alloc, ccTrim(parsed.type_name));
             const is_bare_or_raw = type_low.len == 0 || std.mem.eql(u8, type_low, "raw-string");
             const is_str_type = std.mem.eql(u8, type_low, "string") || std.mem.eql(u8, type_low, "type(<string>)");
+            const is_num_type = std.mem.eql(u8, type_low, "number");
             const is_star_type = std.mem.eql(u8, type_low, "type(*)") || std.mem.eql(u8, type_low, "*");
             const is_custom_ident_type = std.mem.eql(u8, type_low, "type(<custom-ident>)") || std.mem.eql(u8, type_low, "<custom-ident>");
 
-            if (is_bare_or_raw || is_str_type) {
+            if (is_num_type) {
+                let ok_num = false;
+                if (attr_val != null) {
+                    const sub_num = ccTrim(attr_val.?);
+                    if (sub_num.len > 0) {
+                        if (fv := std.fmt.parseFloat(f64, sub_num) catch null) {
+                            if (std.math.isFinite(fv)) {
+                                ok_num = true;
+                                if (ot := out_tainted) ot.* = true;
+                                out.appendSlice(cctx.alloc, sub_num) catch {};
+                            }
+                        }
+                    }
+                }
+                if (!ok_num) {
+                    if (parsed.fallback != null) {
+                        const fb_res = ccResolveAttrExpressionsDepth(cctx, el, parsed.fallback.?, cascade, visited, cyclic_set, owner_prop, depth + 1, out_tainted);
+                        if (fb_res == null) return null;
+                        out.appendSlice(cctx.alloc, fb_res.?) catch {};
+                    } else {
+                        return null;
+                    }
+                }
+            } else if (is_bare_or_raw || is_str_type) {
                 if (attr_val != null) {
                     if (ot := out_tainted) ot.* = true;
                     const t_av = ccTrim(attr_val.?);

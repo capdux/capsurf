@@ -3490,11 +3490,14 @@ fn stripAlignmentFromSubtree(ctx: *JSContext, node: JSValue) {
     const tag = getNodeTagLower(ctx, node, alloc);
     defer if (tag.len > 0) alloc.free(tag);
 
+    let had_align = false;
     if (aa := callGetAttributeLower(ctx, node, "align", alloc)) {
         alloc.free(aa);
         callRemoveAttribute(ctx, node, "align");
+        had_align = true;
     }
 
+    let had_ta = false;
     const style_obj = getPropCStr(ctx, node, "style");
     if (jsIsObj(style_obj)) {
         const ta = getPropCStr(ctx, style_obj, "textAlign");
@@ -3505,6 +3508,7 @@ fn stripAlignmentFromSubtree(ctx: *JSContext, node: JSValue) {
         }
         JS_FreeValue(ctx, ta);
         if (has_ta) {
+            had_ta = true;
             unsafe { * = JS_SetPropertyStr(ctx, style_obj, "textAlign", jsNewString(ctx, "")); }
             if (sv := callGetAttributeLower(ctx, node, "style", alloc)) {
                 const empty_s = std.mem.trim(u8, sv, " \t\r\n").len == 0;
@@ -3515,7 +3519,9 @@ fn stripAlignmentFromSubtree(ctx: *JSContext, node: JSValue) {
     }
     JS_FreeValue(ctx, style_obj);
 
-    if (std.mem.eql(u8, tag, "div") || std.mem.eql(u8, tag, "span") || std.mem.eql(u8, tag, "center")) {
+    const is_center = std.mem.eql(u8, tag, "center");
+    const is_div_or_span = std.mem.eql(u8, tag, "div") || std.mem.eql(u8, tag, "span");
+    if (is_center || (is_div_or_span && (had_align || had_ta))) {
         const attrs = getPropCStr(ctx, node, "attributes");
         const attrs_len = getPropInt(ctx, attrs, "length", 0);
         JS_FreeValue(ctx, attrs);
@@ -3573,7 +3579,74 @@ fn isDivWithOnlyAlign(ctx: *JSContext, node: JSValue, alignment: []const u8): bo
     return true;
 }
 
+fn isInlineOnlyBlockTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "p") ||
+        std.mem.eql(u8, tag, "h1") ||
+        std.mem.eql(u8, tag, "h2") ||
+        std.mem.eql(u8, tag, "h3") ||
+        std.mem.eql(u8, tag, "h4") ||
+        std.mem.eql(u8, tag, "h5") ||
+        std.mem.eql(u8, tag, "h6") ||
+        std.mem.eql(u8, tag, "pre") ||
+        std.mem.eql(u8, tag, "dt") ||
+        std.mem.eql(u8, tag, "address") ||
+        std.mem.eql(u8, tag, "legend");
+}
+
+fn stripAlignFromSingleElem(ctx: *JSContext, node: JSValue, allow_unwrap: bool): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    if (!isNodeEditable(ctx, node)) return false;
+    const alloc = std.heap.c_allocator;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+
+    let had_align = false;
+    if (aa := callGetAttributeLower(ctx, node, "align", alloc)) {
+        alloc.free(aa);
+        callRemoveAttribute(ctx, node, "align");
+        had_align = true;
+    }
+
+    let had_ta = false;
+    const style_obj = getPropCStr(ctx, node, "style");
+    if (jsIsObj(style_obj)) {
+        const ta = getPropCStr(ctx, style_obj, "textAlign");
+        let has_ta = false;
+        if (ts := valueToLowerSlice(ctx, ta, alloc)) {
+            has_ta = std.mem.trim(u8, ts, " \t\r\n").len > 0;
+            alloc.free(ts);
+        }
+        JS_FreeValue(ctx, ta);
+        if (has_ta) {
+            had_ta = true;
+            unsafe { * = JS_SetPropertyStr(ctx, style_obj, "textAlign", jsNewString(ctx, "")); }
+            if (sv := callGetAttributeLower(ctx, node, "style", alloc)) {
+                const empty_s = std.mem.trim(u8, sv, " \t\r\n").len == 0;
+                alloc.free(sv);
+                if (empty_s) callRemoveAttribute(ctx, node, "style");
+            }
+        }
+    }
+    JS_FreeValue(ctx, style_obj);
+
+    if (allow_unwrap) {
+        const is_center = std.mem.eql(u8, tag, "center");
+        const is_div = std.mem.eql(u8, tag, "div");
+        if (is_center || (is_div && (had_align || had_ta))) {
+            const attrs = getPropCStr(ctx, node, "attributes");
+            const attrs_len = getPropInt(ctx, attrs, "length", 0);
+            JS_FreeValue(ctx, attrs);
+            if (attrs_len == 0) {
+                unwrapPreservingChildren(ctx, node);
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []const u8) {
+    const alloc = std.heap.c_allocator;
     const sc = getPropCStr(ctx, range, "startContainer");
     const ec = getPropCStr(ctx, range, "endContainer");
     defer JS_FreeValue(ctx, sc);
@@ -3620,13 +3693,47 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
         parent = p2;
     }
 
+    // If parent is an inline-only block tag (like <p>, <h1>..<h6>) that cannot contain <div>,
+    // lift operation to parent's parent targeting parent itself.
+    const host = getEditingHost(ctx, parent);
+    defer JS_FreeValue(ctx, host);
+    let lifted_child = jsNull();
+    defer JS_FreeValue(ctx, lifted_child);
+    if (jsIsObj(parent) && getPropInt(ctx, parent, "nodeType", 0) == 1 && isNodeEditable(ctx, parent) && (!jsIsObj(host) || !jsStrictEq(parent, host))) {
+        const ptag = getNodeTagLower(ctx, parent, alloc);
+        const is_iob = isInlineOnlyBlockTag(ptag);
+        if (ptag.len > 0) alloc.free(ptag);
+        if (is_iob) {
+            const gp = getPropCStr(ctx, parent, "parentNode");
+            if (jsIsObj(gp) && getPropInt(ctx, gp, "nodeType", 0) == 1 && isNodeEditable(ctx, gp)) {
+                lifted_child = JS_DupValue(ctx, parent);
+                JS_FreeValue(ctx, parent);
+                parent = gp;
+            } else {
+                JS_FreeValue(ctx, gp);
+            }
+        }
+    }
+
     let kids = std.ArrayListUnmanaged(JSValue).empty;
     defer freeJSValueList(ctx, &kids);
     collectNodeChildren(ctx, parent, &kids);
     if (kids.items.len == 0) return;
 
     // Find range [start_idx, end_idx) of children overlapping the selection
-    if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
+    if (jsIsObj(lifted_child)) {
+        let found_i: i32 = -1;
+        let i: usize = 0;
+        while (i < kids.items.len) : (i += 1) {
+            if (jsStrictEq(kids.items[i], lifted_child)) {
+                found_i = @as(i32, @intCast(i));
+                break;
+            }
+        }
+        if (found_i < 0) return;
+        start_idx = found_i;
+        end_idx = found_i + 1;
+    } else if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
         let found_i: i32 = -1;
         let i: usize = 0;
         while (i < kids.items.len) : (i += 1) {
@@ -3664,6 +3771,45 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
             const next_n = kids.items[@as(usize, @intCast(end_idx))];
             if (isBlockNodeForEditing(ctx, next_n)) break;
             end_idx += 1;
+        }
+    }
+
+    // If all children of parent are selected and parent is an editable non-host ancestor,
+    // strip alignment from parent (and unwrap bare <center>/<div>) as well as enclosing table ancestors.
+    if (start_idx == 0 && end_idx == klen && isNodeEditable(ctx, parent) && (!jsIsObj(host) || !jsStrictEq(parent, host))) {
+        const gp = getPropCStr(ctx, parent, "parentNode");
+        if (jsIsObj(gp) && getPropInt(ctx, gp, "nodeType", 0) == 1) {
+            const p_idx = delGetIndexInParent(ctx, parent, gp);
+            const moved_cnt = klen;
+            const unwrapped = stripAlignFromSingleElem(ctx, parent, true);
+            if (unwrapped) {
+                JS_FreeValue(ctx, parent);
+                parent = gp;
+                freeJSValueList(ctx, &kids);
+                kids = std.ArrayListUnmanaged(JSValue).empty;
+                collectNodeChildren(ctx, parent, &kids);
+                if (kids.items.len == 0) return;
+                start_idx = p_idx;
+                end_idx = p_idx + moved_cnt;
+                const nk = @as(i32, @intCast(kids.items.len));
+                if (end_idx > nk) end_idx = nk;
+            } else {
+                // Also strip align from enclosing sole-child editable ancestors (e.g. <table align=left> around <tbody>)
+                let cur_anc = gp;
+                while (jsIsObj(cur_anc) && getPropInt(ctx, cur_anc, "nodeType", 0) == 1 && isNodeEditable(ctx, cur_anc) && (!jsIsObj(host) || !jsStrictEq(cur_anc, host))) {
+                    const atag = getNodeTagLower(ctx, cur_anc, alloc);
+                    const is_tbl = std.mem.eql(u8, atag, "table") || std.mem.eql(u8, atag, "tbody") || std.mem.eql(u8, atag, "thead") || std.mem.eql(u8, atag, "tfoot");
+                    if (atag.len > 0) alloc.free(atag);
+                    if (!is_tbl) break;
+                    * = stripAlignFromSingleElem(ctx, cur_anc, false);
+                    const next_anc = getPropCStr(ctx, cur_anc, "parentNode");
+                    JS_FreeValue(ctx, cur_anc);
+                    cur_anc = next_anc;
+                }
+                JS_FreeValue(ctx, cur_anc);
+            }
+        } else {
+            JS_FreeValue(ctx, gp);
         }
     }
 
@@ -3753,7 +3899,7 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
     }
 }
 
-fn performUnlink(ctx: *JSContext, range: JSValue) {
+fn performUnlink(ctx: *JSContext, doc: JSValue, range: JSValue, style_with_css: bool) {
     const alloc = std.heap.c_allocator;
     let anchors = std.ArrayListUnmanaged(JSValue).empty;
     defer freeJSValueList(ctx, &anchors);
@@ -3774,6 +3920,9 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
         collectAnchorAncestors(ctx, texts.items[i], &anchors);
     }
 
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, ce_fn);
+
     let j: usize = 0;
     while (j < anchors.items.len) : (j += 1) {
         const a = anchors.items[j];
@@ -3784,28 +3933,114 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
         }
         const attrs = getPropCStr(ctx, a, "attributes");
         const attrs_len = getPropInt(ctx, attrs, "length", 0);
-        let only_href = true;
+        let has_semantic_attr = false;
+        let has_style_attr = false;
         if (jsIsObj(attrs)) {
             let k: i32 = 0;
             while (k < attrs_len) : (k += 1) {
                 const at = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(k)));
                 const aname = getPropCStr(ctx, at, "name");
                 JS_FreeValue(ctx, at);
-                let is_href = false;
                 if (s := valueToLowerSlice(ctx, aname, alloc)) {
-                    is_href = std.mem.eql(u8, s, "href");
+                    if (std.mem.eql(u8, s, "href") || std.mem.eql(u8, s, "class")) {
+                        // non-semantic for unlink
+                    } else if (std.mem.eql(u8, s, "style")) {
+                        has_style_attr = true;
+                    } else {
+                        has_semantic_attr = true;
+                    }
                     alloc.free(s);
                 }
                 JS_FreeValue(ctx, aname);
-                if (!is_href) {
-                    only_href = false;
-                    break;
-                }
             }
         }
         JS_FreeValue(ctx, attrs);
 
-        if (only_href) {
+        if (has_semantic_attr) {
+            const rem_attr = getPropCStr(ctx, a, "removeAttribute");
+            if (JS_IsFunction(ctx, rem_attr)) {
+                const href_s = jsNewString(ctx, "href");
+                let ra_args: [1]JSValue = [href_s];
+                const r = unsafe { JS_Call(ctx, rem_attr, a, 1, @ptrCast(&ra_args[0])) };
+                if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
+                JS_FreeValue(ctx, href_s);
+            }
+            JS_FreeValue(ctx, rem_attr);
+        } else if (has_style_attr && JS_IsFunction(ctx, ce_fn)) {
+            let repl_tag: []const u8 = "span";
+            let copy_style = true;
+            if (!style_with_css) {
+                const st_obj = getPropCStr(ctx, a, "style");
+                if (jsIsObj(st_obj)) {
+                    const slen = getPropInt(ctx, st_obj, "length", 0);
+                    if (slen == 1) {
+                        const fw = getPropCStr(ctx, st_obj, "fontWeight");
+                        if (fws := valueToLowerSlice(ctx, fw, alloc)) {
+                            const fwt = std.mem.trim(u8, fws, " \t\r\n");
+                            if (std.mem.eql(u8, fwt, "bold") || std.mem.eql(u8, fwt, "700") || std.mem.eql(u8, fwt, "800") || std.mem.eql(u8, fwt, "900")) {
+                                repl_tag = "b";
+                                copy_style = false;
+                            }
+                            alloc.free(fws);
+                        }
+                        JS_FreeValue(ctx, fw);
+                        if (copy_style) {
+                            const fi = getPropCStr(ctx, st_obj, "fontStyle");
+                            if (fis := valueToLowerSlice(ctx, fi, alloc)) {
+                                const fit = std.mem.trim(u8, fis, " \t\r\n");
+                                if (std.mem.eql(u8, fit, "italic") || std.mem.eql(u8, fit, "oblique")) {
+                                    repl_tag = "i";
+                                    copy_style = false;
+                                }
+                                alloc.free(fis);
+                            }
+                            JS_FreeValue(ctx, fi);
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, st_obj);
+            }
+            const tj = jsNewString(ctx, repl_tag);
+            let ca: [1]JSValue = [tj];
+            const repl = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ca[0])) };
+            JS_FreeValue(ctx, tj);
+            if (!jsIsException(repl)) {
+                if (copy_style) {
+                    if (sv := callGetAttributeExact(ctx, a, "style", alloc)) {
+                        callSetAttribute(ctx, repl, "style", sv);
+                        alloc.free(sv);
+                    }
+                }
+                const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+                const app_fn = getPropCStr(ctx, repl, "appendChild");
+                const rem_fn = getPropCStr(ctx, parent, "removeChild");
+                if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn) && JS_IsFunction(ctx, rem_fn)) {
+                    let ia: [2]JSValue = [repl, a];
+                    const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia[0])) };
+                    if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                    while (true) {
+                        const fc = getPropCStr(ctx, a, "firstChild");
+                        if (!jsIsObj(fc)) {
+                            JS_FreeValue(ctx, fc);
+                            break;
+                        }
+                        let aa: [1]JSValue = [fc];
+                        const ar = unsafe { JS_Call(ctx, app_fn, repl, 1, @ptrCast(&aa[0])) };
+                        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                        JS_FreeValue(ctx, fc);
+                    }
+                    let ra: [1]JSValue = [a];
+                    const rr = unsafe { JS_Call(ctx, rem_fn, parent, 1, @ptrCast(&ra[0])) };
+                    if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+                }
+                JS_FreeValue(ctx, ins_fn);
+                JS_FreeValue(ctx, app_fn);
+                JS_FreeValue(ctx, rem_fn);
+                JS_FreeValue(ctx, repl);
+            } else {
+                * = JS_GetException(ctx);
+            }
+        } else {
             const ins_fn = getPropCStr(ctx, parent, "insertBefore");
             const rem_fn = getPropCStr(ctx, parent, "removeChild");
             if (JS_IsFunction(ctx, ins_fn)) {
@@ -3828,16 +4063,6 @@ fn performUnlink(ctx: *JSContext, range: JSValue) {
             }
             JS_FreeValue(ctx, ins_fn);
             JS_FreeValue(ctx, rem_fn);
-        } else {
-            const rem_attr = getPropCStr(ctx, a, "removeAttribute");
-            if (JS_IsFunction(ctx, rem_attr)) {
-                const href_s = jsNewString(ctx, "href");
-                let ra_args: [1]JSValue = [href_s];
-                const r = unsafe { JS_Call(ctx, rem_attr, a, 1, @ptrCast(&ra_args[0])) };
-                if (jsIsException(r)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r);
-                JS_FreeValue(ctx, href_s);
-            }
-            JS_FreeValue(ctx, rem_attr);
         }
         JS_FreeValue(ctx, parent);
     }
@@ -4041,6 +4266,66 @@ fn legacyFontSizeCodeToStr(code: u8): []const u8 {
     if (code == 6) return "6";
     if (code == 7) return "7";
     return "3";
+}
+
+fn legacyFontSizeCodeToCssKeyword(code: u8): []const u8 {
+    if (code == 1) return "x-small";
+    if (code == 2) return "small";
+    if (code == 3) return "medium";
+    if (code == 4) return "large";
+    if (code == 5) return "x-large";
+    if (code == 6) return "xx-large";
+    return "";
+}
+
+fn isValidFloatingPointNumber(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    if (s[i] == '+' || s[i] == '-') {
+        i += 1;
+        if (i >= s.len) return false;
+    }
+    const d1_start = i;
+    while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {}
+    if (i == d1_start) return false;
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        const d2_start = i;
+        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {}
+        if (i == d2_start) return false;
+    }
+    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        i += 1;
+        if (i < s.len && (s[i] == '+' || s[i] == '-')) i += 1;
+        const d3_start = i;
+        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {}
+        if (i == d3_start) return false;
+    }
+    return i == s.len;
+}
+
+fn parseFontSizeExecValue(raw: []const u8): u8 {
+    const trimmed = std.mem.trim(u8, raw, " \t\r\n\x0c");
+    if (!isValidFloatingPointNumber(trimmed)) return 0;
+    let i: usize = 0;
+    let mode: u8 = 0; // 0=abs, 1=plus, 2=minus
+    if (trimmed[i] == '+') {
+        mode = 1;
+        i += 1;
+    } else if (trimmed[i] == '-') {
+        mode = 2;
+        i += 1;
+    }
+    let num: i32 = 0;
+    while (i < trimmed.len && trimmed[i] >= '0' && trimmed[i] <= '9') : (i += 1) {
+        if (num < 100) {
+            num = num * 10 + @as(i32, trimmed[i] - '0');
+        }
+    }
+    let val: i32 = if (mode == 1) (3 + num) else if (mode == 2) (3 - num) else num;
+    if (val < 1) val = 1;
+    if (val > 7) val = 7;
+    return @as(u8, @intCast(val));
 }
 
 fn getNodeFontSizeValue(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): []const u8 {
@@ -6288,7 +6573,9 @@ fn setFontAttrForCmd(ctx: *JSContext, elem: JSValue, cmd: []const u8, val: []con
     if (std.mem.eql(u8, cmd, "fontname")) {
         callSetAttribute(ctx, elem, "face", val);
     } else if (std.mem.eql(u8, cmd, "fontsize")) {
-        callSetAttribute(ctx, elem, "size", val);
+        const fs_code = parseFontSizeExecValue(val);
+        const norm_fs = if (fs_code > 0) legacyFontSizeCodeToStr(fs_code) else val;
+        callSetAttribute(ctx, elem, "size", norm_fs);
     } else if (std.mem.eql(u8, cmd, "forecolor")) {
         if (parsed := parseCssColorRgba(val)) {
             const hex = formatCssColorHexLower(&parsed, alloc);
@@ -6708,6 +6995,10 @@ fn nodeAlreadyHasInlineValue(ctx: *JSContext, node: JSValue, cmd: []const u8, va
         }
         return false;
     }
+    if (std.mem.eql(u8, cmd, "fontsize")) {
+        const cur_fs = getNodeFontSizeValue(ctx, node, alloc);
+        return std.mem.eql(u8, cur_fs, val);
+    }
     if (std.mem.eql(u8, cmd, "forecolor") || std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor")) {
         const is_bg = !std.mem.eql(u8, cmd, "forecolor");
         if (cur := getNodeColorValue(ctx, node, is_bg, alloc)) {
@@ -6833,9 +7124,14 @@ fn promoteInlineValueWrapTarget(ctx: *JSContext, start_node: JSValue, host: JSVa
     return cur;
 }
 
-fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []const u8, val: []const u8, style_with_css: bool): bool {
-    if (val.len == 0) return false;
+fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []const u8, raw_val: []const u8, style_with_css: bool): bool {
+    if (raw_val.len == 0) return false;
     const alloc = std.heap.c_allocator;
+    const is_fontsize = std.mem.eql(u8, cmd, "fontsize");
+    const fs_code: u8 = if (is_fontsize) parseFontSizeExecValue(raw_val) else 0;
+    if (is_fontsize && fs_code == 0) return false;
+    const val: []const u8 = if (is_fontsize) legacyFontSizeCodeToStr(fs_code) else raw_val;
+    const fs_css_val: []const u8 = if (is_fontsize) legacyFontSizeCodeToCssKeyword(fs_code) else "";
     const is_color_cmd = std.mem.eql(u8, cmd, "forecolor") || std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor");
     let css_color_norm: []u8 = [];
     defer if (css_color_norm.len > 0) alloc.free(css_color_norm);
@@ -6860,7 +7156,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
 
     const is_bg = std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor");
     const is_fg_non_opaque = std.mem.eql(u8, cmd, "forecolor") && isNonOpaqueCssColor(val);
-    const use_span = style_with_css || is_bg || is_fg_non_opaque;
+    const use_span = if (is_fontsize) (style_with_css && fs_code != 7) else (style_with_css || is_bg || is_fg_non_opaque);
     const wrap_tag: []const u8 = if (use_span) "span" else "font";
 
     // Helper closure-like logic: configure wrapper element
@@ -7025,7 +7321,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                                     if (std.mem.eql(u8, cmd, "fontname")) {
                                         unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontFamily", jsNewString(ctx, val)); }
                                     } else if (std.mem.eql(u8, cmd, "fontsize")) {
-                                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, val)); }
+                                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, fs_css_val)); }
                                     } else if (std.mem.eql(u8, cmd, "forecolor")) {
                                         unsafe { * = JS_SetPropertyStr(ctx, st_obj, "color", jsNewString(ctx, css_val)); }
                                     } else {
@@ -7087,7 +7383,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     if (std.mem.eql(u8, cmd, "fontname")) {
                         unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontFamily", jsNewString(ctx, val)); }
                     } else if (std.mem.eql(u8, cmd, "fontsize")) {
-                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, val)); }
+                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, fs_css_val)); }
                     } else if (std.mem.eql(u8, cmd, "forecolor")) {
                         unsafe { * = JS_SetPropertyStr(ctx, st_obj, "color", jsNewString(ctx, css_val)); }
                     } else {
@@ -7183,6 +7479,12 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
         const t = texts.items[ti];
         if (!isNodeEditable(ctx, t)) continue;
         if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
+        if (is_fontsize && getPropInt(ctx, t, "nodeType", 0) == 1) {
+            const btag = getNodeTagLower(ctx, t, alloc);
+            const is_br = std.mem.eql(u8, btag, "br");
+            if (btag.len > 0) alloc.free(btag);
+            if (is_br) continue;
+        }
         const sel_t = splitTextNodeBoundary(ctx, doc, t, sc, so, ec, eo);
         const was_split = !jsStrictEq(sel_t, t);
         if (!jsIsObj(first_sel_t)) first_sel_t = JS_DupValue(ctx, sel_t);
@@ -7239,7 +7541,7 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                             if (std.mem.eql(u8, cmd, "fontname")) {
                                 unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontFamily", jsNewString(ctx, val)); }
                             } else if (std.mem.eql(u8, cmd, "fontsize")) {
-                                unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, val)); }
+                                unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, fs_css_val)); }
                             } else if (std.mem.eql(u8, cmd, "forecolor")) {
                                 unsafe { * = JS_SetPropertyStr(ctx, st_obj, "color", jsNewString(ctx, css_val)); }
                             } else {
@@ -7897,9 +8199,11 @@ fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: 
     defer JS_FreeValue(ctx, ce_fn);
     if (!jsIsObj(parent) || !JS_IsFunction(ctx, ce_fn)) return;
 
+    const is_fs = std.mem.eql(u8, cmd, "fontsize");
+    const fs_ov_code: u8 = if (is_fs) parseFontSizeExecValue(val) else 0;
     const is_bg = std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor");
     const is_fg_non_opaque = std.mem.eql(u8, cmd, "forecolor") && isNonOpaqueCssColor(val);
-    const use_span = style_with_css || is_bg || is_fg_non_opaque;
+    const use_span = if (is_fs) (style_with_css && fs_ov_code != 7) else (style_with_css || is_bg || is_fg_non_opaque);
     const wrap_tag: []const u8 = if (use_span) "span" else "font";
 
     const tj = jsNewString(ctx, wrap_tag);
@@ -7918,7 +8222,8 @@ fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: 
             if (std.mem.eql(u8, cmd, "fontname")) {
                 unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontFamily", jsNewString(ctx, val)); }
             } else if (std.mem.eql(u8, cmd, "fontsize")) {
-                unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, val)); }
+                const fs_kw = if (fs_ov_code > 0) legacyFontSizeCodeToCssKeyword(fs_ov_code) else val;
+                unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, fs_kw)); }
             } else if (std.mem.eql(u8, cmd, "forecolor")) {
                 const norm = normalizeColorForCommand(val, alloc);
                 if (norm.len > 0) {
@@ -9481,7 +9786,12 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
     }
 
     if (std.mem.eql(u8, cmd, "unlink")) {
-        performUnlink(ctx, range);
+        const doc = getDocForEditing(ctx, this_val);
+        defer JS_FreeValue(ctx, doc);
+        const swc_u = getPropCStr(ctx, st, "styleWithCSS");
+        const swc_ul = jsToBool(ctx, swc_u);
+        JS_FreeValue(ctx, swc_u);
+        performUnlink(ctx, doc, range, swc_ul);
         return jsBool(true);
     }
 
@@ -9522,12 +9832,19 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, val_s, " \t\r\n"), "currentcolor")) return jsBool(false);
             if (val_s.len == 0 || parseCssColorRgba(val_s) == null) return jsBool(true);
         }
+        if (std.mem.eql(u8, cmd, "fontsize")) {
+            if (parseFontSizeExecValue(val_s) == 0) return jsBool(false);
+        }
         syncOverridesWithRange(ctx, st, range);
         const so_v = getPropInt(ctx, range, "startOffset", 0);
         const eo_v = getPropInt(ctx, range, "endOffset", 0);
         if ((jsStrictEq(sc, ec) && so_v == eo_v) || !rangeHasEditableTextNodes(ctx, range)) {
             if (val_s.len > 0) {
-                setValueOverride(ctx, st, cmd, val_s);
+                const ov_val = if (std.mem.eql(u8, cmd, "fontsize"))
+                    legacyFontSizeCodeToStr(parseFontSizeExecValue(val_s))
+                else
+                    val_s;
+                setValueOverride(ctx, st, cmd, ov_val);
                 recordOverrideRange(ctx, st, range);
             }
             return jsBool(val_s.len > 0);

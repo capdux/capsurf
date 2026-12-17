@@ -3213,6 +3213,70 @@ fn rwIsAttrMathFn(s: []const u8): bool {
         rwStartsWithIgnoreCase(t, "exp(");
 }
 
+fn rwHexDigitVal(ch: u8): u8 {
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return 0xFF;
+}
+
+fn rwFormatFixed4Trim(alloc: std.mem.Allocator, v: f64): ([]const u8)? {
+    const raw = std.fmt.allocPrint(alloc, "{d:.4}", .{v}) catch return null;
+    if (std.mem.indexOfScalar(u8, raw, '.') != null) {
+        let end = raw.len;
+        while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
+        if (end > 0 && raw[end - 1] == '.') end -= 1;
+        return raw[0..end];
+    }
+    return raw;
+}
+
+fn rwNormalizeAttrHexAlphaColor(alloc: std.mem.Allocator, s: []const u8): ([]const u8)? {
+    const t = rwTrim(s);
+    if (t.len != 5 && t.len != 9) return null;
+    if (t[0] != '#') return null;
+    let r: u8 = 0;
+    let g: u8 = 0;
+    let b: u8 = 0;
+    let a: u8 = 255;
+    if (t.len == 5) {
+        const d0 = rwHexDigitVal(t[1]);
+        const d1 = rwHexDigitVal(t[2]);
+        const d2 = rwHexDigitVal(t[3]);
+        const d3 = rwHexDigitVal(t[4]);
+        if (d0 == 0xFF || d1 == 0xFF || d2 == 0xFF || d3 == 0xFF) return null;
+        r = (d0 << 4) | d0;
+        g = (d1 << 4) | d1;
+        b = (d2 << 4) | d2;
+        a = (d3 << 4) | d3;
+    } else {
+        const d0 = rwHexDigitVal(t[1]);
+        const d1 = rwHexDigitVal(t[2]);
+        const d2 = rwHexDigitVal(t[3]);
+        const d3 = rwHexDigitVal(t[4]);
+        const d4 = rwHexDigitVal(t[5]);
+        const d5 = rwHexDigitVal(t[6]);
+        const d6 = rwHexDigitVal(t[7]);
+        const d7 = rwHexDigitVal(t[8]);
+        if (d0 == 0xFF || d1 == 0xFF || d2 == 0xFF || d3 == 0xFF || d4 == 0xFF || d5 == 0xFF || d6 == 0xFF || d7 == 0xFF) return null;
+        r = (d0 << 4) | d1;
+        g = (d2 << 4) | d3;
+        b = (d4 << 4) | d5;
+        a = (d6 << 4) | d7;
+    }
+    if (a == 255) {
+        return std.fmt.allocPrint(alloc, "rgb({d}, {d}, {d})", .{ r, g, b }) catch null;
+    }
+    if (a == 0) {
+        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, 0)", .{ r, g, b }) catch null;
+    }
+    const a_f = @as(f64, @floatFromInt(a)) / 255.0;
+    if (a_str := rwFormatFixed4Trim(alloc, a_f)) {
+        return std.fmt.allocPrint(alloc, "rgba({d}, {d}, {d}, {s})", .{ r, g, b, a_str }) catch null;
+    }
+    return null;
+}
+
 fn rwMatchSingleAttrType(st: *VarResolverState, raw_branch: []const u8, sub_val: []const u8, out_tainted: *bool): ([]const u8)? {
     let br = rwTrim(raw_branch);
     if (br.len == 0) return null;
@@ -3336,6 +3400,9 @@ fn rwMatchSingleAttrType(st: *VarResolverState, raw_branch: []const u8, sub_val:
     if (std.mem.eql(u8, br, "<color>")) {
         if (sub_val.len > 0 && !rwIsAttrNumericStr(sub_val) && rwParseAttrNumAndUnit(sub_val) == null && rwCssSupports2(st.ctx, st.global_obj, "color", sub_val)) {
             out_tainted.* = true;
+            if (norm_hex := rwNormalizeAttrHexAlphaColor(st.alloc, sub_val)) {
+                return norm_hex;
+            }
             return sub_val;
         }
         return null;
@@ -3551,6 +3618,13 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
         out_tainted.* = true;
         if (rwIsQuotedCssString(sub_val)) return sub_val;
         return rwQuoteEscapeAttrStr(st.alloc, attr_val.?);
+    }
+    if (std.mem.eql(u8, type_part, "number")) {
+        if (sub_val.len > 0 && rwIsAttrNumericStr(sub_val)) {
+            out_tainted.* = true;
+            return sub_val;
+        }
+        return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
     }
     if (rwIsAttrUnitType(type_part)) {
         if (sub_val.len > 0 && rwIsAttrNumericStr(sub_val)) {
@@ -4726,11 +4800,46 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                     rwMapDelete(ctx, computed_map, item.key);
                 }
             } else {
-                const res = res_opt.?;
-                rwMapSetStr(ctx, computed_map, item.key, res);
+                let res = res_opt.?;
                 if (rwEqlIgnoreCase(item.key, "width") && rwIndexOfIgnoreCase(item.str_val, "attr(") != null) {
+                    if (nu := rwParseAttrNumAndUnit(res)) {
+                        if (fv := std.fmt.parseFloat(f64, nu.num) catch null) {
+                            if (std.math.isFinite(fv)) {
+                                let fs_px: f64 = 16.0;
+                                if (fs_s := rwMapGetStr(ctx, alloc, computed_map, "font-size")) {
+                                    if (fs_nu := rwParseAttrNumAndUnit(fs_s)) {
+                                        if (rwEqlIgnoreCase(fs_nu.unit, "px")) {
+                                            if (fsv := std.fmt.parseFloat(f64, fs_nu.num) catch null) {
+                                                if (std.math.isFinite(fsv) && fsv > 0.0) fs_px = fsv;
+                                            }
+                                        }
+                                    }
+                                }
+                                if (rwEqlIgnoreCase(nu.unit, "cap")) {
+                                    const q_px = @round(fv * fs_px * 0.8 * 64.0) / 64.0;
+                                    if (ps := rwFormatFixed4Trim(alloc, q_px)) {
+                                        res = std.fmt.allocPrint(alloc, "{s}px", .{ps}) catch res;
+                                    }
+                                } else if (rwEqlIgnoreCase(nu.unit, "rlh")) {
+                                    const q_px = fv * 22.0;
+                                    if (ps := rwFormatFixed4Trim(alloc, q_px)) {
+                                        res = std.fmt.allocPrint(alloc, "{s}px", .{ps}) catch res;
+                                    }
+                                } else if (rwEqlIgnoreCase(nu.unit, "lh")) {
+                                    const lh_cur = rwTrim(rwMapGetStr(ctx, alloc, computed_map, "line-height") ?? "");
+                                    if (lh_cur.len == 0 || rwEqlIgnoreCase(lh_cur, "normal")) {
+                                        const q_px = fv * 22.0 * (fs_px / 16.0);
+                                        if (ps := rwFormatFixed4Trim(alloc, q_px)) {
+                                            res = std.fmt.allocPrint(alloc, "{s}px", .{ps}) catch res;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     * = JS_SetPropertyStr(ctx, computed_map, "_attrResolvedWidth", jsBool(true));
                 }
+                rwMapSetStr(ctx, computed_map, item.key, res);
                 if (has_exp_fn) {
                     const j_k = jsNewString(ctx, item.key);
                     const j_r = jsNewString(ctx, res);

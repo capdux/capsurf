@@ -671,4 +671,9 @@
     - **子智能体自测强制 `timeout 30`**：给子智能体的 Prompt 必须要求任何 `wpt_native_cli` 诊断命令一律带 `timeout 30 env WPT_THREADS=1` + `ulimit -s unlimited`，彻底消除子智能体因后台探测挂起陷入 `waiting_for_dependents` 长耗时停滞（`1806B` 挂起 1h47m 实证）。
     - **2s 回归门禁+早止损收益显著**：Phase 1799（`CSS2/tables`、`filter-effects`）与 Phase 1804（`animations_css_impl.cp` 超时）均在 1 轮内拦截回退，保持 `main` 全程零新增回归；WAMR 编译互斥（`multi-memory`/`memory64` vs `FAST_INTERP/SIMD`）一轮查明即止损，避免无效消耗。
 
+  - **定时审计 #20（2026-12-18，Phase 1806–1819，单 3 小时暴涨 `+45 PASS / +510 子测试` → 历史突破 `91.1%`：`10,746/11,795 = 91.11%`，`FAIL=1,049 (<1,050!)`，`subtests PASS=1,647,963`！）**：
+    - **新版 `cpc` 防返工三件套**：① 取址全局常量禁止全大写命名（`&UPPER_CASE` 会被误译为 `*const UPPER_CASE`，须改为小写如 `default_initial_cv`、`wpt_cp1252_table`）；② 子智能体收尾强制加跑 `cpc compile --lib <file>` 提前拦截 `E0201`/`E0203`；③ `temp/fast_build.sh` 统一加 `RUST_MIN_STACK=67108864` 防 `cpc-main` 栈溢出。
+    - **主从接力"边界外 1~3 行秒补"提速 5 倍**：子智能体严格守边界并将边界外根因精确到行号汇报，主智能体趁等待另一路间隙直接顺手补齐并合入同一轮构建（Phase 1814/1816/1820 实证），连续打出 `shadow-dom` +6、`grid-alignment` +5、`editing` 10 满贯切片、`attr()`/`calc-mix` 全满贯，直接将 `shadow-dom/`、`grid/alignment/`、`grid/abspos/` 全部踢出 Top 12！
+
+
 
