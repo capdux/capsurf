@@ -16386,6 +16386,20 @@ pub struct Cascade {
         return out_buf[0..out_len];
     }
 
+    static fn hasAttrFnIgnoreCase(s: []const u8): bool {
+        if (s.len < 6) return false;
+        let i: usize = 0;
+        while (i + 5 <= s.len) : (i += 1) {
+            if (std.ascii.eqlIgnoreCase(s[i .. i + 5], "attr(")) {
+                if (i == 0) return true;
+                const prev = s[i - 1];
+                const is_ident_prev = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '_' || prev == '-';
+                if (!is_ident_prev) return true;
+            }
+        }
+        return false;
+    }
+
     static fn applyPropertyWithCq(
         style: *ComputedStyle,
         prop: *const CssProperty,
@@ -16397,11 +16411,22 @@ pub struct Cascade {
         box_heights: []const f32,
         root_font_px: f32,
     ) {
-        let sib_buf: [256]u8 = [0; 256];
-        const val_after_sib = if (Cascade.hasSiblingFnIgnoreCase(prop.value))
-            Cascade.resolveSiblingFnsInValue(prop.value, doc, node_id, sib_buf[0..])
+        let attr_buf: [512]u8 = undefined;
+        const trimmed_name = std.mem.trim(u8, prop.name, " \t\r\n");
+        let val_after_attr = if (!std.ascii.eqlIgnoreCase(trimmed_name, "content") && Cascade.hasAttrFnIgnoreCase(prop.value) && @as(usize, node_id) < doc.nodes.items.len)
+            Cascade.expandCssAttrInValue(prop.value, &doc.nodes.items[@as(usize, node_id)], attr_buf[0..])
         else
             prop.value;
+        if (val_after_attr.len > 0 && !std.mem.eql(u8, val_after_attr, prop.value)) {
+            if (ComputedStyle.isCustomPropName(trimmed_name)) {
+                val_after_attr = internResolvedCustomProp(val_after_attr);
+            }
+        }
+        let sib_buf: [256]u8 = [0; 256];
+        const val_after_sib = if (Cascade.hasSiblingFnIgnoreCase(val_after_attr))
+            Cascade.resolveSiblingFnsInValue(val_after_attr, doc, node_id, sib_buf[0..])
+        else
+            val_after_attr;
         if (!Cascade.hasCqUnit(val_after_sib)) {
             if (std.mem.eql(u8, val_after_sib, prop.value)) {
                 style.applyProperty(prop, weight, root_font_px);
@@ -16699,10 +16724,42 @@ pub struct Cascade {
                         if (parsed.is_valid) {
                             const attr_val = node.getAttribute(parsed.attr_name);
                             const repl = evaluateCssAttr(expr, attr_val);
+                            const t_trim = std.mem.trim(u8, parsed.type_name, " \t\r\n");
+                            const is_unit_kw = t_trim.len > 0 && !std.ascii.startsWithIgnoreCase(t_trim, "type(") &&
+                                !std.ascii.eqlIgnoreCase(t_trim, "raw-string") &&
+                                !std.ascii.eqlIgnoreCase(t_trim, "string") &&
+                                !std.ascii.eqlIgnoreCase(t_trim, "number") &&
+                                !std.ascii.eqlIgnoreCase(t_trim, "integer") &&
+                                !std.ascii.eqlIgnoreCase(t_trim, "color") &&
+                                !std.ascii.eqlIgnoreCase(t_trim, "url");
                             const copy_len = @min(repl.len, out_buf.len - out_len);
                             if (copy_len > 0) {
-                                @memcpy(out_buf[out_len .. out_len + copy_len], repl[0..copy_len]);
+                                const lower_units = attr_val != null && t_trim.len > 0;
+                                let ci: usize = 0;
+                                while (ci < copy_len) : (ci += 1) {
+                                    const b = repl[ci];
+                                    out_buf[out_len + ci] = if (lower_units && b >= 'A' && b <= 'Z') (b + 32) else b;
+                                }
                                 out_len += copy_len;
+                                if (is_unit_kw && attr_val != null && repl.len > 0) {
+                                    const trimmed_r = std.mem.trim(u8, repl, " \t\r\n");
+                                    let all_num = trimmed_r.len > 0;
+                                    for (nb of trimmed_r) {
+                                        if (!((nb >= '0' && nb <= '9') || nb == '.' || nb == '+' || nb == '-')) {
+                                            all_num = false;
+                                            break;
+                                        }
+                                    }
+                                    if (all_num) {
+                                        const ulen = @min(t_trim.len, out_buf.len - out_len);
+                                        let ui: usize = 0;
+                                        while (ui < ulen) : (ui += 1) {
+                                            const ub = t_trim[ui];
+                                            out_buf[out_len + ui] = if (ub >= 'A' && ub <= 'Z') (ub + 32) else ub;
+                                        }
+                                        out_len += ulen;
+                                    }
+                                }
                             }
                             changed = true;
                             i = cp + 1;

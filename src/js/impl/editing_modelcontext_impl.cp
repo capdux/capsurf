@@ -5763,6 +5763,7 @@ fn mergeWithPrevInlineValueWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []con
     defer if (ptag.len > 0) alloc.free(ptag);
     if (wtag.len == 0 || !std.mem.eql(u8, wtag, ptag)) return;
     if (!isPureInlineValueElem(ctx, prev, ptag, cmd, alloc)) return;
+    if (!isPureInlineValueElem(ctx, wrapper, wtag, cmd, alloc)) return;
 
     let same_attr = false;
     if (std.mem.eql(u8, wtag, "span")) {
@@ -5835,6 +5836,103 @@ fn ancestorMatchesInlineValue(ctx: *JSContext, elem: JSValue, cmd: []const u8, v
     defer JS_FreeValue(ctx, p);
     if (!jsIsObj(p) || getPropInt(ctx, p, "nodeType", 0) != 1) return false;
     return nodeAlreadyHasInlineValue(ctx, p, cmd, val, alloc);
+}
+
+fn elemHasOwnInlineValueProp(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []const u8, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(elem)) return false;
+    if (std.mem.eql(u8, tag, "font")) {
+        if (std.mem.eql(u8, cmd, "fontname")) {
+            if (v := callGetAttributeExact(ctx, elem, "face", alloc)) {
+                const non_empty = v.len > 0;
+                alloc.free(v);
+                if (non_empty) return true;
+            }
+        } else if (std.mem.eql(u8, cmd, "forecolor")) {
+            if (v := callGetAttributeExact(ctx, elem, "color", alloc)) {
+                const non_empty = v.len > 0;
+                alloc.free(v);
+                if (non_empty) return true;
+            }
+        } else if (std.mem.eql(u8, cmd, "fontsize")) {
+            if (v := callGetAttributeExact(ctx, elem, "size", alloc)) {
+                const non_empty = v.len > 0;
+                alloc.free(v);
+                if (non_empty) return true;
+            }
+        }
+    }
+    const st_obj = getPropCStr(ctx, elem, "style");
+    defer JS_FreeValue(ctx, st_obj);
+    if (!jsIsObj(st_obj)) return false;
+    const pv = if (std.mem.eql(u8, cmd, "fontname"))
+        getPropCStr(ctx, st_obj, "fontFamily")
+    else if (std.mem.eql(u8, cmd, "fontsize"))
+        getPropCStr(ctx, st_obj, "fontSize")
+    else if (std.mem.eql(u8, cmd, "forecolor"))
+        getPropCStr(ctx, st_obj, "color")
+    else
+        getPropCStr(ctx, st_obj, "backgroundColor");
+    defer JS_FreeValue(ctx, pv);
+    if (jsToBool(ctx, pv)) {
+        if (s := valueToSlice(ctx, pv, alloc)) {
+            const trimmed = std.mem.trim(u8, s, " \t\r\n");
+            const has_val = trimmed.len > 0;
+            alloc.free(s);
+            if (has_val) return true;
+        }
+    }
+    return false;
+}
+
+fn promoteInlineValueWrapTarget(ctx: *JSContext, start_node: JSValue, host: JSValue, cmd: []const u8, selected_opt: (*const std.ArrayListUnmanaged(JSValue))?, alloc: std.mem.Allocator): JSValue {
+    let cur = JS_DupValue(ctx, start_node);
+    let steps: usize = 0;
+    while (steps < 64) : (steps += 1) {
+        const p = getPropCStr(ctx, cur, "parentNode");
+        if (!jsIsObj(p) || getPropInt(ctx, p, "nodeType", 0) != 1) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        if (jsIsObj(host) && jsStrictEq(p, host)) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        if (!isNodeEditable(ctx, p) || isBlockNodeForEditing(ctx, p)) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        const ptag = getNodeTagLower(ctx, p, alloc);
+        const is_void_or_atomic = std.mem.eql(u8, ptag, "br") || std.mem.eql(u8, ptag, "img") ||
+            std.mem.eql(u8, ptag, "hr") || std.mem.eql(u8, ptag, "input") ||
+            std.mem.eql(u8, ptag, "textarea") || std.mem.eql(u8, ptag, "select") ||
+            std.mem.eql(u8, ptag, "button") || (std.mem.eql(u8, ptag, "a") && std.mem.eql(u8, cmd, "forecolor"));
+        const is_pure = isPureInlineValueElem(ctx, p, ptag, cmd, alloc);
+        const has_own = elemHasOwnInlineValueProp(ctx, p, ptag, cmd, alloc);
+        if (ptag.len > 0) alloc.free(ptag);
+        if (is_void_or_atomic || is_pure || has_own) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        if (sel_list := selected_opt) {
+            if (subtreeHasUnselectedEditableText(ctx, p, sel_list)) {
+                JS_FreeValue(ctx, p);
+                break;
+            }
+        } else {
+            const pfc = getPropCStr(ctx, p, "firstChild");
+            const plc = getPropCStr(ctx, p, "lastChild");
+            const is_sole = jsIsObj(pfc) && jsIsObj(plc) && jsStrictEq(pfc, cur) && jsStrictEq(plc, cur);
+            JS_FreeValue(ctx, pfc);
+            JS_FreeValue(ctx, plc);
+            if (!is_sole) {
+                JS_FreeValue(ctx, p);
+                break;
+            }
+        }
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    return cur;
 }
 
 fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []const u8, val: []const u8, style_with_css: bool): bool {
@@ -5910,6 +6008,67 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     if (sole) {
                         setFontAttrForCmd(ctx, parent, cmd, val, alloc);
                         return true;
+                    }
+                }
+            }
+            if (c_so == 0 && c_eo == flen) {
+                const host_s = getEditingHost(ctx, sc);
+                defer JS_FreeValue(ctx, host_s);
+                const wrap_target = promoteInlineValueWrapTarget(ctx, sc, host_s, cmd, null, alloc);
+                defer JS_FreeValue(ctx, wrap_target);
+                if (!jsStrictEq(wrap_target, sc)) {
+                    const wt_parent = getPropCStr(ctx, wrap_target, "parentNode");
+                    defer JS_FreeValue(ctx, wt_parent);
+                    if (jsIsObj(wt_parent)) {
+                        const tj = jsNewString(ctx, wrap_tag);
+                        let ca: [1]JSValue = [tj];
+                        const wrapper = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ca[0])) };
+                        JS_FreeValue(ctx, tj);
+                        if (!jsIsException(wrapper)) {
+                            defer JS_FreeValue(ctx, wrapper);
+                            if (use_span) {
+                                const st_obj = getPropCStr(ctx, wrapper, "style");
+                                if (jsIsObj(st_obj)) {
+                                    if (std.mem.eql(u8, cmd, "fontname")) {
+                                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontFamily", jsNewString(ctx, val)); }
+                                    } else if (std.mem.eql(u8, cmd, "fontsize")) {
+                                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "fontSize", jsNewString(ctx, val)); }
+                                    } else if (std.mem.eql(u8, cmd, "forecolor")) {
+                                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "color", jsNewString(ctx, val)); }
+                                    } else {
+                                        unsafe { * = JS_SetPropertyStr(ctx, st_obj, "backgroundColor", jsNewString(ctx, val)); }
+                                    }
+                                }
+                                JS_FreeValue(ctx, st_obj);
+                            } else {
+                                setFontAttrForCmd(ctx, wrapper, cmd, val, alloc);
+                            }
+                            const ins_fn = getPropCStr(ctx, wt_parent, "insertBefore");
+                            const app_fn = getPropCStr(ctx, wrapper, "appendChild");
+                            defer JS_FreeValue(ctx, ins_fn);
+                            defer JS_FreeValue(ctx, app_fn);
+                            if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn)) {
+                                let ia: [2]JSValue = [wrapper, wrap_target];
+                                const ir = unsafe { JS_Call(ctx, ins_fn, wt_parent, 2, @ptrCast(&ia[0])) };
+                                if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                                let aa: [1]JSValue = [wrap_target];
+                                const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+                                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                            }
+                            const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
+                            defer JS_FreeValue(ctx, next_sib);
+                            splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, alloc);
+                            if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
+                                unwrapPreservingChildren(ctx, wrapper);
+                            } else {
+                                mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
+                                if (jsIsObj(next_sib)) mergeWithPrevInlineValueWrapper(ctx, next_sib, cmd, alloc);
+                            }
+                            setRangeEndpoints(ctx, range, sc, 0, sc, flen);
+                            return true;
+                        } else {
+                            * = JS_GetException(ctx);
+                        }
                     }
                 }
             }
@@ -6018,21 +6177,33 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
     let texts = std.ArrayListUnmanaged(JSValue).empty;
     defer freeJSValueList(ctx, &texts);
     collectRangeTextNodes(ctx, range, &texts);
+    let sel_nodes = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &sel_nodes);
+    let was_split_arr = std.ArrayListUnmanaged(bool).empty;
+    defer was_split_arr.deinit(alloc);
     let first_sel_t = jsNull();
     let last_sel_t = jsNull();
     defer JS_FreeValue(ctx, first_sel_t);
     defer JS_FreeValue(ctx, last_sel_t);
-    let i: usize = 0;
-    while (i < texts.items.len) : (i += 1) {
-        const t = texts.items[i];
+    let ti: usize = 0;
+    while (ti < texts.items.len) : (ti += 1) {
+        const t = texts.items[ti];
         if (!isNodeEditable(ctx, t)) continue;
         if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
         const sel_t = splitTextNodeBoundary(ctx, doc, t, sc, so, ec, eo);
-        defer JS_FreeValue(ctx, sel_t);
         const was_split = !jsStrictEq(sel_t, t);
         if (!jsIsObj(first_sel_t)) first_sel_t = JS_DupValue(ctx, sel_t);
         JS_FreeValue(ctx, last_sel_t);
         last_sel_t = JS_DupValue(ctx, sel_t);
+        sel_nodes.append(alloc, sel_t) catch JS_FreeValue(ctx, sel_t);
+        was_split_arr.append(alloc, was_split) catch {};
+    }
+    const host_m = getEditingHost(ctx, sc);
+    defer JS_FreeValue(ctx, host_m);
+    let i: usize = 0;
+    while (i < sel_nodes.items.len) : (i += 1) {
+        const sel_t = sel_nodes.items[i];
+        const was_split = if (i < was_split_arr.items.len) was_split_arr.items[i] else false;
 
         splitOutOfPureInlineValueParent(ctx, doc, sel_t, cmd, alloc);
 
@@ -6040,10 +6211,14 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
             continue;
         }
 
-        const t_parent = getPropCStr(ctx, sel_t, "parentNode");
+        const wrap_target = promoteInlineValueWrapTarget(ctx, sel_t, host_m, cmd, &sel_nodes, alloc);
+        defer JS_FreeValue(ctx, wrap_target);
+        const is_promoted = !jsStrictEq(wrap_target, sel_t);
+
+        const t_parent = getPropCStr(ctx, wrap_target, "parentNode");
         if (jsIsObj(t_parent)) {
             let reused_font = false;
-            if (!use_span && !was_split) {
+            if (!use_span && !was_split && !is_promoted) {
                 const ptag = getNodeTagLower(ctx, t_parent, alloc);
                 const is_font_p = std.mem.eql(u8, ptag, "font");
                 if (ptag.len > 0) alloc.free(ptag);
@@ -6085,16 +6260,24 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     const ins_fn = getPropCStr(ctx, t_parent, "insertBefore");
                     const app_fn = getPropCStr(ctx, wrapper, "appendChild");
                     if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn)) {
-                        let ia: [2]JSValue = [wrapper, sel_t];
+                        let ia: [2]JSValue = [wrapper, wrap_target];
                         const ir = unsafe { JS_Call(ctx, ins_fn, t_parent, 2, @ptrCast(&ia[0])) };
                         if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
-                        let aa: [1]JSValue = [sel_t];
+                        let aa: [1]JSValue = [wrap_target];
                         const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
                         if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
                     }
                     JS_FreeValue(ctx, ins_fn);
                     JS_FreeValue(ctx, app_fn);
-                    mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
+                    const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
+                    splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, alloc);
+                    if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
+                        unwrapPreservingChildren(ctx, wrapper);
+                    } else {
+                        mergeWithPrevInlineValueWrapper(ctx, wrapper, cmd, alloc);
+                        if (jsIsObj(next_sib)) mergeWithPrevInlineValueWrapper(ctx, next_sib, cmd, alloc);
+                    }
+                    JS_FreeValue(ctx, next_sib);
                     JS_FreeValue(ctx, wrapper);
                 } else {
                     * = JS_GetException(ctx);

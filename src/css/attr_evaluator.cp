@@ -149,6 +149,109 @@ pub fn isIntegerType(type_str: []const u8): bool {
     return false;
 }
 
+fn unwrapTypeKeyword(type_str: []const u8): []const u8 {
+    const t = std.mem.trim(u8, type_str, " \t\r\n");
+    if (t.len >= 6 && std.ascii.eqlIgnoreCase(t[0..5], "type(") && t[t.len - 1] == ')') {
+        return std.mem.trim(u8, t[5 .. t.len - 1], " \t\r\n");
+    }
+    return t;
+}
+
+pub fn isLengthType(type_str: []const u8): bool {
+    const inner = unwrapTypeKeyword(type_str);
+    return std.ascii.eqlIgnoreCase(inner, "length") || std.ascii.eqlIgnoreCase(inner, "<length>");
+}
+
+pub fn isPercentageType(type_str: []const u8): bool {
+    const inner = unwrapTypeKeyword(type_str);
+    return std.ascii.eqlIgnoreCase(inner, "percentage") || std.ascii.eqlIgnoreCase(inner, "<percentage>");
+}
+
+pub fn isLengthPercentageType(type_str: []const u8): bool {
+    const inner = unwrapTypeKeyword(type_str);
+    return std.ascii.eqlIgnoreCase(inner, "length-percentage") || std.ascii.eqlIgnoreCase(inner, "<length-percentage>");
+}
+
+fn isKnownLengthUnit(u: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(u, "px") ||
+        std.ascii.eqlIgnoreCase(u, "em") ||
+        std.ascii.eqlIgnoreCase(u, "rem") ||
+        std.ascii.eqlIgnoreCase(u, "ex") ||
+        std.ascii.eqlIgnoreCase(u, "ch") ||
+        std.ascii.eqlIgnoreCase(u, "ic") ||
+        std.ascii.eqlIgnoreCase(u, "cap") ||
+        std.ascii.eqlIgnoreCase(u, "lh") ||
+        std.ascii.eqlIgnoreCase(u, "rlh") ||
+        std.ascii.eqlIgnoreCase(u, "vw") ||
+        std.ascii.eqlIgnoreCase(u, "vh") ||
+        std.ascii.eqlIgnoreCase(u, "vi") ||
+        std.ascii.eqlIgnoreCase(u, "vb") ||
+        std.ascii.eqlIgnoreCase(u, "vmin") ||
+        std.ascii.eqlIgnoreCase(u, "vmax") ||
+        std.ascii.eqlIgnoreCase(u, "svw") ||
+        std.ascii.eqlIgnoreCase(u, "svh") ||
+        std.ascii.eqlIgnoreCase(u, "lvw") ||
+        std.ascii.eqlIgnoreCase(u, "lvh") ||
+        std.ascii.eqlIgnoreCase(u, "dvw") ||
+        std.ascii.eqlIgnoreCase(u, "dvh") ||
+        std.ascii.eqlIgnoreCase(u, "cm") ||
+        std.ascii.eqlIgnoreCase(u, "mm") ||
+        std.ascii.eqlIgnoreCase(u, "q") ||
+        std.ascii.eqlIgnoreCase(u, "in") ||
+        std.ascii.eqlIgnoreCase(u, "pc") ||
+        std.ascii.eqlIgnoreCase(u, "pt") ||
+        std.ascii.eqlIgnoreCase(u, "cqw") ||
+        std.ascii.eqlIgnoreCase(u, "cqh") ||
+        std.ascii.eqlIgnoreCase(u, "cqi") ||
+        std.ascii.eqlIgnoreCase(u, "cqb") ||
+        std.ascii.eqlIgnoreCase(u, "cqmin") ||
+        std.ascii.eqlIgnoreCase(u, "cqmax");
+}
+
+fn isValidCssLength(raw: []const u8): bool {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0) return false;
+    if (std.mem.eql(u8, s, "0") || std.mem.eql(u8, s, "+0") || std.mem.eql(u8, s, "-0")) return true;
+    let i: usize = 0;
+    if (s[i] == '+' || s[i] == '-') {
+        i += 1;
+        if (i >= s.len) return false;
+    }
+    let has_digit = false;
+    while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+        has_digit = true;
+    }
+    if (i < s.len && s[i] == '.') {
+        i += 1;
+        let has_frac = false;
+        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+            has_frac = true;
+            has_digit = true;
+        }
+        if (!has_frac) return false;
+    }
+    if (!has_digit) return false;
+    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
+        if (i + 1 < s.len && ((s[i + 1] >= '0' && s[i + 1] <= '9') || s[i + 1] == '+' || s[i + 1] == '-')) {
+            i += 1;
+            if (i < s.len && (s[i] == '+' || s[i] == '-')) i += 1;
+            let has_exp = false;
+            while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+                has_exp = true;
+            }
+            if (!has_exp) return false;
+        }
+    }
+    if (i >= s.len) return false;
+    return isKnownLengthUnit(s[i..]);
+}
+
+fn isValidCssPercentage(raw: []const u8): bool {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len < 2 || s[s.len - 1] != '%') return false;
+    return isValidCssNumber(s[0 .. s.len - 1]);
+}
+
 fn isValidCssNumber(raw: []const u8): bool {
     const s = std.mem.trim(u8, raw, " \t\r\n");
     if (s.len == 0) return false;
@@ -251,6 +354,36 @@ pub fn evaluateCssAttr(expr: []const u8, attr_val: ([]const u8)?): []const u8 {
     if (is_int_type) {
         if (v := attr_val) {
             if (isValidCssInteger(v)) return v;
+        }
+        if (fb := parsed.fallback) {
+            return fb;
+        }
+        return "";
+    }
+
+    if (isLengthType(type_str)) {
+        if (v := attr_val) {
+            if (isValidCssLength(v)) return std.mem.trim(u8, v, " \t\r\n");
+        }
+        if (fb := parsed.fallback) {
+            return fb;
+        }
+        return "";
+    }
+
+    if (isPercentageType(type_str)) {
+        if (v := attr_val) {
+            if (isValidCssPercentage(v)) return std.mem.trim(u8, v, " \t\r\n");
+        }
+        if (fb := parsed.fallback) {
+            return fb;
+        }
+        return "";
+    }
+
+    if (isLengthPercentageType(type_str)) {
+        if (v := attr_val) {
+            if (isValidCssLength(v) || isValidCssPercentage(v)) return std.mem.trim(u8, v, " \t\r\n");
         }
         if (fb := parsed.fallback) {
             return fb;

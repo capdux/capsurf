@@ -298,3 +298,7 @@
 ### Phase 1793 (2026-12-18)
 - 再斩 **`+2 PASS / +14 子测试 / 0 回退`** → **`10,688 / 11,795 = 90.62%`**（`FAIL=1,107`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,084`）：`attr-pseudo-element-placeholder.html`、`attr-revert-rule.html`、`attr-all-types.html` (`+12`)。
 - `painter.cp` 单行表步进修改因触发 `table-anonymous-objects-073..206` 46 处回退已立即回退，保持 0 新增回退。
+
+### Phase 1794–1796 — 突破 `90.66%` (`10,693 / 11,795`, `FAIL < 1,105`)！ (2026-12-18)
+- **`css/css-values/attr-*` 5 连杀（`0` 文件级回归）** + `editing/run/` `+16` 子测试 → **`10,693 / 11,795 = 90.66%`**（`FAIL=1,102`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,085`）：`attr-IACVT`、`attr-dynamic-marker-content`、`attr-security-animation`、`attr-security-transition-interpolated`、`attr-serialization`、`attr-style-sharing-5`（`attr-all-types` `115→142/179`）。
+- 1796 其余两路（`taffy_driver.cp` `writing-directions-002` 回退、`painter.cp` `backdrop-root` 回退）已按 2s 门禁干净回退，保持 `main` 零新增回退。

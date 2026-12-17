@@ -3826,6 +3826,119 @@ fn wcrParseNamespaceRule(wctx: WcrCtx, raw_css: []const u8, ns_map: JSValue) {
     }
 }
 
+fn wcrEvalSingleContainerStyle(wctx: WcrCtx, container_el: JSValue, cs: JSValue, feat_raw: []const u8): bool {
+    const feat = wcrTrim(feat_raw);
+    if (feat.len == 0) return false;
+    let colon_idx: usize? = null;
+    let p_depth: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < feat.len) : (i += 1) {
+        const ch = feat[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < feat.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') { p_depth += 1; continue; }
+        if (ch == ')') { if (p_depth > 0) p_depth -= 1; continue; }
+        if (ch == ':' && p_depth == 0) {
+            colon_idx = i;
+            break;
+        }
+    }
+    const prop_name = if (ci := colon_idx) wcrTrim(feat[0..ci]) else feat;
+    if (!wcrStartsWith(prop_name, "--") || prop_name.len <= 2) return false;
+
+    const jp = jsNewString(wctx.ctx, prop_name);
+    defer JS_FreeValue(wctx.ctx, jp);
+    const pv_js = wcrCallMethod1(wctx.ctx, cs, "getPropertyValue", jp);
+    defer JS_FreeValue(wctx.ctx, pv_js);
+    const pv_s = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, pv_js));
+
+    if (colon_idx == null) {
+        return pv_s.len > 0;
+    }
+    let rhs = wcrTrim(feat[colon_idx.? + 1 ..]);
+    if (wcrIndexOfIgnoreCase(rhs, "attr(") != null) {
+        rhs = wcrTrim(wcrResolveAttrExpressions(wctx, container_el, rhs));
+    }
+    return wcrEql(pv_s, rhs);
+}
+
+fn wcrEvalContainerStyleCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, cond_raw: []const u8): bool {
+    let cond = wcrTrim(cond_raw);
+    if (cond.len == 0) return false;
+    while (cond.len >= 2 && cond[0] == '(' && cond[cond.len - 1] == ')') {
+        let d: i32 = 0;
+        let in_q: u8 = 0;
+        let wraps_all = true;
+        let i: usize = 0;
+        while (i < cond.len) : (i += 1) {
+            const ch = cond[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < cond.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+            if (ch == '(') d += 1 else if (ch == ')') d -= 1;
+            if (d == 0 && i + 1 < cond.len) { wraps_all = false; break; }
+        }
+        if (!wraps_all) break;
+        cond = wcrTrim(cond[1 .. cond.len - 1]);
+    }
+    if (wcrStartsWithIgnoreCase(cond, "not ") || wcrStartsWithIgnoreCase(cond, "not(")) {
+        return !wcrEvalContainerStyleCond(wctx, container_el, cs, wcrTrim(cond[3..]));
+    }
+    if (wcrStartsWithIgnoreCase(cond, "style(") && cond[cond.len - 1] == ')') {
+        return wcrEvalSingleContainerStyle(wctx, container_el, cs, cond[6 .. cond.len - 1]);
+    }
+    return false;
+}
+
+fn wcrEvalContainerQuery(wctx: WcrCtx, element: JSValue, prelude_raw: []const u8): bool {
+    const prelude = wcrTrim(prelude_raw);
+    if (prelude.len == 0 || wcrIndexOfIgnoreCase(prelude, "style(") == null) return false;
+    let cname: []const u8 = "";
+    let cond = prelude;
+    if (lp := wcrIndexOfByte(prelude, '(')) {
+        const before = wcrTrim(prelude[0..lp]);
+        if (before.len > 0 && !wcrEqlIgnoreCase(before, "not") && !wcrStartsWithIgnoreCase(before, "style")) {
+            cname = before;
+            cond = wcrTrim(prelude[lp..]);
+        }
+    }
+    if (!wcrIsValidObj(element)) return false;
+    let cur = JS_GetPropertyStr(wctx.ctx, element, "parentElement");
+    while (wcrIsValidObj(cur) && wcrGetIntProp(wctx.ctx, cur, "nodeType", 0) == 1) {
+        const cs = wcrCallGlobal1(wctx, "getComputedStyle", cur);
+        if (wcrIsValidObj(cs)) {
+            let name_ok = true;
+            if (cname.len > 0) {
+                const jcn = jsNewString(wctx.ctx, "container-name");
+                const cn_js = wcrCallMethod1(wctx.ctx, cs, "getPropertyValue", jcn);
+                JS_FreeValue(wctx.ctx, jcn);
+                const cn_s = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, cn_js));
+                JS_FreeValue(wctx.ctx, cn_js);
+                name_ok = wcrEql(cn_s, cname);
+            }
+            const matched = name_ok && wcrEvalContainerStyleCond(wctx, cur, cs, cond);
+            JS_FreeValue(wctx.ctx, cs);
+            if (matched) {
+                JS_FreeValue(wctx.ctx, cur);
+                return true;
+            }
+        } else {
+            JS_FreeValue(wctx.ctx, cs);
+        }
+        const next_p = JS_GetPropertyStr(wctx.ctx, cur, "parentElement");
+        JS_FreeValue(wctx.ctx, cur);
+        cur = next_p;
+    }
+    JS_FreeValue(wctx.ctx, cur);
+    return false;
+}
+
 fn wcrCollectFromText(
     wctx: WcrCtx,
     element: JSValue,
@@ -3906,6 +4019,11 @@ fn wcrCollectFromText(
             } else if (wcrStartsWithIgnoreCase(sel, "@supports") && (sel.len == 9 || wcrIsWs(sel[9]))) {
                 const cond = wcrTrim(sel[9..]);
                 if (wcrEvalSupports(wctx, element, cond)) {
+                    wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, layer_prefix, scope_root, scope_prox, depth + 1, ns_map);
+                }
+            } else if (wcrStartsWithIgnoreCase(sel, "@container") && (sel.len == 10 || wcrIsWs(sel[10]) || sel[10] == '(')) {
+                const c_prelude = wcrTrim(sel[10..]);
+                if (wcrEvalContainerQuery(wctx, element, c_prelude)) {
                     wcrCollectFromText(wctx, element, parse_fn, ls, matched, seq, normalized_pseudo, fast_el, fast_classes, fast_id, decl_txt, layer_prefix, scope_root, scope_prox, depth + 1, ns_map);
                 }
             } else if (wcrStartsWithIgnoreCase(sel, "@scope") && (sel.len == 6 || wcrIsWs(sel[6]))) {

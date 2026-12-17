@@ -2184,12 +2184,15 @@ fn hasCalcCall(s: []const u8): bool {
 }
 
 fn hasVarOrEnvCall(s: []const u8): bool {
-    if (s.len < 4) return false;
+    if (s.len < 3) return false;
     let i: usize = 0;
-    while (i + 4 <= s.len) : (i += 1) {
+    while (i + 3 <= s.len) : (i += 1) {
         const ch = s[i];
         if ((ch == 'v' || ch == 'V' || ch == 'e' || ch == 'E') &&
+            i + 4 <= s.len &&
             (ccStartsWithIgnoreCase(s[i..], "var(") || ccStartsWithIgnoreCase(s[i..], "env("))) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        } else if ((ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "if(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
         } else if (i + 6 <= s.len && (ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;

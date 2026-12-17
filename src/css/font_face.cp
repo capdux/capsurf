@@ -2,6 +2,7 @@
 // CSS Fonts Module Level 4: @font-face rule parsing, unicode-range matching, and CORS gating.
 
 import { NodeData } from "../dom/dom.cp";
+import { parseAttrExpr, evaluateCssAttr } from "./attr_evaluator.cp";
 
 pub struct UnicodeRange {
     start: u32 = 0;
@@ -849,17 +850,67 @@ pub fn resolvePseudoContentExpr(
             out_len += take;
             produced = true;
         } else if (i + 5 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 5], "attr(")) {
-            i += 5;
-            const start = i;
-            while (i < s.len && s[i] != ')') : (i += 1) {}
-            const aname = std.mem.trim(u8, s[start..i], " \t\r\n");
-            if (i < s.len && s[i] == ')') i += 1;
-            if (aval := node.getAttribute(aname)) {
-                const take = @min(aval.len, out_buf.len - out_len);
-                std.mem.copyForwards(u8, out_buf[out_len .. out_len + take], aval[0..take]);
-                out_len += take;
+            const expr_start = i;
+            let depth: usize = 0;
+            let in_quote: u8 = 0;
+            let j: usize = i + 4;
+            let close_pos: usize? = null;
+            while (j < s.len) : (j += 1) {
+                const ch = s[j];
+                if (in_quote != 0) {
+                    if (ch == '\\' && j + 1 < s.len) {
+                        j += 1;
+                        continue;
+                    }
+                    if (ch == in_quote) in_quote = 0;
+                    continue;
+                }
+                if (ch == '"' || ch == '\'') {
+                    in_quote = ch;
+                    continue;
+                }
+                if (ch == '(') {
+                    depth += 1;
+                } else if (ch == ')') {
+                    if (depth > 0) depth -= 1;
+                    if (depth == 0) {
+                        close_pos = j;
+                        break;
+                    }
+                }
             }
-            produced = true;
+            if (cp := close_pos) {
+                const expr = s[expr_start .. cp + 1];
+                i = cp + 1;
+                const parsed = parseAttrExpr(expr);
+                if (parsed.is_valid) {
+                    const aval = node.getAttribute(parsed.attr_name);
+                    const raw_res = evaluateCssAttr(expr, aval);
+                    let res = raw_res;
+                    // Unquote CSS string literal fallback (e.g. `attr(icon, "* ")`)
+                    const used_fallback = (aval == null) || (parsed.fallback != null && std.mem.eql(u8, raw_res, parsed.fallback.?));
+                    if (used_fallback && res.len >= 2 && ((res[0] == '"' && res[res.len - 1] == '"') || (res[0] == '\'' && res[res.len - 1] == '\''))) {
+                        const fq = res[0];
+                        let k: usize = 1;
+                        while (k + 1 < res.len) : (k += 1) {
+                            if (res[k] == '\\' && k + 2 < res.len) k += 1;
+                            if (out_len < out_buf.len) {
+                                out_buf[out_len] = res[k];
+                                out_len += 1;
+                            }
+                        }
+                    } else {
+                        const take = @min(res.len, out_buf.len - out_len);
+                        if (take > 0) {
+                            std.mem.copyForwards(u8, out_buf[out_len .. out_len + take], res[0..take]);
+                            out_len += take;
+                        }
+                    }
+                    produced = true;
+                }
+            } else {
+                i = s.len;
+            }
         } else if (i + 10 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 10], "open-quote")) {
             i += 10;
             const ch: u8 = if (@mod(stack.quote_depth, 2) == 0) '"' else '\'';
