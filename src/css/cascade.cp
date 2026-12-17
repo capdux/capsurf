@@ -7302,6 +7302,16 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "list-style-type")) {
             const trimmed_lt = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_lt, "inherit")) return;
+            if (std.ascii.eqlIgnoreCase(trimmed_lt, "initial") || std.ascii.eqlIgnoreCase(trimmed_lt, "unset") || std.ascii.eqlIgnoreCase(trimmed_lt, "revert")) {
+                if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                    _.list_style_type = ListStyleType.Disc;
+                    _.has_list_style_string = false;
+                    _.list_style_string_len = 0;
+                    _.custom_list_style_len = 0;
+                }
+                return;
+            }
             if (trimmed_lt.len >= 2 && ((trimmed_lt[0] == '"' && trimmed_lt[trimmed_lt.len - 1] == '"') || (trimmed_lt[0] == '\'' && trimmed_lt[trimmed_lt.len - 1] == '\''))) {
                 if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
                     const inner = trimmed_lt[1 .. trimmed_lt.len - 1];
@@ -7427,6 +7437,15 @@ pub struct ComputedStyle {
                         if (_.tryClaimSlot(PROP_LIST_STYLE_IMAGE, weight)) {
                             _.has_list_style_image = false;
                         }
+                    }
+                } else if (std.ascii.eqlIgnoreCase(ltok, "inherit")) {
+                    return;
+                } else if (std.ascii.eqlIgnoreCase(ltok, "initial") || std.ascii.eqlIgnoreCase(ltok, "unset") || std.ascii.eqlIgnoreCase(ltok, "revert")) {
+                    if (_.tryClaimSlot(PROP_LIST_STYLE_TYPE, weight)) {
+                        _.list_style_type = ListStyleType.Disc;
+                        _.has_list_style_string = false;
+                        _.list_style_string_len = 0;
+                        _.custom_list_style_len = 0;
                     }
                 } else if (std.ascii.startsWithIgnoreCase(ltok, "url(")) {
                     if (_.tryClaimSlot(PROP_LIST_STYLE_IMAGE, weight)) {
@@ -18958,7 +18977,7 @@ pub struct Cascade {
             // ::marker counter-reset / counter-increment / counter-set and content resolution
             // ::marker only exists on list-item boxes; avoid running marker counter ops on html/body/ol.
             pre_marker_scope_base = stack.count;
-            const has_marker_box = !is_contents && (st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0));
+            const has_marker_box = !is_contents && !st.has_marker_content_none && (st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0));
             if (has_marker_box) {
                 if (st.marker_counter_reset_count > 0) {
                     has_marker_reset = true;
@@ -19957,7 +19976,11 @@ pub struct Cascade {
             st.has_marker_content_none = true;
             st.has_marker_content = false;
             st.marker_content_expr_len = 0;
-        } else if (mv.len > 0 && !std.ascii.eqlIgnoreCase(mv, "normal")) {
+        } else if (std.ascii.eqlIgnoreCase(mv, "normal")) {
+            st.has_marker_content_none = false;
+            st.has_marker_content = false;
+            st.marker_content_expr_len = 0;
+        } else if (mv.len > 0) {
             st.has_marker_content_none = false;
             st.has_marker_content = true;
             const take = @min(mv.len, 128);

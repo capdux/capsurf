@@ -4330,6 +4330,72 @@ fn clearAllValueOverrides(ctx: *JSContext, st: JSValue) {
     }
 }
 
+fn clearAllStyleOverrides(ctx: *JSContext, st: JSValue) {
+    if (!jsIsObj(st)) return;
+    unsafe {
+        * = JS_SetPropertyStr(ctx, st, "override_bold", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_italic", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_underline", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_strikethrough", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_subscript", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "override_superscript", jsNull());
+    }
+}
+
+fn recordOverrideRange(ctx: *JSContext, st: JSValue, range: JSValue) {
+    if (!jsIsObj(st) || !jsIsObj(range)) return;
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    const eo = getPropInt(ctx, range, "endOffset", 0);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, st, "override_sc", sc);
+        * = JS_SetPropertyStr(ctx, st, "override_ec", ec);
+        * = JS_SetPropertyStr(ctx, st, "override_so", jsInt(so));
+        * = JS_SetPropertyStr(ctx, st, "override_eo", jsInt(eo));
+    }
+}
+
+fn syncOverridesWithRange(ctx: *JSContext, st: JSValue, range: JSValue) {
+    if (!jsIsObj(st) || !jsIsObj(range)) return;
+    const prev_sc = getPropCStr(ctx, st, "override_sc");
+    const prev_ec = getPropCStr(ctx, st, "override_ec");
+    defer JS_FreeValue(ctx, prev_sc);
+    defer JS_FreeValue(ctx, prev_ec);
+    if (!jsIsObj(prev_sc) || !jsIsObj(prev_ec)) return;
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    const eo = getPropInt(ctx, range, "endOffset", 0);
+    const prev_so = getPropInt(ctx, st, "override_so", -1);
+    const prev_eo = getPropInt(ctx, st, "override_eo", -1);
+    if (!jsStrictEq(sc, prev_sc) || !jsStrictEq(ec, prev_ec) || so != prev_so || eo != prev_eo) {
+        clearAllStyleOverrides(ctx, st);
+        clearAllValueOverrides(ctx, st);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, st, "override_sc", jsNull());
+            * = JS_SetPropertyStr(ctx, st, "override_ec", jsNull());
+        }
+    }
+}
+
+fn rangeHasEditableTextNodes(ctx: *JSContext, range: JSValue): bool {
+    if (!jsIsObj(range)) return false;
+    let texts = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &texts);
+    collectRangeTextNodes(ctx, range, &texts);
+    let i: usize = 0;
+    while (i < texts.items.len) : (i += 1) {
+        const t = texts.items[i];
+        if (!isNodeEditable(ctx, t)) continue;
+        if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
+        return true;
+    }
+    return false;
+}
+
 fn getValueOverrideSlice(ctx: *JSContext, st: JSValue, cmd: []const u8, alloc: std.mem.Allocator): ([]u8)? {
     if (!jsIsObj(st)) return null;
     const prop = valueOverridePropName(cmd) orelse return null;
@@ -4834,6 +4900,45 @@ fn isPureConvertibleStyleElem(ctx: *JSContext, elem: JSValue, tag: []const u8, c
     return false;
 }
 
+fn isNegatingStyleSpanForCmd(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []const u8): bool {
+    if (!std.mem.eql(u8, tag, "span")) return false;
+    const style_obj = getPropCStr(ctx, elem, "style");
+    defer JS_FreeValue(ctx, style_obj);
+    if (!jsIsObj(style_obj)) return false;
+    const alloc = std.heap.c_allocator;
+    if (std.mem.eql(u8, cmd, "bold")) {
+        const fw = getPropCStr(ctx, style_obj, "fontWeight");
+        defer JS_FreeValue(ctx, fw);
+        if (jsToBool(ctx, fw)) {
+            if (s := valueToLowerSlice(ctx, fw, alloc)) {
+                defer alloc.free(s);
+                if (std.mem.eql(u8, s, "normal") || std.mem.eql(u8, s, "lighter")) return true;
+                let fval: f64 = 0.0;
+                if (JS_ToFloat64(ctx, &fval, fw) == 0 && fval > 0.0 && fval < 600.0) return true;
+            }
+        }
+    } else if (std.mem.eql(u8, cmd, "italic")) {
+        const fs = getPropCStr(ctx, style_obj, "fontStyle");
+        defer JS_FreeValue(ctx, fs);
+        if (jsToBool(ctx, fs)) {
+            if (s := valueToLowerSlice(ctx, fs, alloc)) {
+                defer alloc.free(s);
+                if (std.mem.eql(u8, s, "normal")) return true;
+            }
+        }
+    } else if (std.mem.eql(u8, cmd, "underline") || std.mem.eql(u8, cmd, "strikethrough")) {
+        const td = getPropCStr(ctx, style_obj, "textDecoration");
+        defer JS_FreeValue(ctx, td);
+        if (jsToBool(ctx, td)) {
+            if (s := valueToLowerSlice(ctx, td, alloc)) {
+                defer alloc.free(s);
+                if (std.mem.eql(u8, s, "none")) return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, selected_opt: (*const std.ArrayListUnmanaged(JSValue))?, style_with_css: bool) {
     if (!jsIsObj(node)) return;
     const alloc = std.heap.c_allocator;
@@ -4846,8 +4951,14 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
         const next = getPropCStr(ctx, cur, "parentNode");
         const tag = getNodeTagLower(ctx, cur, alloc);
         const matches_tag = isStyleTagForCmd(tag, cmd) || isStyleSpanForCmd(ctx, cur, tag, cmd);
-        const is_non_unwrap = !matches_tag && isNonUnwrappableStyledElem(tag, cmd);
+        const is_negating = !matches_tag && isNegatingStyleSpanForCmd(ctx, cur, tag, cmd);
+        const is_non_unwrap = !matches_tag && !is_negating && isNonUnwrappableStyledElem(tag, cmd);
         if (tag.len > 0) alloc.free(tag);
+        if (is_negating) {
+            JS_FreeValue(ctx, cur);
+            JS_FreeValue(ctx, next);
+            return;
+        }
         if (is_non_unwrap) {
             // Wrap node in <span style="font-style:normal"> or <span style="font-weight:normal">
             const n_parent = getPropCStr(ctx, node, "parentNode");
@@ -5840,6 +5951,15 @@ fn ancestorMatchesInlineValue(ctx: *JSContext, elem: JSValue, cmd: []const u8, v
 
 fn elemHasOwnInlineValueProp(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []const u8, alloc: std.mem.Allocator): bool {
     if (!jsIsObj(elem)) return false;
+    if (std.mem.eql(u8, cmd, "fontname")) {
+        if (std.mem.eql(u8, tag, "tt") || std.mem.eql(u8, tag, "code") ||
+            std.mem.eql(u8, tag, "kbd") || std.mem.eql(u8, tag, "samp") ||
+            std.mem.eql(u8, tag, "pre") || std.mem.eql(u8, tag, "listing") ||
+            std.mem.eql(u8, tag, "plaintext") || std.mem.eql(u8, tag, "xmp"))
+        {
+            return true;
+        }
+    }
     if (std.mem.eql(u8, tag, "font")) {
         if (std.mem.eql(u8, cmd, "fontname")) {
             if (v := callGetAttributeExact(ctx, elem, "face", alloc)) {
@@ -6813,6 +6933,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         const range = getActiveEditingRange(ctx, this_val);
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsBool(false);
+        syncOverridesWithRange(ctx, st, range);
 
         const r_sc = getPropCStr(ctx, range, "startContainer");
         const r_ec = getPropCStr(ctx, range, "endContainer");
@@ -7051,12 +7172,13 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         const range = getActiveEditingRange(ctx, this_val);
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsNewString(ctx, "");
+        syncOverridesWithRange(ctx, st, range);
         const sc_o = getPropCStr(ctx, range, "startContainer");
         const ec_o = getPropCStr(ctx, range, "endContainer");
         const is_col = jsStrictEq(sc_o, ec_o) && getPropInt(ctx, range, "startOffset", 0) == getPropInt(ctx, range, "endOffset", 0);
         JS_FreeValue(ctx, sc_o);
         JS_FreeValue(ctx, ec_o);
-        if (is_col) {
+        if (is_col || !rangeHasEditableTextNodes(ctx, range)) {
             if (ov := getValueOverrideSlice(ctx, st, "fontname", alloc)) {
                 defer alloc.free(ov);
                 return jsNewString(ctx, ov);
@@ -7087,12 +7209,13 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         const range = getActiveEditingRange(ctx, this_val);
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsNewString(ctx, "");
+        syncOverridesWithRange(ctx, st, range);
         const sc_o = getPropCStr(ctx, range, "startContainer");
         const ec_o = getPropCStr(ctx, range, "endContainer");
         const is_col = jsStrictEq(sc_o, ec_o) && getPropInt(ctx, range, "startOffset", 0) == getPropInt(ctx, range, "endOffset", 0);
         JS_FreeValue(ctx, sc_o);
         JS_FreeValue(ctx, ec_o);
-        if (is_col) {
+        if (is_col || !rangeHasEditableTextNodes(ctx, range)) {
             if (ov := getValueOverrideSlice(ctx, st, "fontsize", alloc)) {
                 defer alloc.free(ov);
                 return jsNewString(ctx, ov);
@@ -7119,12 +7242,13 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         const range = getActiveEditingRange(ctx, this_val);
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsNewString(ctx, "");
+        syncOverridesWithRange(ctx, st, range);
         const sc_o = getPropCStr(ctx, range, "startContainer");
         const ec_o = getPropCStr(ctx, range, "endContainer");
         const is_col = jsStrictEq(sc_o, ec_o) && getPropInt(ctx, range, "startOffset", 0) == getPropInt(ctx, range, "endOffset", 0);
         JS_FreeValue(ctx, sc_o);
         JS_FreeValue(ctx, ec_o);
-        if (is_col) {
+        if (is_col || !rangeHasEditableTextNodes(ctx, range)) {
             if (ov := getValueOverrideSlice(ctx, st, cmd, alloc)) {
                 defer alloc.free(ov);
                 const norm = normalizeColorForCommand(ov, alloc);
@@ -7527,6 +7651,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const style_with_css_s = jsToBool(ctx, swc_v_s);
         JS_FreeValue(ctx, swc_v_s);
 
+        syncOverridesWithRange(ctx, st, range);
         const sc_so = getPropInt(ctx, range, "startOffset", 0);
         const ec_eo = getPropInt(ctx, range, "endOffset", 0);
         if (jsStrictEq(sc, ec) && sc_so == ec_eo) {
@@ -7536,9 +7661,9 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 cur_state = ov;
             }
             setStyleOverride(ctx, st, cmd, !cur_state);
+            recordOverrideRange(ctx, st, range);
             return jsBool(true);
         }
-        clearStyleOverride(ctx, st, cmd);
 
         // Check if all editable text nodes in range are ALREADY styled -> toggle OFF
         let pre_texts = std.ArrayListUnmanaged(JSValue).empty;
@@ -7556,6 +7681,16 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 break;
             }
         }
+        if (!any_editable_t) {
+            let cur_state = isNodeStyledForCommand(ctx, sc, cmd);
+            if (ov := getStyleOverride(ctx, st, cmd)) {
+                cur_state = ov;
+            }
+            setStyleOverride(ctx, st, cmd, !cur_state);
+            recordOverrideRange(ctx, st, range);
+            return jsBool(true);
+        }
+        clearStyleOverride(ctx, st, cmd);
         if (any_editable_t && all_styled_t) {
             const r_so_off = getPropInt(ctx, range, "startOffset", 0);
             const r_eo_off = getPropInt(ctx, range, "endOffset", 0);
@@ -7906,11 +8041,13 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (vs := valueToSlice(ctx, value, alloc)) val_s = vs;
         }
         defer if (val_s.len > 0) alloc.free(val_s);
+        syncOverridesWithRange(ctx, st, range);
         const so_v = getPropInt(ctx, range, "startOffset", 0);
         const eo_v = getPropInt(ctx, range, "endOffset", 0);
-        if (jsStrictEq(sc, ec) && so_v == eo_v) {
+        if ((jsStrictEq(sc, ec) && so_v == eo_v) || !rangeHasEditableTextNodes(ctx, range)) {
             if (val_s.len > 0) {
                 setValueOverride(ctx, st, cmd, val_s);
+                recordOverrideRange(ctx, st, range);
             }
             return jsBool(val_s.len > 0);
         }

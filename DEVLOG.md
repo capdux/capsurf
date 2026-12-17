@@ -306,3 +306,7 @@
 ### Phase 1797 — 突破 **`90.71%`** (`10,698 / 11,795`, `FAIL = 1,097 < 1,100`!) (2026-12-18)
 - **`wasm/jsapi/esm-integration/` 原生 ES 模块化打通（`+5 PASS / 0 回退`）**：补齐 `.wasm` Export Section 解析、QuickJS ES 模块循环链接、`WebAssembly.namespaceInstance`、`v128` TDZ (`JS_UNINITIALIZED`) 与 `import.source` / `import source` source-phase 支持，`exports` / `js-wasm-cycle` / `reserved-import-names` / `source-phase` / `wasm-import-wasm-export` 全部一次转绿。
 - **`shadow-dom/` `offsetParent` + `TouchEvent` 跨 Shadow 重定向（`+2 PASS`）**：扣除祖先 `transform` 平移并严格按 flat-tree 校验 `offsetParent`，补齐 `Touch.target` 跨 Shadow 重定向，`offsetParent-across-shadow-boundaries` (`22/22`) 与 `touch-event-retargeting-leak` (`1/1`) 转绿；全库 `PASS` 升至 **`10,698 / 11,795 (90.71%)`**，`FAIL` 首次跌破 `1,100`（`1,097`），`TIMEOUT = 0`。
+
+### Phase 1798 — `editing/run/` +24 子测试零回退 (`subtests PASS = 1,647,130`) (2026-12-18)
+- **`editing_modelcontext_impl.cp`**：修复 `fontname` 等宽标签外包、选区变更清理陈旧 Override 与否定样式 `<span>` 截断剥离，`fontname` (+9)、`bold` (+9)、`backcolor` (+3)、`forecolor` (+3) 共增 **+24 子测试 / 0 回退**。
+- **`cascade.cp`**：修复 `list-style(-type)` 全局关键字落入自定义名称与 `::marker { content: none/normal }` 计数器判定，182 个 `css/css-lists/` 用例零回退。
