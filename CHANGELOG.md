@@ -388,3 +388,8 @@
 - `src/js/impl/fragment_shadow_impl.cp`: Collect removed `<slot>` subtrees in `qjs_df_remove_child` and notify `host._pendingSlotSet` (`shadow-dom/imperative-slot-api-slotchange.html` `11/13 → 13/13 PASS`).
 - `src/js/impl/dom_binding_tail_impl.cp`: Implement shadow-aware `offsetLeft`/`offsetTop` getters on `HTMLElement.prototype` (`offsetParent-across-shadow-boundaries.html` `16/22 → 18/22`).
 - `test/stats.md`: Updated via `stats_db.py` (`PASS=10,676/11,795 = 90.51%`, `FAIL=1,119`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,059`).
+
+### Phase 1792 — `RemoteContextHelper` & Iframe Sandbox Top-Nav 10-File Cluster Slam (`90.60%`!) (2026-12-18)
+- `src/eval/wpt_native_runner.cp`: Implement `/common/dispatcher/dispatcher.py`, `/remote-context-helper/resources/executor-window.py`, `/support/download_stash.py`, `__capsurf_open_popup`, and `allow-downloads` sandbox checks.
+- `src/js/impl/html_image_iframe_impl.cp`: Support `_isTopLevelPopup` and `CSP sandbox` header propagation (`iframe_sandbox_anchor_download_allow_downloads.tentative.html` `6/6 PASS`, `sandbox-top-navigation-*.tentative.sub.window.html` `9/10 PASS` — **+10 PASS / +15 subtests / 0 reg**).
+- `test/stats.md`: Updated via `stats_db.py` (`PASS=10,686/11,795 = 90.60%`, `FAIL=1,109`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,070`).

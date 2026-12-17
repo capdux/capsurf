@@ -2521,9 +2521,13 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\      depth++;
             \\      var fe = null;
             \\      try { fe = (cur.document && cur.document._iframeElement) || null; } catch (e) {}
-            \\      if (fe && fe.hasAttribute && fe.hasAttribute("sandbox")) {
+            \\      var cspSb = null;
+            \\      try { cspSb = (cur.document && cur.document._cspSandbox !== undefined) ? cur.document._cspSandbox : (fe && fe._cspSandbox !== undefined ? fe._cspSandbox : null); } catch (e) {}
+            \\      if ((fe && fe.hasAttribute && fe.hasAttribute("sandbox")) || cspSb !== null) {
             \\        sawSandbox = true;
-            \\        var rawSb = String(fe.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\        var rawSb = (fe && fe.hasAttribute && fe.hasAttribute("sandbox"))
+            \\          ? String(fe.getAttribute("sandbox") || "").trim().toLowerCase()
+            \\          : String(cspSb || "").trim().toLowerCase();
             \\        var toks = rawSb ? rawSb.split(/\s+/) : [];
             \\        if (toks.indexOf("allow-top-navigation") === -1) {
             \\          if (toks.indexOf("allow-top-navigation-by-user-activation") === -1) {
@@ -3995,6 +3999,13 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        var sb = String(iframeEl.getAttribute("sandbox") || "").trim().toLowerCase();
             \\        if (!sb || sb.split(/\s+/).indexOf("allow-same-origin") === -1) return true;
             \\      }
+            \\      var csb = (iframeEl && iframeEl._cspSandbox !== undefined && iframeEl._cspSandbox !== null)
+            \\        ? iframeEl._cspSandbox
+            \\        : ((contentWindow && contentWindow.document && contentWindow.document._cspSandbox !== undefined) ? contentWindow.document._cspSandbox : null);
+            \\      if (csb !== null) {
+            \\        var csbStr = String(csb || "").trim().toLowerCase();
+            \\        if (!csbStr || csbStr.split(/\s+/).indexOf("allow-same-origin") === -1) return true;
+            \\      }
             \\    } catch (e) {}
             \\    return false;
             \\  }
@@ -4032,9 +4043,13 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\            d++;
             \\            var fe = null;
             \\            try { fe = (cur.document && cur.document._iframeElement) || cur._frameElement || null; } catch (e) {}
-            \\            if (fe && fe.hasAttribute && fe.hasAttribute("sandbox")) {
+            \\            var cspSb = null;
+            \\            try { cspSb = (cur.document && cur.document._cspSandbox !== undefined) ? cur.document._cspSandbox : (fe && fe._cspSandbox !== undefined ? fe._cspSandbox : null); } catch (e) {}
+            \\            if ((fe && fe.hasAttribute && fe.hasAttribute("sandbox")) || cspSb !== null) {
             \\              sawSb = true;
-            \\              var rawSb = String(fe.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\              var rawSb = (fe && fe.hasAttribute && fe.hasAttribute("sandbox"))
+            \\                ? String(fe.getAttribute("sandbox") || "").trim().toLowerCase()
+            \\                : String(cspSb || "").trim().toLowerCase();
             \\              var toks = rawSb ? rawSb.split(/\s+/) : [];
             \\              if (toks.indexOf("allow-top-navigation") === -1) {
             \\                if (toks.indexOf("allow-top-navigation-by-user-activation") === -1) {
@@ -4082,6 +4097,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  var rawContentWindow = {
             \\    document: initialDoc,
             \\    get parent() {
+            \\      if (iframeEl && iframeEl._isTopLevelPopup) return contentWindow;
             \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || rawContentWindow._detached) return null;
             \\      if (iframeEl.ownerDocument && iframeEl.ownerDocument === contentWindow.document) return null;
             \\      if (parentWin && (parentWin._detached || parentWin.parent === null)) return null;
@@ -4090,6 +4106,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      return parentWin;
             \\    },
             \\    get top() {
+            \\      if (iframeEl && iframeEl._isTopLevelPopup) return contentWindow;
             \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || rawContentWindow._detached) return null;
             \\      if (!parentWin || parentWin._detached) return null;
             \\      var topWin = parentWin.top;
@@ -4135,7 +4152,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (callerWin && callerWin !== contentWindow && !isSameOriginDomainWin(callerWin, contentWindow)) {
             \\        throw new DOMException("Blocked a frame with origin from accessing a cross-origin frame.", "SecurityError");
             \\      }
-            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached) return null;
+            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || iframeEl._isTopLevelPopup) return null;
             \\      if (parentWin && parentWin !== contentWindow && !isSameOriginDomainWin(contentWindow, parentWin)) {
             \\        return null;
             \\      }
@@ -5302,6 +5319,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        var finalResUrl = (res && res.url) ? String(res.url) : resolvedUrl;
             \\        var ct = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-type") : null;
             \\        var rp = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("referrer-policy") : null;
+            \\        var cspHdr = (res && res.headers && typeof res.headers.get === "function") ? res.headers.get("content-security-policy") : null;
             \\        var mimeInfo = (ct && typeof globalThis.__capsurf_extractMimeInfo === "function") ? globalThis.__capsurf_extractMimeInfo(ct) : null;
             \\        var headerMime = mimeInfo ? (mimeInfo.essence || null) : (ct ? String(ct).split(";")[0].trim().toLowerCase() : null);
             \\        var rawCs = mimeInfo ? mimeInfo.charset : ((ct && typeof globalThis.__capsurf_extractCharsetFromContentType === "function") ? globalThis.__capsurf_extractCharsetFromContentType(ct) : null);
@@ -5341,11 +5359,11 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\            } else {
             \\              for (var bi3 = 0; bi3 < bytes.length; bi3++) txt += String.fromCharCode(bytes[bi3]);
             \\            }
-            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, finalUrl: finalResUrl };
+            \\            return { html: txt, charset: charset || null, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, finalUrl: finalResUrl };
             \\          });
             \\        }
             \\        return res.text().then(function (txt) {
-            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, finalUrl: finalResUrl };
+            \\          return { html: txt, charset: headerCharset, mimeType: headerMime, referrerPolicy: rp, cspHeader: cspHdr, finalUrl: finalResUrl };
             \\        });
             \\      }).catch(function (err) {
             \\        var fallbackMethod = (navOpts && navOpts.method) ? String(navOpts.method) : "GET";
@@ -5419,6 +5437,14 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      if (result && result.referrerPolicy) {
             \\        if (iframeEl._contentWindow) iframeEl._contentWindow.__capsurf_referrer_policy = result.referrerPolicy;
             \\        if (iframeEl._contentDocument) iframeEl._contentDocument._referrerPolicy = result.referrerPolicy;
+            \\      }
+            \\      if (result && result.cspHeader) {
+            \\        var cspMatch = String(result.cspHeader).match(/(?:^|;)\s*sandbox(?:\s+([^;]*))?(?:;|$)/i);
+            \\        if (cspMatch) {
+            \\          var cspSbVal = (cspMatch[1] || "").trim();
+            \\          iframeEl._cspSandbox = cspSbVal;
+            \\          if (iframeEl._contentDocument) iframeEl._contentDocument._cspSandbox = cspSbVal;
+            \\        }
             \\      }
             \\      if (typeof setTimeout === "function") {
             \\        setTimeout(function () {

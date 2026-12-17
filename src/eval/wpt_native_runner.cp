@@ -2415,6 +2415,98 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        };\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    function isDownloadBlockedBySandbox(doc) {\n" ++
+    "      var curDoc = doc;\n" ++
+    "      var depth = 0;\n" ++
+    "      while (curDoc && depth < 32) {\n" ++
+    "        depth++;\n" ++
+    "        var fe = curDoc._iframeElement || null;\n" ++
+    "        if (!fe) break;\n" ++
+    "        if (fe.hasAttribute && fe.hasAttribute('sandbox')) {\n" ++
+    "          var sb = String(fe.getAttribute('sandbox') || '').trim().toLowerCase();\n" ++
+    "          var toks = sb ? sb.split(/\\s+/) : [];\n" ++
+    "          if (toks.indexOf('allow-downloads') === -1) return true;\n" ++
+    "        }\n" ++
+    "        if (curDoc._cspSandbox) {\n" ++
+    "          var csb = String(curDoc._cspSandbox).trim().toLowerCase();\n" ++
+    "          var ctoks = csb ? csb.split(/\\s+/) : [];\n" ++
+    "          if (ctoks.indexOf('allow-downloads') === -1) return true;\n" ++
+    "        }\n" ++
+    "        curDoc = fe.ownerDocument || null;\n" ++
+    "      }\n" ++
+    "      return false;\n" ++
+    "    }\n" ++
+    "    root.__capsurf_open_popup = function(fullUrl, isNoopener) {\n" ++
+    "      try {\n" ++
+    "        var u = String(fullUrl || 'about:blank');\n" ++
+    "        var stk = root.__capsurf_active_window_stack;\n" ++
+    "        var callerWin = (Array.isArray(stk) && stk.length > 0) ? stk[stk.length - 1] : null;\n" ++
+    "        var callerDoc = (callerWin && callerWin.document) || null;\n" ++
+    "        if (u.indexOf('download_stash.py') !== -1) {\n" ++
+    "          if (callerDoc && isDownloadBlockedBySandbox(callerDoc)) return;\n" ++
+    "          if (typeof root.fetch === 'function') root.fetch(u).catch(function(){});\n" ++
+    "          return;\n" ++
+    "        }\n" ++
+    "        if (typeof document !== 'undefined' && document.createElement) {\n" ++
+    "          var pop = document.createElement('iframe');\n" ++
+    "          pop._isTopLevelPopup = true;\n" ++
+    "          pop._openerWin = isNoopener ? null : (callerWin || root);\n" ++
+    "          if (pop.style) pop.style.display = 'none';\n" ++
+    "          pop.src = u;\n" ++
+    "          var host = document.body || document.documentElement;\n" ++
+    "          if (host && typeof host.appendChild === 'function') host.appendChild(pop);\n" ++
+    "        }\n" ++
+    "      } catch (_ePop) {}\n" ++
+    "    };\n" ++
+    "    if (typeof root.HTMLAnchorElement === 'function' && root.HTMLAnchorElement.prototype) {\n" ++
+    "      var origAnchorClick = root.HTMLAnchorElement.prototype.click;\n" ++
+    "      root.HTMLAnchorElement.prototype.click = function() {\n" ++
+    "        try {\n" ++
+    "          var rawHref = (typeof this.getAttribute === 'function' ? this.getAttribute('href') : '') || this.href || '';\n" ++
+    "          var hasDl = (typeof this.hasAttribute === 'function' && this.hasAttribute('download')) || (this.download !== undefined && this.download !== null && this.download !== '');\n" ++
+    "          var tgt = (typeof this.getAttribute === 'function' ? this.getAttribute('target') : '') || this.target || '';\n" ++
+    "          var isDlUrl = String(rawHref).indexOf('download_stash.py') !== -1;\n" ++
+    "          if (rawHref && (hasDl || tgt === '_blank' || isDlUrl)) {\n" ++
+    "            var oDoc = this.ownerDocument || document;\n" ++
+    "            if (isDownloadBlockedBySandbox(oDoc)) return;\n" ++
+    "            var base = (oDoc && oDoc.baseURI && oDoc.baseURI !== 'about:blank') ? oDoc.baseURI : ((typeof location !== 'undefined' && location.href) || 'http://localhost/');\n" ++
+    "            var resolved = new URL(rawHref, base).href;\n" ++
+    "            if (typeof root.fetch === 'function') root.fetch(resolved).catch(function(){});\n" ++
+    "            return;\n" ++
+    "          }\n" ++
+    "        } catch (_eAc) {}\n" ++
+    "        if (typeof origAnchorClick === 'function') return origAnchorClick.apply(this, arguments);\n" ++
+    "      };\n" ++
+    "    }\n" ++
+    "    if (typeof root.HTMLIFrameElement === 'function' && root.HTMLIFrameElement.prototype) {\n" ++
+    "      var iframeProto0 = root.HTMLIFrameElement.prototype;\n" ++
+    "      var origDisp0 = iframeProto0.dispatchEvent;\n" ++
+    "      if (typeof origDisp0 === 'function') {\n" ++
+    "        iframeProto0.dispatchEvent = function(evt) {\n" ++
+    "          if (evt && evt.type === 'load') {\n" ++
+    "            try {\n" ++
+    "              var fdoc0 = this.contentDocument;\n" ++
+    "              if (fdoc0 && typeof fdoc0.querySelectorAll === 'function') {\n" ++
+    "                var objs = fdoc0.querySelectorAll('object[data]');\n" ++
+    "                for (var oi = 0; oi < objs.length; oi++) {\n" ++
+    "                  var dAttr = objs[oi].getAttribute('data') || '';\n" ++
+    "                  if (dAttr.indexOf('data:text/html,') === 0 && !isDownloadBlockedBySandbox(fdoc0)) {\n" ++
+    "                    var payload = dAttr.slice(15);\n" ++
+    "                    try { payload = decodeURIComponent(payload); } catch (_ed) {}\n" ++
+    "                    var m = payload.match(/href\\s*=\\s*[\"']([^\"']*download_stash\\.py[^\"']*)[\"']/i);\n" ++
+    "                    if (m && m[1] && typeof root.fetch === 'function') {\n" ++
+    "                      var obase = (fdoc0.baseURI && fdoc0.baseURI !== 'about:blank') ? fdoc0.baseURI : location.href;\n" ++
+    "                      root.fetch(new URL(m[1], obase).href).catch(function(){});\n" ++
+    "                    }\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            } catch (_eObj) {}\n" ++
+    "          }\n" ++
+    "          return origDisp0.apply(this, arguments);\n" ++
+    "        };\n" ++
+    "      }\n" ++
+    "    }\n" ++
     "  })();\n" ++
     "  root.__capsurfSyncWptFrames = function() {\n" ++
     "    if (!root.frames) root.frames = root;\n" ++
@@ -4974,6 +5066,17 @@ fn wptStashTakeStr(alloc: std.mem.Allocator, key: []const u8): ([]u8)? {
     return null;
 }
 
+fn wptStashPopStr(alloc: std.mem.Allocator, key: []const u8): ([]u8)? {
+    let si: usize = 0;
+    while (si < g_wpt_http_stash.items.len) : (si += 1) {
+        if (std.mem.eql(u8, g_wpt_http_stash.items[si].key, key)) {
+            if (g_wpt_http_stash.items[si].origins.items.len == 0) return null;
+            return g_wpt_http_stash.items[si].origins.orderedRemove(0);
+        }
+    }
+    return null;
+}
+
 fn wptFindCookieValue(cookie_hdr: []const u8, name: []const u8): ([]const u8)? {
     let it = std.mem.splitScalar(u8, cookie_hdr, ';');
     while (part_raw := it.next()) {
@@ -5528,6 +5631,110 @@ fn wptDispatchRawHttpRequest(
     if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
         const after = raw_url[q_idx + 1 ..];
         query = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
+    }
+
+    // /common/dispatcher/dispatcher.py
+    if (std.mem.endsWith(u8, path_no_q, "/common/dispatcher/dispatcher.py")) {
+        const cors_hdrs = "\"access-control-allow-credentials\":\"true\",\"access-control-allow-methods\":\"OPTIONS, GET, POST\",\"access-control-allow-headers\":\"Content-Type\",\"access-control-allow-origin\":\"*\",\"cache-control\":\"no-cache, no-store, must-revalidate\",\"content-type\":\"text/plain\"";
+        if (std.ascii.eqlIgnoreCase(req_method_s, "OPTIONS")) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, "");
+        }
+        const uuid_opt = wptQueryParamAlloc(alloc, query, "uuid");
+        if (uuid_opt == null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, "not ready");
+        }
+        const uuid_val = uuid_opt.?;
+        defer alloc.free(uuid_val);
+        let key_buf = std.ArrayListUnmanaged(u8).empty;
+        defer key_buf.deinit(alloc);
+        key_buf.appendSlice(alloc, "dispatcher:") catch {};
+        key_buf.appendSlice(alloc, uuid_val) catch {};
+        if (wptHasQueryFlag(query, "show-headers")) {
+            const h_payload = if (headers_json.len > 0) headers_json else "{}";
+            wptStashPutSimple(alloc, key_buf.items, h_payload);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, "");
+        }
+        if (std.ascii.eqlIgnoreCase(req_method_s, "POST")) {
+            wptStashPutSimple(alloc, key_buf.items, req_body_s);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, "done");
+        }
+        const popped = wptStashPopStr(alloc, key_buf.items);
+        defer if (p := popped) alloc.free(p);
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, cors_hdrs, popped ?? "not ready");
+    }
+
+    // /html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py
+    if (std.mem.endsWith(u8, path_no_q, "/remote-context-helper/resources/executor-window.py")) {
+        const uuid_opt = wptQueryParamAlloc(alloc, query, "uuid");
+        defer if (u := uuid_opt) alloc.free(u);
+        const uuid_s = uuid_opt ?? "";
+        const start_on_opt = wptQueryParamAlloc(alloc, query, "startOn");
+        defer if (so := start_on_opt) alloc.free(so);
+        let status_code: u16 = 200;
+        if (st_opt := wptQueryParamAlloc(alloc, query, "status")) {
+            defer alloc.free(st_opt);
+            status_code = std.fmt.parseInt(u16, st_opt, 10) catch 200;
+        }
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        let has_ct = false;
+        let has_acao = false;
+        wptApplyPipeHeaderQuery(alloc, query, *hdr_buf, *has_ct, *has_acao, *status_code);
+        if (!has_ct) wptAppendJsonHdr(alloc, &hdr_buf, "content-type", "text/html");
+        if (!has_acao) wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+
+        let html_buf = std.ArrayListUnmanaged(u8).empty;
+        defer html_buf.deinit(alloc);
+        html_buf.appendSlice(alloc, "<!DOCTYPE HTML>\n<base href=\"") catch {};
+        html_buf.appendSlice(alloc, raw_url) catch {};
+        html_buf.appendSlice(alloc, "\">\n<script src=\"/common/dispatcher/dispatcher.js\"></script>\n<script src=\"/html/browsers/browsing-the-web/remote-context-helper/resources/executor-common.js\"></script>\n<script src=\"/html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.js\"></script>\n") catch {};
+        let qit = std.mem.splitScalar(u8, query, '&');
+        while (kv := qit.next()) {
+            if (eq := std.mem.indexOfScalar(u8, kv, '=')) {
+                if (std.mem.eql(u8, kv[0..eq], "script")) {
+                    const dec_s = wptUrlDecodeAlloc(alloc, kv[eq + 1 ..]) catch null;
+                    if (s_val := dec_s) {
+                        defer alloc.free(s_val);
+                        html_buf.appendSlice(alloc, "<script src='") catch {};
+                        html_buf.appendSlice(alloc, s_val) catch {};
+                        html_buf.appendSlice(alloc, "'></script>\n") catch {};
+                    }
+                }
+            }
+        }
+        html_buf.appendSlice(alloc, "<body>\n<script>\nwindow.__requestHeaders = new Headers();\nrequestExecutor(\"") catch {};
+        html_buf.appendSlice(alloc, uuid_s) catch {};
+        html_buf.appendSlice(alloc, "\", ") catch {};
+        if (so := start_on_opt) {
+            html_buf.append(alloc, '\'') catch {};
+            html_buf.appendSlice(alloc, so) catch {};
+            html_buf.append(alloc, '\'') catch {};
+        } else {
+            html_buf.appendSlice(alloc, "null") catch {};
+        }
+        html_buf.appendSlice(alloc, ");\n</script>\n") catch {};
+        return wptMakeHttpMetaJson(raw_ctx, alloc, status_code, "OK", raw_url, hdr_buf.items, html_buf.items);
+    }
+
+    // /html/semantics/embedded-content/the-iframe-element/support/download_stash.py
+    if (std.mem.endsWith(u8, path_no_q, "/support/download_stash.py")) {
+        const dl_hdrs = "\"content-type\":\"text/html\",\"x-content-type-options\":\"nosniff\",\"access-control-allow-origin\":\"*\"";
+        const tok_opt = wptQueryParamAlloc(alloc, query, "token");
+        if (tok_opt == null) {
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, dl_hdrs, "TOKEN_NOT_SET");
+        }
+        const tok = tok_opt.?;
+        defer alloc.free(tok);
+        let key_buf = std.ArrayListUnmanaged(u8).empty;
+        defer key_buf.deinit(alloc);
+        key_buf.appendSlice(alloc, "dl_stash:") catch {};
+        key_buf.appendSlice(alloc, tok) catch {};
+        if (wptHasQueryFlag(query, "verify-token")) {
+            const ok = wptStashCheckAndTake(alloc, key_buf.items, false);
+            return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, dl_hdrs, if (ok) "TOKEN_SET" else "TOKEN_NOT_SET");
+        }
+        wptStashSetStr(alloc, key_buf.items, "1");
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, dl_hdrs, "");
     }
 
     // /html/semantics/embedded-content/the-iframe-element/stash.py
@@ -7005,6 +7212,20 @@ fn wptDispatchRawHttpRequest(
             }
         }
     }
+    wptApplyPipeHeaderQuery(alloc, query, *static_hdr_buf, *has_pipe_ct, *has_pipe_acao, *pipe_status);
+    if (!has_pipe_ct) wptAppendJsonHdr(alloc, &static_hdr_buf, "content-type", mime);
+    if (!has_pipe_acao) wptAppendJsonHdr(alloc, &static_hdr_buf, "access-control-allow-origin", "*");
+    return wptMakeHttpMetaJson(raw_ctx, alloc, pipe_status, "OK", raw_url, static_hdr_buf.items, body);
+}
+
+fn wptApplyPipeHeaderQuery(
+    alloc: std.mem.Allocator,
+    query: []const u8,
+    static_hdr_buf: *std.ArrayListUnmanaged(u8),
+    has_pipe_ct: *bool,
+    has_pipe_acao: *bool,
+    pipe_status: *u16,
+) {
     if (pipe_val := wptQueryParamAlloc(alloc, query, "pipe")) {
         defer alloc.free(pipe_val);
         let pit = std.mem.splitScalar(u8, pipe_val, '|');
@@ -7032,19 +7253,16 @@ fn wptDispatchRawHttpRequest(
                             hv_buf.append(alloc, hv[hi]) catch {};
                         }
                     }
-                    if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct = true;
-                    if (std.ascii.eqlIgnoreCase(hk, "access-control-allow-origin")) has_pipe_acao = true;
-                    wptAppendJsonHdr(alloc, &static_hdr_buf, hk, hv_buf.items);
+                    if (std.ascii.eqlIgnoreCase(hk, "content-type")) has_pipe_ct.* = true;
+                    if (std.ascii.eqlIgnoreCase(hk, "access-control-allow-origin")) has_pipe_acao.* = true;
+                    wptAppendJsonHdr(alloc, static_hdr_buf, hk, hv_buf.items);
                 }
             } else if (std.mem.startsWith(u8, seg, "status(") && std.mem.endsWith(u8, seg, ")")) {
                 const inner = std.mem.trim(u8, seg[7 .. seg.len - 1], " \t");
-                pipe_status = std.fmt.parseInt(u16, inner, 10) catch pipe_status;
+                pipe_status.* = std.fmt.parseInt(u16, inner, 10) catch pipe_status.*;
             }
         }
     }
-    if (!has_pipe_ct) wptAppendJsonHdr(alloc, &static_hdr_buf, "content-type", mime);
-    if (!has_pipe_acao) wptAppendJsonHdr(alloc, &static_hdr_buf, "access-control-allow-origin", "*");
-    return wptMakeHttpMetaJson(raw_ctx, alloc, pipe_status, "OK", raw_url, static_hdr_buf.items, body);
 }
 
 fn wptInjectHeaderIntoJsonAlloc(

@@ -290,3 +290,7 @@
 ### Phase 1791 (2026-12-18)
 - 再斩 **`+3 PASS / +8 子测试`** → **`10,676 / 11,795 = 90.51%`**（`FAIL=1,119`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,059`）：`imperative-slot-api-slotchange.html` (`13/13`)、`cross_origin_parentage.sub.html` (`3/3`)、`same_origin_parentage.html` (`3/3`)。
 - 已精准回退引起回退的 `taffy_driver.cp` 与 `html_media_track_impl.cp`。
+
+### Phase 1792 — 突破 **`90.60%`** (`10,686 / 11,795`)！ (2026-12-18)
+- **`RemoteContextHelper` + `sandbox-top-navigation-*` 一发十杀（`+10 PASS / +15 子测试 / 0 回退`）** → **`10,686 / 11,795 = 90.60%`**（`FAIL=1,109`, `TIMEOUT=0`, `PENDING=0`, `subtests PASS=1,647,070`）。
+- 原生打通 `/common/dispatcher/dispatcher.py`、`executor-window.py`、`__capsurf_open_popup`、`_isTopLevelPopup` 与 `CSP sandbox`，一次翻盘 `sandbox-top-navigation-*` `9/10` + `iframe_sandbox_anchor_download_allow_downloads` `6/6`。
