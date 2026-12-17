@@ -3235,7 +3235,10 @@ fn isBlockTagForAlign(tag: []const u8): bool {
         std.mem.eql(u8, tag, "th") ||
         std.mem.eql(u8, tag, "thead") ||
         std.mem.eql(u8, tag, "tr") ||
-        std.mem.eql(u8, tag, "ul");
+        std.mem.eql(u8, tag, "ul") ||
+        std.mem.eql(u8, tag, "xmp") ||
+        std.mem.eql(u8, tag, "listing") ||
+        std.mem.eql(u8, tag, "plaintext");
 }
 
 fn isAllowedChildOfDiv(ctx: *JSContext, node: JSValue): bool {
@@ -3588,6 +3591,9 @@ fn isInlineOnlyBlockTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "h5") ||
         std.mem.eql(u8, tag, "h6") ||
         std.mem.eql(u8, tag, "pre") ||
+        std.mem.eql(u8, tag, "xmp") ||
+        std.mem.eql(u8, tag, "listing") ||
+        std.mem.eql(u8, tag, "plaintext") ||
         std.mem.eql(u8, tag, "dt") ||
         std.mem.eql(u8, tag, "address") ||
         std.mem.eql(u8, tag, "legend");
@@ -3645,6 +3651,55 @@ fn stripAlignFromSingleElem(ctx: *JSContext, node: JSValue, allow_unwrap: bool):
     return false;
 }
 
+fn findDirectChildIndexForJustify(ctx: *JSContext, parent: JSValue, kids: []const JSValue, node: JSValue): i32 {
+    if (!jsIsObj(node)) return -1;
+    let cur = JS_DupValue(ctx, node);
+    while (jsIsObj(cur)) {
+        const p = getPropCStr(ctx, cur, "parentNode");
+        if (jsStrictEq(p, parent)) {
+            JS_FreeValue(ctx, p);
+            let i: usize = 0;
+            while (i < kids.len) : (i += 1) {
+                if (jsStrictEq(kids[i], cur)) {
+                    JS_FreeValue(ctx, cur);
+                    return @as(i32, @intCast(i));
+                }
+            }
+            JS_FreeValue(ctx, cur);
+            return -1;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return -1;
+}
+
+fn isNodeStillConnectedForJustify(ctx: *JSContext, node: JSValue): bool {
+    if (!jsIsObj(node)) return false;
+    const ic = getPropCStr(ctx, node, "isConnected");
+    defer JS_FreeValue(ctx, ic);
+    if (!jsIsUndefined(ic)) {
+        return jsToBool(ctx, ic);
+    }
+    const pn = getPropCStr(ctx, node, "parentNode");
+    const ok = jsIsObj(pn);
+    JS_FreeValue(ctx, pn);
+    return ok;
+}
+
+fn getNodeMaxOffsetForJustify(ctx: *JSContext, node: JSValue): i32 {
+    if (!jsIsObj(node)) return 0;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    if (nt == 3 || nt == 4 || nt == 7 || nt == 8) {
+        return getPropInt(ctx, node, "length", 0);
+    }
+    const cn = getPropCStr(ctx, node, "childNodes");
+    const len = getPropInt(ctx, cn, "length", 0);
+    JS_FreeValue(ctx, cn);
+    return len;
+}
+
 fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []const u8) {
     const alloc = std.heap.c_allocator;
     const sc = getPropCStr(ctx, range, "startContainer");
@@ -3653,6 +3708,14 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
     defer JS_FreeValue(ctx, ec);
     const so = getPropInt(ctx, range, "startOffset", 0);
     const eo = getPropInt(ctx, range, "endOffset", 0);
+
+    let saved_sc = JS_DupValue(ctx, sc);
+    let saved_so = so;
+    let saved_ec = JS_DupValue(ctx, ec);
+    let saved_eo = eo;
+    defer JS_FreeValue(ctx, saved_sc);
+    defer JS_FreeValue(ctx, saved_ec);
+    let dom_mutated = false;
 
     // Resolve start/end boundary nodes as direct children of a common container
     let parent = jsNull();
@@ -3733,21 +3796,37 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
         if (found_i < 0) return;
         start_idx = found_i;
         end_idx = found_i + 1;
-    } else if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
-        let found_i: i32 = -1;
-        let i: usize = 0;
-        while (i < kids.items.len) : (i += 1) {
-            if (jsStrictEq(kids.items[i], sc)) {
-                found_i = @as(i32, @intCast(i));
-                break;
-            }
+    } else if (jsStrictEq(sc, ec)) {
+        if (jsStrictEq(sc, parent)) {
+            start_idx = so;
+            end_idx = if (eo > so) eo else so + 1;
+        } else {
+            const found_i = findDirectChildIndexForJustify(ctx, parent, kids.items, sc);
+            if (found_i < 0) return;
+            start_idx = found_i;
+            end_idx = found_i + 1;
         }
-        if (found_i < 0) return;
-        start_idx = found_i;
-        end_idx = found_i + 1;
-    } else if (!jsStrictEq(sc, ec)) {
-        start_idx = 0;
-        end_idx = @as(i32, @intCast(kids.items.len));
+    } else {
+        let si_found: i32 = -1;
+        if (jsStrictEq(sc, parent)) {
+            si_found = so;
+        } else {
+            si_found = findDirectChildIndexForJustify(ctx, parent, kids.items, sc);
+        }
+        let ei_found: i32 = -1;
+        if (jsStrictEq(ec, parent)) {
+            ei_found = eo;
+        } else {
+            const ei_raw = findDirectChildIndexForJustify(ctx, parent, kids.items, ec);
+            if (ei_raw >= 0) ei_found = ei_raw + 1;
+        }
+        if (si_found >= 0 && ei_found >= 0) {
+            start_idx = si_found;
+            end_idx = ei_found;
+        } else {
+            start_idx = 0;
+            end_idx = @as(i32, @intCast(kids.items.len));
+        }
     }
 
     const klen = @as(i32, @intCast(kids.items.len));
@@ -3783,6 +3862,17 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
             const moved_cnt = klen;
             const unwrapped = stripAlignFromSingleElem(ctx, parent, true);
             if (unwrapped) {
+                dom_mutated = true;
+                if (jsStrictEq(saved_sc, parent)) {
+                    JS_FreeValue(ctx, saved_sc);
+                    saved_sc = JS_DupValue(ctx, gp);
+                    saved_so = p_idx + saved_so;
+                }
+                if (jsStrictEq(saved_ec, parent)) {
+                    JS_FreeValue(ctx, saved_ec);
+                    saved_ec = JS_DupValue(ctx, gp);
+                    saved_eo = p_idx + saved_eo;
+                }
                 JS_FreeValue(ctx, parent);
                 parent = gp;
                 freeJSValueList(ctx, &kids);
@@ -3867,6 +3957,12 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
 
         let wrapper = reused_div;
         const is_new = !jsIsObj(wrapper);
+        let base_len: i32 = 0;
+        if (!is_new) {
+            const wcn = getPropCStr(ctx, wrapper, "childNodes");
+            base_len = getPropInt(ctx, wcn, "length", 0);
+            JS_FreeValue(ctx, wcn);
+        }
         if (is_new) {
             const div_tag = jsNewString(ctx, "div");
             let ce_args: [1]JSValue = [div_tag];
@@ -3882,6 +3978,27 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
             if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
         }
 
+        if (jsStrictEq(saved_sc, parent)) {
+            if (saved_so >= idx && saved_so <= run_end) {
+                JS_FreeValue(ctx, saved_sc);
+                saved_sc = JS_DupValue(ctx, wrapper);
+                saved_so = base_len + (saved_so - idx);
+            } else if (saved_so > run_end) {
+                const delta = (run_end - idx) - (if (is_new) @as(i32, 1) else @as(i32, 0));
+                saved_so -= delta;
+            }
+        }
+        if (jsStrictEq(saved_ec, parent)) {
+            if (saved_eo >= idx && saved_eo <= run_end) {
+                JS_FreeValue(ctx, saved_ec);
+                saved_ec = JS_DupValue(ctx, wrapper);
+                saved_eo = base_len + (saved_eo - idx);
+            } else if (saved_eo > run_end) {
+                const delta = (run_end - idx) - (if (is_new) @as(i32, 1) else @as(i32, 0));
+                saved_eo -= delta;
+            }
+        }
+
         const app_fn = getPropCStr(ctx, wrapper, "appendChild");
         if (JS_IsFunction(ctx, app_fn)) {
             let ri = idx;
@@ -3890,12 +4007,25 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
                 let aa: [1]JSValue = [move_n];
                 const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
                 if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                dom_mutated = true;
             }
         }
         JS_FreeValue(ctx, app_fn);
         JS_FreeValue(ctx, wrapper);
 
         idx = run_end;
+    }
+
+    if (dom_mutated && isNodeStillConnectedForJustify(ctx, saved_sc) && isNodeStillConnectedForJustify(ctx, saved_ec)) {
+        let s_off = saved_so;
+        if (s_off < 0) s_off = 0;
+        const sc_max = getNodeMaxOffsetForJustify(ctx, saved_sc);
+        if (s_off > sc_max) s_off = sc_max;
+        let e_off = saved_eo;
+        if (e_off < 0) e_off = 0;
+        const ec_max = getNodeMaxOffsetForJustify(ctx, saved_ec);
+        if (e_off > ec_max) e_off = ec_max;
+        setRangeEndpoints(ctx, range, saved_sc, s_off, saved_ec, e_off);
     }
 }
 

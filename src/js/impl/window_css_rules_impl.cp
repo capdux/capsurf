@@ -939,10 +939,21 @@ fn wcrIsCssWideKeyword(vl: []const u8): bool {
         wcrEqlIgnoreCase(vl, "revert-layer");
 }
 
+fn wcrHasIfCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 3 <= s.len) : (i += 1) {
+        if (wcrEqlIgnoreCase(s[i .. i + 3], "if(") && (i == 0 || !wcrIsIdentChar(s[i - 1]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 fn wcrHasVarOrEnvCall(s: []const u8): bool {
     return wcrIndexOfIgnoreCase(s, "var(") != null ||
         wcrIndexOfIgnoreCase(s, "env(") != null ||
         wcrIndexOfIgnoreCase(s, "attr(") != null ||
+        wcrHasIfCall(s) ||
         wcrIndexOfIgnoreCase(s, "random-item(") != null ||
         wcrIndexOfIgnoreCase(s, "ident(") != null;
 }

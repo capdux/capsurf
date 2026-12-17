@@ -3826,6 +3826,28 @@ fn rwEvalStyleFeature(st: *VarResolverState, feat_raw: []const u8, depth: i32, o
     if (st.attr_tainted_custom.contains(lhs)) {
         out_tainted.* = true;
     }
+    if (op_kind == 1 && rwEqlIgnoreCase(rhs_raw, "initial")) {
+        const reg = rwGetRegisteredProp(st.ctx, st.global_obj, lhs);
+        defer JS_FreeValue(st.ctx, reg);
+        if (rwIsValidObj(reg)) {
+            const iv_v = rwGetPropStr(st.ctx, reg, "initialValue");
+            defer JS_FreeValue(st.ctx, iv_v);
+            if (!rwIsNullOrUndef(iv_v)) {
+                const iv_s = rwTrim(rwToStringOrEmpty(st.ctx, st.alloc, iv_v));
+                return lhs_val_opt != null && std.mem.eql(u8, rwTrim(lhs_val_opt.?), iv_s);
+            }
+        }
+        return lhs_val_opt == null;
+    }
+    if (op_kind == 1 && rwEqlIgnoreCase(rhs_raw, "inherit")) {
+        const inh_snap = rwGetPropStr(st.ctx, st.computed_map, "_inheritedSnap");
+        defer JS_FreeValue(st.ctx, inh_snap);
+        if (rwIsValidObj(inh_snap) && rwMapHas(st.ctx, inh_snap, lhs)) {
+            const inh_s = rwTrim(rwMapGetStr(st.ctx, st.alloc, inh_snap, lhs) ?? "");
+            return lhs_val_opt != null && std.mem.eql(u8, rwTrim(lhs_val_opt.?), inh_s);
+        }
+        return lhs_val_opt == null;
+    }
     let rhs_tainted = false;
     const rhs_val_opt: ([]const u8)? = if (rwHasVarOrEnvCall(rhs_raw))
         rwSubstituteStrTainted(st, rhs_raw, depth + 1, &rhs_tainted)
@@ -3852,6 +3874,38 @@ fn rwEvalStyleFeature(st: *VarResolverState, feat_raw: []const u8, depth: i32, o
     return false;
 }
 
+fn rwSplitStyleQueryByKw(alloc: std.mem.Allocator, q: []const u8, kw: []const u8): std.ArrayListUnmanaged([]const u8) {
+    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < q.len) : (i += 1) {
+        const ch = q[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < q.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') { d += 1; continue; }
+        if (ch == ')') { if (d > 0) d -= 1; continue; }
+        if (d == 0 && i + kw.len <= q.len && rwEqlIgnoreCase(q[i .. i + kw.len], kw)) {
+            const left_ok = i > 0 && (rwIsWs(q[i - 1]) || q[i - 1] == ')');
+            const right_ok = i + kw.len < q.len && (rwIsWs(q[i + kw.len]) || q[i + kw.len] == '(');
+            if (left_ok && right_ok) {
+                parts.append(alloc, rwTrim(q[start..i])) catch {};
+                i += kw.len;
+                start = i;
+                if (i > 0) i -= 1;
+            }
+        }
+    }
+    if (parts.items.len > 0) {
+        parts.append(alloc, rwTrim(q[start..])) catch {};
+    }
+    return parts;
+}
+
 fn rwEvalStyleQuery(st: *VarResolverState, q_raw: []const u8, depth: i32, out_tainted: *bool): bool {
     let q = rwTrim(q_raw);
     if (q.len == 0) return false;
@@ -3872,6 +3926,22 @@ fn rwEvalStyleQuery(st: *VarResolverState, q_raw: []const u8, depth: i32, out_ta
         }
         if (!wraps_all) break;
         q = rwTrim(q[1 .. q.len - 1]);
+    }
+    const or_parts = rwSplitStyleQueryByKw(st.alloc, q, "or");
+    if (or_parts.items.len > 1) {
+        let any_ok = false;
+        for (op of or_parts.items) {
+            if (rwEvalStyleQuery(st, op, depth, out_tainted)) any_ok = true;
+        }
+        return any_ok;
+    }
+    const and_parts = rwSplitStyleQueryByKw(st.alloc, q, "and");
+    if (and_parts.items.len > 1) {
+        let all_ok = true;
+        for (ap of and_parts.items) {
+            if (!rwEvalStyleQuery(st, ap, depth, out_tainted)) all_ok = false;
+        }
+        return all_ok;
     }
     if (rwStartsWithIgnoreCase(q, "not ") || rwStartsWithIgnoreCase(q, "not(")) {
         return !rwEvalStyleQuery(st, rwTrim(q[3..]), depth, out_tainted);
@@ -4796,6 +4866,8 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                     const iv = rwMapGet(ctx, inh_snap, item.key);
                     rwMapSetVal(ctx, computed_map, item.key, iv);
                     JS_FreeValue(ctx, iv);
+                } else if (rwEqlIgnoreCase(item.key, "background-color")) {
+                    rwMapSetStr(ctx, computed_map, item.key, "rgba(0, 0, 0, 0)");
                 } else {
                     rwMapDelete(ctx, computed_map, item.key);
                 }

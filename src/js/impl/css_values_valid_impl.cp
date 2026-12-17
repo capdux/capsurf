@@ -948,6 +948,10 @@ fn isValidVarCallSyntax(inner: []const u8): bool {
 }
 
 fn isValidCustomDeclValue(raw: []const u8, allow_empty: bool): bool {
+    return isValidCustomDeclValueEx(raw, allow_empty, false);
+}
+
+fn isValidCustomDeclValueEx(raw: []const u8, allow_empty: bool, allow_eof_open_paren: bool): bool {
     if (!allow_empty && raw.len == 0) return false;
     let stack: [64]u8 = undefined;
     let sp: usize = 0;
@@ -1011,7 +1015,14 @@ fn isValidCustomDeclValue(raw: []const u8, allow_empty: bool): bool {
             if ((c == ')' && open != '(') || (c == ']' && open != '[') || (c == '}' && open != '{')) return false;
         }
     }
-    return !in_sq && !in_dq && sp == 0;
+    if (in_sq || in_dq) return false;
+    if (sp == 0) return true;
+    if (!allow_eof_open_paren) return false;
+    let si: usize = 0;
+    while (si < sp) : (si += 1) {
+        if (stack[si] != '(') return false;
+    }
+    return true;
 }
 
 fn isRoundStrategyKw(s: []const u8): bool {
@@ -5133,7 +5144,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return isValidCustomDeclValue(trimmed, false) && isValidIdentFnCalls(trimmed);
     }
     if (containsFuncIgnoreCase(trimmed, "attr") && !std.mem.eql(u8, prop, "content")) {
-        return isValidCustomDeclValue(trimmed, false) && isValidAttrCalls(trimmed);
+        return isValidCustomDeclValueEx(trimmed, false, true) && isValidAttrCalls(trimmed);
     }
     if (containsFuncIgnoreCase(trimmed, "if")) {
         return isValidCustomDeclValue(trimmed, false);
