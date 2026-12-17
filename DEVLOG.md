@@ -322,3 +322,7 @@
 ### Phase 1803 — 突破 **`10,701 / 11,795 (90.72%)`** (`+2 PASS / +160 子测试 / 0 回退`) (2026-12-18)
 - **`css/css-values/` `calc-infinity-nan` 65/65 满分通关 + `calc-mix` +150 子测试**：在 `css_values_valid_impl.cp`、`css_style_decl_impl.cp`、`cssom_style_decl_impl.cp` 补全 `calc-mix()` 语法/维度校验与 `cmSimplifyAll` 化简序列化，`calc-infinity-nan-computed` **`65/65 PASS`**、`calc-mix-computed` `0→46/53`、`calc-mix-serialize` `5→109/128`。
 - **`editing/run/` 键盘导航与空宿主规范化**：在 `window_kbd_focus_impl.cp`、`window_tail_globals_impl.cp` 接入 WebDriver PUA 键码、视觉行 `(x, y)` 光标定位与 `Backspace`/`Delete`/`Cut` 空宿主 `<br>` 补全，`caretnavigation.html` **`2/2 PASS`**、`delete-to-make-editing-host-empty.html` `3→10/12`。全库 **`10,701 / 11,795`**（`FAIL=1,094`, `subtests PASS=1,647,447`）。
+
+### Phase 1804–1805 — Shadow `elementFromPoint` +6 & `subgrid`/`css-lists` 零回退加固 (`subtests PASS = 1,647,453`) (2026-12-18)
+- **`fragment_shadow_impl.cp` + `node_dom_core_impl.cp`**：补全 `currentScript` Shadow 隔离、`<slot>` fallback 命中与 `ShadowRoot.elementFromPoint` retargeting，`DocumentOrShadowRoot-prototype-elementFromPoint.html` 升至 `25/41`（`+6` 子测试 / `0` 回退）。
+- **`taffy_driver.cp` + `layout.cp` + `box_builder.cp`**：补齐垂直书写模式 subgrid 轴交换、`grid-template-areas` 父轨道锁、`inline list-item` 标记与 `::before`/`::after` 计数器发射，全量 `subgrid`（`54/99`）与 `css-lists`（`158/182`）零回退。

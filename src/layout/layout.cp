@@ -2077,6 +2077,12 @@ pub struct LayoutTree {
             prev_ws.* = false;
             return;
         }
+        if (st.display.isTableInternal()) {
+            cur_w.* += _.measureIntrinsicWidth(doc, styles, node_id, avail_w);
+            trailing_ws_w.* = 0.0;
+            prev_ws.* = false;
+            return;
+        }
         // Inline non-replaced wrapper: add its horizontal padding/border/margin and recurse
         const fs = st.font_size_px;
         const ml = st.margin_left.resolvePx(avail_w, fs, _.root_font_px, _.viewport_width, _.viewport_height);
@@ -2087,6 +2093,23 @@ pub struct LayoutTree {
         if (h_extra > 0.0) {
             cur_w.* += h_extra;
             trailing_ws_w.* = 0.0;
+        }
+        if (st.display.isListItem()) {
+            let mbuf: [128]u8 = undefined;
+            const mstr = formatListMarker(doc, styles, node_id, &mbuf);
+            if (mstr.len > 0) {
+                const has_sp = st.has_list_style_string || st.has_marker_content || mstr[mstr.len - 1] == ' ';
+                if (has_sp) {
+                    cur_w.* += LayoutTree.measureTextSegmentWithTabs(mstr, st, cur_w.*);
+                } else {
+                    let mbuf_sp: [129]u8 = undefined;
+                    std.mem.copyForwards(u8, mbuf_sp[0..mstr.len], mstr);
+                    mbuf_sp[mstr.len] = ' ';
+                    cur_w.* += LayoutTree.measureTextSegmentWithTabs(mbuf_sp[0 .. mstr.len + 1], st, cur_w.*);
+                }
+                trailing_ws_w.* = 0.0;
+                prev_ws.* = false;
+            }
         }
         if (st.has_before_content && st.before_content_len > 0) {
             cur_w.* += LayoutTree.measureTextSegmentWithTabs(st.before_content_buf[0..st.before_content_len], st, cur_w.*);
@@ -2214,6 +2237,23 @@ pub struct LayoutTree {
             let cur_w: f32 = 0.0;
             let prev_ws = true;
             let trailing_ws_w: f32 = 0.0;
+            if (st.display.isListItem() && st.list_style_position == ListStylePosition.Inside) {
+                let mbuf: [128]u8 = undefined;
+                const mstr = formatListMarker(doc, styles, node_id, &mbuf);
+                if (mstr.len > 0) {
+                    const has_sp = st.has_list_style_string || st.has_marker_content || mstr[mstr.len - 1] == ' ';
+                    if (has_sp) {
+                        cur_w += LayoutTree.measureTextSegmentWithTabs(mstr, st, cur_w);
+                    } else {
+                        let mbuf_sp: [129]u8 = undefined;
+                        std.mem.copyForwards(u8, mbuf_sp[0..mstr.len], mstr);
+                        mbuf_sp[mstr.len] = ' ';
+                        cur_w += LayoutTree.measureTextSegmentWithTabs(mbuf_sp[0 .. mstr.len + 1], st, cur_w);
+                    }
+                    prev_ws = false;
+                    trailing_ws_w = 0.0;
+                }
+            }
             if (st.has_before_content && st.before_content_len > 0) {
                 cur_w += LayoutTree.measureTextSegmentWithTabs(st.before_content_buf[0..st.before_content_len], st, cur_w);
                 prev_ws = false;
@@ -3373,9 +3413,48 @@ pub struct LayoutTree {
             }
             return;
         }
+        if (cstyle.display.isTableInternal()) {
+            const single_run: [1]NodeId = [node_id];
+            const dims = _.layoutTableCore(doc, styles, NULL_NODE, null, single_run[0..1], content_x, cursor_y, content_w);
+            const cbox = &_.boxes.items[@as(usize, node_id)];
+            items.append(_.allocator, InlineItem {
+                kind: InlineItemKind.Atomic,
+                node_id: node_id,
+                style_node_id: node_id,
+                parent_style_id: style_parent_id,
+                width: dims[0],
+                height: dims[1],
+                orig_border_x: content_x + cbox.margin_left,
+                orig_border_y: cursor_y + cbox.margin_top,
+                is_replaced: false,
+            }) catch {};
+            prev_ws.* = false;
+            return;
+        }
         // Non-replaced display: inline wrapper
         wrappers.append(_.allocator, node_id) catch {};
-        if (cstyle.has_before_content && cstyle.before_content_len > 0) {
+        if (cstyle.display.isListItem()) {
+            let mbuf: [128]u8 = undefined;
+            const mstr = formatListMarker(doc, styles, node_id, &mbuf);
+            if (mstr.len > 0) {
+                const has_sp = cstyle.has_list_style_string || cstyle.has_marker_content || mstr[mstr.len - 1] == ' ';
+                if (has_sp) {
+                    _.appendTextSegment(mstr, node_id, node_id, cstyle, content_w, items, prev_ws);
+                } else {
+                    let mbuf_sp: [129]u8 = undefined;
+                    std.mem.copyForwards(u8, mbuf_sp[0..mstr.len], mstr);
+                    mbuf_sp[mstr.len] = ' ';
+                    _.appendTextSegment(mbuf_sp[0 .. mstr.len + 1], node_id, node_id, cstyle, content_w, items, prev_ws);
+                }
+            }
+        }
+        let show_before = cstyle.has_before_content && cstyle.before_content_len > 0;
+        if (show_before) {
+            if (bd := cstyle.before_display) {
+                if (bd.isNone()) show_before = false;
+            }
+        }
+        if (show_before) {
             _.appendTextSegment(cstyle.before_content_buf[0..cstyle.before_content_len], node_id, node_id, cstyle, content_w, items, prev_ws);
         }
         let ch = node.first_child;
@@ -3383,7 +3462,13 @@ pub struct LayoutTree {
             _.collectInlineItems(doc, styles, ch, node_id, content_x, cursor_y, content_w, content_h, child_h_definite, items, wrappers, prev_ws);
             ch = doc.nodes.items[@as(usize, ch)].next_sibling;
         }
-        if (cstyle.has_after_content && cstyle.after_content_len > 0) {
+        let show_after = cstyle.has_after_content && cstyle.after_content_len > 0;
+        if (show_after) {
+            if (ad := cstyle.after_display) {
+                if (ad.isNone()) show_after = false;
+            }
+        }
+        if (show_after) {
             _.appendTextSegment(cstyle.after_content_buf[0..cstyle.after_content_len], node_id, node_id, cstyle, content_w, items, prev_ws);
         }
     }
@@ -3563,22 +3648,24 @@ pub struct LayoutTree {
                     height: if (it.wrapped_lines > 1) (@as(f32, @floatFromInt(it.wrapped_lines)) * single_line_h) else t_nat,
                     visible: vis,
                 };
-                const is_elem_pseudo = (doc.nodes.items[@as(usize, it.node_id)].node_type == NodeType.Element);
-                if (is_elem_pseudo && (_.boxes.items[@as(usize, it.node_id)].rect.width > 0.0 || _.boxes.items[@as(usize, it.node_id)].rect.height > 0.0)) {
-                    const prev_r = _.boxes.items[@as(usize, it.node_id)].rect;
-                    const ux0 = @min(prev_r.x, new_rect.x);
-                    const uy0 = @min(prev_r.y, new_rect.y);
-                    const ux1 = @max(prev_r.x + prev_r.width, new_rect.x + new_rect.width);
-                    const uy1 = @max(prev_r.y + prev_r.height, new_rect.y + new_rect.height);
-                    _.boxes.items[@as(usize, it.node_id)].rect = Rect {
-                        x: ux0,
-                        y: uy0,
-                        width: ux1 - ux0,
-                        height: uy1 - uy0,
-                        visible: vis || prev_r.visible,
-                    };
-                } else {
-                    _.boxes.items[@as(usize, it.node_id)].rect = new_rect;
+                if (it.node_id != NULL_NODE) {
+                    const is_elem_pseudo = (doc.nodes.items[@as(usize, it.node_id)].node_type == NodeType.Element);
+                    if (is_elem_pseudo && (_.boxes.items[@as(usize, it.node_id)].rect.width > 0.0 || _.boxes.items[@as(usize, it.node_id)].rect.height > 0.0)) {
+                        const prev_r = _.boxes.items[@as(usize, it.node_id)].rect;
+                        const ux0 = @min(prev_r.x, new_rect.x);
+                        const uy0 = @min(prev_r.y, new_rect.y);
+                        const ux1 = @max(prev_r.x + prev_r.width, new_rect.x + new_rect.width);
+                        const uy1 = @max(prev_r.y + prev_r.height, new_rect.y + new_rect.height);
+                        _.boxes.items[@as(usize, it.node_id)].rect = Rect {
+                            x: ux0,
+                            y: uy0,
+                            width: ux1 - ux0,
+                            height: uy1 - uy0,
+                            visible: vis || prev_r.visible,
+                        };
+                    } else {
+                        _.boxes.items[@as(usize, it.node_id)].rect = new_rect;
+                    }
                 }
                 const tr = content_x + float_left_w + it.line_x + it.width;
                 if (tr > max_child_right.*) max_child_right.* = tr;
@@ -3667,7 +3754,7 @@ pub struct LayoutTree {
         let max_x: f32 = 0.0;
         let max_y: f32 = 0.0;
 
-        if ((wstyle.has_before_content && wstyle.before_content_len > 0) || (wstyle.has_after_content && wstyle.after_content_len > 0)) {
+        if ((wstyle.has_before_content && wstyle.before_content_len > 0) || (wstyle.has_after_content && wstyle.after_content_len > 0) || wstyle.display.isListItem()) {
             if (wbox.rect.width > 0.0 || wbox.rect.height > 0.0) {
                 has_any = true;
                 min_x = wbox.rect.x;
@@ -3791,18 +3878,34 @@ pub struct LayoutTree {
         defer eff_children.deinit(_.allocator);
         LayoutTree.collectEffectiveChildren(doc, _.allocator, parent_id, &eff_children);
 
+        let has_before_pseudo = pstyle_blk.has_before_content && pstyle_blk.before_content_len > 0;
+        if (has_before_pseudo) {
+            if (bd := pstyle_blk.before_display) {
+                if (bd.isNone()) has_before_pseudo = false;
+            }
+        }
+        let has_after_pseudo = pstyle_blk.has_after_content && pstyle_blk.after_content_len > 0;
+        if (has_after_pseudo) {
+            if (ad := pstyle_blk.after_display) {
+                if (ad.isNone()) has_after_pseudo = false;
+            }
+        }
+        let emitted_before_pseudo = !has_before_pseudo;
+        let emitted_after_pseudo = !has_after_pseudo;
+
         let ci: usize = 0;
-        while (ci < eff_children.items.len) {
-            const child = eff_children.items[ci];
-            const cnode = &doc.nodes.items[@as(usize, child)];
-            if (cnode.node_type == NodeType.Element) {
-                const cstyle = &styles[@as(usize, child)];
-                if (cstyle.display.isNone()) {
-                    _.boxes.items[@as(usize, child)].rect = Rect.zero();
-                    ci += 1;
-                    continue;
-                }
-                if (LayoutTree.isBlockLevelInFlow(cnode, cstyle)) {
+        while (ci < eff_children.items.len || !emitted_before_pseudo || !emitted_after_pseudo) {
+            if (ci < eff_children.items.len && emitted_before_pseudo) {
+                const child = eff_children.items[ci];
+                const cnode = &doc.nodes.items[@as(usize, child)];
+                if (cnode.node_type == NodeType.Element) {
+                    const cstyle = &styles[@as(usize, child)];
+                    if (cstyle.display.isNone()) {
+                        _.boxes.items[@as(usize, child)].rect = Rect.zero();
+                        ci += 1;
+                        continue;
+                    }
+                    if (LayoutTree.isBlockLevelInFlow(cnode, cstyle)) {
                     if (cstyle.display.isTableInternal()) {
                         let run: [64]NodeId = [NULL_NODE; 64];
                         let run_count: usize = 0;
@@ -3903,6 +4006,7 @@ pub struct LayoutTree {
                     continue;
                 }
             }
+            }
 
             // Collect contiguous inline / float / out-of-flow run until next block-level in-flow element
             let items: std.ArrayListUnmanaged(InlineItem) = std.ArrayListUnmanaged(InlineItem).empty;
@@ -3912,6 +4016,10 @@ pub struct LayoutTree {
 
             const run_start_y = cursor_y;
             let prev_ws = true;
+            if (!emitted_before_pseudo) {
+                _.appendTextSegment(pstyle_blk.before_content_buf[0..pstyle_blk.before_content_len], NULL_NODE, parent_id, pstyle_blk, content_w, &items, &prev_ws);
+                emitted_before_pseudo = true;
+            }
             let scan_i: usize = ci;
             while (scan_i < eff_children.items.len) {
                 const scan = eff_children.items[scan_i];
@@ -3924,6 +4032,10 @@ pub struct LayoutTree {
                 }
                 _.collectInlineItems(doc, styles, scan, parent_id, content_x, cursor_y, content_w, content_h, child_h_definite, &items, &wrappers, &prev_ws);
                 scan_i += 1;
+            }
+            if (scan_i == eff_children.items.len && !emitted_after_pseudo) {
+                _.appendTextSegment(pstyle_blk.after_content_buf[0..pstyle_blk.after_content_len], NULL_NODE, parent_id, pstyle_blk, content_w, &items, &prev_ws);
+                emitted_after_pseudo = true;
             }
             ci = scan_i;
 

@@ -6480,8 +6480,15 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             if (need_r > parents.items[fi].row_n) parents.items[fi].row_n = @min(need_r, 64);
         } else {
             const p_st = ctx.taffy_tree.style(rec.parent_tid) catch continue;
-            let cn = @max(p_st.grid_template_columns.len, @as(usize, rec.col_start_0 + rec.col_span));
-            let rn = @max(p_st.grid_template_rows.len, @as(usize, rec.row_start_0 + rec.row_span));
+            let area_col_n: usize = 0;
+            for (arow of p_st.grid_template_areas) {
+                let it = std.mem.tokenizeAny(u8, arow, " \t\r\n");
+                let cnt: usize = 0;
+                while (it.next() != null) : (cnt += 1) {}
+                if (cnt > area_col_n) area_col_n = cnt;
+            }
+            let cn = @max(@max(p_st.grid_template_columns.len, area_col_n), @as(usize, rec.col_start_0 + rec.col_span));
+            let rn = @max(@max(p_st.grid_template_rows.len, p_st.grid_template_areas.len), @as(usize, rec.row_start_0 + rec.row_span));
             if (cn == 0) cn = 1;
             if (rn == 0) rn = 1;
             parents.append(ctx.allocator, ProbedParentTracks{
@@ -6709,12 +6716,34 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     }
                 }
             }
+            let sub_col_arr: [64]f32 = [0.0; 64];
             let k: u32 = 0;
-            while (k < rec.col_span) : (k += 1) {
+            while (k < rec.col_span && k < 64) : (k += 1) {
                 const p_idx: usize = @as(usize, rec.col_start_0 + k);
                 let tw: f32 = if (p_idx < pt.col_n) pt.col_w[p_idx] else 0.0;
                 if (k == 0) tw -= mbp_l else if (can_fold_col_gap) tw -= half_diff_col;
                 if (k + 1 == rec.col_span) tw -= mbp_r else if (can_fold_col_gap) tw -= half_diff_col;
+                sub_col_arr[k] = tw;
+            }
+            const sc_n: usize = @min(@as(usize, rec.col_span), 64);
+            let ki: usize = 0;
+            while (ki + 1 < sc_n) : (ki += 1) {
+                if (sub_col_arr[ki] < 0.0) {
+                    sub_col_arr[ki + 1] += sub_col_arr[ki];
+                    sub_col_arr[ki] = 0.0;
+                }
+            }
+            ki = sc_n;
+            while (ki > 1) {
+                ki -= 1;
+                if (sub_col_arr[ki] < 0.0) {
+                    sub_col_arr[ki - 1] += sub_col_arr[ki];
+                    sub_col_arr[ki] = 0.0;
+                }
+            }
+            k = 0;
+            while (k < rec.col_span) : (k += 1) {
+                const tw: f32 = if (k < 64) sub_col_arr[k] else 0.0;
                 sub_cols.append(ctx.allocator, taffy.TrackSizingFunction.length(@max(0.0, tw)))?;
             }
             s_st.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, sub_cols.items)?;
@@ -6739,12 +6768,34 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     }
                 }
             }
+            let sub_row_arr: [64]f32 = [0.0; 64];
             let k: u32 = 0;
-            while (k < rec.row_span) : (k += 1) {
+            while (k < rec.row_span && k < 64) : (k += 1) {
                 const p_idx: usize = @as(usize, rec.row_start_0 + k);
                 let th: f32 = if (p_idx < pt.row_n) pt.row_h[p_idx] else 0.0;
                 if (k == 0) th -= mbp_t else if (can_fold_row_gap) th -= half_diff_row;
                 if (k + 1 == rec.row_span) th -= mbp_b else if (can_fold_row_gap) th -= half_diff_row;
+                sub_row_arr[k] = th;
+            }
+            const sr_n: usize = @min(@as(usize, rec.row_span), 64);
+            let ki: usize = 0;
+            while (ki + 1 < sr_n) : (ki += 1) {
+                if (sub_row_arr[ki] < 0.0) {
+                    sub_row_arr[ki + 1] += sub_row_arr[ki];
+                    sub_row_arr[ki] = 0.0;
+                }
+            }
+            ki = sr_n;
+            while (ki > 1) {
+                ki -= 1;
+                if (sub_row_arr[ki] < 0.0) {
+                    sub_row_arr[ki - 1] += sub_row_arr[ki];
+                    sub_row_arr[ki] = 0.0;
+                }
+            }
+            k = 0;
+            while (k < rec.row_span) : (k += 1) {
+                const th: f32 = if (k < 64) sub_row_arr[k] else 0.0;
                 sub_rows.append(ctx.allocator, taffy.TrackSizingFunction.length(@max(0.0, th)))?;
             }
             s_st.grid_template_rows = ctx.owned_grid.dupeTracks(ctx.allocator, sub_rows.items)?;
@@ -7817,6 +7868,11 @@ fn td_buildTaffySubtree(
     }
 
     // Inject per-item grid placement (`grid-column`, `grid-row`, `grid-area`, named lines) and alignment.
+    const parent_is_vert_wm = (parent_grid_flags & 128) != 0;
+    const eff_p_col_names = if (parent_is_vert_wm) parent_row_names else parent_col_names;
+    const eff_p_row_names = if (parent_is_vert_wm) parent_col_names else parent_row_names;
+    const eff_p_is_subgrid_cols = if (parent_is_vert_wm) parent_is_subgrid_rows else parent_is_subgrid_cols;
+    const eff_p_is_subgrid_rows = if (parent_is_vert_wm) parent_is_subgrid_cols else parent_is_subgrid_rows;
     if (has_gp) {
         const gp = gp_val;
         if (!node.is_anonymous && node.kind != .Replaced && node.kind != .Text && node.kind != .GeneratedContent && node.kind != .ListMarker) {
@@ -7827,24 +7883,24 @@ fn td_buildTaffySubtree(
         }
         if (gp.grid_area_raw.len > 0) {
             const area_trim = td_trimAscii(gp.grid_area_raw);
-            if (parent_in_grid && (parent_is_subgrid_cols || parent_is_subgrid_rows) && td_isPureAreaIdent(area_trim)) {
+            if (parent_in_grid && (eff_p_is_subgrid_cols || eff_p_is_subgrid_rows) && td_isPureAreaIdent(area_trim)) {
                 if (gp.col_start_raw.len == 0 && gp.col_start == 0) {
-                    if (ps := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, false, parent_col_names, &ctx.owned_grid)) {
+                    if (ps := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, false, eff_p_col_names, &ctx.owned_grid)) {
                         style.grid_column.start = ps;
                     }
                 }
                 if (gp.col_end_raw.len == 0 && gp.col_end == 0) {
-                    if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, true, parent_col_names, &ctx.owned_grid)) {
+                    if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, true, eff_p_col_names, &ctx.owned_grid)) {
                         style.grid_column.end = pe;
                     }
                 }
                 if (gp.row_start_raw.len == 0 && gp.row_start == 0) {
-                    if (ps := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, false, parent_row_names, &ctx.owned_grid)) {
+                    if (ps := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, false, eff_p_row_names, &ctx.owned_grid)) {
                         style.grid_row.start = ps;
                     }
                 }
                 if (gp.row_end_raw.len == 0 && gp.row_end == 0) {
-                    if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, true, parent_row_names, &ctx.owned_grid)) {
+                    if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, area_trim, true, eff_p_row_names, &ctx.owned_grid)) {
                         style.grid_row.end = pe;
                     }
                 }
@@ -7854,8 +7910,16 @@ fn td_buildTaffySubtree(
             }
         }
         if (gp.col_start_raw.len > 0) {
-            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.col_start_raw, false, parent_col_names, &ctx.owned_grid)) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.col_start_raw, false, eff_p_col_names, &ctx.owned_grid)) {
                 style.grid_column.start = p;
+                if (parent_in_grid && eff_p_is_subgrid_cols && gp.col_end_raw.len == 0 && gp.col_end == 0 && gp.col_span <= 1) {
+                    const c_trim = td_trimAscii(gp.col_start_raw);
+                    if (td_isPureAreaIdent(c_trim) && p.kind == .NamedLine && std.mem.endsWith(u8, p.name, "-start")) {
+                        if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, c_trim, true, eff_p_col_names, &ctx.owned_grid)) {
+                            style.grid_column.end = pe;
+                        }
+                    }
+                }
             }
         } else if (gp.col_start != 0) {
             style.grid_column.start = taffy.GridPlacement.line(@intCast(gp.col_start));
@@ -7863,7 +7927,7 @@ fn td_buildTaffySubtree(
             style.grid_column.start = taffy.GridPlacement.span(@intCast(gp.col_span));
         }
         if (gp.col_end_raw.len > 0) {
-            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.col_end_raw, true, parent_col_names, &ctx.owned_grid)) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.col_end_raw, true, eff_p_col_names, &ctx.owned_grid)) {
                 style.grid_column.end = p;
             }
         } else if (gp.col_end != 0) {
@@ -7871,8 +7935,16 @@ fn td_buildTaffySubtree(
         }
 
         if (gp.row_start_raw.len > 0) {
-            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.row_start_raw, false, parent_row_names, &ctx.owned_grid)) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.row_start_raw, false, eff_p_row_names, &ctx.owned_grid)) {
                 style.grid_row.start = p;
+                if (parent_in_grid && eff_p_is_subgrid_rows && gp.row_end_raw.len == 0 && gp.row_end == 0 && gp.row_span <= 1) {
+                    const r_trim = td_trimAscii(gp.row_start_raw);
+                    if (td_isPureAreaIdent(r_trim) && p.kind == .NamedLine && std.mem.endsWith(u8, p.name, "-start")) {
+                        if (pe := td_resolveNamedPlacementWithAreaLines(ctx.allocator, r_trim, true, eff_p_row_names, &ctx.owned_grid)) {
+                            style.grid_row.end = pe;
+                        }
+                    }
+                }
             }
         } else if (gp.row_start != 0) {
             style.grid_row.start = taffy.GridPlacement.line(@intCast(gp.row_start));
@@ -7880,11 +7952,17 @@ fn td_buildTaffySubtree(
             style.grid_row.start = taffy.GridPlacement.span(@intCast(gp.row_span));
         }
         if (gp.row_end_raw.len > 0) {
-            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.row_end_raw, true, parent_row_names, &ctx.owned_grid)) {
+            if (p := td_resolveNamedPlacementWithAreaLines(ctx.allocator, gp.row_end_raw, true, eff_p_row_names, &ctx.owned_grid)) {
                 style.grid_row.end = p;
             }
         } else if (gp.row_end != 0) {
             style.grid_row.end = taffy.GridPlacement.line(@intCast(gp.row_end));
+        }
+
+        if (parent_in_grid && parent_is_vert_wm) {
+            const tmp_gc = style.grid_column;
+            style.grid_column = style.grid_row;
+            style.grid_row = tmp_gc;
         }
 
         if (parent_in_grid && !parent_is_subgrid_cols && parent_exp_col_lines > 1) {
@@ -8023,6 +8101,29 @@ fn td_buildTaffySubtree(
         if (parent_is_subgrid_rows && parent_grid_rows > 0) {
             td_clampSubgridPlacementAxis(&style.grid_row, parent_grid_rows, parent_row_names);
         }
+    } else if (parent_in_grid && node.style.position.isOutOfFlow()) {
+        if (parent_is_subgrid_cols && parent_grid_cols > 0) {
+            const max_c_ln: i32 = @as(i32, @intCast(parent_grid_cols)) + 1;
+            if (style.grid_column.start.kind == .NamedLine) {
+                const ln = td_resolveLinePlacement1Based(style.grid_column.start, max_c_ln, parent_col_names) ?? 1;
+                style.grid_column.start = taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), @min(max_c_ln, ln))));
+            }
+            if (style.grid_column.end.kind == .NamedLine) {
+                const ln = td_resolveLinePlacement1Based(style.grid_column.end, max_c_ln, parent_col_names) ?? max_c_ln;
+                style.grid_column.end = taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), @min(max_c_ln, ln))));
+            }
+        }
+        if (parent_is_subgrid_rows && parent_grid_rows > 0) {
+            const max_r_ln: i32 = @as(i32, @intCast(parent_grid_rows)) + 1;
+            if (style.grid_row.start.kind == .NamedLine) {
+                const ln = td_resolveLinePlacement1Based(style.grid_row.start, max_r_ln, parent_row_names) ?? 1;
+                style.grid_row.start = taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), @min(max_r_ln, ln))));
+            }
+            if (style.grid_row.end.kind == .NamedLine) {
+                const ln = td_resolveLinePlacement1Based(style.grid_row.end, max_r_ln, parent_row_names) ?? max_r_ln;
+                style.grid_row.end = taffy.GridPlacement.line(@intCast(@max(@as(i32, 1), @min(max_r_ln, ln))));
+            }
+        }
     }
 
     // CSS Grid Level 2: Detect & configure eligible subgrid axes.
@@ -8036,8 +8137,10 @@ fn td_buildTaffySubtree(
         && !(has_gp && gp_val.prohibits_subgrid))
     {
         if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
-            const cols_raw = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
-            const rows_raw = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
+            const raw_c = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
+            const raw_r = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
+            const cols_raw = if (cur_grid_is_vert) raw_r else raw_c;
+            const rows_raw = if (cur_grid_is_vert) raw_c else raw_r;
             is_subgrid_cols = td_startsWithSubgrid(cols_raw);
             is_subgrid_rows = td_startsWithSubgrid(rows_raw);
             if (is_subgrid_cols || is_subgrid_rows) {
@@ -8047,21 +8150,12 @@ fn td_buildTaffySubtree(
                 if (is_subgrid_cols) {
                     col_sp = td_resolveSubgridSpanInParent(style.grid_column.start, style.grid_column.end, parent_grid_cols, parent_col_names);
                     // CSS Grid 2 §2.6: Subgrid is always stretched and ignores sizing / auto margins on subgridded axis.
-                    if (is_vert_wm) {
-                        style.size.height = taffy.Dimension.auto();
-                        style.min_size.height = taffy.Dimension.auto();
-                        style.max_size.height = taffy.Dimension.auto();
-                        style.align_self = .Stretch;
-                        if (style.margin.top.isAuto()) style.margin.top = taffy.LengthPercentageAuto.length(0.0);
-                        if (style.margin.bottom.isAuto()) style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
-                    } else {
-                        style.size.width = taffy.Dimension.auto();
-                        style.min_size.width = taffy.Dimension.auto();
-                        style.max_size.width = taffy.Dimension.auto();
-                        style.justify_self = .Stretch;
-                        if (style.margin.left.isAuto()) style.margin.left = taffy.LengthPercentageAuto.length(0.0);
-                        if (style.margin.right.isAuto()) style.margin.right = taffy.LengthPercentageAuto.length(0.0);
-                    }
+                    style.size.width = taffy.Dimension.auto();
+                    style.min_size.width = taffy.Dimension.auto();
+                    style.max_size.width = taffy.Dimension.auto();
+                    style.justify_self = .Stretch;
+                    if (style.margin.left.isAuto()) style.margin.left = taffy.LengthPercentageAuto.length(0.0);
+                    if (style.margin.right.isAuto()) style.margin.right = taffy.LengthPercentageAuto.length(0.0);
                     style.justify_content = .Start;
 
                     // Provisional `col_span` auto tracks for Pass 1 child placement.
@@ -8096,21 +8190,12 @@ fn td_buildTaffySubtree(
                 }
                 if (is_subgrid_rows) {
                     row_sp = td_resolveSubgridSpanInParent(style.grid_row.start, style.grid_row.end, parent_grid_rows, parent_row_names);
-                    if (is_vert_wm) {
-                        style.size.width = taffy.Dimension.auto();
-                        style.min_size.width = taffy.Dimension.auto();
-                        style.max_size.width = taffy.Dimension.auto();
-                        style.justify_self = .Stretch;
-                        if (style.margin.left.isAuto()) style.margin.left = taffy.LengthPercentageAuto.length(0.0);
-                        if (style.margin.right.isAuto()) style.margin.right = taffy.LengthPercentageAuto.length(0.0);
-                    } else {
-                        style.size.height = taffy.Dimension.auto();
-                        style.min_size.height = taffy.Dimension.auto();
-                        style.max_size.height = taffy.Dimension.auto();
-                        style.align_self = .Stretch;
-                        if (style.margin.top.isAuto()) style.margin.top = taffy.LengthPercentageAuto.length(0.0);
-                        if (style.margin.bottom.isAuto()) style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
-                    }
+                    style.size.height = taffy.Dimension.auto();
+                    style.min_size.height = taffy.Dimension.auto();
+                    style.max_size.height = taffy.Dimension.auto();
+                    style.align_self = .Stretch;
+                    if (style.margin.top.isAuto()) style.margin.top = taffy.LengthPercentageAuto.length(0.0);
+                    if (style.margin.bottom.isAuto()) style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
                     style.align_content = .Start;
 
                     let prov_r = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
@@ -8159,8 +8244,8 @@ fn td_buildTaffySubtree(
                     row_span: row_sp.span,
                     col_start_definite: col_sp.is_definite_start,
                     row_start_definite: row_sp.is_definite_start,
-                    col_gap_is_normal: if (has_gp) gp_val.column_gap_is_normal else true,
-                    row_gap_is_normal: if (has_gp) gp_val.row_gap_is_normal else true,
+                    col_gap_is_normal: if (has_gp) (if (cur_grid_is_vert) gp_val.row_gap_is_normal else gp_val.column_gap_is_normal) else true,
+                    row_gap_is_normal: if (has_gp) (if (cur_grid_is_vert) gp_val.column_gap_is_normal else gp_val.row_gap_is_normal) else true,
                     orig_col_gap: style.gap.width,
                     orig_row_gap: style.gap.height,
                     parent_avail_w: parent_avail_w,
@@ -8826,7 +8911,7 @@ fn td_buildTaffySubtree(
             let child_avail_w: f32 = cur_avail_w;
             let child_cb_w: f32 = cur_cb_w;
             let child_avail_h: f32? = cur_avail_h;
-            let child_grid_flags: u8 = 0;
+            let child_grid_flags: u8 = if (cur_grid_is_vert) 128 else 0;
             if (is_multicol_container && !c_node.style.position.isOutOfFlow()) {
                 if (mcol_is_vert) {
                     child_avail_h = mcol_col_inline;

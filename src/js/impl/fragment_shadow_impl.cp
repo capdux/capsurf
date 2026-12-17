@@ -2387,32 +2387,47 @@ fn srHitWalk(ctx: *JSContext, global: JSValue, win: JSValue, root: JSValue, vx: 
         if (hasInertAttribute(ctx, k)) continue;
 
         if (std.mem.eql(u8, ltag, "slot")) {
-            const ae_fn = JS_GetPropertyStr(ctx, k, "assignedElements");
-            if (JS_IsFunction(ctx, ae_fn)) {
-                let dummy: [1]JSValue = [jsUndefined()];
-                const assigned = unsafe { JS_Call(ctx, ae_fn, k, 0, @ptrCast(&dummy[0])) };
-                if (assigned.tag == JS_TAG_OBJECT) {
-                    const alen = fsGetArrayLen(ctx, assigned);
-                    let ai: u32 = 0;
-                    while (ai < alen) : (ai += 1) {
-                        const ak = JS_GetPropertyUint32(ctx, assigned, ai);
-                        if (fsGetIntProp(ctx, ak, "nodeType", 0) == ELEMENT_NODE && !hasInertAttribute(ctx, ak)) {
-                            const ar = fsCallMethod0(ctx, ak, "getBoundingClientRect");
-                            if (rectContainsPoint(ctx, ar, vx, vy)) {
-                                JS_FreeValue(ctx, best.*);
-                                best.* = JS_DupValue(ctx, ak);
-                            }
-                            JS_FreeValue(ctx, ar);
-                            srHitWalk(ctx, global, win, ak, vx, vy, best);
-                        }
-                        JS_FreeValue(ctx, ak);
-                    }
+            let has_assigned = false;
+            const an_fn = JS_GetPropertyStr(ctx, k, "assignedNodes");
+            if (JS_IsFunction(ctx, an_fn)) {
+                let dummy0: [1]JSValue = [jsUndefined()];
+                const an = unsafe { JS_Call(ctx, an_fn, k, 0, @ptrCast(&dummy0[0])) };
+                if (an.tag == JS_TAG_OBJECT && fsGetArrayLen(ctx, an) > 0) {
+                    has_assigned = true;
                 }
-                JS_FreeValue(ctx, assigned);
-                JS_FreeValue(ctx, ae_fn);
-                continue;
+                JS_FreeValue(ctx, an);
             }
-            JS_FreeValue(ctx, ae_fn);
+            JS_FreeValue(ctx, an_fn);
+
+            if (has_assigned) {
+                const ae_fn = JS_GetPropertyStr(ctx, k, "assignedElements");
+                if (JS_IsFunction(ctx, ae_fn)) {
+                    let dummy: [1]JSValue = [jsUndefined()];
+                    const assigned = unsafe { JS_Call(ctx, ae_fn, k, 0, @ptrCast(&dummy[0])) };
+                    if (assigned.tag == JS_TAG_OBJECT) {
+                        const alen = fsGetArrayLen(ctx, assigned);
+                        let ai: u32 = 0;
+                        while (ai < alen) : (ai += 1) {
+                            const ak = JS_GetPropertyUint32(ctx, assigned, ai);
+                            if (fsGetIntProp(ctx, ak, "nodeType", 0) == ELEMENT_NODE && !hasInertAttribute(ctx, ak)) {
+                                const ar = fsCallMethod0(ctx, ak, "getBoundingClientRect");
+                                if (rectContainsPoint(ctx, ar, vx, vy)) {
+                                    JS_FreeValue(ctx, best.*);
+                                    best.* = JS_DupValue(ctx, ak);
+                                }
+                                JS_FreeValue(ctx, ar);
+                                srHitWalk(ctx, global, win, ak, vx, vy, best);
+                            }
+                            JS_FreeValue(ctx, ak);
+                        }
+                    }
+                    JS_FreeValue(ctx, assigned);
+                    JS_FreeValue(ctx, ae_fn);
+                    continue;
+                }
+                JS_FreeValue(ctx, ae_fn);
+            }
+            // No assignedNodes -> fallback content is rendered; fall through to test <slot> and its fallback children.
         }
 
         let pe_none = false;
@@ -2486,6 +2501,85 @@ fn srHitWalk(ctx: *JSContext, global: JSValue, win: JSValue, root: JSValue, vx: 
     }
 }
 
+fn fsHasObjProp(ctx: *JSContext, obj: JSValue, name: [*c]const u8): bool {
+    if (obj.tag != JS_TAG_OBJECT) return false;
+    const v = JS_GetPropertyStr(ctx, obj, name);
+    const ok = v.tag == JS_TAG_OBJECT;
+    JS_FreeValue(ctx, v);
+    return ok;
+}
+
+fn fsIsShadowRoot(ctx: *JSContext, val: JSValue): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    if (getShadowRootData(val) != null) return true;
+    if (fsGetIntProp(ctx, val, "nodeType", 0) != DOCUMENT_FRAGMENT_NODE) return false;
+    return fsHasObjProp(ctx, val, "host");
+}
+
+fn fsIsShadowIncludingInclusiveAncestor(ctx: *JSContext, candidate_root: JSValue, target: JSValue): bool {
+    let cur = JS_DupValue(ctx, target);
+    while (cur.tag == JS_TAG_OBJECT) {
+        if (fsStrictEq(cur, candidate_root)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const r = fsCallMethod0(ctx, cur, "getRootNode");
+        if (fsStrictEq(r, candidate_root)) {
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        if (fsIsShadowRoot(ctx, r)) {
+            const h = JS_GetPropertyStr(ctx, r, "host");
+            JS_FreeValue(ctx, r);
+            JS_FreeValue(ctx, cur);
+            cur = h;
+            continue;
+        }
+        JS_FreeValue(ctx, r);
+        break;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn fsRetargetToContext(ctx: *JSContext, node: JSValue, context_root: JSValue): JSValue {
+    if (node.tag != JS_TAG_OBJECT) return JS_DupValue(ctx, node);
+    let a = JS_DupValue(ctx, node);
+    while (a.tag == JS_TAG_OBJECT) {
+        const root = fsCallMethod0(ctx, a, "getRootNode");
+        if (!fsIsShadowRoot(ctx, root)) {
+            JS_FreeValue(ctx, root);
+            return a;
+        }
+        if (fsIsShadowIncludingInclusiveAncestor(ctx, root, context_root)) {
+            JS_FreeValue(ctx, root);
+            return a;
+        }
+        const h = JS_GetPropertyStr(ctx, root, "host");
+        JS_FreeValue(ctx, root);
+        JS_FreeValue(ctx, a);
+        a = h;
+    }
+    return a;
+}
+
+fn fsCallDocElementFromPoint(ctx: *JSContext, global: JSValue, vx: f64, vy: f64): JSValue {
+    const doc = JS_GetPropertyStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return jsNull();
+    const efp = JS_GetPropertyStr(ctx, doc, "elementFromPoint");
+    defer JS_FreeValue(ctx, efp);
+    if (!JS_IsFunction(ctx, efp)) return jsNull();
+    let args: [2]JSValue = [jsFloat(vx), jsFloat(vy)];
+    const res = unsafe { JS_Call(ctx, efp, doc, 2, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        fsClearException(ctx);
+        return jsNull();
+    }
+    return res;
+}
+
 @c fn qjs_sr_element_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const x_v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     const y_v = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
@@ -2493,6 +2587,19 @@ fn srHitWalk(ctx: *JSContext, global: JSValue, win: JSValue, root: JSValue, vx: 
     let vy: f64 = 0.0;
     if (JS_ToFloat64(ctx, &vx, x_v) != 0 || JS_ToFloat64(ctx, &vy, y_v) != 0) return jsNull();
     if (std.math.isNan(vx) || std.math.isNan(vy)) return jsNull();
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const conn_v = JS_GetPropertyStr(ctx, this_val, "isConnected");
+    const is_connected = jsToBool(ctx, conn_v);
+    JS_FreeValue(ctx, conn_v);
+    if (!is_connected) {
+        const doc_hit = fsCallDocElementFromPoint(ctx, global, vx, vy);
+        const retargeted = fsRetargetToContext(ctx, doc_hit, this_val);
+        JS_FreeValue(ctx, doc_hit);
+        return retargeted;
+    }
 
     const host = JS_GetPropertyStr(ctx, this_val, "host");
     defer JS_FreeValue(ctx, host);
@@ -2505,15 +2612,18 @@ fn srHitWalk(ctx: *JSContext, global: JSValue, win: JSValue, root: JSValue, vx: 
                 let args: [2]JSValue = [jsFloat(vx), jsFloat(vy)];
                 const res = unsafe { JS_Call(ctx, efp, parent_root, 2, @ptrCast(&args[0])) };
                 JS_FreeValue(ctx, efp);
-                return res;
+                const retargeted = fsRetargetToContext(ctx, res, this_val);
+                JS_FreeValue(ctx, res);
+                return retargeted;
             }
             JS_FreeValue(ctx, efp);
         }
-        return jsNull();
+        const doc_hit = fsCallDocElementFromPoint(ctx, global, vx, vy);
+        const retargeted = fsRetargetToContext(ctx, doc_hit, this_val);
+        JS_FreeValue(ctx, doc_hit);
+        return retargeted;
     }
 
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
     const win = JS_GetPropertyStr(ctx, global, "window");
     defer JS_FreeValue(ctx, win);
 
@@ -2539,12 +2649,22 @@ fn srHitWalk(ctx: *JSContext, global: JSValue, win: JSValue, root: JSValue, vx: 
                 const res = unsafe { JS_Call(ctx, efp, parent_root, 2, @ptrCast(&args[0])) };
                 JS_FreeValue(ctx, efp);
                 JS_FreeValue(ctx, best);
-                return res;
+                const retargeted = fsRetargetToContext(ctx, res, this_val);
+                JS_FreeValue(ctx, res);
+                return retargeted;
             }
             JS_FreeValue(ctx, efp);
         }
+        JS_FreeValue(ctx, best);
+        const doc_hit = fsCallDocElementFromPoint(ctx, global, vx, vy);
+        const retargeted = fsRetargetToContext(ctx, doc_hit, this_val);
+        JS_FreeValue(ctx, doc_hit);
+        return retargeted;
     }
-    return best;
+
+    const retargeted = fsRetargetToContext(ctx, best, this_val);
+    JS_FreeValue(ctx, best);
+    return retargeted;
 }
 
 @c fn qjs_sr_elements_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3004,6 +3124,319 @@ fn fsFindElementById(ctx: *JSContext, parent: JSValue, target_id: []const u8): J
 }
 
 // ============================================================================
+// CaretPosition & Document.prototype.caretPositionFromPoint (with shadowRoots)
+// ============================================================================
+
+@c fn qjs_caret_position_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
+    * = argc;
+    * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_fs_caret_pos_get_client_rect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const rng = JS_GetPropertyStr(ctx, this_val, "__range");
+    if (rng.tag == JS_TAG_OBJECT) {
+        const fn_v = JS_GetPropertyStr(ctx, rng, "getBoundingClientRect");
+        if (JS_IsFunction(ctx, fn_v)) {
+            let dummy: [1]JSValue = [jsUndefined()];
+            const r = unsafe { JS_Call(ctx, fn_v, rng, 0, @ptrCast(&dummy[0])) };
+            JS_FreeValue(ctx, fn_v);
+            JS_FreeValue(ctx, rng);
+            if (!jsIsException(r)) return r;
+            fsClearException(ctx);
+        } else {
+            JS_FreeValue(ctx, fn_v);
+        }
+    }
+    JS_FreeValue(ctx, rng);
+
+    const onode = JS_GetPropertyStr(ctx, this_val, "offsetNode");
+    defer JS_FreeValue(ctx, onode);
+    const off = fsGetIntProp(ctx, this_val, "offset", 0);
+    if (onode.tag == JS_TAG_OBJECT) {
+        const doc_v = JS_GetPropertyStr(ctx, onode, "ownerDocument");
+        if (doc_v.tag == JS_TAG_OBJECT) {
+            const r_obj = fsCallMethod0(ctx, doc_v, "createRange");
+            if (r_obj.tag == JS_TAG_OBJECT) {
+                const ss = fsCallMethod2(ctx, r_obj, "setStart", onode, jsInt(off));
+                JS_FreeValue(ctx, ss);
+                const se = fsCallMethod2(ctx, r_obj, "setEnd", onode, jsInt(off));
+                JS_FreeValue(ctx, se);
+                const rect = fsCallMethod0(ctx, r_obj, "getBoundingClientRect");
+                JS_FreeValue(ctx, r_obj);
+                JS_FreeValue(ctx, doc_v);
+                if (rect.tag == JS_TAG_OBJECT) return rect;
+                JS_FreeValue(ctx, rect);
+            } else {
+                JS_FreeValue(ctx, r_obj);
+            }
+        }
+        JS_FreeValue(ctx, doc_v);
+    }
+
+    const out = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, out, "x", jsFloat(0.0));
+    * = JS_SetPropertyStr(ctx, out, "y", jsFloat(0.0));
+    * = JS_SetPropertyStr(ctx, out, "left", jsFloat(0.0));
+    * = JS_SetPropertyStr(ctx, out, "top", jsFloat(0.0));
+    * = JS_SetPropertyStr(ctx, out, "right", jsFloat(0.0));
+    * = JS_SetPropertyStr(ctx, out, "bottom", jsFloat(0.0));
+    * = JS_SetPropertyStr(ctx, out, "width", jsFloat(0.0));
+    * = JS_SetPropertyStr(ctx, out, "height", jsFloat(0.0));
+    return out;
+}
+
+fn fsMakeCaretPosition(ctx: *JSContext, global: JSValue, offset_node: JSValue, offset: i32, rng: JSValue): JSValue {
+    const obj = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, obj, "offsetNode", JS_DupValue(ctx, offset_node));
+    * = JS_SetPropertyStr(ctx, obj, "offset", jsInt(offset));
+    if (rng.tag == JS_TAG_OBJECT) {
+        * = JS_SetPropertyStr(ctx, obj, "__range", JS_DupValue(ctx, rng));
+    }
+    const cp_ctor = JS_GetPropertyStr(ctx, global, "CaretPosition");
+    if (cp_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, cp_ctor)) {
+        const cp_proto = JS_GetPropertyStr(ctx, cp_ctor, "prototype");
+        if (cp_proto.tag == JS_TAG_OBJECT) {
+            * = JS_SetPrototype(ctx, obj, cp_proto);
+        }
+        JS_FreeValue(ctx, cp_proto);
+    }
+    JS_FreeValue(ctx, cp_ctor);
+    return obj;
+}
+
+fn fsComputeTextOffsetAtPoint(ctx: *JSContext, doc: JSValue, text_node: JSValue, vx: f64): i32 {
+    const tlen = fsGetIntProp(ctx, text_node, "length", 0);
+    if (tlen <= 0) return 0;
+    const rng = fsCallMethod0(ctx, doc, "createRange");
+    if (rng.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, rng);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, rng);
+
+    const ss0 = fsCallMethod2(ctx, rng, "setStart", text_node, jsInt(0));
+    JS_FreeValue(ctx, ss0);
+    const se0 = fsCallMethod2(ctx, rng, "setEnd", text_node, jsInt(tlen));
+    JS_FreeValue(ctx, se0);
+    const full_rect = fsCallMethod0(ctx, rng, "getBoundingClientRect");
+    defer JS_FreeValue(ctx, full_rect);
+    if (full_rect.tag != JS_TAG_OBJECT) return 0;
+
+    let left: f64 = 0.0;
+    let width: f64 = 0.0;
+    const lv = JS_GetPropertyStr(ctx, full_rect, "left");
+    const wv = JS_GetPropertyStr(ctx, full_rect, "width");
+    * = JS_ToFloat64(ctx, &left, lv);
+    * = JS_ToFloat64(ctx, &width, wv);
+    JS_FreeValue(ctx, lv);
+    JS_FreeValue(ctx, wv);
+    if (width <= 0.0) return 0;
+    if (vx <= left) return 0;
+    if (vx >= left + width) return tlen;
+    const ratio = (vx - left) / width;
+    let idx: i32 = @as(i32, @intFromFloat(@round(ratio * @as(f64, @floatFromInt(tlen)))));
+    if (idx < 0) idx = 0;
+    if (idx > tlen) idx = tlen;
+    return idx;
+}
+
+fn fsFindTextChild(ctx: *JSContext, el: JSValue): JSValue {
+    const cn = JS_GetPropertyStr(ctx, el, "childNodes");
+    defer JS_FreeValue(ctx, cn);
+    if (cn.tag != JS_TAG_OBJECT) return jsNull();
+    const len = fsGetArrayLen(ctx, cn);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, cn, i);
+        if (fsGetIntProp(ctx, ch, "nodeType", 0) == TEXT_NODE) {
+            return ch;
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return jsNull();
+}
+
+fn fsChildIndexInParent(ctx: *JSContext, parent: JSValue, child: JSValue): i32 {
+    const cn = JS_GetPropertyStr(ctx, parent, "childNodes");
+    defer JS_FreeValue(ctx, cn);
+    if (cn.tag != JS_TAG_OBJECT) return 0;
+    const len = fsGetArrayLen(ctx, cn);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, cn, i);
+        const eq = fsStrictEq(ch, child);
+        JS_FreeValue(ctx, ch);
+        if (eq) return @as(i32, @intCast(i));
+    }
+    return 0;
+}
+
+@c fn qjs_fs_doc_caret_position_from_point(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'caretPositionFromPoint' on 'Document': 2 arguments required.");
+    }
+    const alloc = std.heap.c_allocator;
+    let allowed_srs: std.ArrayListUnmanaged(JSValue) = .empty;
+    defer {
+        for (sr_it of allowed_srs.items) JS_FreeValue(ctx, sr_it);
+        allowed_srs.deinit(alloc);
+    }
+
+    if (argc >= 3) {
+        const opt = unsafe { argv[2] };
+        if (!jsIsUndefined(opt) && !jsIsNull(opt)) {
+            if (opt.tag != JS_TAG_OBJECT) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'caretPositionFromPoint' on 'Document': parameter 3 is not of type 'CaretPositionFromPointOptions'.");
+            }
+            const srs = JS_GetPropertyStr(ctx, opt, "shadowRoots");
+            defer JS_FreeValue(ctx, srs);
+            if (!jsIsUndefined(srs) && !jsIsNull(srs)) {
+                if (srs.tag != JS_TAG_OBJECT) {
+                    return webidlThrowTypeError(ctx, "Failed to execute 'caretPositionFromPoint' on 'Document': shadowRoots must be a sequence.");
+                }
+                const slen = fsGetArrayLen(ctx, srs);
+                let si: u32 = 0;
+                while (si < slen) : (si += 1) {
+                    const item = JS_GetPropertyUint32(ctx, srs, si);
+                    if (!fsIsShadowRoot(ctx, item)) {
+                        JS_FreeValue(ctx, item);
+                        return webidlThrowTypeError(ctx, "Failed to execute 'caretPositionFromPoint' on 'Document': shadowRoots items must be ShadowRoot instances.");
+                    }
+                    allowed_srs.append(alloc, item) catch {
+                        JS_FreeValue(ctx, item);
+                    };
+                }
+            }
+        }
+    }
+
+    let vx: f64 = 0.0;
+    let vy: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &vx, unsafe { argv[0] }) != 0 || JS_ToFloat64(ctx, &vy, unsafe { argv[1] }) != 0) {
+        return jsNull();
+    }
+    if (!std.math.isFinite(vx) || !std.math.isFinite(vy)) return jsNull();
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const win = JS_GetPropertyStr(ctx, global, "window");
+    defer JS_FreeValue(ctx, win);
+
+    // Check allowed ShadowRoots first if any
+    let sri: usize = allowed_srs.items.len;
+    while (sri > 0) {
+        sri -= 1;
+        const sr = allowed_srs.items[sri];
+        const conn_v = JS_GetPropertyStr(ctx, sr, "isConnected");
+        const is_conn = jsToBool(ctx, conn_v);
+        JS_FreeValue(ctx, conn_v);
+        if (!is_conn) continue;
+
+        let best = jsNull();
+        srHitWalk(ctx, global, win, sr, vx, vy, &best);
+        if (best.tag == JS_TAG_OBJECT) {
+            // Check if best is a shadow host whose shadowRoot is NOT in allowed_srs
+            const inner_sr = JS_GetPropertyStr(ctx, best, "shadowRoot");
+            if (inner_sr.tag == JS_TAG_OBJECT) {
+                let inner_allowed = false;
+                for (asr of allowed_srs.items) {
+                    if (fsStrictEq(asr, inner_sr)) {
+                        inner_allowed = true;
+                        break;
+                    }
+                }
+                JS_FreeValue(ctx, inner_sr);
+                if (!inner_allowed) {
+                    const pn = JS_GetPropertyStr(ctx, best, "parentNode");
+                    const idx = if (pn.tag == JS_TAG_OBJECT) fsChildIndexInParent(ctx, pn, best) else 0;
+                    const res = if (pn.tag == JS_TAG_OBJECT) fsMakeCaretPosition(ctx, global, pn, idx, jsNull()) else fsMakeCaretPosition(ctx, global, best, 0, jsNull());
+                    JS_FreeValue(ctx, pn);
+                    JS_FreeValue(ctx, best);
+                    return res;
+                }
+            } else {
+                JS_FreeValue(ctx, inner_sr);
+            }
+
+            if (ltag := getLowerTagName(ctx, best, alloc)) {
+                const is_input = std.mem.eql(u8, ltag, "input") || std.mem.eql(u8, ltag, "textarea");
+                alloc.free(ltag);
+                if (is_input) {
+                    const res = fsMakeCaretPosition(ctx, global, best, 0, jsNull());
+                    JS_FreeValue(ctx, best);
+                    return res;
+                }
+            }
+            const tnode = fsFindTextChild(ctx, best);
+            if (tnode.tag == JS_TAG_OBJECT) {
+                const off = fsComputeTextOffsetAtPoint(ctx, this_val, tnode, vx);
+                const res = fsMakeCaretPosition(ctx, global, tnode, off, jsNull());
+                JS_FreeValue(ctx, tnode);
+                JS_FreeValue(ctx, best);
+                return res;
+            }
+            JS_FreeValue(ctx, tnode);
+            const res = fsMakeCaretPosition(ctx, global, best, 0, jsNull());
+            JS_FreeValue(ctx, best);
+            return res;
+        }
+        JS_FreeValue(ctx, best);
+    }
+
+    // Check if document.elementFromPoint hits a shadow host not in allowed_srs
+    const hit_doc = fsCallMethod2(ctx, this_val, "elementFromPoint", jsFloat(vx), jsFloat(vy));
+    if (hit_doc.tag == JS_TAG_OBJECT) {
+        const host_sr = JS_GetPropertyStr(ctx, hit_doc, "shadowRoot");
+        const has_shadow = fsIsShadowRoot(ctx, host_sr);
+        let sr_allowed = false;
+        if (has_shadow) {
+            for (asr of allowed_srs.items) {
+                if (fsStrictEq(asr, host_sr)) {
+                    sr_allowed = true;
+                    break;
+                }
+            }
+        }
+        JS_FreeValue(ctx, host_sr);
+        if (has_shadow && !sr_allowed) {
+            const pn = JS_GetPropertyStr(ctx, hit_doc, "parentNode");
+            const idx = if (pn.tag == JS_TAG_OBJECT) fsChildIndexInParent(ctx, pn, hit_doc) else 0;
+            const res = if (pn.tag == JS_TAG_OBJECT) fsMakeCaretPosition(ctx, global, pn, idx, jsNull()) else fsMakeCaretPosition(ctx, global, hit_doc, 0, jsNull());
+            JS_FreeValue(ctx, pn);
+            JS_FreeValue(ctx, hit_doc);
+            return res;
+        }
+    }
+    JS_FreeValue(ctx, hit_doc);
+
+    // Fallback to original caretPositionFromPoint
+    const orig_fn = unsafe { func_data[0] };
+    if (JS_IsFunction(ctx, orig_fn)) {
+        let args: [2]JSValue = [jsFloat(vx), jsFloat(vy)];
+        const orig_res = unsafe { JS_Call(ctx, orig_fn, this_val, 2, @ptrCast(&args[0])) };
+        if (jsIsException(orig_res)) return orig_res;
+        if (orig_res.tag == JS_TAG_OBJECT) {
+            const cp_ctor = JS_GetPropertyStr(ctx, global, "CaretPosition");
+            if (cp_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, cp_ctor)) {
+                const cp_proto = JS_GetPropertyStr(ctx, cp_ctor, "prototype");
+                if (cp_proto.tag == JS_TAG_OBJECT) {
+                    * = JS_SetPrototype(ctx, orig_res, cp_proto);
+                }
+                JS_FreeValue(ctx, cp_proto);
+            }
+            JS_FreeValue(ctx, cp_ctor);
+        }
+        return orig_res;
+    }
+    return jsNull();
+}
+
+// ============================================================================
 // Registration Entrypoint
 // ============================================================================
 
@@ -3014,6 +3447,37 @@ fn fsFindElementById(ctx: *JSContext, parent: JSValue, target_id: []const u8): J
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     registerFragmentAndShadowClasses(ctx, global);
+
+    // Install CaretPosition constructor & prototype
+    const cp_proto = JS_NewObject(ctx);
+    webidlDefineToStringTag(ctx, cp_proto, "CaretPosition");
+    webidlDefineMethod(ctx, cp_proto, "getClientRect", qjs_fs_caret_pos_get_client_rect, 0);
+    const cp_ctor = JS_NewCFunction2(ctx, qjs_caret_position_ctor, "CaretPosition", 0, JS_CFUNC_constructor, 0);
+    * = JS_SetConstructor(ctx, cp_ctor, cp_proto);
+    * = JS_DefinePropertyValueStr(ctx, global, "CaretPosition", JS_DupValue(ctx, cp_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    const gt_obj2 = JS_GetPropertyStr(ctx, global, "globalThis");
+    if (gt_obj2.tag == JS_TAG_OBJECT) {
+        * = JS_DefinePropertyValueStr(ctx, gt_obj2, "CaretPosition", JS_DupValue(ctx, cp_ctor), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    }
+    JS_FreeValue(ctx, gt_obj2);
+    JS_FreeValue(ctx, cp_ctor);
+    JS_FreeValue(ctx, cp_proto);
+
+    // Wrap Document.prototype.caretPositionFromPoint
+    const doc_ctor = JS_GetPropertyStr(ctx, global, "Document");
+    if (doc_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, doc_ctor)) {
+        const doc_proto = JS_GetPropertyStr(ctx, doc_ctor, "prototype");
+        if (doc_proto.tag == JS_TAG_OBJECT) {
+            const orig_cpf = JS_GetPropertyStr(ctx, doc_proto, "caretPositionFromPoint");
+            let fdata: [1]JSValue = [orig_cpf];
+            const wrapped = unsafe { JS_NewCFunctionData2(ctx, qjs_fs_doc_caret_position_from_point, "caretPositionFromPoint", 2, 0, 1, @ptrCast(&fdata[0])) };
+            * = JS_SetPropertyStr(ctx, doc_proto, "caretPositionFromPoint", wrapped);
+            JS_FreeValue(ctx, orig_cpf);
+        }
+        JS_FreeValue(ctx, doc_proto);
+    }
+    JS_FreeValue(ctx, doc_ctor);
+
     return jsUndefined();
 }
 

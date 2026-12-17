@@ -1002,14 +1002,42 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
     return callMethod0(ctx, res, "text");
 }
 
+fn ndcIsInShadowTree(ctx: *JSContext, node: JSValue): bool {
+    if (node.tag != JS_TAG_OBJECT) return false;
+    let cur = JS_DupValue(ctx, node);
+    while (cur.tag == JS_TAG_OBJECT) {
+        const pn = JS_GetPropertyStr(ctx, cur, "parentNode");
+        if (pn.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, pn);
+            break;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = pn;
+    }
+    let is_shadow = false;
+    if (cur.tag == JS_TAG_OBJECT) {
+        const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+        let nt: i32 = 0;
+        * = JS_ToInt32(ctx, &nt, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt == 11) {
+            const host_v = JS_GetPropertyStr(ctx, cur, "host");
+            is_shadow = (host_v.tag == JS_TAG_OBJECT);
+            JS_FreeValue(ctx, host_v);
+        }
+    }
+    JS_FreeValue(ctx, cur);
+    return is_shadow;
+}
+
 @c fn qjs_ndc_restore_current_script_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val; * = argc; * = argv; * = magic;
     const doc = unsafe { func_data[0] };
-    const node = unsafe { func_data[1] };
+    const expected_cur = unsafe { func_data[1] };
     const prev_script = unsafe { func_data[2] };
     if (doc.tag == JS_TAG_OBJECT) {
         const cur = JS_GetPropertyStr(ctx, doc, "_currentScript");
-        const eq = jsSameObj(cur, node);
+        const eq = if (jsIsNull(expected_cur)) jsIsNull(cur) else jsSameObj(cur, expected_cur);
         JS_FreeValue(ctx, cur);
         if (eq) {
             * = JS_SetPropertyStr(ctx, doc, "_currentScript", JS_DupValue(ctx, prev_script));
@@ -1055,9 +1083,10 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
         }
         JS_FreeValue(ctx, parser_doc);
     }
+    const in_shadow = ndcIsInShadowTree(ctx, node);
     const prev_script = if (has_doc) JS_GetPropertyStr(ctx, doc, "_currentScript") else jsNull();
     if (has_doc) {
-        * = JS_SetPropertyStr(ctx, doc, "_currentScript", JS_DupValue(ctx, node));
+        * = JS_SetPropertyStr(ctx, doc, "_currentScript", if (in_shadow) jsNull() else JS_DupValue(ctx, node));
     }
 
     const alloc = std.heap.c_allocator;
@@ -1092,7 +1121,8 @@ fn nodeHasAttr(ctx: *JSContext, node: JSValue, attr_name: []const u8): bool {
     }
 
     if (has_doc) {
-        let fdata: [3]JSValue = [doc, node, prev_script];
+        const expected_cur = if (in_shadow) jsNull() else node;
+        let fdata: [3]JSValue = [doc, expected_cur, prev_script];
         const rcb = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_restore_current_script_cb, "restoreCurrentScript", 0, 0, 3, @ptrCast(&fdata[0])) };
         scheduleMicrotaskOrTimeout(ctx, rcb, false);
         JS_FreeValue(ctx, rcb);
@@ -1449,9 +1479,10 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                     doc = JS_GetPropertyStr(ctx, g, "document");
                                 }
                                 const has_doc = doc.tag == JS_TAG_OBJECT;
+                                const in_shadow = ndcIsInShadowTree(ctx, node);
                                 const prev_script = if (has_doc) JS_GetPropertyStr(ctx, doc, "_currentScript") else jsNull();
                                 if (has_doc) {
-                                    * = JS_SetPropertyStr(ctx, doc, "_currentScript", JS_DupValue(ctx, node));
+                                    * = JS_SetPropertyStr(ctx, doc, "_currentScript", if (in_shadow) jsNull() else JS_DupValue(ctx, node));
                                 }
                                 if (cs := ndcDupeZ(alloc, code_str)) {
                                     defer alloc.free(cs);
@@ -1482,7 +1513,7 @@ fn executeConnectedScriptsHelper(ctx: *JSContext, node: JSValue) {
                                 }
                                 if (has_doc) {
                                     const cur = JS_GetPropertyStr(ctx, doc, "_currentScript");
-                                    const eq = jsSameObj(cur, node);
+                                    const eq = if (in_shadow) jsIsNull(cur) else jsSameObj(cur, node);
                                     JS_FreeValue(ctx, cur);
                                     if (eq) {
                                         * = JS_SetPropertyStr(ctx, doc, "_currentScript", JS_DupValue(ctx, prev_script));

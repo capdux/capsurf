@@ -1363,7 +1363,7 @@ struct BoxBuilderCtx {
                 list_index: item_list_index,
                 owner_dom_node: dom_node,
                 anonymous_reason: .GeneratedMarker,
-                outside_list_marker: resolved_style.list_marker_position == .Outside,
+                outside_list_marker: resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow(),
             })?;
             children.append(_.allocator, marker_id)?;
         }
