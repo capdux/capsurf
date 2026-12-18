@@ -1145,7 +1145,9 @@ fn cloneCrossDocSubtree(
                     * = JS_DefinePropertyValueStr(ctx, hit, "_nid", jsInt(@intCast(new_id)), 3);
                     * = JS_DefinePropertyValueStr(ctx, hit, "_id", jsInt(@intCast(new_id)), 3);
                     * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&new_key_z) }, JS_DupValue(ctx, hit));
-                    * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&old_key_z) }, jsUndefined());
+                    const old_atom = JS_NewAtom(ctx, unsafe { @ptrCast(&old_key_z) });
+                    * = JS_DeleteProperty(ctx, cache, old_atom, 0);
+                    JS_FreeAtom(ctx, old_atom);
                 }
             }
             JS_FreeValue(ctx, hit);
@@ -1170,11 +1172,18 @@ fn adoptCrossDocChild(ctx: *JSContext, dst_dom_ctx: *JsDomContext, child_val: JS
     if (src_dom_ctx.doc == dst_dom_ctx.doc) return src_nid;
     if (src_nid == NULL_NODE || @as(usize, src_nid) >= src_dom_ctx.doc.nodes.items.len) return NULL_NODE;
 
+    const old_parent = src_dom_ctx.doc.nodes.items[@as(usize, src_nid)].parent;
     src_dom_ctx.doc.removeChild(src_nid);
+    if (old_parent != NULL_NODE) {
+        src_dom_ctx.recordChildRemoved(old_parent, src_nid);
+    }
+    src_dom_ctx.layout_dirty = true;
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
     const cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
     defer JS_FreeValue(ctx, cache);
+    const weak_cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_weak_wrappers");
+    defer JS_FreeValue(ctx, weak_cache);
 
     const new_id = cloneCrossDocSubtree(ctx, src_dom_ctx, dst_dom_ctx, src_nid, cache);
     if (new_id != NULL_NODE) {
@@ -1182,6 +1191,31 @@ fn adoptCrossDocChild(ctx: *JSContext, dst_dom_ctx: *JsDomContext, child_val: JS
         child_el.node_id = new_id;
         * = JS_DefinePropertyValueStr(ctx, child_val, "_nid", jsInt(@intCast(new_id)), 3);
         * = JS_DefinePropertyValueStr(ctx, child_val, "_id", jsInt(@intCast(new_id)), 3);
+        let old_key_z: [65]u8 = undefined;
+        const old_key = formatWrapperCacheKey(src_dom_ctx, src_nid, &old_key_z);
+        if (old_key.len > 0) {
+            const old_atom = JS_NewAtom(ctx, unsafe { @ptrCast(&old_key_z) });
+            if (jsIsObject(cache)) {
+                * = JS_DeleteProperty(ctx, cache, old_atom, 0);
+            }
+            if (jsIsObject(weak_cache)) {
+                * = JS_DeleteProperty(ctx, weak_cache, old_atom, 0);
+            }
+            JS_FreeAtom(ctx, old_atom);
+        }
+        if (old_parent != NULL_NODE && jsIsObject(cache)) {
+            let parent_key_z: [65]u8 = undefined;
+            const parent_key = formatWrapperCacheKey(src_dom_ctx, old_parent, &parent_key_z);
+            if (parent_key.len > 0) {
+                const parent_hit = JS_GetPropertyStr(ctx, cache, unsafe { @ptrCast(&parent_key_z) });
+                if (jsIsObject(parent_hit)) {
+                    const ch_atom = JS_NewAtom(ctx, "_children");
+                    * = JS_DeleteProperty(ctx, parent_hit, ch_atom, 0);
+                    JS_FreeAtom(ctx, ch_atom);
+                }
+                JS_FreeValue(ctx, parent_hit);
+            }
+        }
         if (jsIsObject(cache)) {
             let new_key_z: [65]u8 = undefined;
             const new_key = formatWrapperCacheKey(dst_dom_ctx, new_id, &new_key_z);

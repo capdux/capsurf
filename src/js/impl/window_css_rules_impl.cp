@@ -949,6 +949,17 @@ fn wcrHasIfCall(s: []const u8): bool {
     return false;
 }
 
+fn wcrHasRandomCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 7 <= s.len) : (i += 1) {
+        if (i == 0 || !wcrIsIdentChar(s[i - 1])) {
+            if (wcrEqlIgnoreCase(s[i .. i + 7], "random(")) return true;
+            if (i + 12 <= s.len && wcrEqlIgnoreCase(s[i .. i + 12], "random-item(")) return true;
+        }
+    }
+    return false;
+}
+
 fn wcrHasVarOrEnvCall(s: []const u8): bool {
     return wcrIndexOfIgnoreCase(s, "var(") != null ||
         wcrIndexOfIgnoreCase(s, "env(") != null ||
@@ -4085,7 +4096,7 @@ fn wcrEvalSingleContainerSizeFeat(wctx: WcrCtx, container_el: JSValue, cs: JSVal
     const feat_stripped = wcrStripOuterParens(feat_raw);
     if (feat_stripped.len == 0) return false;
     const feat = wcrTrim(wcrExpandSiblingCalls(wctx, container_el, feat_stripped));
-    if (feat.len == 0) return false;
+    if (feat.len == 0 || wcrHasRandomCall(feat)) return false;
 
     // Colon form: (width: 100px), (min-width: ...), (max-width: ...), (inline-size: ...), etc.
     let colon_idx: usize? = null;
@@ -4262,6 +4273,7 @@ fn wcrEvalSingleContainerStyle(wctx: WcrCtx, container_el: JSValue, cs: JSValue,
         return pv_s.len > 0;
     }
     let rhs = wcrTrim(feat[colon_idx.? + 1 ..]);
+    if (wcrHasRandomCall(rhs) || wcrHasRandomCall(pv_s)) return false;
     if (wcrIndexOfIgnoreCase(rhs, "attr(") != null) {
         rhs = wcrTrim(wcrResolveAttrExpressions(wctx, container_el, rhs));
     }
@@ -4665,9 +4677,15 @@ fn wcrEvalSingleContainerClause3(
         if (inner.len >= 9 && wcrStartsWithIgnoreCase(inner, "anchored(")) {
             return WcrCqEval.Unknown;
         }
+        if (wcrHasRandomCall(inner)) {
+            return WcrCqEval.Unknown;
+        }
         return if (wcrEvalSingleContainerStyle(wctx, container_el, cs, inner)) WcrCqEval.True else WcrCqEval.False;
     }
     if (!is_size_container) return WcrCqEval.Unknown;
+    if (wcrHasRandomCall(s)) {
+        return WcrCqEval.Unknown;
+    }
     if (wcrIndexOfIgnoreCase(s, "width") == null
         && wcrIndexOfIgnoreCase(s, "height") == null
         && wcrIndexOfIgnoreCase(s, "inline-size") == null

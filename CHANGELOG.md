@@ -982,3 +982,9 @@
   - Extended `checkDocAdvColorCache` selector to `"style, link"`, normalized relative `sheet_href` in `ccResolveCssUrlsIfNeeded`, added `getAttribute("href")` fallback in `collectDocCascadeData`, and triggered cascade resolution for relative `url(...)` in `qjs_resolveWithCascadeIfNeeded`.
 - `src/js/impl/window_css_gcs_impl.cp`:
   - Added `sibling-index(`/`sibling-count(` interception in `gcsTryNativeComputedProp` to ensure fallback to `gcsBuildLiveComputedMap`.
+
+## Phase 1895 (2026-12-19) — **93.7% (`11,055 / 11,795`, `FAIL = 740`, 0 reg)**
+- `src/js/impl/window_css_rules_impl.cp`:
+  - Added `wcrHasRandomCall` to return `WcrCqEval.Unknown` for `random()`/`random-item()` inside `@container` queries.
+- `src/js/dom_binding.cp`:
+  - Fixed `cloneCrossDocSubtree` & `adoptCrossDocChild` to `JS_DeleteProperty` stale `__capsurf_wrappers`/`__capsurf_weak_wrappers` keys and invalidate old parent `_children` cache.
