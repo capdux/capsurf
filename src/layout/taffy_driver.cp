@@ -8748,6 +8748,7 @@ fn td_buildTaffySubtree(
     is_definite_col_flex_item: bool,
     parent_stretched_box_id: u32,
     parent_grid_flags: u8,
+    parent_quirk_avail_h: f32?,
     depth: u32,
 ): taffy.NodeId! {
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
@@ -10047,10 +10048,21 @@ fn td_buildTaffySubtree(
     let cleared_max_pct_val: f32? = null;
     if (parent_avail_h == null && !parent_is_subgrid_rows && style.position != .Absolute && style.position != .Fixed) {
         if (style.size.height.kind == .Percent) {
-            if (parent_stretched_box_id != NULL_BOX_ID) {
-                cleared_pct_val = style.size.height.value;
+            let resolved_quirk_h = false;
+            if (ctx.doc.in_quirks_mode && !parent_is_flex && !parent_in_grid) {
+                if (qh := parent_quirk_avail_h) {
+                    if (std.math.isFinite(qh) && qh >= 0.0) {
+                        style.size.height = taffy.Dimension.length(style.size.height.value * qh);
+                        resolved_quirk_h = true;
+                    }
+                }
             }
-            style.size.height = taffy.Dimension.auto();
+            if (!resolved_quirk_h) {
+                if (parent_stretched_box_id != NULL_BOX_ID) {
+                    cleared_pct_val = style.size.height.value;
+                }
+                style.size.height = taffy.Dimension.auto();
+            }
         }
         if (style.max_size.height.kind == .Percent) {
             if (parent_stretched_box_id != NULL_BOX_ID) {
@@ -10174,6 +10186,29 @@ fn td_buildTaffySubtree(
         && (style.size.height.kind == .Percent
             || (!style.inset.top.isAuto() && !style.inset.bottom.isAuto()));
     const child_stretched_parent_box_id: u32 = if (is_stretched_item || is_definite_col_flex_item || is_deferred_definite_h_abs) box_id else NULL_BOX_ID;
+    let cur_quirk_avail_h: f32? = null;
+    if (ctx.doc.in_quirks_mode) {
+        if (ah := cur_avail_h) {
+            if (std.math.isFinite(ah) && ah >= 0.0) {
+                cur_quirk_avail_h = ah;
+            }
+        } else if (qh := parent_quirk_avail_h) {
+            if (std.math.isFinite(qh) && qh >= 0.0
+                && (node.style.display == .Block || node.style.display == .FlowRoot || node.style.display == .ListItem)
+                && !node.style.position.isOutOfFlow()
+                && node.style.taffy_style.float == .None)
+            {
+                const q_basis = if (std.math.isFinite(parent_avail_w)) parent_avail_w else ctx.viewport_w;
+                const q_mt = style.margin.top.resolveOrZero(q_basis);
+                const q_mb = style.margin.bottom.resolveOrZero(q_basis);
+                const q_pt = style.padding.top.resolveOrZero(q_basis);
+                const q_pb = style.padding.bottom.resolveOrZero(q_basis);
+                const q_bt = style.border.top.resolveOrZero(q_basis);
+                const q_bb = style.border.bottom.resolveOrZero(q_basis);
+                cur_quirk_avail_h = @max(0.0, qh - q_mt - q_mb - q_pt - q_pb - q_bt - q_bb);
+            }
+        }
+    }
 
     let child_taffy_ids = std.ArrayListUnmanaged(taffy.NodeId).empty;
     defer child_taffy_ids.deinit(ctx.allocator);
@@ -10266,6 +10301,7 @@ fn td_buildTaffySubtree(
             let child_avail_w: f32 = cur_avail_w;
             let child_cb_w: f32 = cur_cb_w;
             let child_avail_h: f32? = cur_avail_h;
+            let child_quirk_avail_h: f32? = if (c_node.style.position.isOutOfFlow() || is_flex_or_grid) null else cur_quirk_avail_h;
             let child_grid_flags: u8 = if (cur_grid_is_vert) 128 else 0;
             if (is_multicol_container && !c_node.style.position.isOutOfFlow()) {
                 if (mcol_is_vert) {
@@ -10404,6 +10440,7 @@ fn td_buildTaffySubtree(
                 child_is_def_col,
                 child_stretched_parent_box_id,
                 child_grid_flags,
+                child_quirk_avail_h,
                 depth + 1,
             )?;
             if (is_multicol_container && !c_node.style.position.isOutOfFlow() && c_node.style.taffy_style.float == .None && c_node.kind != .Text) {
@@ -18828,7 +18865,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         ctx.box_va_shift.items[k] = 0.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, 0, 0, [], [], false, false, false, false, true, null, .Normal, false, .Normal, false, false, NULL_BOX_ID, 0, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, 0, 0, [], [], false, false, false, false, true, null, .Normal, false, .Normal, false, false, NULL_BOX_ID, 0, eff_vh, 0)?;
 
     // Step 2b: Inject CSS Grid Level 2 subgrid track-sizing proxies before Pass 1.
     if (ctx.subgrids.items.len > 0) {

@@ -860,3 +860,11 @@
   - Wrapped `Document.prototype` `appendChild`/`removeChild`/`insertBefore`/`replaceChild` to sync `doc._children`, `parentNode`, `ownerDocument`, and `_doctype` (`dom/nodes/ParentNode-replaceChildren.html` **31/31 PASS**).
 - `src/js/impl/animations_css_impl.cp`:
   - Added `restoreAutoMinSizingInSnapshot` / `isRawMinSizingAuto` to preserve `"auto"` for `min-width`/`min-height`/`min-block-size`/`min-inline-size` in `static_snapshot` and Web Animations `neutralKeyframe` (`calc-size` smoke 3/3 PASS, 0 regressions).
+
+## Phase 1878 (2026-12-19) — **93.6% (`11,038 / 11,795`, `FAIL = 757`, `quirks +1 PASS`)**
+- `src/layout/taffy_driver.cp`:
+  - Implemented WHATWG Quirks Mode §3.1 percentage height ancestor lookup (`parent_quirk_avail_h` / `cur_quirk_avail_h`) in `td_buildTaffySubtree`, traversing in-flow non-floating block ancestors (`Block`/`FlowRoot`/`ListItem`) and blocking at flex/grid/out-of-flow containers (`quirks/percentage-height-quirk-excludes-flex-grid-002.html` **0/1 → 1/1 PASS**).
+- `src/js/impl/element_ext_impl.cp`:
+  - Added `extFindElementByIdInSubtree` / `extFindElementByIdInRoot` fallback when `getRootNode()` returns a disconnected `Element` or `DocumentFragment` without `getElementById`.
+- `src/js/impl/window_hit_pointer_impl.cp`:
+  - Added `@tls let whp_in_report_error` reentrancy guard and preserved `global._currentEvent` / `win.event` across `whpReportErrorFn`.

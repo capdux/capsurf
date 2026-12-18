@@ -1053,11 +1053,16 @@ fn whpParseStackLoc(ctx: *JSContext, alloc: std.mem.Allocator, stack_val: JSValu
     return false;
 }
 
+@tls let whp_in_report_error: bool = false;
+
 @c fn whpReportErrorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc == 0) {
         return webidlThrowTypeError(ctx, "Failed to execute 'reportError': 1 argument required, but only 0 present.");
     }
+    if (whp_in_report_error) return jsUndefined();
+    whp_in_report_error = true;
+    defer whp_in_report_error = false;
     const e_arg = unsafe { argv[0] };
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -1161,6 +1166,25 @@ fn whpParseStackLoc(ctx: *JSContext, alloc: std.mem.Allocator, stack_val: JSValu
         JS_FreeValue(ctx, ev_type);
         JS_FreeValue(ctx, init_obj);
         if (!jsIsException(err_evt)) {
+            let saved_global_ev = unsafe { JS_GetPropertyStr(ctx, global, "_currentEvent") };
+            if (jsIsException(saved_global_ev)) {
+                whpClearExc(ctx);
+                saved_global_ev = jsUndefined();
+            }
+            const same_win_global = whpSameObj(win, global);
+            let saved_win_ev = if (!same_win_global) unsafe { JS_GetPropertyStr(ctx, win, "event") } else jsUndefined();
+            if (jsIsException(saved_win_ev)) {
+                whpClearExc(ctx);
+                saved_win_ev = jsUndefined();
+            }
+            defer {
+                if (unsafe { JS_SetPropertyStr(ctx, global, "_currentEvent", saved_global_ev) } < 0) whpClearExc(ctx);
+                if (!same_win_global) {
+                    if (unsafe { JS_SetPropertyStr(ctx, win, "event", saved_win_ev) } < 0) whpClearExc(ctx);
+                } else {
+                    JS_FreeValue(ctx, saved_win_ev);
+                }
+            }
             const dargs: [1]JSValue = [ err_evt ];
             const dr = unsafe { JS_Call(ctx, disp_fn, win, 1, @ptrCast(&dargs[0])) };
             if (jsIsException(dr)) whpClearExc(ctx) else JS_FreeValue(ctx, dr);

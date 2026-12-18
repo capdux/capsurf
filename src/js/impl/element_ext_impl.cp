@@ -3419,6 +3419,91 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
     return jsUndefined();
 }
 
+fn extFindElementByIdInSubtree(ctx: *JSContext, node: JSValue, id_key: JSValue, target_id: []const u8, depth: usize): JSValue {
+    if (node.tag != JS_TAG_OBJECT || depth >= 512 || target_id.len == 0) return jsNull();
+
+    const nt_v = JS_GetPropertyStr(ctx, node, "nodeType");
+    const nt = extGetInt32(ctx, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt == 1) {
+        const ga = JS_GetPropertyStr(ctx, node, "getAttribute");
+        if (JS_IsFunction(ctx, ga)) {
+            let args: [1]JSValue = [id_key];
+            const id_val = unsafe { JS_Call(ctx, ga, node, 1, @ptrCast(&args[0])) };
+            JS_FreeValue(ctx, ga);
+            if (!jsIsException(id_val) && id_val.tag == JS_TAG_STRING) {
+                let ilen: usize = 0;
+                const iptr = JS_ToCStringLen2(ctx, &ilen, id_val, 0);
+                if (iptr != null) {
+                    const matched = std.mem.eql(u8, unsafe { iptr.?[0..ilen] }, target_id);
+                    JS_FreeCString(ctx, iptr);
+                    if (matched) {
+                        JS_FreeValue(ctx, id_val);
+                        return JS_DupValue(ctx, node);
+                    }
+                }
+            } else if (jsIsException(id_val)) {
+                extClearExc(ctx);
+            }
+            JS_FreeValue(ctx, id_val);
+        } else {
+            if (jsIsException(ga)) extClearExc(ctx);
+            JS_FreeValue(ctx, ga);
+        }
+    }
+
+    let child = JS_GetPropertyStr(ctx, node, "firstElementChild");
+    let use_node_children = false;
+    if (jsIsUndefined(child)) {
+        JS_FreeValue(ctx, child);
+        child = JS_GetPropertyStr(ctx, node, "firstChild");
+        use_node_children = true;
+    }
+    while (child.tag == JS_TAG_OBJECT) {
+        const found = extFindElementByIdInSubtree(ctx, child, id_key, target_id, depth + 1);
+        if (found.tag == JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, child);
+            return found;
+        }
+        JS_FreeValue(ctx, found);
+        let next = jsUndefined();
+        if (use_node_children) {
+            next = JS_GetPropertyStr(ctx, child, "nextSibling");
+        } else {
+            next = JS_GetPropertyStr(ctx, child, "nextElementSibling");
+        }
+        JS_FreeValue(ctx, child);
+        child = next;
+    }
+    JS_FreeValue(ctx, child);
+    return jsNull();
+}
+
+fn extFindElementByIdInRoot(ctx: *JSContext, root: JSValue, target_id: []const u8): JSValue {
+    if (root.tag != JS_TAG_OBJECT || target_id.len == 0) return jsNull();
+    const fn_val = JS_GetPropertyStr(ctx, root, "getElementById");
+    if (JS_IsFunction(ctx, fn_val)) {
+        const tid = jsNewString(ctx, target_id);
+        let args: [1]JSValue = [tid];
+        const hit = unsafe { JS_Call(ctx, fn_val, root, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, tid);
+        JS_FreeValue(ctx, fn_val);
+        if (jsIsException(hit)) {
+            extClearExc(ctx);
+            return jsNull();
+        }
+        if (extIsTruthy(ctx, hit)) return hit;
+        JS_FreeValue(ctx, hit);
+        return jsNull();
+    }
+    if (jsIsException(fn_val)) extClearExc(ctx);
+    JS_FreeValue(ctx, fn_val);
+
+    const id_key = jsNewString(ctx, "id");
+    defer JS_FreeValue(ctx, id_key);
+    return extFindElementByIdInSubtree(ctx, root, id_key, target_id, 0);
+}
+
 @c fn qjs_aria_active_descendant_el_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3463,10 +3548,9 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
     let ilen: usize = 0;
     const iptr = JS_ToCStringLen2(ctx, &ilen, id_v, 0);
     if (iptr == null) return jsNull();
+    defer JS_FreeCString(ctx, iptr);
     const trimmed = extAsciiTrim(unsafe { iptr.?[0..ilen] });
-    const tid = jsNewString(ctx, trimmed);
-    JS_FreeCString(ctx, iptr);
-    defer JS_FreeValue(ctx, tid);
+    if (trimmed.len == 0) return jsNull();
 
     let root = extCallMethod0(ctx, this_val, "getRootNode");
     if (jsIsUndefined(root)) {
@@ -3474,15 +3558,7 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
         root = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
     }
     defer JS_FreeValue(ctx, root);
-    if (root.tag != JS_TAG_OBJECT) return jsNull();
-    const hit = extCallMethod1(ctx, root, "getElementById", tid);
-    if (jsIsException(hit)) {
-        extClearExc(ctx);
-        return jsNull();
-    }
-    if (extIsTruthy(ctx, hit)) return hit;
-    JS_FreeValue(ctx, hit);
-    return jsNull();
+    return extFindElementByIdInRoot(ctx, root, trimmed);
 }
 
 @c fn qjs_aria_active_descendant_el_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -3673,14 +3749,11 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
             if (i >= rslice.len) break;
             const start = i;
             while (i < rslice.len && rslice[i] != ' ' && rslice[i] != '\t' && rslice[i] != '\n' && rslice[i] != '\r') : (i += 1) {}
-            const tok = jsNewString(ctx, rslice[start..i]);
-            const hit = extCallMethod1(ctx, root, "getElementById", tok);
-            JS_FreeValue(ctx, tok);
-            if (!jsIsException(hit) && extIsTruthy(ctx, hit)) {
+            const hit = extFindElementByIdInRoot(ctx, root, rslice[start..i]);
+            if (extIsTruthy(ctx, hit)) {
                 * = JS_SetPropertyUint32(ctx, out, out_idx, hit);
                 out_idx += 1;
             } else {
-                if (jsIsException(hit)) extClearExc(ctx);
                 JS_FreeValue(ctx, hit);
             }
         }

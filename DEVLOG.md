@@ -731,3 +731,11 @@
   - `src/js/impl/index_doc_ext_impl.cp`：封装 `Document.prototype` `appendChild`/`removeChild`/`insertBefore`/`replaceChild` 同步 `_children`/`parentNode`/`ownerDocument`/`_doctype`（`ParentNode-replaceChildren.html` **31/31 PASS**）。
   - `src/js/impl/animations_css_impl.cp`：新增 `restoreAutoMinSizingInSnapshot` / `isRawMinSizingAuto`，防止 `min-width`/`min-height`/`min-block-size`/`min-inline-size` 的 `"auto"` 在快照中被过早折叠（`calc-size` 3/3 冒烟 0 回归）。
 - **验证**：7/7 基础冒烟 + 3/3 `calc-size` 冒烟全部 PASS，0 回归。
+
+### Phase 1878 (2026-12-19)
+- **目标**：实现 Quirks 模式百分比高度块级祖先穿透、ARIA 断连子树 `id` 查找回退与全局错误上报 `window.event` 保护。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：`td_buildTaffySubtree` 新增 `parent_quirk_avail_h` 与 `cur_quirk_avail_h` 穿透计算，沿 in-flow 非浮动块容器扣除 `margin+padding+border` 解析百分比高度并在 flex/grid/out-of-flow 处阻断（`quirks/percentage-height-quirk-excludes-flex-grid-002.html` **1/1 PASS**）。
+  - `src/js/impl/element_ext_impl.cp`：新增 `extFindElementByIdInSubtree`/`extFindElementByIdInRoot` 兜底断连根节点的 `id` 查找。
+  - `src/js/impl/window_hit_pointer_impl.cp`：`whpReportErrorFn` 增加重入保护与 `window.event` 恢复。
+- **验证**：`quirks/percentage-height-quirk-excludes-flex-grid-001` & `002` 全 PASS，7/7 核心布局/CSS 冒烟 PASS（`svg-image-root-filter.html` 为带 `<!doctype html>` 的既有多像素 SVG 滤镜失败，非 `in_quirks_mode` 分支引入）。
