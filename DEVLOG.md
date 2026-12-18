@@ -574,3 +574,11 @@
   - `src/js/impl/window_tail_globals_impl.cp`：修复 iframe `DOMParser` `new.target`、非激活 `Document.fullscreenEnabled`、`JS_IsProxy` 跨 realm `this` 校验与 iframe 原型隔离（`constructors.html` **15/15 PASS**、`setter-argument.html` **17/17 PASS**、`invalid-this-value-cross-realm.html` `0→2/3`）。
   - `src/js/impl/cssom_cascade_impl.cp`：接入 `ShadowRoot.adoptedStyleSheets` 级联。
 - **验证**：9/9 冒烟 0 回归；总计 **`+4 PASS, +9 subtests -> 10,973 / 11,795 = 93.03%`（`FAIL = 822`，Subtests PASS `1,650,983`）**。
+
+### Phase 1858 (2026-12-18)
+- **目标**：3 路攻坚 `css/css-values/`、`events_core_impl.cp` 与 `editing/run/`。
+- **关键修复**：
+  - `src/js/impl/window_css_rawmap_impl.cp`：实现 `inherit()` 在 `rawmap`/`@property` 展开、`@media (width)` 布尔特性与 `attr(type(...))` 空分支校验（`inherit-function-basic.html` **6/6 PASS**）。
+  - `src/js/impl/events_core_impl.cp`：修复 `internalDispatch` 早退 `skip_all` 死代码。
+  - `src/js/impl/editing_modelcontext_impl.cp`：保留多值 `text-decoration` 组合并修复 `align` 标签白名单与 RTL 默认对齐方向。
+- **验证**：5/5 冒烟 0 回归；总计 **`+1 PASS, +1 subtest -> 10,974 / 11,795 = 93.04%`（`FAIL = 821`，Subtests PASS `1,650,984`）**。

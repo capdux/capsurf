@@ -706,3 +706,11 @@
   - Propagated `new.target.prototype` for `iframe.contentWindow.DOMParser`, returned `false` on non-active `Document.fullscreenEnabled`, added `JS_IsProxy` + cross-realm `isInvalidDomThis` checks, and isolated per-iframe `EventTarget`/`Window`/`WindowProperties` (`constructors.html` **13/15 → 15/15 PASS**, `setter-argument.html` **15/17 → 17/17 PASS**, `invalid-this-value-cross-realm.html` `0/3 → 2/3`).
 - `src/js/impl/cssom_cascade_impl.cp`:
   - Extracted `walkAdoptedStyleSheets` and cascaded `ShadowRoot.adoptedStyleSheets` in `walkShadowRootsForCascade`.
+
+## Phase 1858 (2026-12-18) — **93.04% (`10,974 / 11,795`, `FAIL = 821`, `+1 PASS`, `+1 subtest`, 0 reg)**
+- `src/js/impl/window_css_rawmap_impl.cp`:
+  - Added `inherit()` expansion in `rwFindNextVarOrEnv` / `rwSubstituteStrTainted`, boolean `(width)`/`(height)` media feature handling in `rwEvalAtMediaCondForFunc`, and empty-branch syntax check in `rwEvalAttrFn` (`css/css-values/inherit-function-basic.html` **5/6 → 6/6 PASS**).
+- `src/js/impl/events_core_impl.cp`:
+  - Fixed dead-code `skip_all` early-return target reset condition in `internalDispatch`.
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Preserved multi-value `text-decoration` (`overline`/`line-through`) in `underline`/`strikethrough`, restricted HTML `align` attribute lookup via `isHtmlAlignAttrTag`, and fixed RTL default `"right"` alignment in `getNodeAlignmentValue`.

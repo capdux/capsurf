@@ -3055,6 +3055,8 @@ fn rwFindNextVarOrEnv(s: []const u8, start: usize): usize? {
             if (i == 0 || !rwIsIdentChar(s[i - 1])) return i;
         } else if (i + 6 <= s.len && rwEqlIgnoreCase(s[i .. i + 6], "ident(")) {
             if (i == 0 || !rwIsIdentChar(s[i - 1])) return i;
+        } else if (i + 8 <= s.len && rwEqlIgnoreCase(s[i .. i + 8], "inherit(")) {
+            if (i == 0 || !rwIsIdentChar(s[i - 1])) return i;
         } else if (i + 12 <= s.len && rwEqlIgnoreCase(s[i .. i + 12], "random-item(")) {
             if (i == 0 || !rwIsIdentChar(s[i - 1])) return i;
         } else if (i + 3 < s.len && s[i] == '-' && s[i + 1] == '-') {
@@ -4010,6 +4012,14 @@ fn rwEvalAttrFn(st: *VarResolverState, inside: []const u8, depth: i32, out_taint
     if (rwStartsWith(type_part, "type(") && type_part[type_part.len - 1] == ')') {
         const inner_t = rwTrim(type_part[5 .. type_part.len - 1]);
         if (inner_t.len == 0) return rwEvalAttrFallback(st, has_fallback, fallback, depth, out_tainted);
+        let chk_s: usize = 0;
+        let chk_i: usize = 0;
+        while (chk_i <= inner_t.len) : (chk_i += 1) {
+            if (chk_i == inner_t.len || inner_t[chk_i] == '|') {
+                if (rwTrim(inner_t[chk_s..chk_i]).len == 0) return null;
+                chk_s = chk_i + 1;
+            }
+        }
         let b_start: usize = 0;
         let bi: usize = 0;
         while (bi <= inner_t.len) : (bi += 1) {
@@ -4927,6 +4937,10 @@ fn rwEvalAtMediaCondForFunc(st: *VarResolverState, cond_raw: []const u8): bool {
     if (inner.len > 3 && rwStartsWithIgnoreCase(inner, "not") && (rwIsWs(inner[3]) || inner[3] == '(')) {
         return !rwEvalAtMediaCondForFunc(st, rwTrim(inner[3..]));
     }
+    if (rwEqlIgnoreCase(inner, "width")) return rwEvalAtMediaCondForFunc(st, "(width > 0px)");
+    if (rwEqlIgnoreCase(inner, "height")) return rwEvalAtMediaCondForFunc(st, "(height > 0px)");
+    if (rwEqlIgnoreCase(inner, "device-width")) return rwEvalAtMediaCondForFunc(st, "(device-width > 0px)");
+    if (rwEqlIgnoreCase(inner, "device-height")) return rwEvalAtMediaCondForFunc(st, "(device-height > 0px)");
     const mm_fn = rwGetPropStr(st.ctx, st.global_obj, "matchMedia");
     defer JS_FreeValue(st.ctx, mm_fn);
     if (JS_IsFunction(st.ctx, mm_fn)) {
@@ -5427,11 +5441,12 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
             dashed_prefix_len = (dk - idx) + 1; // includes '('
         }
         const is_random_item = !is_dashed_fn && idx + 12 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 12], "random-item(");
-        const is_ident = !is_dashed_fn && !is_random_item && idx + 6 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 6], "ident(");
-        const is_attr = !is_dashed_fn && !is_random_item && !is_ident && idx + 5 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 5], "attr(");
-        const is_if = !is_dashed_fn && !is_random_item && !is_ident && !is_attr && idx + 3 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 3], "if(");
-        const is_env = !is_dashed_fn && !is_random_item && !is_ident && !is_attr && !is_if && rwEqlIgnoreCase(val[idx .. idx + 4], "env(");
-        const prefix_len: usize = if (is_dashed_fn) dashed_prefix_len else if (is_random_item) 12 else if (is_ident) 6 else if (is_attr) 5 else if (is_if) 3 else 4;
+        const is_inherit = !is_dashed_fn && !is_random_item && idx + 8 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 8], "inherit(");
+        const is_ident = !is_dashed_fn && !is_random_item && !is_inherit && idx + 6 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 6], "ident(");
+        const is_attr = !is_dashed_fn && !is_random_item && !is_inherit && !is_ident && idx + 5 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 5], "attr(");
+        const is_if = !is_dashed_fn && !is_random_item && !is_inherit && !is_ident && !is_attr && idx + 3 <= val.len && rwEqlIgnoreCase(val[idx .. idx + 3], "if(");
+        const is_env = !is_dashed_fn && !is_random_item && !is_inherit && !is_ident && !is_attr && !is_if && rwEqlIgnoreCase(val[idx .. idx + 4], "env(");
+        const prefix_len: usize = if (is_dashed_fn) dashed_prefix_len else if (is_random_item) 12 else if (is_inherit) 8 else if (is_ident) 6 else if (is_attr) 5 else if (is_if) 3 else 4;
         out.appendSlice(st.alloc, val[i..idx]) catch return null;
         if (out.items.len > MAX_VAR_LEN) return null;
 
@@ -5456,7 +5471,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
                 d -= 1;
             }
         }
-        if ((is_dashed_fn || is_ident || is_random_item || is_if) && d != 0) return null;
+        if ((is_dashed_fn || is_inherit || is_ident || is_random_item || is_if) && d != 0) return null;
         if (is_attr && d != 0 && j < val.len) return null;
         let inside = if (d == 0) val[idx + prefix_len .. j - 1] else val[idx + prefix_len .. j];
         if (is_attr && d != 0 && j == val.len) {
@@ -5479,6 +5494,72 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
             const ri_res_opt = rwEvalRandomItemFn(st, inside, depth);
             if (ri_res_opt == null) return null;
             out.appendSlice(st.alloc, ri_res_opt.?) catch return null;
+            if (out.items.len > MAX_VAR_LEN) return null;
+            i = j;
+            continue;
+        }
+
+        if (is_inherit) {
+            let inh_comma: usize? = null;
+            let ipd: i32 = 0;
+            let ik: usize = 0;
+            let ik_q: u8 = 0;
+            while (ik < inside.len) : (ik += 1) {
+                const ich = inside[ik];
+                if (ik_q != 0) {
+                    if (ich == '\\' && ik + 1 < inside.len) {
+                        ik += 1;
+                    } else if (ich == ik_q) {
+                        ik_q = 0;
+                    }
+                    continue;
+                }
+                if (ich == '"' || ich == '\'') {
+                    ik_q = ich;
+                } else if (ich == '(') {
+                    ipd += 1;
+                } else if (ich == ')') {
+                    if (ipd > 0) ipd -= 1;
+                } else if (ich == ',' && ipd == 0) {
+                    inh_comma = ik;
+                    break;
+                }
+            }
+            const inh_prop = rwTrim(if (ic := inh_comma) inside[0..ic] else inside);
+            if (inh_prop.len == 0) return null;
+            let inh_rep: ([]const u8)? = null;
+            if (st.has_inh_snap && rwMapHas(st.ctx, st.inh_snap, inh_prop)) {
+                const pv = rwMapGet(st.ctx, st.inh_snap, inh_prop);
+                defer JS_FreeValue(st.ctx, pv);
+                if (pv.tag == JS_TAG_STRING) {
+                    if (pvs := rwToAllocStr(st.ctx, st.alloc, pv)) {
+                        const pvt = rwTrim(pvs);
+                        if (pvt.len > 0) inh_rep = st.alloc.dupe(u8, pvt) catch null;
+                    }
+                }
+            }
+            if (inh_rep == null) {
+                if (ic2 := inh_comma) {
+                    const inh_fb = rwStripLeadingWsAndComments(inside[ic2 + 1 ..]);
+                    let fb_tainted = false;
+                    inh_rep = if (rwHasVarOrEnvCall(inh_fb)) rwSubstituteStrTainted(st, inh_fb, depth + 1, &fb_tainted) else inh_fb;
+                    if (fb_tainted) out_tainted.* = true;
+                }
+            }
+            if (inh_rep == null && rwStartsWith(inh_prop, "--")) {
+                const reg = rwGetRegisteredProp(st.ctx, st.global_obj, inh_prop);
+                defer JS_FreeValue(st.ctx, reg);
+                if (rwIsValidObj(reg)) {
+                    const iv = rwGetPropStr(st.ctx, reg, "initialValue");
+                    defer JS_FreeValue(st.ctx, iv);
+                    if (!rwIsNullOrUndef(iv)) {
+                        const ivs = rwTrim(rwToStringOrEmpty(st.ctx, st.alloc, iv));
+                        if (ivs.len > 0) inh_rep = st.alloc.dupe(u8, ivs) catch null;
+                    }
+                }
+            }
+            if (inh_rep == null) return null;
+            out.appendSlice(st.alloc, inh_rep.?) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;

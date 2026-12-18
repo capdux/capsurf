@@ -3948,7 +3948,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             JS_FreeValue(ctx, r_tgt);
             if (same_retarget) {
                 if (ri == 0) {
-                    if (!jsSameObj(orig_related, event_target) && !r_tgt_same_ev) {
+                    if (!jsSameObj(orig_related, event_target)) {
                         skip_all = true;
                         break;
                     }
