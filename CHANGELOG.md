@@ -1008,3 +1008,14 @@
   - Assigned an independent `winProto` (`Object.create(...)`) with `Symbol.toStringTag = "Window"` and Proxy `getPrototypeOf` trap to each iframe `rawContentWindow`, isolating `Object.getPrototypeOf(win)` across iframes.
 - `src/js/impl/window_css_rawmap_impl.cp`:
   - Updated `rwComputeSiblingStats` to traverse `childNodes` for `ShadowRoot` (`nodeType == 11`) parents instead of `_children`.
+
+## Phase 1901–1902 (2026-12-19) — **93.8% (`11,068 / 11,795`, `FAIL = 727`, `+2 new PASS` + `+6 css-position` = `11,068`, 0 reg)**
+- `src/layout/taffy_driver.cp`:
+  - Clamped `padding` + `border` on `table-layout: fixed` auto-column cells exceeding `each_auto_w` in `td_clampZeroWidthFixedTableCells` (`css/CSS2/tables/fixed-table-layout-003e08.xht` **0/1 → 1/1 PASS**).
+  - Mirrored RTL vertical multi-line IFC ordering in `td_layoutVerticalMultiLineIfc` (`position-absolute-in-inline-006.html` diff reduced `10220 → 6620`).
+- `src/render/painter.cp`:
+  - Added `advanceInlineScaledXWithWs` and collapsed leading whitespace on `::after` content when preceded by trailing inline whitespace (`css/css-lists/marker-counter.html` **0/1 → 1/1 PASS**); added vertical writing-mode `::marker` positioning.
+- `src/layout/box_builder.cp`:
+  - Excluded `outside_list_marker` from `BoxNode.isInlineInFlow`, marked outside markers out-of-flow `.Absolute` in `buildDomNode`, and matched `.GeneratedContent` via `kind.isText()` in `normalizeFlexOrGridChildren` (`list-item-definition.html` diff reduced `3670 → 1704`).
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Supported `oblique`/`600`/`800`/`900` in `isPureConvertibleStyleElem`, merged semantic tags with pure style `<span>`s, deferred `next_sib` lookup after `splitOutOfPureInlineValueParent`, and added semantic color comparison in `mergeWithPrevInlineValueWrapper`.

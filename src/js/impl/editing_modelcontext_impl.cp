@@ -6075,7 +6075,7 @@ fn isPureConvertibleStyleElem(ctx: *JSContext, elem: JSValue, tag: []const u8, c
         if (jsToBool(ctx, fs)) {
             if (s := valueToLowerSlice(ctx, fs, alloc)) {
                 defer alloc.free(s);
-                return std.mem.eql(u8, s, "italic");
+                return std.mem.eql(u8, s, "italic") || std.mem.eql(u8, s, "oblique");
             }
         }
     } else if (std.mem.eql(u8, cmd, "bold")) {
@@ -6084,7 +6084,8 @@ fn isPureConvertibleStyleElem(ctx: *JSContext, elem: JSValue, tag: []const u8, c
         if (jsToBool(ctx, fw)) {
             if (s := valueToLowerSlice(ctx, fw, alloc)) {
                 defer alloc.free(s);
-                return std.mem.eql(u8, s, "bold") || std.mem.eql(u8, s, "700");
+                return std.mem.eql(u8, s, "bold") || std.mem.eql(u8, s, "700") ||
+                    std.mem.eql(u8, s, "800") || std.mem.eql(u8, s, "900") || std.mem.eql(u8, s, "600");
             }
         }
     } else if (std.mem.eql(u8, cmd, "underline")) {
@@ -10562,6 +10563,13 @@ fn isSamePureStyleElem(ctx: *JSContext, a: JSValue, b: JSValue, cmd: []const u8,
     return same;
 }
 
+fn isPureTagOrStyleSpanForMerge(ctx: *JSContext, elem: JSValue, cmd: []const u8, style_with_css: bool, alloc: std.mem.Allocator): bool {
+    if (style_with_css || !jsIsObj(elem) || getPropInt(ctx, elem, "nodeType", 0) != 1) return false;
+    const tag = getNodeTagLower(ctx, elem, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    return isPureConvertibleStyleElem(ctx, elem, tag, cmd, false);
+}
+
 fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8, style_with_css: bool, alloc: std.mem.Allocator) {
     if (!jsIsObj(wrapper)) return;
     const parent = getPropCStr(ctx, wrapper, "parentNode");
@@ -10576,7 +10584,9 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
 
     const prev = getPropCStr(ctx, target, "previousSibling");
     let merged_prev = false;
-    if (isSamePureStyleElem(ctx, prev, target, cmd, style_with_css, alloc)) {
+    if (isSamePureStyleElem(ctx, prev, target, cmd, style_with_css, alloc) ||
+        (isSamePureStyleElem(ctx, target, target, cmd, false, alloc) && isPureTagOrStyleSpanForMerge(ctx, prev, cmd, style_with_css, alloc)))
+    {
         const app_prev = getPropCStr(ctx, prev, "appendChild");
         if (JS_IsFunction(ctx, app_prev)) {
             let ch = getPropCStr(ctx, target, "firstChild");
@@ -10652,6 +10662,29 @@ fn mergeAdjacentStyleWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []const u8,
             if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
         }
         JS_FreeValue(ctx, app_t);
+    } else if (isSamePureStyleElem(ctx, target, target, cmd, false, alloc) &&
+        isPureTagOrStyleSpanForMerge(ctx, next, cmd, style_with_css, alloc))
+    {
+        const ins_n = getPropCStr(ctx, next, "insertBefore");
+        if (JS_IsFunction(ctx, ins_n)) {
+            const first_nch = getPropCStr(ctx, next, "firstChild");
+            while (true) {
+                const ch2 = getPropCStr(ctx, target, "firstChild");
+                if (!jsIsObj(ch2)) {
+                    JS_FreeValue(ctx, ch2);
+                    break;
+                }
+                let ia2: [2]JSValue = [ch2, first_nch];
+                const ir2 = unsafe { JS_Call(ctx, ins_n, next, 2, @ptrCast(&ia2[0])) };
+                if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
+                JS_FreeValue(ctx, ch2);
+            }
+            JS_FreeValue(ctx, first_nch);
+            let ra2: [1]JSValue = [target];
+            const rr2 = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&ra2[0])) };
+            if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
+        }
+        JS_FreeValue(ctx, ins_n);
     }
     JS_FreeValue(ctx, next);
 }
@@ -10822,6 +10855,16 @@ fn mergeWithPrevInlineValueWrapper(ctx: *JSContext, wrapper: JSValue, cmd: []con
         }
         if (wa != null) alloc.free(wa.?);
         if (pa != null) alloc.free(pa.?);
+    }
+    if (!same_attr && (std.mem.eql(u8, cmd, "forecolor") || std.mem.eql(u8, cmd, "backcolor") || std.mem.eql(u8, cmd, "hilitecolor"))) {
+        const is_bg = !std.mem.eql(u8, cmd, "forecolor");
+        if (pc := getNodeColorValue(ctx, prev, is_bg, alloc)) {
+            defer alloc.free(pc);
+            if (wc := getNodeColorValue(ctx, wrapper, is_bg, alloc)) {
+                defer alloc.free(wc);
+                same_attr = colorsMatchCss(pc, wc);
+            }
+        }
     }
     if (!same_attr) return;
 
@@ -11500,8 +11543,8 @@ fn applyInlineValueStyle(ctx: *JSContext, doc: JSValue, range: JSValue, cmd: []c
                     }
                     JS_FreeValue(ctx, ins_fn);
                     JS_FreeValue(ctx, app_fn);
-                    const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
                     splitOutOfPureInlineValueParent(ctx, doc, wrapper, cmd, val, alloc);
+                    const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
                     if (ancestorMatchesInlineValue(ctx, wrapper, cmd, val, alloc)) {
                         unwrapPreservingChildren(ctx, wrapper);
                     } else {

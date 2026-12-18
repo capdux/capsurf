@@ -196,6 +196,9 @@ pub struct BoxNode {
         if (_.style.out_of_flow) {
             return false;
         }
+        if (_.kind == .ListMarker && _.outside_list_marker) {
+            return false;
+        }
         if (_.kind == .Text || _.kind == .ListMarker || _.kind == .GeneratedContent || _.kind == .AnonymousInline) {
             return true;
         }
@@ -904,7 +907,7 @@ struct BoxBuilderCtx {
         let i: usize = 0;
         while (i < children.len) : (i += 1) {
             const cid = children[i];
-            if (_.tree.isValid(cid) && _.tree.nodes.items[@as(usize, cid)].kind == .Text) {
+            if (_.tree.isValid(cid) && _.tree.nodes.items[@as(usize, cid)].kind.isText()) {
                 text_run.append(_.allocator, cid)?;
                 continue;
             }
@@ -1403,7 +1406,13 @@ struct BoxBuilderCtx {
         defer children.deinit(_.allocator);
 
         if (resolved_style.display.isListItem() && resolved_style.list_marker_type != .None) {
-            const marker_style = anonymousInlineStyle(cv);
+            const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow();
+            let marker_style = anonymousInlineStyle(cv);
+            if (is_outside_marker) {
+                marker_style.out_of_flow = true;
+                marker_style.position = .Absolute;
+                marker_style.taffy_style.position = .Absolute;
+            }
             const marker_id = _.tree.allocNode(BoxNode{
                 dom_node: NULL_NODE,
                 kind: .ListMarker,
@@ -1412,7 +1421,7 @@ struct BoxBuilderCtx {
                 list_index: item_list_index,
                 owner_dom_node: dom_node,
                 anonymous_reason: .GeneratedMarker,
-                outside_list_marker: resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow(),
+                outside_list_marker: is_outside_marker,
             })?;
             children.append(_.allocator, marker_id)?;
         }

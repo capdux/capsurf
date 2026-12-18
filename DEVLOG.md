@@ -861,3 +861,11 @@
   - `src/js/impl/html_image_iframe_impl.cp`：为每个 iframe `rawContentWindow` 分配独立 `winProto` 消除全局 `Object.prototype` 污染。
   - `src/js/impl/window_css_rawmap_impl.cp`：`rwComputeSiblingStats` 对 `ShadowRoot` 走 `childNodes`。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,060 / 11,795 = 93.8%`（`FAIL = 735`，Subtests PASS `1,652,831`）**。
+
+### Phase 1901–1902 (2026-12-19)
+- **目标**：收口 `table-layout: fixed` 自动列单元格溢出、`::after` 空白折叠、outside `ListMarker` 流内占位与编辑样式合并。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：`td_clampZeroWidthFixedTableCells` 钳制超出 `each_auto_w` 的自动列 `padding+border`（`fixed-table-layout-003e08.xht` **1/1 PASS**）。
+  - `src/render/painter.cp`：`::after` 遇前导空白结尾自动折叠多余前导空格（`marker-counter.html` **1/1 PASS**）。
+  - `src/layout/box_builder.cp` & `editing_modelcontext_impl.cp`：消除 outside `ListMarker` 水平占位与完善编辑命令样式等价合并。
+- **验证**：8/8 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,068 / 11,795 = 93.8%`（`FAIL = 727`，Subtests PASS `1,652,839`）**。

@@ -8914,7 +8914,10 @@ fn td_clampZeroWidthFixedTableCells(
             );
         }
     }
-    if (auto_cols == 0 || (fixed_sum + auto_bdr_sum) < target_cols_sum - 0.01) return;
+    if (auto_cols == 0) return;
+    const clamp_all_zero = (fixed_sum + auto_bdr_sum) >= target_cols_sum - 0.01;
+    const rem_for_auto = @max(0.0, target_cols_sum - fixed_sum);
+    const each_auto_w = rem_for_auto / @as(f32, @floatFromInt(auto_cols));
 
     let ri: usize = 0;
     while (ri < rows.items.len) : (ri += 1) {
@@ -8936,14 +8939,43 @@ fn td_clampZeroWidthFixedTableCells(
                         }
                         if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
                         if (cs == 1 && !col_fixed[rc]) {
-                            let ns = c_style_val;
-                            ns.padding.left = taffy.LengthPercentage.length(0.0);
-                            ns.padding.right = taffy.LengthPercentage.length(0.0);
-                            if (!is_collapse) {
-                                ns.border.left = taffy.LengthPercentage.length(0.0);
-                                ns.border.right = taffy.LengthPercentage.length(0.0);
+                            if (clamp_all_zero) {
+                                let ns = c_style_val;
+                                ns.padding.left = taffy.LengthPercentage.length(0.0);
+                                ns.padding.right = taffy.LengthPercentage.length(0.0);
+                                if (!is_collapse) {
+                                    ns.border.left = taffy.LengthPercentage.length(0.0);
+                                    ns.border.right = taffy.LengthPercentage.length(0.0);
+                                }
+                                td_setStylePreservingTracks(ctx, c_tid, ns)?;
+                            } else {
+                                const cpad_l = c_style_val.padding.left.resolveOrZero(target_cols_sum);
+                                const cpad_r = c_style_val.padding.right.resolveOrZero(target_cols_sum);
+                                const cpad_h = cpad_l + cpad_r;
+                                const cbdr_l = c_style_val.border.left.resolveOrZero(target_cols_sum);
+                                const cbdr_r = c_style_val.border.right.resolveOrZero(target_cols_sum);
+                                const cbdr_h = cbdr_l + cbdr_r;
+                                if (cpad_h + cbdr_h > each_auto_w + 0.01) {
+                                    let ns = c_style_val;
+                                    const avail_pad_h = @max(0.0, each_auto_w - cbdr_h);
+                                    if (cpad_h > avail_pad_h + 0.01) {
+                                        if (avail_pad_h <= 0.0 || cpad_h <= 0.0) {
+                                            ns.padding.left = taffy.LengthPercentage.length(0.0);
+                                            ns.padding.right = taffy.LengthPercentage.length(0.0);
+                                        } else {
+                                            const ratio = avail_pad_h / cpad_h;
+                                            ns.padding.left = taffy.LengthPercentage.length(cpad_l * ratio);
+                                            ns.padding.right = taffy.LengthPercentage.length(cpad_r * ratio);
+                                        }
+                                    }
+                                    if (!is_collapse && cbdr_h > each_auto_w + 0.01) {
+                                        const b_ratio = if (cbdr_h > 0.0) (@max(0.0, each_auto_w) / cbdr_h) else 0.0;
+                                        ns.border.left = taffy.LengthPercentage.length(cbdr_l * b_ratio);
+                                        ns.border.right = taffy.LengthPercentage.length(cbdr_r * b_ratio);
+                                    }
+                                    td_setStylePreservingTracks(ctx, c_tid, ns)?;
+                                }
                             }
-                            td_setStylePreservingTracks(ctx, c_tid, ns)?;
                         }
                     }
                 }
@@ -15594,7 +15626,8 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
             }
         }
 
-        const align_bottom = block_is_rtl && (block_ta == .Start || block_ta == .Justify || block_ta == .Right);
+        const align_bottom = !block_is_rtl && (block_ta == .Right || block_ta == .End);
+        const align_center = (block_ta == .Center);
         li = 0;
         while (li < leaf_count) : (li += 1) {
             if (!leaves[li].placed) continue;
@@ -15615,12 +15648,20 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
 
             if (!lf.is_multiline) {
                 const used_l = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
-                const dy_align: f32 = if (align_bottom) @max(0.0, avail_inline - used_l) else 0.0;
+                const seg_h = @max(0.0, lf.end_inline - lf.start_inline);
+                const ly: f32 = if (block_is_rtl)
+                    (b_cb.y + avail_inline - lf.end_inline)
+                else if (align_bottom)
+                    (b_cb.y + lf.start_inline + @max(0.0, avail_inline - used_l))
+                else if (align_center)
+                    (b_cb.y + lf.start_inline + @max(0.0, avail_inline - used_l) * 0.5)
+                else
+                    (b_cb.y + lf.start_inline);
                 leaf_rect = LayoutRect{
                     x: start_lx,
-                    y: b_cb.y + lf.start_inline + dy_align,
+                    y: ly,
                     width: lw,
-                    height: @max(0.0, lf.end_inline - lf.start_inline),
+                    height: seg_h,
                 };
                 f_frag = leaf_rect;
                 l_frag = leaf_rect;
@@ -15632,17 +15673,19 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                     width: span_lines * lw,
                     height: avail_inline,
                 };
+                const fh = @max(0.0, lf.first_inline_end - lf.start_inline);
+                const lh_frag = @max(0.0, lf.last_inline_end);
                 f_frag = LayoutRect{
                     x: start_lx,
-                    y: b_cb.y + lf.start_inline,
+                    y: if (block_is_rtl) (b_cb.y + avail_inline - lf.first_inline_end) else (b_cb.y + lf.start_inline),
                     width: lw,
-                    height: @max(0.0, lf.first_inline_end - lf.start_inline),
+                    height: fh,
                 };
                 l_frag = LayoutRect{
                     x: end_lx,
-                    y: b_cb.y,
+                    y: if (block_is_rtl) (b_cb.y + avail_inline - lf.last_inline_end) else b_cb.y,
                     width: lw,
-                    height: @max(0.0, lf.last_inline_end),
+                    height: lh_frag,
                 };
             }
 
