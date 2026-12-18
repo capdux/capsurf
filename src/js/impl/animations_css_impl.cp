@@ -1696,6 +1696,109 @@ fn getSizingUnderlyingFallback(ctx: *JSContext, alloc: std.mem.Allocator, style_
     return dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto");
 }
 
+fn isMinSizingProp(prop: []const u8): bool {
+    return std.mem.eql(u8, prop, "min-width") ||
+        std.mem.eql(u8, prop, "min-height") ||
+        std.mem.eql(u8, prop, "min-block-size") ||
+        std.mem.eql(u8, prop, "min-inline-size");
+}
+
+fn getRawComputedMapReadonly(ctx: *JSContext, el: JSValue, pseudo_s: []const u8): JSValue {
+    if (el.tag != JS_TAG_OBJECT) return jsNull();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_win_collectRawComputedMapReadonly") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsNull();
+    const jp = newJsStr(ctx, pseudo_s);
+    defer JS_FreeValue(ctx, jp);
+    let args: [2]JSValue = [el, jp];
+    const res = unsafe { JS_Call(ctx, fn_val, global, 2, @ptrCast(&args[0])) };
+    if (jsIsException(res)) {
+        clearPendingException(ctx);
+        return jsNull();
+    }
+    if (res.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, res);
+        return jsNull();
+    }
+    return res;
+}
+
+fn isRawMinSizingTokenAuto(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []const u8, style_map: JSValue, raw_map: JSValue): bool {
+    const tr = trimAscii(raw_val);
+    if (tr.len == 0 || eqlIgnoreCase(tr, "auto") || eqlIgnoreCase(tr, "initial") || eqlIgnoreCase(tr, "unset")) {
+        return true;
+    }
+    if (std.mem.indexOf(u8, tr, "var(") != null) {
+        if (res_v := resolveVarString(ctx, alloc, tr, style_map, raw_map, 0)) {
+            defer freeSlice(alloc, res_v);
+            const rt = trimAscii(res_v);
+            if (rt.len == 0 || eqlIgnoreCase(rt, "auto") || eqlIgnoreCase(rt, "initial") || eqlIgnoreCase(rt, "unset")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn isRawMinSizingAuto(ctx: *JSContext, alloc: std.mem.Allocator, raw_map: JSValue, style_map: JSValue, prop: []const u8): bool {
+    if (raw_map.tag != JS_TAG_OBJECT) return false;
+    let is_vert = false;
+    if (wm := mapGetStr(ctx, alloc, style_map, "writing-mode")) {
+        defer freeSlice(alloc, wm);
+        const wmt = trimAscii(wm);
+        is_vert = startsWithIgnoreCase(wmt, "vertical-") || startsWithIgnoreCase(wmt, "sideways-");
+    }
+    let counterpart: []const u8 = "";
+    if (std.mem.eql(u8, prop, "min-width")) counterpart = if (is_vert) "min-block-size" else "min-inline-size"
+    else if (std.mem.eql(u8, prop, "min-height")) counterpart = if (is_vert) "min-inline-size" else "min-block-size"
+    else if (std.mem.eql(u8, prop, "min-block-size")) counterpart = if (is_vert) "min-width" else "min-height"
+    else if (std.mem.eql(u8, prop, "min-inline-size")) counterpart = if (is_vert) "min-height" else "min-width";
+
+    if (rv := mapGetStr(ctx, alloc, raw_map, prop)) {
+        defer freeSlice(alloc, rv);
+        return isRawMinSizingTokenAuto(ctx, alloc, rv, style_map, raw_map);
+    }
+    if (counterpart.len > 0) {
+        if (cv := mapGetStr(ctx, alloc, raw_map, counterpart)) {
+            defer freeSlice(alloc, cv);
+            return isRawMinSizingTokenAuto(ctx, alloc, cv, style_map, raw_map);
+        }
+    }
+    return true;
+}
+
+fn restoreAutoMinSizingInSnapshot(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, pseudo_s: []const u8, snapshot: JSValue) {
+    const min_props: [4][]const u8 = ["min-width", "min-height", "min-block-size", "min-inline-size"];
+    let any_zero = false;
+    for (mp of min_props) {
+        if (v := mapGetStr(ctx, alloc, snapshot, mp)) {
+            const is_z = eqlIgnoreCase(trimAscii(v), "0px");
+            freeSlice(alloc, v);
+            if (is_z) {
+                any_zero = true;
+                break;
+            }
+        }
+    }
+    if (!any_zero) return;
+
+    const raw_map = getRawComputedMapReadonly(ctx, el, pseudo_s);
+    if (raw_map.tag != JS_TAG_OBJECT) return;
+    defer JS_FreeValue(ctx, raw_map);
+
+    for (mp of min_props) {
+        if (v := mapGetStr(ctx, alloc, snapshot, mp)) {
+            const is_z = eqlIgnoreCase(trimAscii(v), "0px");
+            freeSlice(alloc, v);
+            if (is_z && isRawMinSizingAuto(ctx, alloc, raw_map, snapshot, mp)) {
+                mapSetStr(ctx, snapshot, mp, "auto");
+            }
+        }
+    }
+}
+
 fn isAnimIntrinsicKw(s: []const u8): bool {
     return eqlIgnoreCase(s, "auto") || eqlIgnoreCase(s, "min-content") ||
         eqlIgnoreCase(s, "max-content") || eqlIgnoreCase(s, "fit-content") ||
@@ -4806,6 +4909,10 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
         g_anim_allow_size_kw = resolveAllowSizeKeywords(ctx, alloc, el, underlying_map);
     }
 
+    let cached_raw_map = jsNull();
+    let tried_raw_map = false;
+    defer if (cached_raw_map.tag == JS_TAG_OBJECT) JS_FreeValue(ctx, cached_raw_map);
+
     const pass_count: usize = if (matching.items.len > 1) 2 else 1;
     let pass_idx: usize = 0;
     while (pass_idx < pass_count) : (pass_idx += 1) {
@@ -4933,6 +5040,15 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                             }
                         } else if (u_opt == null) {
                             u_opt = getSizingUnderlyingFallback(ctx, alloc, underlying_map, kebab);
+                        } else if (isMinSizingProp(kebab) && eqlIgnoreCase(trimAscii(u_opt.?), "0px")) {
+                            if (!tried_raw_map) {
+                                tried_raw_map = true;
+                                cached_raw_map = getRawComputedMapReadonly(ctx, el, want_pseudo);
+                            }
+                            if (cached_raw_map.tag == JS_TAG_OBJECT && isRawMinSizingAuto(ctx, alloc, cached_raw_map, underlying_map, kebab)) {
+                                freeSlice(alloc, u_opt.?);
+                                u_opt = dupeStr(alloc, "auto");
+                            }
                         }
                         defer if (u_s := u_opt) freeSlice(alloc, u_s);
 
@@ -5108,6 +5224,15 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                     }
                 } else if (u_opt == null) {
                     u_opt = getSizingUnderlyingFallback(ctx, alloc, underlying_map, kebab);
+                } else if (isMinSizingProp(kebab) && eqlIgnoreCase(trimAscii(u_opt.?), "0px")) {
+                    if (!tried_raw_map) {
+                        tried_raw_map = true;
+                        cached_raw_map = getRawComputedMapReadonly(ctx, el, want_pseudo);
+                    }
+                    if (cached_raw_map.tag == JS_TAG_OBJECT && isRawMinSizingAuto(ctx, alloc, cached_raw_map, underlying_map, kebab)) {
+                        freeSlice(alloc, u_opt.?);
+                        u_opt = dupeStr(alloc, "auto");
+                    }
                 }
                 defer if (u_s := u_opt) freeSlice(alloc, u_s);
 
@@ -6886,6 +7011,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
     const now = getCssAnimNow(ctx, eng);
     const static_snapshot = cloneJsMap(ctx, computed_map);
     if (jsIsNull(static_snapshot)) return jsUndefined();
+    restoreAutoMinSizingInSnapshot(ctx, alloc, el, pseudo_s, static_snapshot);
 
     // 1. Handle CSS Transitions
     let tr_specs = parseTransitionSpecs(ctx, alloc, static_snapshot);

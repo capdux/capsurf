@@ -3033,6 +3033,199 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
     return arr;
 }
 
+fn deDocChildrenEnsure(ctx: *JSContext, doc: JSValue): JSValue {
+    const kids = JS_GetPropertyStr(ctx, doc, "_children");
+    if (JS_IsArray(kids)) return kids;
+    JS_FreeValue(ctx, kids);
+    const arr = JS_NewArray(ctx);
+    * = JS_DefinePropertyValueStr(ctx, doc, "_children", JS_DupValue(ctx, arr), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    return arr;
+}
+
+fn deDocChildrenIndexOf(ctx: *JSContext, kids: JSValue, target: JSValue): i32 {
+    const len = deGetArrayLen(ctx, kids);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const item = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        const same = deSameObj(item, target);
+        JS_FreeValue(ctx, item);
+        if (same) return i;
+    }
+    return -1;
+}
+
+fn deDocChildrenRemove(ctx: *JSContext, kids: JSValue, target: JSValue) {
+    const idx = deDocChildrenIndexOf(ctx, kids, target);
+    if (idx < 0) return;
+    const len = deGetArrayLen(ctx, kids);
+    let i: i32 = idx;
+    while (i + 1 < len) : (i += 1) {
+        const next = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i + 1)));
+        * = JS_SetPropertyUint32(ctx, kids, @as(u32, @intCast(i)), next);
+    }
+    * = JS_SetPropertyStr(ctx, kids, "length", jsInt(len - 1));
+}
+
+fn deDocChildrenInsertBefore(ctx: *JSContext, kids: JSValue, new_node: JSValue, ref_node: JSValue) {
+    deDocChildrenRemove(ctx, kids, new_node);
+    const len = deGetArrayLen(ctx, kids);
+    let ins_idx: i32 = len;
+    if (deIsObj(ref_node)) {
+        const r_idx = deDocChildrenIndexOf(ctx, kids, ref_node);
+        if (r_idx >= 0) ins_idx = r_idx;
+    }
+    let i: i32 = len;
+    while (i > ins_idx) : (i -= 1) {
+        const prev = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i - 1)));
+        * = JS_SetPropertyUint32(ctx, kids, @as(u32, @intCast(i)), prev);
+    }
+    * = JS_SetPropertyUint32(ctx, kids, @as(u32, @intCast(ins_idx)), JS_DupValue(ctx, new_node));
+}
+
+fn deDocSyncChildMeta(ctx: *JSContext, doc: JSValue, child: JSValue) {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    deSetParentNode(ctx, global, child, doc);
+    deSetOwnerDoc(ctx, global, child, doc);
+}
+
+@c fn qjs_de_doc_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig = unsafe { func_data[0] };
+    let res = jsUndefined();
+    if (JS_IsFunction(ctx, orig)) {
+        res = JS_Call(ctx, orig, this_val, argc, argv);
+        if (jsIsException(res)) return res;
+    }
+    if (deIsObj(this_val) && argc >= 1) {
+        const child = unsafe { argv[0] };
+        if (deIsObj(child)) {
+            const kids = deDocChildrenEnsure(ctx, this_val);
+            if (deGetNodeType(ctx, child) == 11) {
+                const fkids = JS_GetPropertyStr(ctx, child, "childNodes");
+                if (deIsObj(fkids)) {
+                    const flen = deGetArrayLen(ctx, fkids);
+                    let fi: i32 = 0;
+                    while (fi < flen) : (fi += 1) {
+                        const fk = JS_GetPropertyUint32(ctx, fkids, @as(u32, @intCast(fi)));
+                        if (deIsObj(fk) && deDocChildrenIndexOf(ctx, kids, fk) < 0) {
+                            deArrayPush(ctx, kids, fk);
+                            deDocSyncChildMeta(ctx, this_val, fk);
+                        }
+                        JS_FreeValue(ctx, fk);
+                    }
+                }
+                JS_FreeValue(ctx, fkids);
+            } else {
+                if (deDocChildrenIndexOf(ctx, kids, child) < 0) {
+                    deArrayPush(ctx, kids, child);
+                }
+                deDocSyncChildMeta(ctx, this_val, child);
+            }
+            JS_FreeValue(ctx, kids);
+            if (jsIsUndefined(res)) {
+                return JS_DupValue(ctx, child);
+            }
+        }
+    }
+    return res;
+}
+
+@c fn qjs_de_doc_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig = unsafe { func_data[0] };
+    let res = jsUndefined();
+    if (JS_IsFunction(ctx, orig)) {
+        res = JS_Call(ctx, orig, this_val, argc, argv);
+        if (jsIsException(res)) return res;
+    }
+    if (deIsObj(this_val) && argc >= 1) {
+        const child = unsafe { argv[0] };
+        if (deIsObj(child)) {
+            const kids = JS_GetPropertyStr(ctx, this_val, "_children");
+            if (JS_IsArray(kids)) {
+                deDocChildrenRemove(ctx, kids, child);
+            }
+            JS_FreeValue(ctx, kids);
+            const pn = JS_GetPropertyStr(ctx, child, "parentNode");
+            const same_p = deSameObj(pn, this_val);
+            JS_FreeValue(ctx, pn);
+            if (same_p) {
+                const global = JS_GetGlobalObject(ctx);
+                deSetParentNode(ctx, global, child, jsNull());
+                JS_FreeValue(ctx, global);
+            }
+            const dt = JS_GetPropertyStr(ctx, this_val, "_doctype");
+            if (deSameObj(dt, child)) {
+                * = JS_SetPropertyStr(ctx, this_val, "_doctype", jsNull());
+            }
+            JS_FreeValue(ctx, dt);
+            if (jsIsUndefined(res) || res.tag == 1) {
+                JS_FreeValue(ctx, res);
+                return JS_DupValue(ctx, child);
+            }
+        }
+    }
+    return res;
+}
+
+@c fn qjs_de_doc_insert_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig = unsafe { func_data[0] };
+    let res = jsUndefined();
+    if (JS_IsFunction(ctx, orig)) {
+        res = JS_Call(ctx, orig, this_val, argc, argv);
+        if (jsIsException(res)) return res;
+    }
+    if (deIsObj(this_val) && argc >= 1) {
+        const child = unsafe { argv[0] };
+        const ref_child = if (argc >= 2) unsafe { argv[1] } else jsNull();
+        if (deIsObj(child)) {
+            const kids = deDocChildrenEnsure(ctx, this_val);
+            deDocChildrenInsertBefore(ctx, kids, child, ref_child);
+            deDocSyncChildMeta(ctx, this_val, child);
+            JS_FreeValue(ctx, kids);
+            if (jsIsUndefined(res)) {
+                return JS_DupValue(ctx, child);
+            }
+        }
+    }
+    return res;
+}
+
+@c fn qjs_de_doc_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig = unsafe { func_data[0] };
+    let res = jsUndefined();
+    if (JS_IsFunction(ctx, orig)) {
+        res = JS_Call(ctx, orig, this_val, argc, argv);
+        if (jsIsException(res)) return res;
+    }
+    if (deIsObj(this_val) && argc >= 2) {
+        const new_child = unsafe { argv[0] };
+        const old_child = unsafe { argv[1] };
+        if (deIsObj(new_child) && deIsObj(old_child)) {
+            const kids = deDocChildrenEnsure(ctx, this_val);
+            deDocChildrenInsertBefore(ctx, kids, new_child, old_child);
+            deDocChildrenRemove(ctx, kids, old_child);
+            JS_FreeValue(ctx, kids);
+            deDocSyncChildMeta(ctx, this_val, new_child);
+            const pn = JS_GetPropertyStr(ctx, old_child, "parentNode");
+            const same_p = deSameObj(pn, this_val);
+            JS_FreeValue(ctx, pn);
+            if (same_p) {
+                const global = JS_GetGlobalObject(ctx);
+                deSetParentNode(ctx, global, old_child, jsNull());
+                JS_FreeValue(ctx, global);
+            }
+            if (jsIsUndefined(res)) {
+                return JS_DupValue(ctx, old_child);
+            }
+        }
+    }
+    return res;
+}
+
 @c fn qjs_de_doc_append(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     * = func_data;
@@ -3056,7 +3249,16 @@ fn deConvertNodesArg(ctx: *JSContext, global: JSValue, doc: JSValue, argc: i32, 
         const kids = JS_GetPropertyStr(ctx, doc_obj, "_children");
         if (JS_IsArray(kids)) return kids;
         JS_FreeValue(ctx, kids);
-        return JS_NewArray(ctx);
+        const out = JS_NewArray(ctx);
+        if (!deIsJsDocument(ctx, doc_obj)) {
+            const dt = JS_GetPropertyStr(ctx, doc_obj, "doctype");
+            if (deIsObj(dt)) deArrayPush(ctx, out, dt);
+            JS_FreeValue(ctx, dt);
+            const de = JS_GetPropertyStr(ctx, doc_obj, "documentElement");
+            if (deIsObj(de)) deArrayPush(ctx, out, de);
+            JS_FreeValue(ctx, de);
+        }
+        return out;
     }
     let dummy: [1]JSValue = [jsUndefined()];
     const raw = JS_Call(ctx, orig_get, doc_obj, 0, unsafe { @ptrCast(&dummy[0]) });
@@ -5500,6 +5702,35 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
         JS_FreeValue(ctx, gd_hf);
     }
     JS_FreeValue(ctx, hf_fn);
+
+    // Sync Document.prototype child mutation methods with _children
+    const orig_doc_ac = JS_GetPropertyStr(ctx, doc_proto, "appendChild");
+    let ac_data: [1]JSValue = [orig_doc_ac];
+    const ac_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_append_child, "appendChild", 1, 0, 1, &ac_data);
+    deMarkNative(ctx, global, ac_fn, "appendChild");
+    * = JS_SetPropertyStr(ctx, doc_proto, "appendChild", ac_fn);
+    JS_FreeValue(ctx, orig_doc_ac);
+
+    const orig_doc_rc = JS_GetPropertyStr(ctx, doc_proto, "removeChild");
+    let rc_child_data: [1]JSValue = [orig_doc_rc];
+    const rc_child_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_remove_child, "removeChild", 1, 0, 1, &rc_child_data);
+    deMarkNative(ctx, global, rc_child_fn, "removeChild");
+    * = JS_SetPropertyStr(ctx, doc_proto, "removeChild", rc_child_fn);
+    JS_FreeValue(ctx, orig_doc_rc);
+
+    const orig_doc_ib = JS_GetPropertyStr(ctx, doc_proto, "insertBefore");
+    let ib_data: [1]JSValue = [orig_doc_ib];
+    const ib_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_insert_before, "insertBefore", 2, 0, 1, &ib_data);
+    deMarkNative(ctx, global, ib_fn, "insertBefore");
+    * = JS_SetPropertyStr(ctx, doc_proto, "insertBefore", ib_fn);
+    JS_FreeValue(ctx, orig_doc_ib);
+
+    const orig_doc_rep = JS_GetPropertyStr(ctx, doc_proto, "replaceChild");
+    let rep_data: [1]JSValue = [orig_doc_rep];
+    const rep_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_replace_child, "replaceChild", 2, 0, 1, &rep_data);
+    deMarkNative(ctx, global, rep_fn, "replaceChild");
+    * = JS_SetPropertyStr(ctx, doc_proto, "replaceChild", rep_fn);
+    JS_FreeValue(ctx, orig_doc_rep);
 
     // append, prepend, replaceChildren
     const ap_fn = JS_NewCFunctionData2(ctx, qjs_de_doc_append, "append", 0, 0, 1, &ce_data);

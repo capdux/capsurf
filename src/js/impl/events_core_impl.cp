@@ -3936,6 +3936,14 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
 
     if (jsToBool(ctx, orig_related)) {
         let skip_all = false;
+        let is_canceled = false;
+        if (s := ev_state) {
+            is_canceled = s.canceled;
+        } else {
+            const cv = getPropStr(ctx, event, "_canceled");
+            is_canceled = jsToBool(ctx, cv);
+            JS_FreeValue(ctx, cv);
+        }
         let ri: u32 = 0;
         while (ri < path_idx) : (ri += 1) {
             const pnode = JS_GetPropertyUint32(ctx, path, ri);
@@ -3943,11 +3951,29 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             const r_tgt = retargetEventTarget(ctx, event_target, pnode);
             const same_retarget = jsSameObj(r_rel, r_tgt);
             const r_tgt_same_ev = jsSameObj(r_tgt, event_target);
+            let has_listener = false;
+            if (same_retarget && ri == 0) {
+                if (m := getListenersMap(ctx, core, pnode, false)) {
+                    if (sb := findOrCreateBucket(m, event_type, false)) {
+                        for (le of sb.entries.items) {
+                            if (!le.removed) {
+                                has_listener = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
             JS_FreeValue(ctx, pnode);
             JS_FreeValue(ctx, r_rel);
             JS_FreeValue(ctx, r_tgt);
-            if (same_retarget && ri > 0) {
-                if (!jsSameObj(orig_related, event_target) || !r_tgt_same_ev) {
+            if (same_retarget && (!jsSameObj(orig_related, event_target) || !r_tgt_same_ev)) {
+                if (ri == 0) {
+                    if (is_canceled || has_listener) {
+                        skip_all = true;
+                        break;
+                    }
+                } else {
                     path_idx = ri;
                     * = unsafe { JS_SetPropertyStr(ctx, path, "length", jsInt(@as(i32, @intCast(ri)))) };
                     break;

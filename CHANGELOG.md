@@ -852,3 +852,11 @@
   - Delegated checkable activation in `extRunCheckableClickActivation` to `events_core_impl.cp`'s unified `pre_clear` pipeline and allowed native C opaque objects (`JS_GetClassID >= 67`) in `isInvalidDomThis` (`dom/events/relatedTarget.window.html` `4→5/6`, `invalid-this-value-cross-realm.html` **3/3 PASS**).
 - `src/js/impl/events_core_impl.cp` & `src/js/impl/html_image_iframe_impl.cp`:
   - Updated `internalDispatch` `same_retarget` check and pushed `contentWindow` onto empty `__capsurf_active_window_stack` in `wrapCrossOriginWin` `postMessage`.
+
+## Phase 1877 (2026-12-19) — **93.6% (`11,038+ / 11,795`, `0 reg`)**
+- `src/js/impl/events_core_impl.cp`:
+  - Updated `internalDispatch` (`ri == 0 && same_retarget && (is_canceled || has_listener)`) so activation-canceled or listener-handled targets retain `relatedTarget` at target phase (`dom/events/relatedTarget.window.html` **5/6 → 6/6 PASS**).
+- `src/js/impl/index_doc_ext_impl.cp`:
+  - Wrapped `Document.prototype` `appendChild`/`removeChild`/`insertBefore`/`replaceChild` to sync `doc._children`, `parentNode`, `ownerDocument`, and `_doctype` (`dom/nodes/ParentNode-replaceChildren.html` **31/31 PASS**).
+- `src/js/impl/animations_css_impl.cp`:
+  - Added `restoreAutoMinSizingInSnapshot` / `isRawMinSizingAuto` to preserve `"auto"` for `min-width`/`min-height`/`min-block-size`/`min-inline-size` in `static_snapshot` and Web Animations `neutralKeyframe` (`calc-size` smoke 3/3 PASS, 0 regressions).

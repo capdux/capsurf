@@ -723,3 +723,11 @@
   - `src/js/impl/element_ext_impl.cp` & `window_tail_globals_impl.cp`：checkable 激活统一交由 `events_core_impl.cp`，`__capsurf_isNativeObj` 放行 `JS_GetClassID >= 67` 原生对象（`relatedTarget.window.html` `4→5/6`、`invalid-this-value-cross-realm` **3/3 PASS**）。
   - `src/js/impl/events_core_impl.cp` & `html_image_iframe_impl.cp`：完善 `same_retarget` 与异步 `postMessage` `contentWindow` 栈。
 - **验证**：2/2 冒烟 0 回归；总计 **`+1 PASS, +2 subtests -> 11,038 / 11,795 = 93.6%`（`FAIL = 757`，Subtests PASS `1,652,779`）**。
+
+### Phase 1877 (2026-12-19)
+- **目标**：收口 `relatedTarget.window.html` 最后 1 个子测试、打通 `Document.prototype` 节点树同步与 Web Animations `auto` `min-*` 尺寸快照保真。
+- **关键修复**：
+  - `src/js/impl/events_core_impl.cp`：`internalDispatch` 在 `ri == 0 && same_retarget && (is_canceled || has_listener)` 时保留目标阶段派发语义（`relatedTarget.window.html` **6/6 PASS**）。
+  - `src/js/impl/index_doc_ext_impl.cp`：封装 `Document.prototype` `appendChild`/`removeChild`/`insertBefore`/`replaceChild` 同步 `_children`/`parentNode`/`ownerDocument`/`_doctype`（`ParentNode-replaceChildren.html` **31/31 PASS**）。
+  - `src/js/impl/animations_css_impl.cp`：新增 `restoreAutoMinSizingInSnapshot` / `isRawMinSizingAuto`，防止 `min-width`/`min-height`/`min-block-size`/`min-inline-size` 的 `"auto"` 在快照中被过早折叠（`calc-size` 3/3 冒烟 0 回归）。
+- **验证**：7/7 基础冒烟 + 3/3 `calc-size` 冒烟全部 PASS，0 回归。
