@@ -705,6 +705,7 @@ struct CSSRuleData {
     condition_text: ([]u8)?;
     container_query: ([]u8)?;
     href: ([]u8)?;
+    url_modifiers: ([]u8)?;
     layer_name: ([]u8)?;
     supports_text: ([]u8)?;
     name: ([]u8)?;
@@ -760,6 +761,7 @@ fn freeCSSRuleData(rt: *JSRuntime, ptr: *!?) {
         freeOptSliceAlloc(data.condition_text);
         freeOptSliceAlloc(data.container_query);
         freeOptSliceAlloc(data.href);
+        freeOptSliceAlloc(data.url_modifiers);
         freeOptSliceAlloc(data.layer_name);
         freeOptSliceAlloc(data.supports_text);
         freeOptSliceAlloc(data.name);
@@ -871,6 +873,7 @@ fn createCSSRuleInstance(ctx: *JSContext, cid: u32, rule_type: i32): JSValue {
         condition_text: null,
         container_query: null,
         href: null,
+        url_modifiers: null,
         layer_name: null,
         supports_text: null,
         name: null,
@@ -1139,7 +1142,14 @@ fn serializeCSSRuleDefault(ctx: *JSContext, this_val: JSValue, data: *const CSSR
     if (data.rule_type == CSS_IMPORT_RULE) {
         buf.appendSlice(alloc, "@import url(\"") catch {};
         crAppendEscapedCssString(alloc, &buf, getOptSliceOrEmpty(data.href));
-        buf.appendSlice(alloc, "\")") catch {};
+        buf.appendSlice(alloc, "\"") catch {};
+        if (um := data.url_modifiers) {
+            if (um.len > 0) {
+                buf.appendSlice(alloc, " ") catch {};
+                buf.appendSlice(alloc, um) catch {};
+            }
+        }
+        buf.appendSlice(alloc, ")") catch {};
         if (ln := data.layer_name) {
             if (ln.len > 0) {
                 buf.appendSlice(alloc, " layer(") catch {};
@@ -1656,6 +1666,113 @@ fn crUnquoteTrim(s_in: []const u8): []const u8 {
     return s;
 }
 
+struct CrParsedUrlMods {
+    href: []const u8,
+    mods: ([]u8)?,
+}
+
+fn crParseImportUrlWithModifiers(alloc: std.mem.Allocator, raw_inner: []const u8): CrParsedUrlMods? {
+    const s = trimAscii(raw_inner);
+    if (s.len == 0) return CrParsedUrlMods{ href: "", mods: null };
+    if (s[0] == '"' || s[0] == '\'') {
+        const q = s[0];
+        let i: usize = 1;
+        let end_q: usize? = null;
+        while (i < s.len) : (i += 1) {
+            if (s[i] == '\\' && i + 1 < s.len) {
+                i += 1;
+                continue;
+            }
+            if (s[i] == q) {
+                end_q = i;
+                break;
+            }
+        }
+        const eq = end_q orelse return null;
+        const href_s = s[1..eq];
+        const rest = trimAscii(s[eq + 1 ..]);
+        if (rest.len == 0) return CrParsedUrlMods{ href: href_s, mods: null };
+        let co_mod: []const u8 = "";
+        let int_mod: ([]u8)? = null;
+        defer if (im := int_mod) { alloc.free(im); }
+        let rp_mod: ([]u8)? = null;
+        defer if (rm := rp_mod) { alloc.free(rm); }
+        let p: usize = 0;
+        while (p < rest.len) {
+            while (p < rest.len && (rest[p] == ' ' || rest[p] == '\t' || rest[p] == '\n' || rest[p] == '\r')) : (p += 1) {}
+            if (p >= rest.len) break;
+            const ns = p;
+            while (p < rest.len && rest[p] != ' ' && rest[p] != '\t' && rest[p] != '\n' && rest[p] != '\r' && rest[p] != '(' && rest[p] != ')' && rest[p] != '"' && rest[p] != '\'') : (p += 1) {}
+            const mname = rest[ns..p];
+            if (mname.len == 0) return null;
+            if (p < rest.len && rest[p] == '(') {
+                const close_p = crFindMatchingParen(rest, p) orelse return null;
+                const arg = trimAscii(rest[p + 1 .. close_p]);
+                p = close_p + 1;
+                if (std.ascii.eqlIgnoreCase(mname, "cross-origin")) {
+                    if (co_mod.len > 0) return null;
+                    if (std.ascii.eqlIgnoreCase(arg, "anonymous")) {
+                        co_mod = "cross-origin(anonymous)";
+                    } else if (std.ascii.eqlIgnoreCase(arg, "use-credentials")) {
+                        co_mod = "cross-origin(use-credentials)";
+                    } else {
+                        return null;
+                    }
+                } else if (std.ascii.eqlIgnoreCase(mname, "integrity")) {
+                    if (int_mod != null) return null;
+                    if (arg.len < 2 || (arg[0] != '"' && arg[0] != '\'') || arg[arg.len - 1] != arg[0]) return null;
+                    int_mod = std.fmt.allocPrint(alloc, "integrity(\"{s}\")", .{ arg[1 .. arg.len - 1] }) catch return null;
+                } else if (std.ascii.eqlIgnoreCase(mname, "referrer-policy")) {
+                    if (rp_mod != null) return null;
+                    const rp_low = std.ascii.allocLowerString(alloc, arg) catch return null;
+                    defer alloc.free(rp_low);
+                    if (std.mem.eql(u8, rp_low, "no-referrer") ||
+                        std.mem.eql(u8, rp_low, "no-referrer-when-downgrade") ||
+                        std.mem.eql(u8, rp_low, "same-origin") ||
+                        std.mem.eql(u8, rp_low, "origin") ||
+                        std.mem.eql(u8, rp_low, "strict-origin") ||
+                        std.mem.eql(u8, rp_low, "origin-when-cross-origin") ||
+                        std.mem.eql(u8, rp_low, "strict-origin-when-cross-origin") ||
+                        std.mem.eql(u8, rp_low, "unsafe-url"))
+                    {
+                        rp_mod = std.fmt.allocPrint(alloc, "referrer-policy({s})", .{ rp_low }) catch return null;
+                    } else {
+                        return null;
+                    }
+                }
+            } else {
+                if (std.ascii.eqlIgnoreCase(mname, "cross-origin") || std.ascii.eqlIgnoreCase(mname, "integrity") || std.ascii.eqlIgnoreCase(mname, "referrer-policy")) {
+                    return null;
+                }
+            }
+        }
+        let mbuf: std.ArrayListUnmanaged(u8) = .empty;
+        defer mbuf.deinit(alloc);
+        if (co_mod.len > 0) {
+            mbuf.appendSlice(alloc, co_mod) catch return null;
+        }
+        if (im := int_mod) {
+            if (mbuf.items.len > 0) mbuf.append(alloc, ' ') catch return null;
+            mbuf.appendSlice(alloc, im) catch return null;
+        }
+        if (rm := rp_mod) {
+            if (mbuf.items.len > 0) mbuf.append(alloc, ' ') catch return null;
+            mbuf.appendSlice(alloc, rm) catch return null;
+        }
+        const mods_owned: ([]u8)? = if (mbuf.items.len > 0) (alloc.dupe(u8, mbuf.items) catch null) else null;
+        return CrParsedUrlMods{ href: href_s, mods: mods_owned };
+    }
+    // Unquoted URL cannot contain whitespace or modifiers
+    let k: usize = 0;
+    while (k < s.len) : (k += 1) {
+        const ch = s[k];
+        if (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '"' || ch == '\'' || ch == '(' || ch == ')') {
+            return null;
+        }
+    }
+    return CrParsedUrlMods{ href: s, mods: null };
+}
+
 fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
     let rest = trimAscii(trimmed[7..]);
     if (rest.len > 0 && rest[rest.len - 1] == ';') {
@@ -1664,11 +1781,17 @@ fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue
     if (rest.len == 0) return webidlThrowDOMException(ctx, "Invalid @import rule.", "SyntaxError");
 
     let href_slice: []const u8 = "";
+    let url_mods_alloc: ([]u8)? = null;
+    defer if (um := url_mods_alloc) { std.heap.c_allocator.free(um); }
     if (std.ascii.startsWithIgnoreCase(rest, "url(")) {
         const close_p = crFindMatchingParen(rest, 3) orelse {
             return webidlThrowDOMException(ctx, "Invalid @import url.", "SyntaxError");
         };
-        href_slice = crUnquoteTrim(rest[4..close_p]);
+        const parsed_u = crParseImportUrlWithModifiers(std.heap.c_allocator, rest[4..close_p]) orelse {
+            return webidlThrowDOMException(ctx, "Invalid @import url.", "SyntaxError");
+        };
+        href_slice = parsed_u.href;
+        url_mods_alloc = parsed_u.mods;
         rest = trimAscii(rest[(close_p + 1)..]);
     } else if (rest[0] == '"' || rest[0] == '\'') {
         const q = rest[0];
@@ -1732,6 +1855,7 @@ fn crParseImportRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue
         rdata.parent_style_sheet = JS_DupValue(ctx, parent_sheet);
         rdata.on_mutate = JS_DupValue(ctx, on_mutate);
         setOptSlice(&rdata.href, href_slice);
+        if (um := url_mods_alloc) { setOptSlice(&rdata.url_modifiers, um); }
         if (has_layer) setOptSlice(&rdata.layer_name, layer_slice);
         if (has_supports) setOptSlice(&rdata.supports_text, supports_slice);
         rdata.media = createMediaListInstance(ctx, media_text, on_mutate);
@@ -5812,6 +5936,18 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
             defer freeSliceAlloc(pre_s);
             if (pre_s.len > 0) {
                 JS_FreeValue(ctx, pre_val);
+                if (data.base_url == null) {
+                    const pre_href_v = unsafe { JS_GetPropertyStr(ctx, data.owner_node, "href") };
+                    if (pre_href_v.tag == JS_TAG_STRING) {
+                        if (pre_href_s := jsValToSliceAlloc(ctx, pre_href_v)) {
+                            if (pre_href_s.len > 0) {
+                                setOptSlice(&data.base_url, pre_href_s);
+                            }
+                            freeSliceAlloc(pre_href_s);
+                        }
+                    }
+                    JS_FreeValue(ctx, pre_href_v);
+                }
                 sheetReparseText(ctx, sheet_val, data, pre_s);
                 return;
             }

@@ -8519,6 +8519,8 @@ fn td_buildTaffySubtree(
     let child_exp_row_lines: u32 = 0;
     let child_col_names: []const taffy.NamedGridLine = [];
     let child_row_names: []const taffy.NamedGridLine = [];
+    let pct_gap_resolved_w = false;
+    let pct_gap_resolved_h = false;
     if (node.style.display.isGridContainer() && node.dom_node != NULL_NODE) {
         const is_inline_grid = node.style.display == .InlineGrid;
         const exp_lines = td_injectGridTemplateTracks(
@@ -8621,6 +8623,7 @@ fn td_buildTaffySubtree(
                     style.gap.width = taffy.LengthPercentage.length(if (final_cg > 0.0) final_cg else 0.0);
                     const pad_bdr_w: f32 = if (style.box_sizing == .BorderBox) total_pb_w else 0.0;
                     style.size.width = taffy.Dimension.length(intr_w + pad_bdr_w);
+                    pct_gap_resolved_w = true;
                 }
             }
             const has_pct_rg = (gp_val.row_gap_pct >= 0.0)
@@ -8660,6 +8663,7 @@ fn td_buildTaffySubtree(
                     style.gap.height = taffy.LengthPercentage.length(if (final_rg > 0.0) final_rg else 0.0);
                     const pad_bdr_h: f32 = if (style.box_sizing == .BorderBox) total_pb_h else 0.0;
                     style.size.height = taffy.Dimension.length(intr_h + pad_bdr_h);
+                    pct_gap_resolved_h = true;
                 } else if (gp_val.row_gap_calc.has_calc) {
                     const base_rg = gp_val.row_gap_calc.px;
                     style.gap.height = taffy.LengthPercentage.length(if (base_rg > 0.0) base_rg else 0.0);
@@ -11269,10 +11273,23 @@ fn td_buildTaffySubtree(
                     || w_intr_fl == .FitContent
                     || style.position == .Absolute
                     || style.position == .Fixed);
+            let has_sub_unit_min_flex_rows = false;
+            if (!pct_grid_resolved_h && row_fl_info.all_flex && row_fl_info.sum_fr >= 0.9999 && style.size.height.isAuto() && cur_avail_h == null && !is_oof_both_y_fl) {
+                let ti_chk: usize = 0;
+                while (ti_chk < row_fl_info.count) : (ti_chk += 1) {
+                    if (tf_chk := td_expandedTrackAt(style.grid_template_rows, ti_chk)) {
+                        const fv_chk = td_trackFlexFactor(tf_chk) ?? 0.0;
+                        if (fv_chk > 0.0 && fv_chk < 0.9999 && tf_chk.kind == .MinMax && tf_chk.min_kind == .Length && tf_chk.min_value > 0.0) {
+                            has_sub_unit_min_flex_rows = true;
+                            break;
+                        }
+                    }
+                }
+            }
             const need_flex_rows = !pct_grid_resolved_h
                 && row_fl_info.all_flex
                 && row_fl_info.sum_fr > 0.0
-                && row_fl_info.sum_fr < 0.9999
+                && (row_fl_info.sum_fr < 0.9999 || has_sub_unit_min_flex_rows)
                 && style.size.height.isAuto()
                 && cur_avail_h == null
                 && !is_oof_both_y_fl;
@@ -11331,13 +11348,25 @@ fn td_buildTaffySubtree(
                         const c_h = c_lay.size.height + c_st.margin.top.resolveOrZero(0.0) + c_st.margin.bottom.resolveOrZero(0.0);
                         if (c_h > max_item_h) max_item_h = c_h;
                     }
+                    let used_fr_r: f32 = if (row_fl_info.sum_fr < 0.9999) max_item_h else (max_item_h / row_fl_info.sum_fr);
+                    let ti_fr: usize = 0;
+                    while (ti_fr < row_fl_info.count) : (ti_fr += 1) {
+                        if (tf_fr := td_expandedTrackAt(style.grid_template_rows, ti_fr)) {
+                            const fv_fr = td_trackFlexFactor(tf_fr) ?? 0.0;
+                            const min_base_fr: f32 = if (tf_fr.kind == .MinMax && tf_fr.min_kind == .Length) tf_fr.min_value else 0.0;
+                            if (min_base_fr > 0.0) {
+                                const cand_fr = min_base_fr / @max(1.0, fv_fr);
+                                if (cand_fr > used_fr_r) used_fr_r = cand_fr;
+                            }
+                        }
+                    }
                     let pass1_h: f32 = 0.0;
                     let ti_fl: usize = 0;
                     while (ti_fl < row_fl_info.count) : (ti_fl += 1) {
                         if (tf := td_expandedTrackAt(style.grid_template_rows, ti_fl)) {
                             const fv = td_trackFlexFactor(tf) ?? 0.0;
                             const min_base: f32 = if (tf.kind == .MinMax && tf.min_kind == .Length) tf.min_value else 0.0;
-                            pass1_h += @max(min_base, max_item_h * fv);
+                            pass1_h += @max(min_base, used_fr_r * fv);
                         }
                     }
                     if (row_fl_info.count > 1) {
@@ -11488,10 +11517,10 @@ fn td_buildTaffySubtree(
 
     if (has_gp && node.kind != .Replaced && !(is_subgrid_cols && is_subgrid_rows)) {
         let intr_gp = gp_val;
-        if (pct_grid_resolved_w) {
+        if (pct_grid_resolved_w || pct_gap_resolved_w) {
             intr_gp.width_intrinsic = .None;
         }
-        if (pct_grid_resolved_h) {
+        if (pct_grid_resolved_h || pct_gap_resolved_h) {
             intr_gp.height_intrinsic = .None;
         }
         if (ctx.subgrids.items.len > subgrids_before_children

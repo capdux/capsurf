@@ -494,3 +494,11 @@
   - `src/js/impl/css_values_valid_impl.cp` + `window_css_gcs_impl.cp` + `window_css_rawmap_impl.cp`：实现 CSS Values 4/5 `url(... <url-modifier>)` 合法性校验与规范化 computed 输出（`url-request-modifiers-invalid` 38/38、`url-request-modifiers-computed` 23/23）。
   - `src/js/impl/html_image_iframe_impl.cp`：补齐沙盒 iframe popup 二次导航、iframe `<a>` `href` 反射与 `video[autoplay]` `onplay`（移除触发 `Range-cloneContents` 回归的 `eval` 改写，187/187 0 回归）。
 - **验证**：**`+4 PASS -> 10,925 / 11,795 = 92.62%`（`FAIL = 870`，Subtests PASS `1,648,818`，0 回归）**。
+
+### Phase 1847 (2026-12-18)
+- **目标**：攻坚 `/css/css-grid/grid-model/`、`/css/css-values/urls/` 与 `/css/css-mixins/functions/`（`@function`）。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：修复百分比间距已解析固有尺寸被 `td_applyIntrinsicSizing` 覆盖及子单位 `minmax(Length, <1fr)` 行轨道 §11.7.1 展开（`grid-gutters-as-percentage-001` 16/16、`grid-gutters-and-flex-content-001` 8/8）。
+  - `src/js/impl/cssom_rules_impl.cp`：`@import url("..." <modifiers>)` 合法性校验与序列化，以及预加载外链样式表 `base_url` 同步（`url-request-modifiers-import-parsing.sub.html` 10/10）。
+  - `src/js/impl/window_css_rawmap_impl.cp`：实现 CSS `@function` 与 `--dashed-function()` 原生求值引擎（ShadowDOM 作用域、参数类型校验、局部循环检测、`@supports`/`@media` 条件分支），`/css/css-mixins/functions/` 子测试从 `0 → 61 PASS`。
+- **验证**：**`+3 PASS, +68 subtests -> 10,928 / 11,795 = 92.65%`（`FAIL = 867`，0 回归）**。
