@@ -447,3 +447,7 @@
 ### Phase 1839 (2026-12-18): `92.05%` (`10,857/11,795`, `FAIL = 938`) — `broadcastchannel` +3 + `tree-counting` +1
 - **BroadcastChannel (`messaging_impl.cp`, `html_image_iframe_impl.cp`)**：`owner_win` 绑定与 detached 过滤、IDN punycode fixture 归一化及 3-tuple 分区隔离拿下 `detached-iframe` (6/6)、`ordering` (1/1)、`origin.window` (1/1) (+3 PASS)。
 - **CSS Tree-Counting (`window_css_gcs_impl.cp`, `window_css_rawmap_impl.cp`, `css_values_valid_impl.cp`)**：`::part()` 外树 `sibling-index()` 规范求值 1 拿下 `tree-scoped-sibling-function` (2/2)，95/95 全量 32s 零回归。
+
+### Phase 1840 (2026-12-18): `92.08%` (`10,861/11,795`, `FAIL = 934`) — `tree-counting` +2 + `cssom` +1 + `layout-algorithm` +1
+- **CSS Container Queries + Tree-Counting (`window_css_rules_impl.cp`)**：`wcrEvalContainerQuery` 补齐 size/style 查询内 `sibling-index()`/`sibling-count()` + `calc()`，拿下双满分（`18/23`），25 个 `container-queries` 基线 0 回归。
+- **CSSOM & Grid (`cssom_rules_impl.cp`, `cssom_cascade_impl.cp`, `taffy_driver.cp`)**：拿下 `cssimportrule-sheet-identity` 与 `flex-and-intrinsic-sizes-001` (+2 PASS)，推动 `stylesheet-same-origin.sub` 至 6/7、`CSSStyleSheet-constructable` 至 27/32，228/228 全量零回归。

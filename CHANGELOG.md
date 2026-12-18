@@ -592,3 +592,9 @@
 - `src/js/impl/messaging_impl.cp`、`src/js/impl/html_image_iframe_impl.cp`：`BroadcastChannel` 绑定 `owner_win` 与 detached 过滤、IDN punycode fixture 归一化、Storage Partitioning 3-tuple 与 opaque origin 隔离 → **`detached-iframe.html` (6/6)**、**`ordering.html` (1/1)**、**`origin.window.html` (1/1)**（+3 PASS）。
 - `src/js/impl/window_css_gcs_impl.cp`、`src/js/impl/window_css_rawmap_impl.cp`、`src/js/impl/css_values_valid_impl.cp`：`::part()` 外树 `sibling-index/count` 规范求值 1、`ShadowRoot` 直接子元素计数、`rotate: "none"` 回退 `rawmap` 及 `sibling-count` 校验补齐 → **`tree-scoped-sibling-function.html` (2/2)**（+1 PASS）。95/95 全量 32s 零回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,857 / 11,795 = 92.05%`**（`FAIL = 938`，`subtests PASS = 1,654,894`）。
+
+## Phase 1840 (2026-12-18) — `tree-counting` +2 (`18/23`) + `cssom` +1 (`115/122`) + `grid/layout-algorithm` +1 (`26/33`) (+4 PASS, +203 subtests, 0 reg -> 10,861/11,795 = 92.08%, FAIL = 934)
+- `src/js/impl/window_css_rules_impl.cp`：`@container` 补齐 size & style 查询中的 `sibling-index()` / `sibling-count()` + `calc()` 实时求值 → **`sibling-function-container-query.html` (4/4)**、**`sibling-function-container-query-invalidation.html` (8/8)**（+2 PASS，`/css/css-values/tree-counting/` 升至 **18/23**）。
+- `src/js/impl/cssom_rules_impl.cp`、`src/js/impl/cssom_cascade_impl.cp`：实现 `sheetLoadLinkIfNeeded`（`data:` base64/%XX 解码、同源 XHR、`@import` 独立子表）与 `adoptedStyleSheets` disabled 过滤 → **`cssimportrule-sheet-identity.html` (1/1)**（+1 PASS）、`stylesheet-same-origin.sub` 3→**6/7**、`CSSStyleSheet-constructable` 23→**27/32**。
+- `src/layout/taffy_driver.cp`：`td_gridItemSpansMultiWithFlex` 展开 `RepeatCount`、`td_measureContentSize` 内在 flex 轨道替换及 indefinite `< 1fr` two-pass → **`flex-and-intrinsic-sizes-001.html` (8/8 PASS)**。228/228 全量 80s 零回归。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,861 / 11,795 = 92.08%`**（`FAIL = 934`，`subtests PASS = 1,655,097`）。

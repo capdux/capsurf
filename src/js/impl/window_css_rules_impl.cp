@@ -3963,6 +3963,271 @@ fn wcrParseNamespaceRule(wctx: WcrCtx, raw_css: []const u8, ns_map: JSValue) {
     }
 }
 
+struct WcrSibInfo {
+    idx: i32,
+    cnt: i32,
+}
+
+fn wcrGetSiblingIndexCount(wctx: WcrCtx, el: JSValue): WcrSibInfo {
+    if (!wcrIsValidObj(el)) return WcrSibInfo{ idx: 1, cnt: 1 };
+    const parent = JS_GetPropertyStr(wctx.ctx, el, "parentElement");
+    defer JS_FreeValue(wctx.ctx, parent);
+    if (!wcrIsValidObj(parent)) return WcrSibInfo{ idx: 1, cnt: 1 };
+    const children = JS_GetPropertyStr(wctx.ctx, parent, "children");
+    defer JS_FreeValue(wctx.ctx, children);
+    const clen = wcrGetArrayLen(wctx.ctx, children);
+    if (clen == 0) return WcrSibInfo{ idx: 1, cnt: 1 };
+    let idx: i32 = 1;
+    let cnt: i32 = 0;
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(wctx.ctx, children, i);
+        defer JS_FreeValue(wctx.ctx, ch);
+        if (!wcrIsValidObj(ch)) continue;
+        if (wcrGetIntProp(wctx.ctx, ch, "nodeType", 1) != 1) continue;
+        cnt += 1;
+        if (wcrSameNode(wctx.ctx, ch, el)) {
+            idx = cnt;
+        }
+    }
+    if (cnt <= 0) return WcrSibInfo{ idx: 1, cnt: 1 };
+    return WcrSibInfo{ idx: idx, cnt: cnt };
+}
+
+fn wcrExpandSiblingCalls(wctx: WcrCtx, el: JSValue, s: []const u8): []const u8 {
+    if (wcrIndexOfIgnoreCase(s, "sibling-index") == null && wcrIndexOfIgnoreCase(s, "sibling-count") == null) return s;
+    const sc = wcrGetSiblingIndexCount(wctx, el);
+    const idx_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{sc.idx}) catch return s;
+    const cnt_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{sc.cnt}) catch return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        let is_idx = false;
+        let is_cnt = false;
+        if (wcrStartsWithIgnoreCase(s[i..], "sibling-index")) {
+            is_idx = true;
+        } else if (wcrStartsWithIgnoreCase(s[i..], "sibling-count")) {
+            is_cnt = true;
+        }
+        if (is_idx || is_cnt) {
+            let j = i + 13;
+            while (j < s.len && wcrIsWs(s[j])) : (j += 1) {}
+            if (j < s.len && s[j] == '(') {
+                j += 1;
+                while (j < s.len && wcrIsWs(s[j])) : (j += 1) {}
+                if (j < s.len && s[j] == ')') {
+                    out.appendSlice(wctx.alloc, if (is_idx) idx_s else cnt_s) catch return s;
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.append(wctx.alloc, s[i]) catch return s;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn wcrStripOuterParens(s_raw: []const u8): []const u8 {
+    let s = wcrTrim(s_raw);
+    while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
+        let d: i32 = 0;
+        let in_q: u8 = 0;
+        let wraps_all = true;
+        let i: usize = 0;
+        while (i < s.len) : (i += 1) {
+            const ch = s[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < s.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+            if (ch == '(') d += 1 else if (ch == ')') d -= 1;
+            if (d == 0 && i + 1 < s.len) { wraps_all = false; break; }
+        }
+        if (!wraps_all) break;
+        s = wcrTrim(s[1 .. s.len - 1]);
+    }
+    return s;
+}
+
+fn wcrGetContainerAxisPx(wctx: WcrCtx, el: JSValue, cs: JSValue, is_width: bool): f64? {
+    const prop = if (is_width) "width" else "height";
+    const jp = jsNewString(wctx.ctx, prop);
+    defer JS_FreeValue(wctx.ctx, jp);
+    const pv_js = wcrCallMethod1(wctx.ctx, cs, "getPropertyValue", jp);
+    defer JS_FreeValue(wctx.ctx, pv_js);
+    const pv_s = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, pv_js));
+    if (pv_s.len > 0 && !wcrEqlIgnoreCase(pv_s, "auto")) {
+        if (px := wcrEvalMediaCalc(pv_s, 800.0, 600.0)) return px;
+    }
+    const off_prop = if (is_width) "offsetWidth" else "offsetHeight";
+    const off_v = JS_GetPropertyStr(wctx.ctx, el, off_prop);
+    defer JS_FreeValue(wctx.ctx, off_v);
+    let num: f64 = 0.0;
+    if (JS_ToFloat64(wctx.ctx, unsafe { &num }, off_v) == 0 && std.math.isFinite(num)) {
+        return num;
+    }
+    return null;
+}
+
+fn wcrCmpContainerDim(lhs: f64, op: []const u8, rhs: f64): bool {
+    const eps: f64 = 0.001;
+    if (wcrEql(op, "=")) return @abs(lhs - rhs) <= eps;
+    if (wcrEql(op, "<")) return lhs < rhs - eps;
+    if (wcrEql(op, "<=")) return lhs <= rhs + eps;
+    if (wcrEql(op, ">")) return lhs > rhs + eps;
+    if (wcrEql(op, ">=")) return lhs >= rhs - eps;
+    return false;
+}
+
+fn wcrEvalSingleContainerSizeFeat(wctx: WcrCtx, container_el: JSValue, cs: JSValue, feat_raw: []const u8): bool {
+    const feat_stripped = wcrStripOuterParens(feat_raw);
+    if (feat_stripped.len == 0) return false;
+    const feat = wcrTrim(wcrExpandSiblingCalls(wctx, container_el, feat_stripped));
+    if (feat.len == 0) return false;
+
+    // Colon form: (width: 100px), (min-width: ...), (max-width: ...), (inline-size: ...), etc.
+    let colon_idx: usize? = null;
+    let p_depth: i32 = 0;
+    let i: usize = 0;
+    while (i < feat.len) : (i += 1) {
+        if (feat[i] == '(') { p_depth += 1; continue; }
+        if (feat[i] == ')') { if (p_depth > 0) p_depth -= 1; continue; }
+        if (feat[i] == ':' && p_depth == 0) { colon_idx = i; break; }
+    }
+    if (ci := colon_idx) {
+        const name = wcrTrim(feat[0..ci]);
+        const val_s = wcrTrim(feat[ci + 1 ..]);
+        const rv = wcrEvalMediaCalc(val_s, 800.0, 600.0) ?? return false;
+        if (wcrEqlIgnoreCase(name, "width") || wcrEqlIgnoreCase(name, "inline-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, true) ?? return false;
+            return wcrCmpContainerDim(cur, "=", rv);
+        }
+        if (wcrEqlIgnoreCase(name, "min-width") || wcrEqlIgnoreCase(name, "min-inline-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, true) ?? return false;
+            return wcrCmpContainerDim(cur, ">=", rv);
+        }
+        if (wcrEqlIgnoreCase(name, "max-width") || wcrEqlIgnoreCase(name, "max-inline-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, true) ?? return false;
+            return wcrCmpContainerDim(cur, "<=", rv);
+        }
+        if (wcrEqlIgnoreCase(name, "height") || wcrEqlIgnoreCase(name, "block-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, false) ?? return false;
+            return wcrCmpContainerDim(cur, "=", rv);
+        }
+        if (wcrEqlIgnoreCase(name, "min-height") || wcrEqlIgnoreCase(name, "min-block-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, false) ?? return false;
+            return wcrCmpContainerDim(cur, ">=", rv);
+        }
+        if (wcrEqlIgnoreCase(name, "max-height") || wcrEqlIgnoreCase(name, "max-block-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, false) ?? return false;
+            return wcrCmpContainerDim(cur, "<=", rv);
+        }
+        return false;
+    }
+
+    // Range syntax: width = <expr>, width >= <expr>, <expr> <= width, etc.
+    p_depth = 0;
+    i = 0;
+    let op_start: usize? = null;
+    let op_len: usize = 0;
+    while (i < feat.len) : (i += 1) {
+        if (feat[i] == '(') { p_depth += 1; continue; }
+        if (feat[i] == ')') { if (p_depth > 0) p_depth -= 1; continue; }
+        if (p_depth == 0 && (feat[i] == '<' || feat[i] == '>' || feat[i] == '=')) {
+            op_start = i;
+            if ((feat[i] == '<' || feat[i] == '>') && i + 1 < feat.len && feat[i + 1] == '=') {
+                op_len = 2;
+            } else {
+                op_len = 1;
+            }
+            break;
+        }
+    }
+    if (os := op_start) {
+        const lhs = wcrTrim(feat[0..os]);
+        const op = feat[os .. os + op_len];
+        const rhs = wcrTrim(feat[os + op_len ..]);
+        if (wcrEqlIgnoreCase(lhs, "width") || wcrEqlIgnoreCase(lhs, "inline-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, true) ?? return false;
+            const rv = wcrEvalMediaCalc(rhs, 800.0, 600.0) ?? return false;
+            return wcrCmpContainerDim(cur, op, rv);
+        }
+        if (wcrEqlIgnoreCase(lhs, "height") || wcrEqlIgnoreCase(lhs, "block-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, false) ?? return false;
+            const rv = wcrEvalMediaCalc(rhs, 800.0, 600.0) ?? return false;
+            return wcrCmpContainerDim(cur, op, rv);
+        }
+        if (wcrEqlIgnoreCase(rhs, "width") || wcrEqlIgnoreCase(rhs, "inline-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, true) ?? return false;
+            const lv = wcrEvalMediaCalc(lhs, 800.0, 600.0) ?? return false;
+            return wcrCmpContainerDim(lv, op, cur);
+        }
+        if (wcrEqlIgnoreCase(rhs, "height") || wcrEqlIgnoreCase(rhs, "block-size")) {
+            const cur = wcrGetContainerAxisPx(wctx, container_el, cs, false) ?? return false;
+            const lv = wcrEvalMediaCalc(lhs, 800.0, 600.0) ?? return false;
+            return wcrCmpContainerDim(lv, op, cur);
+        }
+    }
+    return false;
+}
+
+fn wcrEvalContainerSizeCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, cond_raw: []const u8): bool {
+    const cond = wcrStripOuterParens(cond_raw);
+    if (cond.len == 0) return false;
+    let or_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let and_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    {
+        let start: usize = 0;
+        let d: i32 = 0;
+        let in_q: u8 = 0;
+        let i: usize = 0;
+        while (i < cond.len) : (i += 1) {
+            const ch = cond[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < cond.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+            if (ch == '(') { d += 1; continue; }
+            if (ch == ')') { if (d > 0) d -= 1; continue; }
+            if (d == 0) {
+                if (i + 4 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 3], "or") && wcrIsWs(cond[i + 3])) {
+                    or_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    start = i + 4;
+                    i += 3;
+                } else if (i + 5 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 4], "and") && wcrIsWs(cond[i + 4])) {
+                    and_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    start = i + 5;
+                    i += 4;
+                }
+            }
+        }
+        if (or_parts.items.len > 0) {
+            or_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+        } else if (and_parts.items.len > 0) {
+            and_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+        }
+    }
+    if (or_parts.items.len > 1) {
+        for (op of or_parts.items) {
+            if (wcrEvalContainerSizeCond(wctx, container_el, cs, op)) return true;
+        }
+        return false;
+    }
+    if (and_parts.items.len > 1) {
+        for (ap of and_parts.items) {
+            if (!wcrEvalContainerSizeCond(wctx, container_el, cs, ap)) return false;
+        }
+        return true;
+    }
+    if (wcrStartsWithIgnoreCase(cond, "not ") || wcrStartsWithIgnoreCase(cond, "not(")) {
+        return !wcrEvalContainerSizeCond(wctx, container_el, cs, wcrTrim(cond[3..]));
+    }
+    return wcrEvalSingleContainerSizeFeat(wctx, container_el, cs, cond);
+}
+
 fn wcrEvalSingleContainerStyle(wctx: WcrCtx, container_el: JSValue, cs: JSValue, feat_raw: []const u8): bool {
     const feat = wcrTrim(feat_raw);
     if (feat.len == 0) return false;
@@ -4000,7 +4265,19 @@ fn wcrEvalSingleContainerStyle(wctx: WcrCtx, container_el: JSValue, cs: JSValue,
     if (wcrIndexOfIgnoreCase(rhs, "attr(") != null) {
         rhs = wcrTrim(wcrResolveAttrExpressions(wctx, container_el, rhs));
     }
-    return wcrEql(pv_s, rhs);
+    const had_sib = wcrIndexOfIgnoreCase(rhs, "sibling-index") != null || wcrIndexOfIgnoreCase(rhs, "sibling-count") != null;
+    if (had_sib) {
+        rhs = wcrTrim(wcrExpandSiblingCalls(wctx, container_el, rhs));
+    }
+    if (wcrEql(pv_s, rhs)) return true;
+    if (had_sib || wcrIndexOfIgnoreCase(rhs, "calc(") != null) {
+        if (rv := wcrEvalMediaCalc(rhs, 800.0, 600.0)) {
+            if (pv := wcrEvalMediaCalc(pv_s, 800.0, 600.0)) {
+                return @abs(pv - rv) <= 0.001;
+            }
+        }
+    }
+    return false;
 }
 
 fn wcrEvalContainerStyleCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, cond_raw: []const u8): bool {
@@ -4081,7 +4358,17 @@ fn wcrEvalContainerStyleCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, c
 
 fn wcrEvalContainerQuery(wctx: WcrCtx, element: JSValue, prelude_raw: []const u8): bool {
     const prelude = wcrTrim(prelude_raw);
-    if (prelude.len == 0 || wcrIndexOfIgnoreCase(prelude, "style(") == null) return false;
+    if (prelude.len == 0) return false;
+    const is_style_query = wcrIndexOfIgnoreCase(prelude, "style(") != null;
+    if (!is_style_query) {
+        if (wcrIndexOfIgnoreCase(prelude, "width") == null
+            && wcrIndexOfIgnoreCase(prelude, "height") == null
+            && wcrIndexOfIgnoreCase(prelude, "inline-size") == null
+            && wcrIndexOfIgnoreCase(prelude, "block-size") == null)
+        {
+            return false;
+        }
+    }
     let cname: []const u8 = "";
     let cond = prelude;
     if (lp := wcrIndexOfByte(prelude, '(')) {
@@ -4105,11 +4392,27 @@ fn wcrEvalContainerQuery(wctx: WcrCtx, element: JSValue, prelude_raw: []const u8
                 JS_FreeValue(wctx.ctx, cn_js);
                 name_ok = wcrEql(cn_s, cname);
             }
-            const matched = name_ok && wcrEvalContainerStyleCond(wctx, cur, cs, cond);
-            JS_FreeValue(wctx.ctx, cs);
-            if (matched) {
-                JS_FreeValue(wctx.ctx, cur);
-                return true;
+            if (is_style_query) {
+                const matched = name_ok && wcrEvalContainerStyleCond(wctx, cur, cs, cond);
+                JS_FreeValue(wctx.ctx, cs);
+                if (matched) {
+                    JS_FreeValue(wctx.ctx, cur);
+                    return true;
+                }
+            } else {
+                const jct = jsNewString(wctx.ctx, "container-type");
+                const ct_js = wcrCallMethod1(wctx.ctx, cs, "getPropertyValue", jct);
+                JS_FreeValue(wctx.ctx, jct);
+                const ct_s = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, ct_js));
+                JS_FreeValue(wctx.ctx, ct_js);
+                const is_size_container = wcrIndexOfIgnoreCase(ct_s, "size") != null;
+                if (name_ok && is_size_container) {
+                    const matched = wcrEvalContainerSizeCond(wctx, cur, cs, cond);
+                    JS_FreeValue(wctx.ctx, cs);
+                    JS_FreeValue(wctx.ctx, cur);
+                    return matched;
+                }
+                JS_FreeValue(wctx.ctx, cs);
             }
         } else {
             JS_FreeValue(wctx.ctx, cs);

@@ -1901,6 +1901,23 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
             const sheet = JS_GetPropertyUint32(cctx.ctx, adopted, @as(u32, @intCast(ai)));
             defer JS_FreeValue(cctx.ctx, sheet);
             if (!qjsIsValidObj(sheet)) continue;
+            const dis = JS_GetPropertyStr(cctx.ctx, sheet, "disabled");
+            const is_dis = !qjsIsNullOrUndef(dis) && JS_ToBool(cctx.ctx, dis) > 0;
+            JS_FreeValue(cctx.ctx, dis);
+            if (is_dis) continue;
+            const ct = JS_GetPropertyStr(cctx.ctx, sheet, "_cascadeCssText");
+            let used_cascade = false;
+            if (ct.tag == JS_TAG_STRING) {
+                if (ct_s := qjsToAllocStr(cctx.ctx, cctx.alloc, ct)) {
+                    if (ct_s.len > 0) {
+                        const ns_map = newNsMap(cctx, &data);
+                        walkCascadeBlock(cctx, &data, &ws, ct_s, 1.0e9, "", ns_map);
+                        used_cascade = true;
+                    }
+                }
+            }
+            JS_FreeValue(cctx.ctx, ct);
+            if (used_cascade) continue;
             const crules = JS_GetPropertyStr(cctx.ctx, sheet, "cssRules");
             defer JS_FreeValue(cctx.ctx, crules);
             if (!qjsIsValidObj(crules)) continue;
