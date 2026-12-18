@@ -645,6 +645,20 @@ fn rwCallMethod1(ctx: *JSContext, obj: JSValue, method_name: [*c]const u8, a0: J
     return res;
 }
 
+fn rwCallMethod2(ctx: *JSContext, obj: JSValue, method_name: [*c]const u8, a0: JSValue, a1: JSValue): JSValue {
+    if (!rwIsValidObj(obj)) return jsUndefined();
+    const fn_val = rwGetPropStr(ctx, obj, method_name);
+    defer JS_FreeValue(ctx, fn_val);
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    let args: [2]JSValue = [a0, a1];
+    const res = JS_Call(ctx, fn_val, obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(res)) {
+        rwClearEx(ctx);
+        return jsUndefined();
+    }
+    return res;
+}
+
 fn rwNewJsMap(ctx: *JSContext, global_obj: JSValue, init_opt: JSValue?): JSValue {
     const ctor = rwGetPropStr(ctx, global_obj, "Map");
     defer JS_FreeValue(ctx, ctor);
@@ -790,6 +804,13 @@ fn rwGetTagLower(ctx_raw: *JSContext!, alloc: std.mem.Allocator, el: JSValue): [
 fn rwGetAttribute(ctx_raw: *JSContext!, alloc: std.mem.Allocator, el: JSValue, attr: []const u8): ([]const u8)? {
     let ctx: *JSContext = unsafe { @ptrFromInt(@intFromPtr(ctx_raw)) };
     if (!rwIsValidObj(el)) return null;
+    if (rwHasMethod(ctx, el, "getAttributeNS")) {
+        const j_attr = jsNewString(ctx, attr);
+        defer JS_FreeValue(ctx, j_attr);
+        const res = rwCallMethod2(ctx, el, "getAttributeNS", jsNull(), j_attr);
+        defer JS_FreeValue(ctx, res);
+        return rwToAllocStr(ctx, alloc, res);
+    }
     if (!rwHasMethod(ctx, el, "getAttribute")) return null;
     const j_attr = jsNewString(ctx, attr);
     defer JS_FreeValue(ctx, j_attr);

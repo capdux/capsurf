@@ -817,3 +817,11 @@
   - `src/js/impl/node_dom_core_impl.cp`：在 `_ownerFragment` 误判之前记录连接状态并补调 `notifyConnectedCustomElementsHelper`。
   - `src/eval/wpt_native_runner.cp`：加固 `augmentFrameWindow` 跨域 `Proxy` 访问与 `__capsurfSyncWptFrames`。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,051 / 11,795 = 93.7%`（`FAIL = 744`，Subtests PASS `1,652,806`）**。
+
+### Phase 1891 (2026-12-19)
+- **目标**：支持关键帧数学函数与相对单位求值、`random-item()` 按选中分支延迟展开 `var()` 与 CSS `attr()` 空命名空间读取。
+- **关键修复**：
+  - `src/js/impl/animations_css_impl.cp`：新增 `AnimMathParser`/`resolveAnimCalcInValue` 及 `palette-mix`/`font-variation-settings` 插值（`sign-in-keyframes-with-relative-units.html` **2/2 PASS**）。
+  - `src/js/impl/cssom_cascade_impl.cp`：新增 `ccEvalRandomItemFn` 延迟展开未选中分支 `var(--missing)`（`random-item-unresolvable-argument.html` **3/3 PASS**）。
+  - `src/js/impl/window_css_rawmap_impl.cp`：`rwGetAttribute` 优先使用 `getAttributeNS(null, attr)`（`attr-null-namespace.xhtml` JS 子测试全 PASS）。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,054 / 11,795 = 93.7%`（`FAIL = 741`，Subtests PASS `1,652,812`）**。

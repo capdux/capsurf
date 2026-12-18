@@ -1167,6 +1167,605 @@ fn appendSuffix(alloc: std.mem.Allocator, prefix: []const u8, suffix: []const u8
     return out;
 }
 
+enum AnimMathDim {
+    none,
+    px,
+    deg,
+    pct,
+    sec,
+}
+
+struct AnimMathVal {
+    val: f64,
+    dim: AnimMathDim,
+}
+
+fn isAnimMathIdentChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+struct AnimMathParser {
+    src: []const u8,
+    pos: usize,
+    fs_px: f64,
+    root_fs_px: f64,
+    vw_px: f64,
+    vh_px: f64,
+
+    fn skipWs(*_) {
+        while (_.pos < _.src.len && isAsciiSpace(_.src[_.pos])) : (_.pos += 1) {}
+    }
+
+    fn peek(): u8 {
+        if (_.pos < _.src.len) return _.src[_.pos];
+        return 0;
+    }
+
+    fn parseExpr(*_): AnimMathVal? {
+        return _.parseAddSub();
+    }
+
+    fn parseAddSub(*_): AnimMathVal? {
+        let left = _.parseMulDiv() ?? return null;
+        while (true) {
+            _.skipWs();
+            const ch = _.peek();
+            if (ch != '+' && ch != '-') break;
+            _.pos += 1;
+            const right = _.parseMulDiv() ?? return null;
+            if (left.dim != right.dim) return null;
+            if (ch == '+') {
+                left.val += right.val;
+            } else {
+                left.val -= right.val;
+            }
+        }
+        return left;
+    }
+
+    fn parseMulDiv(*_): AnimMathVal? {
+        let left = _.parseUnary() ?? return null;
+        while (true) {
+            _.skipWs();
+            const ch = _.peek();
+            if (ch != '*' && ch != '/') break;
+            _.pos += 1;
+            const right = _.parseUnary() ?? return null;
+            if (ch == '*') {
+                if (left.dim == AnimMathDim.none) {
+                    left = AnimMathVal{ val: left.val * right.val, dim: right.dim };
+                } else if (right.dim == AnimMathDim.none) {
+                    left = AnimMathVal{ val: left.val * right.val, dim: left.dim };
+                } else {
+                    return null;
+                }
+            } else {
+                if (right.val == 0.0) return null;
+                if (right.dim == AnimMathDim.none) {
+                    left = AnimMathVal{ val: left.val / right.val, dim: left.dim };
+                } else if (left.dim == right.dim) {
+                    left = AnimMathVal{ val: left.val / right.val, dim: AnimMathDim.none };
+                } else {
+                    return null;
+                }
+            }
+        }
+        return left;
+    }
+
+    fn parseUnary(*_): AnimMathVal? {
+        _.skipWs();
+        const ch = _.peek();
+        if (ch == '+') {
+            _.pos += 1;
+            return _.parseUnary();
+        }
+        if (ch == '-') {
+            _.pos += 1;
+            const v = _.parseUnary() ?? return null;
+            return AnimMathVal{ val: -v.val, dim: v.dim };
+        }
+        return _.parsePrimary();
+    }
+
+    fn parsePrimary(*_): AnimMathVal? {
+        _.skipWs();
+        if (_.pos >= _.src.len) return null;
+        if (_.src[_.pos] == '(') {
+            _.pos += 1;
+            const v = _.parseExpr() ?? return null;
+            _.skipWs();
+            if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+            _.pos += 1;
+            return v;
+        }
+        if ((_.src[_.pos] >= 'a' && _.src[_.pos] <= 'z') || (_.src[_.pos] >= 'A' && _.src[_.pos] <= 'Z')) {
+            const id_start = _.pos;
+            while (_.pos < _.src.len && isAnimMathIdentChar(_.src[_.pos])) : (_.pos += 1) {}
+            const ident = _.src[id_start.._.pos];
+            _.skipWs();
+            if (_.pos < _.src.len && _.src[_.pos] == '(') {
+                _.pos += 1;
+                if (eqlIgnoreCase(ident, "calc")) {
+                    const v = _.parseExpr() ?? return null;
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+                    _.pos += 1;
+                    return v;
+                }
+                if (eqlIgnoreCase(ident, "sign")) {
+                    const v = _.parseExpr() ?? return null;
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+                    _.pos += 1;
+                    const s: f64 = if (v.val > 0.0) 1.0 else if (v.val < 0.0) -1.0 else 0.0;
+                    return AnimMathVal{ val: s, dim: AnimMathDim.none };
+                }
+                if (eqlIgnoreCase(ident, "abs")) {
+                    const v = _.parseExpr() ?? return null;
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+                    _.pos += 1;
+                    return AnimMathVal{ val: @abs(v.val), dim: v.dim };
+                }
+                if (eqlIgnoreCase(ident, "sqrt")) {
+                    const v = _.parseExpr() ?? return null;
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+                    _.pos += 1;
+                    if (v.dim != AnimMathDim.none || v.val < 0.0) return null;
+                    return AnimMathVal{ val: std.math.sqrt(v.val), dim: AnimMathDim.none };
+                }
+                if (eqlIgnoreCase(ident, "min") || eqlIgnoreCase(ident, "max")) {
+                    const is_min = eqlIgnoreCase(ident, "min");
+                    let acc = _.parseExpr() ?? return null;
+                    while (true) {
+                        _.skipWs();
+                        if (_.pos < _.src.len && _.src[_.pos] == ',') {
+                            _.pos += 1;
+                            const nxt = _.parseExpr() ?? return null;
+                            if (nxt.dim != acc.dim) return null;
+                            acc.val = if (is_min) @min(acc.val, nxt.val) else @max(acc.val, nxt.val);
+                        } else {
+                            break;
+                        }
+                    }
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+                    _.pos += 1;
+                    return acc;
+                }
+                if (eqlIgnoreCase(ident, "clamp")) {
+                    const lo = _.parseExpr() ?? return null;
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ',') return null;
+                    _.pos += 1;
+                    const mid = _.parseExpr() ?? return null;
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ',') return null;
+                    _.pos += 1;
+                    const hi = _.parseExpr() ?? return null;
+                    _.skipWs();
+                    if (_.pos >= _.src.len || _.src[_.pos] != ')') return null;
+                    _.pos += 1;
+                    if (lo.dim != mid.dim || mid.dim != hi.dim) return null;
+                    return AnimMathVal{ val: @max(lo.val, @min(mid.val, hi.val)), dim: mid.dim };
+                }
+                return null;
+            }
+            if (eqlIgnoreCase(ident, "pi")) return AnimMathVal{ val: 3.14159265358979323846, dim: AnimMathDim.none };
+            if (eqlIgnoreCase(ident, "e")) return AnimMathVal{ val: 2.71828182845904523536, dim: AnimMathDim.none };
+            return null;
+        }
+        let num_val: f64 = 0.0;
+        let unit: []const u8 = "";
+        let consumed: usize = 0;
+        if (!parseNumberUnitPrefix(_.src[_.pos.._.src.len], &num_val, &unit, &consumed)) return null;
+        _.pos += consumed;
+        if (unit.len == 0) {
+            return AnimMathVal{ val: num_val, dim: AnimMathDim.none };
+        }
+        if (std.mem.eql(u8, unit, "%")) {
+            return AnimMathVal{ val: num_val, dim: AnimMathDim.pct };
+        }
+        if (sc := absUnitScale(unit)) {
+            return AnimMathVal{ val: num_val * sc, dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "em")) {
+            const eff_fs = if (_.fs_px > 0.0) _.fs_px else 16.0;
+            return AnimMathVal{ val: num_val * eff_fs, dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "rem")) {
+            const eff_rfs = if (_.root_fs_px > 0.0) _.root_fs_px else 16.0;
+            return AnimMathVal{ val: num_val * eff_rfs, dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "vw")) {
+            return AnimMathVal{ val: num_val * (_.vw_px / 100.0), dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "vh")) {
+            return AnimMathVal{ val: num_val * (_.vh_px / 100.0), dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "vmin")) {
+            return AnimMathVal{ val: num_val * (@min(_.vw_px, _.vh_px) / 100.0), dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "vmax")) {
+            return AnimMathVal{ val: num_val * (@max(_.vw_px, _.vh_px) / 100.0), dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "deg")) return AnimMathVal{ val: num_val, dim: AnimMathDim.deg };
+        if (eqlIgnoreCase(unit, "rad")) return AnimMathVal{ val: num_val * (180.0 / 3.14159265358979323846), dim: AnimMathDim.deg };
+        if (eqlIgnoreCase(unit, "grad")) return AnimMathVal{ val: num_val * 0.9, dim: AnimMathDim.deg };
+        if (eqlIgnoreCase(unit, "turn")) return AnimMathVal{ val: num_val * 360.0, dim: AnimMathDim.deg };
+        if (eqlIgnoreCase(unit, "s")) return AnimMathVal{ val: num_val, dim: AnimMathDim.sec };
+        if (eqlIgnoreCase(unit, "ms")) return AnimMathVal{ val: num_val / 1000.0, dim: AnimMathDim.sec };
+        return null;
+    }
+}
+
+fn evalAnimMathSpan(span: []const u8, fs_px: f64, root_fs_px: f64, vw_px: f64, vh_px: f64): AnimMathVal? {
+    let parser = AnimMathParser{
+        src: span,
+        pos: 0,
+        fs_px: fs_px,
+        root_fs_px: root_fs_px,
+        vw_px: vw_px,
+        vh_px: vh_px,
+    };
+    const res = parser.parseExpr() ?? return null;
+    parser.skipWs();
+    if (parser.pos != parser.src.len) return null;
+    return res;
+}
+
+fn formatAnimMathVal(alloc: std.mem.Allocator, mv: AnimMathVal): ([]u8)? {
+    const ns = formatAnimNum(alloc, mv.val) ?? return null;
+    switch (mv.dim) {
+        AnimMathDim.none => return ns,
+        AnimMathDim.px => {
+            defer freeSlice(alloc, ns);
+            return appendSuffix(alloc, ns, "px");
+        },
+        AnimMathDim.deg => {
+            defer freeSlice(alloc, ns);
+            return appendSuffix(alloc, ns, "deg");
+        },
+        AnimMathDim.pct => {
+            defer freeSlice(alloc, ns);
+            return appendSuffix(alloc, ns, "%");
+        },
+        AnimMathDim.sec => {
+            defer freeSlice(alloc, ns);
+            return appendSuffix(alloc, ns, "s");
+        },
+    }
+}
+
+fn getAnimViewportSize(ctx: *JSContext, vw_out: *f64, vh_out: *f64) {
+    vw_out.* = 1280.0;
+    vh_out.* = 720.0;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const iw = unsafe { JS_GetPropertyStr(ctx, global, "innerWidth") };
+    if (!jsIsException(iw)) {
+        let v: f64 = 0.0;
+        if (jsValToDouble(ctx, iw, &v) && v > 0.0) vw_out.* = v;
+    } else {
+        clearPendingException(ctx);
+    }
+    JS_FreeValue(ctx, iw);
+    const ih = unsafe { JS_GetPropertyStr(ctx, global, "innerHeight") };
+    if (!jsIsException(ih)) {
+        let v: f64 = 0.0;
+        if (jsValToDouble(ctx, ih, &v) && v > 0.0) vh_out.* = v;
+    } else {
+        clearPendingException(ctx);
+    }
+    JS_FreeValue(ctx, ih);
+}
+
+fn hasAnimMathFn(s: []const u8): bool {
+    if (std.mem.indexOfScalar(u8, s, '(') == null) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (i == 0 || !isAnimMathIdentChar(s[i - 1])) {
+            if (startsWithIgnoreCase(s[i..], "calc(") ||
+                startsWithIgnoreCase(s[i..], "sign(") ||
+                startsWithIgnoreCase(s[i..], "abs(") ||
+                startsWithIgnoreCase(s[i..], "min(") ||
+                startsWithIgnoreCase(s[i..], "max(") ||
+                startsWithIgnoreCase(s[i..], "clamp(") ||
+                startsWithIgnoreCase(s[i..], "sqrt(")) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn findMatchingParenIdx(s: []const u8, open_idx: usize): usize? {
+    let depth: i32 = 0;
+    let quote: u8 = 0;
+    let i = open_idx;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (quote != 0) {
+            if (c == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (c == quote) {
+                quote = 0;
+            }
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+        } else if (c == '(') {
+            depth += 1;
+        } else if (c == ')') {
+            depth -= 1;
+            if (depth == 0) return i;
+        }
+    }
+    return null;
+}
+
+fn resolveAnimCalcInValue(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []const u8, fs_px: f64): ([]u8)? {
+    if (!hasAnimMathFn(raw_val)) return null;
+    let vw_px: f64 = 1280.0;
+    let vh_px: f64 = 720.0;
+    if (std.mem.indexOfScalar(u8, raw_val, 'v') != null || std.mem.indexOfScalar(u8, raw_val, 'V') != null) {
+        getAnimViewportSize(ctx, &vw_px, &vh_px);
+    }
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let changed = false;
+    let quote: u8 = 0;
+    let i: usize = 0;
+    while (i < raw_val.len) {
+        const c = raw_val[i];
+        if (quote != 0) {
+            * = out.append(alloc, c) catch {};
+            if (c == '\\' && i + 1 < raw_val.len) {
+                i += 1;
+                * = out.append(alloc, raw_val[i]) catch {};
+            } else if (c == quote) {
+                quote = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            quote = c;
+            * = out.append(alloc, c) catch {};
+            i += 1;
+            continue;
+        }
+        if (i == 0 || !isAnimMathIdentChar(raw_val[i - 1])) {
+            let fn_len: usize = 0;
+            if (startsWithIgnoreCase(raw_val[i..], "calc(")) { fn_len = 4; }
+            else if (startsWithIgnoreCase(raw_val[i..], "sign(")) { fn_len = 4; }
+            else if (startsWithIgnoreCase(raw_val[i..], "abs(")) { fn_len = 3; }
+            else if (startsWithIgnoreCase(raw_val[i..], "min(")) { fn_len = 3; }
+            else if (startsWithIgnoreCase(raw_val[i..], "max(")) { fn_len = 3; }
+            else if (startsWithIgnoreCase(raw_val[i..], "clamp(")) { fn_len = 5; }
+            else if (startsWithIgnoreCase(raw_val[i..], "sqrt(")) { fn_len = 4; }
+            if (fn_len > 0) {
+                if (close_idx := findMatchingParenIdx(raw_val, i + fn_len)) {
+                    const span = raw_val[i .. close_idx + 1];
+                    if (mv := evalAnimMathSpan(span, fs_px, 16.0, vw_px, vh_px)) {
+                        if (fmt_s := formatAnimMathVal(alloc, mv)) {
+                            defer freeSlice(alloc, fmt_s);
+                            * = out.appendSlice(alloc, fmt_s) catch {};
+                            changed = true;
+                            i = close_idx + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        * = out.append(alloc, c) catch {};
+        i += 1;
+    }
+    if (!changed) {
+        out.deinit(alloc);
+        return null;
+    }
+    return out.toOwnedSlice(alloc) catch null;
+}
+
+fn parsePaletteMixArg(alloc: std.mem.Allocator, raw_arg: []const u8, name_out: *[]const u8, pct_out: *f64, has_pct_out: *bool): bool {
+    let toks = splitTopLevelSpaces(alloc, trimAscii(raw_arg));
+    defer toks.deinit(alloc);
+    if (toks.items.len == 1) {
+        name_out.* = toks.items[0];
+        has_pct_out.* = false;
+        return true;
+    }
+    if (toks.items.len == 2) {
+        if (p1 := parsePctOnly(toks.items[1])) {
+            name_out.* = toks.items[0];
+            pct_out.* = p1;
+            has_pct_out.* = true;
+            return true;
+        }
+        if (p0 := parsePctOnly(toks.items[0])) {
+            name_out.* = toks.items[1];
+            pct_out.* = p0;
+            has_pct_out.* = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+fn normalizePaletteMixStr(alloc: std.mem.Allocator, val: []const u8): ([]u8)? {
+    const s = trimAscii(val);
+    if (s.len < 13 || !startsWithIgnoreCase(s, "palette-mix(") || s[s.len - 1] != ')') {
+        return dupeStr(alloc, s);
+    }
+    const inner = s[12 .. s.len - 1];
+    let parts = splitTopLevelCommas(alloc, inner);
+    defer parts.deinit(alloc);
+    if (parts.items.len != 3) return dupeStr(alloc, s);
+    const cs = trimAscii(parts.items[0]);
+    let n1: []const u8 = "";
+    let p1: f64 = 0.0;
+    let has_p1: bool = false;
+    let n2: []const u8 = "";
+    let p2: f64 = 0.0;
+    let has_p2: bool = false;
+    if (!parsePaletteMixArg(alloc, parts.items[1], &n1, &p1, &has_p1) || !parsePaletteMixArg(alloc, parts.items[2], &n2, &p2, &has_p2)) {
+        return dupeStr(alloc, s);
+    }
+    let eff_p1: f64 = 50.0;
+    let eff_p2: f64 = 50.0;
+    if (has_p1 && has_p2) {
+        eff_p1 = p1;
+        eff_p2 = p2;
+    } else if (has_p1) {
+        eff_p1 = p1;
+        eff_p2 = 100.0 - eff_p1;
+    } else if (has_p2) {
+        eff_p2 = p2;
+        eff_p1 = 100.0 - eff_p2;
+    }
+    const p1_s = formatAnimNum(alloc, eff_p1) ?? return dupeStr(alloc, s);
+    defer freeSlice(alloc, p1_s);
+    const p2_s = formatAnimNum(alloc, eff_p2) ?? return dupeStr(alloc, s);
+    defer freeSlice(alloc, p2_s);
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    * = buf.appendSlice(alloc, "palette-mix(") catch {};
+    * = buf.appendSlice(alloc, cs) catch {};
+    * = buf.appendSlice(alloc, ", ") catch {};
+    * = buf.appendSlice(alloc, n1) catch {};
+    * = buf.append(alloc, ' ') catch {};
+    * = buf.appendSlice(alloc, p1_s) catch {};
+    * = buf.appendSlice(alloc, "%, ") catch {};
+    * = buf.appendSlice(alloc, n2) catch {};
+    * = buf.append(alloc, ' ') catch {};
+    * = buf.appendSlice(alloc, p2_s) catch {};
+    * = buf.appendSlice(alloc, "%)") catch {};
+    return buf.toOwnedSlice(alloc) catch null;
+}
+
+fn interpolateFontPalette(alloc: std.mem.Allocator, from_val: []const u8, to_val: []const u8, p: f64): ([]u8)? {
+    const na = normalizePaletteMixStr(alloc, from_val) ?? return null;
+    defer freeSlice(alloc, na);
+    const nb = normalizePaletteMixStr(alloc, to_val) ?? return null;
+    defer freeSlice(alloc, nb);
+    if (p <= 0.0 || eqlIgnoreCase(na, nb)) return dupeStr(alloc, na);
+    if (p >= 1.0) return dupeStr(alloc, nb);
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    * = buf.appendSlice(alloc, "palette-mix(in oklab, ") catch {};
+    * = buf.appendSlice(alloc, na) catch {};
+    if (@abs(p - 0.5) >= 1e-6) {
+        const p1_s_opt = formatAnimNum(alloc, (1.0 - p) * 100.0);
+        if (p1_s_opt == null) {
+            buf.deinit(alloc);
+            return null;
+        }
+        const p1_s = p1_s_opt.?;
+        defer freeSlice(alloc, p1_s);
+        * = buf.append(alloc, ' ') catch {};
+        * = buf.appendSlice(alloc, p1_s) catch {};
+        * = buf.append(alloc, '%') catch {};
+    }
+    * = buf.appendSlice(alloc, ", ") catch {};
+    * = buf.appendSlice(alloc, nb) catch {};
+    if (@abs(p - 0.5) >= 1e-6) {
+        const p2_s_opt = formatAnimNum(alloc, p * 100.0);
+        if (p2_s_opt == null) {
+            buf.deinit(alloc);
+            return null;
+        }
+        const p2_s = p2_s_opt.?;
+        defer freeSlice(alloc, p2_s);
+        * = buf.append(alloc, ' ') catch {};
+        * = buf.appendSlice(alloc, p2_s) catch {};
+        * = buf.append(alloc, '%') catch {};
+    }
+    * = buf.append(alloc, ')') catch {};
+    return buf.toOwnedSlice(alloc) catch null;
+}
+
+struct FontVarAxis {
+    tag: [4]u8,
+    val: f64,
+}
+
+fn parseFontVariationAxes(alloc: std.mem.Allocator, raw: []const u8): std.ArrayListUnmanaged(FontVarAxis)? {
+    const s = trimAscii(raw);
+    if (s.len == 0 || eqlIgnoreCase(s, "normal")) return null;
+    let parts = splitTopLevelCommas(alloc, s);
+    defer parts.deinit(alloc);
+    if (parts.items.len == 0) return null;
+    let out = std.ArrayListUnmanaged(FontVarAxis).empty;
+    for (part of parts.items) {
+        let toks = splitTopLevelSpaces(alloc, trimAscii(part));
+        defer toks.deinit(alloc);
+        if (toks.items.len != 2) {
+            out.deinit(alloc);
+            return null;
+        }
+        const t = toks.items[0];
+        if (t.len != 6 || (t[0] != '\'' && t[0] != '"') || t[5] != t[0]) {
+            out.deinit(alloc);
+            return null;
+        }
+        const v_opt = parseF64(toks.items[1]);
+        if (v_opt == null) {
+            out.deinit(alloc);
+            return null;
+        }
+        let axis = FontVarAxis{ tag: [0, 0, 0, 0], val: v_opt.? };
+        axis.tag[0] = t[1];
+        axis.tag[1] = t[2];
+        axis.tag[2] = t[3];
+        axis.tag[3] = t[4];
+        out.append(alloc, axis) catch {
+            out.deinit(alloc);
+            return null;
+        };
+    }
+    return out;
+}
+
+fn interpolateFontVariationSettings(alloc: std.mem.Allocator, from_val: []const u8, to_val: []const u8, p: f64): ([]u8)? {
+    let a1 = parseFontVariationAxes(alloc, from_val) ?? return null;
+    defer a1.deinit(alloc);
+    let a2 = parseFontVariationAxes(alloc, to_val) ?? return null;
+    defer a2.deinit(alloc);
+    if (a1.items.len == 0 || a1.items.len != a2.items.len) return null;
+    let buf = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < a1.items.len) : (i += 1) {
+        let match_idx: usize? = null;
+        let j: usize = 0;
+        while (j < a2.items.len) : (j += 1) {
+            if (std.mem.eql(u8, &a1.items[i].tag, &a2.items[j].tag)) {
+                match_idx = j;
+                break;
+            }
+        }
+        if (match_idx == null) {
+            buf.deinit(alloc);
+            return null;
+        }
+        const v = a1.items[i].val + (a2.items[match_idx.?].val - a1.items[i].val) * p;
+        const ns_opt = formatAnimNum(alloc, v);
+        if (ns_opt == null) {
+            buf.deinit(alloc);
+            return null;
+        }
+        const ns = ns_opt.?;
+        defer freeSlice(alloc, ns);
+        if (i > 0) * = buf.appendSlice(alloc, ", ") catch {};
+        * = buf.append(alloc, '"') catch {};
+        * = buf.appendSlice(alloc, &a1.items[i].tag) catch {};
+        * = buf.appendSlice(alloc, "\" ") catch {};
+        * = buf.appendSlice(alloc, ns) catch {};
+    }
+    return buf.toOwnedSlice(alloc) catch null;
+}
+
 fn canonicalizeRegisteredTokenAlloc(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -2092,8 +2691,8 @@ fn interpolateAnimValue(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
     prop: []const u8,
-    from_val: []const u8,
-    to_val: []const u8,
+    from_val_raw: []const u8,
+    to_val_raw: []const u8,
     p: f64,
     fs_px: f64,
 ): ([]u8)? {
@@ -2105,9 +2704,9 @@ fn interpolateAnimValue(
             if (syn.len > 0 && !std.mem.eql(u8, syn, "*")) {
                 if (syn[syn.len - 1] == '#') {
                     const base_ty = trimAscii(syn[0 .. syn.len - 1]);
-                    let a_list = splitTopLevelCommas(alloc, from_val);
+                    let a_list = splitTopLevelCommas(alloc, from_val_raw);
                     defer a_list.deinit(alloc);
-                    let b_list = splitTopLevelCommas(alloc, to_val);
+                    let b_list = splitTopLevelCommas(alloc, to_val_raw);
                     defer b_list.deinit(alloc);
                     if (a_list.items.len == b_list.items.len && a_list.items.len > 0) {
                         let buf = std.ArrayListUnmanaged(u8).empty;
@@ -2122,9 +2721,9 @@ fn interpolateAnimValue(
                     }
                 } else if (syn[syn.len - 1] == '+') {
                     const base_ty = trimAscii(syn[0 .. syn.len - 1]);
-                    let a_list = splitTopLevelSpaces(alloc, trimAscii(from_val));
+                    let a_list = splitTopLevelSpaces(alloc, trimAscii(from_val_raw));
                     defer a_list.deinit(alloc);
-                    let b_list = splitTopLevelSpaces(alloc, trimAscii(to_val));
+                    let b_list = splitTopLevelSpaces(alloc, trimAscii(to_val_raw));
                     defer b_list.deinit(alloc);
                     if (a_list.items.len == b_list.items.len && a_list.items.len > 0) {
                         let buf = std.ArrayListUnmanaged(u8).empty;
@@ -2138,15 +2737,34 @@ fn interpolateAnimValue(
                         return buf.toOwnedSlice(alloc) catch null;
                     }
                 } else {
-                    return interpolateCustomPropToken(ctx, alloc, syn, from_val, to_val, p, fs_px);
+                    return interpolateCustomPropToken(ctx, alloc, syn, from_val_raw, to_val_raw, p, fs_px);
                 }
             }
         }
-        return dupeStr(alloc, if (p < 0.5) from_val else to_val);
+        return dupeStr(alloc, if (p < 0.5) from_val_raw else to_val_raw);
     }
 
-    const k = asciiLowerAlloc(alloc, prop) ?? return dupeStr(alloc, if (p < 0.5) from_val else to_val);
+    const k = asciiLowerAlloc(alloc, prop) ?? return dupeStr(alloc, if (p < 0.5) from_val_raw else to_val_raw);
     defer freeSlice(alloc, k);
+
+    const from_resolved = resolveAnimCalcInValue(ctx, alloc, from_val_raw, fs_px);
+    defer if (s := from_resolved) freeSlice(alloc, s);
+    const to_resolved = resolveAnimCalcInValue(ctx, alloc, to_val_raw, fs_px);
+    defer if (s := to_resolved) freeSlice(alloc, s);
+    const from_val: []const u8 = from_resolved ?? from_val_raw;
+    const to_val: []const u8 = to_resolved ?? to_val_raw;
+
+    if (std.mem.eql(u8, k, "font-palette")) {
+        if (fp_out := interpolateFontPalette(alloc, from_val, to_val, p)) {
+            return fp_out;
+        }
+    }
+
+    if (std.mem.eql(u8, k, "font-variation-settings")) {
+        if (fvs_out := interpolateFontVariationSettings(alloc, from_val, to_val, p)) {
+            return fvs_out;
+        }
+    }
 
     if (isAnimSizingProp(k)) {
         const ft = trimAscii(from_val);

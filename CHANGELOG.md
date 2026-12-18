@@ -952,3 +952,11 @@
   - Wrapped `DocumentFragment.prototype.appendChild`/`insertBefore` (`qjs_ndc_df_append_child_wrap`/`insert_before_wrap`) to invoke `notifyConnectedCustomElementsHelper` when connecting elements into a `ShadowRoot`.
 - `src/eval/wpt_native_runner.cp`:
   - Guarded `augmentFrameWindow` against cross-origin `Proxy` exceptions, set `win.frames = win`, and synced `root.window.frames` in `__capsurfSyncWptFrames`.
+
+## Phase 1891 (2026-12-19) — **93.7% (`11,054 / 11,795`, `FAIL = 741`, `+2 PASS`, `+4 subtests`, 0 reg)**
+- `src/js/impl/animations_css_impl.cp`:
+  - Added CSS math & relative-unit evaluator (`calc`/`sign`/`abs`/`min`/`max`/`clamp`/`sqrt` with `em`/`rem`/`vw`/`vh`) inside `interpolateAnimValue` and added `font-palette` (`palette-mix`) / `font-variation-settings` interpolation (`css/css-values/sign-in-keyframes-with-relative-units.html` **0/2 → 2/2 PASS**).
+- `src/js/impl/cssom_cascade_impl.cp`:
+  - Recognized `random-item(` in `findFirstVarCall` and added `ccEvalRandomItemFn` so only the selected branch expands `var()`/`env()` (`css/css-values/random-item-unresolvable-argument.html` **1/3 → 3/3 PASS**).
+- `src/js/impl/window_css_rawmap_impl.cp`:
+  - Updated `rwGetAttribute` to prefer `getAttributeNS(null, attr)` (`attr-null-namespace.xhtml` both JS subtests now **PASS**).

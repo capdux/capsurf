@@ -960,6 +960,7 @@ struct WinDecl {
 struct VarCall {
     is_env: bool;
     is_ident: bool;
+    is_random_item: bool;
     start: usize;
     end: usize;
     name: []const u8;
@@ -2708,15 +2709,18 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
         let is_env = false;
         let is_var = false;
         let is_ident = false;
+        let is_random_item = false;
         if (i + 4 <= s.len && (s[i] == 'v' || s[i] == 'V') && ccStartsWithIgnoreCase(s[i..], "var(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) is_var = true;
         } else if (i + 4 <= s.len && (s[i] == 'e' || s[i] == 'E') && ccStartsWithIgnoreCase(s[i..], "env(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) is_env = true;
         } else if (i + 6 <= s.len && (s[i] == 'i' || s[i] == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) is_ident = true;
+        } else if (i + 12 <= s.len && (s[i] == 'r' || s[i] == 'R') && ccStartsWithIgnoreCase(s[i..], "random-item(")) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) is_random_item = true;
         }
-        if (is_var || is_env || is_ident) {
-            const prefix_len: usize = if (is_ident) 6 else 4;
+        if (is_var || is_env || is_ident || is_random_item) {
+            const prefix_len: usize = if (is_random_item) 12 else if (is_ident) 6 else 4;
             let depth: i32 = 1;
             let in_sq = false;
             let in_dq = false;
@@ -2754,7 +2758,7 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
                 } else if (c == ')') {
                     depth -= 1;
                     if (depth == 0) break;
-                } else if (!is_ident && c == ',' && depth == 1 && !has_comma) {
+                } else if (!is_ident && !is_random_item && c == ',' && depth == 1 && !has_comma) {
                     has_comma = true;
                     comma_idx = j;
                 }
@@ -2762,10 +2766,23 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
             const closed = depth == 0;
             const end_pos = if (closed) j + 1 else s.len;
             const inner_end = if (closed) j else s.len;
+            if (is_random_item) {
+                return VarCall{
+                    is_env: false,
+                    is_ident: false,
+                    is_random_item: true,
+                    start: i,
+                    end: end_pos,
+                    name: s[i + 12 .. inner_end],
+                    has_fb: closed,
+                    fb: "",
+                };
+            }
             if (is_ident) {
                 return VarCall{
                     is_env: false,
                     is_ident: true,
+                    is_random_item: false,
                     start: i,
                     end: end_pos,
                     name: s[i + 6 .. inner_end],
@@ -2788,6 +2805,7 @@ fn findFirstVarCall(alloc: std.mem.Allocator, s: []const u8): VarCall? {
             return VarCall{
                 is_env: is_env,
                 is_ident: false,
+                is_random_item: false,
                 start: i,
                 end: end_pos,
                 name: name,
@@ -3190,6 +3208,78 @@ fn ccEvalIdentFn(
     return out.items;
 }
 
+fn ccEvalRandomItemFn(
+    cctx: CascadeCtx,
+    el: JSValue,
+    inside: []const u8,
+    cascade: *const CascadeData,
+    visited: *std.StringHashMapUnmanaged(u8),
+    cyclic_set: *std.StringHashMapUnmanaged(u8),
+    owner_prop: ([]const u8)?,
+    out_tainted: (*bool)?,
+): ([]const u8)? {
+    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let p_depth: i32 = 0;
+    let in_q: u8 = 0;
+    let part_start: usize = 0;
+    let i: usize = 0;
+    while (i < inside.len) : (i += 1) {
+        const ch = inside[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < inside.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+        } else if (ch == '(') {
+            p_depth += 1;
+        } else if (ch == ')') {
+            if (p_depth > 0) p_depth -= 1;
+        } else if (ch == ',' && p_depth == 0) {
+            parts.append(cctx.alloc, inside[part_start..i]) catch return null;
+            part_start = i + 1;
+        }
+    }
+    parts.append(cctx.alloc, inside[part_start..]) catch return null;
+    if (parts.items.len < 2) return null;
+
+    const raw_opt = ccTrim(parts.items[0]);
+    const opt_sub: ([]const u8)? = if (hasVarOrEnvCall(raw_opt))
+        substituteVarsWithCascadeTainted(cctx, el, raw_opt, cascade, visited, cyclic_set, owner_prop, out_tainted)
+    else
+        raw_opt;
+    if (opt_sub == null) return null;
+    const opt_s = ccTrim(opt_sub.?);
+    if (opt_s.len == 0) return null;
+
+    const n = parts.items.len - 1;
+    let selected_idx: usize = 0;
+    if (opt_s.len > 6 && ccStartsWithIgnoreCase(opt_s, "fixed") && ccIsWs(opt_s[5])) {
+        const num_s = ccTrim(opt_s[5..]);
+        if (num_s.len == 0) return null;
+        const f = std.fmt.parseFloat(f64, num_s) catch return null;
+        if (std.math.isNan(f) || std.math.isInf(f)) return null;
+        if (f <= 0.0) {
+            selected_idx = 0;
+        } else if (f >= 1.0) {
+            selected_idx = n - 1;
+        } else {
+            const raw_idx = @as(usize, @intFromFloat(@floor(f * @as(f64, @floatFromInt(n)))));
+            selected_idx = if (raw_idx >= n) n - 1 else raw_idx;
+        }
+    }
+
+    const chosen = ccTrim(parts.items[1 + selected_idx]);
+    if (hasVarOrEnvCall(chosen)) {
+        return substituteVarsWithCascadeTainted(cctx, el, chosen, cascade, visited, cyclic_set, owner_prop, out_tainted);
+    }
+    return chosen;
+}
+
 fn substituteVarsWithCascade(
     cctx: CascadeCtx,
     el: JSValue,
@@ -3224,7 +3314,15 @@ fn substituteVarsWithCascadeTainted(
         let has_rep = false;
         replacement = "";
 
-        if (call.is_ident) {
+        if (call.is_random_item) {
+            if (!call.has_fb) return null;
+            if (ri_res := ccEvalRandomItemFn(cctx, el, call.name, cascade, visited, cyclic_set, owner_prop, out_tainted)) {
+                replacement = ri_res;
+                has_rep = true;
+            } else {
+                return null;
+            }
+        } else if (call.is_ident) {
             if (!call.has_fb) return null;
             if (ident_res := ccEvalIdentFn(cctx, el, call.name, cascade, visited, cyclic_set, owner_prop)) {
                 replacement = ident_res;
