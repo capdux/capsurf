@@ -4533,9 +4533,28 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
 }
 
 @c fn wtgWasmTableGetLength(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val; * = argc; * = argv; * = magic;
-    const inst_val = unsafe { func_data[0] };
-    const name_val = unsafe { func_data[1] };
+    * = argc; * = argv; * = magic;
+    let inst_val = unsafe { func_data[0] };
+    let name_val = unsafe { func_data[1] };
+    let free_live_inst: bool = false;
+    let free_live_name: bool = false;
+    if (wtgIsObj(this_val)) {
+        const live_inst = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_live_inst") };
+        const live_name = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_live_name") };
+        if (wtgIsObj(live_inst) && !jsIsUndefined(live_name) && !jsIsException(live_name)) {
+            inst_val = live_inst;
+            name_val = live_name;
+            free_live_inst = true;
+            free_live_name = true;
+        } else {
+            if (!jsIsException(live_inst)) JS_FreeValue(ctx, live_inst) else wtgClearExc(ctx);
+            if (!jsIsException(live_name)) JS_FreeValue(ctx, live_name) else wtgClearExc(ctx);
+        }
+    }
+    defer {
+        if (free_live_inst) JS_FreeValue(ctx, inst_val);
+        if (free_live_name) JS_FreeValue(ctx, name_val);
+    }
     const ptr = JS_GetOpaque2(ctx, inst_val, g_wasm_inst_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*WasmInstObjData, @ptrCast(ptr.?)) };
@@ -5878,6 +5897,15 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 if (tbl_opaque != null) {
                     const td = unsafe { @as(*WasmTableObjData, @ptrCast(tbl_opaque.?)) };
                     tbl_len = td.len;
+                    const live_len_v = unsafe { JS_GetPropertyStr(ctx, imp_val, "length") };
+                    if (!jsIsUndefined(live_len_v) && !jsIsException(live_len_v)) {
+                        let tl_i: i32 = 0;
+                        * = JS_ToInt32(ctx, &tl_i, live_len_v);
+                        if (tl_i >= 0 && @as(usize, @intCast(tl_i)) > tbl_len) {
+                            tbl_len = @as(usize, @intCast(tl_i));
+                        }
+                    }
+                    if (!jsIsException(live_len_v)) JS_FreeValue(ctx, live_len_v) else wtgClearExc(ctx);
                     tbl_has_max = td.has_max;
                     tbl_max = td.max_len;
                     is_valid_tbl = true;
@@ -6147,7 +6175,15 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 if (mod_data.handle.orig_bytecode.len > 0) {
                     if (midx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 2)) {
                         if (@as(usize, midx) < imp_mems.items.len) {
-                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_mems.items[midx]), JS_PROP_ENUMERABLE); }
+                            const reused_mem_val = imp_mems.items[midx];
+                            if (mem_op := JS_GetOpaque(reused_mem_val, g_wasm_mem_class_id)) {
+                                if (wm := unsafe { inst_data.handle.lookupMemory(@as([*:0]const u8, @ptrCast(exp_t.name))) }) {
+                                    let md = unsafe { @as(*WasmMemoryData, @ptrCast(mem_op)) };
+                                    md.wamr_mem = wm;
+                                    md.pages = wtgWasmMemCurPages(wm);
+                                }
+                            }
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, reused_mem_val), JS_PROP_ENUMERABLE); }
                             reused_mem = true;
                         }
                     }
@@ -6201,7 +6237,15 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 if (mod_data.handle.orig_bytecode.len > 0) {
                     if (tidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 1)) {
                         if (@as(usize, tidx) < imp_tables.items.len) {
-                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_tables.items[tidx]), JS_PROP_ENUMERABLE); }
+                            const reused_tbl_val = imp_tables.items[tidx];
+                            let eti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
+                            if (unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &eti) }) {
+                                unsafe {
+                                    * = JS_DefinePropertyValueStr(ctx, reused_tbl_val, "__cap_wasm_live_inst", JS_DupValue(ctx, inst_obj), 0);
+                                    * = JS_DefinePropertyValueStr(ctx, reused_tbl_val, "__cap_wasm_live_name", JS_DupValue(ctx, name_js), 0);
+                                }
+                            }
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, reused_tbl_val), JS_PROP_ENUMERABLE); }
                             reused_t = true;
                         }
                     }
@@ -6864,7 +6908,32 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
     const ptr = JS_GetOpaque2(ctx, this_val, g_wasm_table_class_id);
     if (ptr == null) return jsException();
     const data = unsafe { @as(*WasmTableObjData, @ptrCast(ptr.?)) };
-    return wtgWasmU64ToJs(ctx, @as(u64, @intCast(data.len)), data.is_i64);
+    let best_len: u64 = @as(u64, @intCast(data.len));
+    if (wtgIsObj(this_val)) {
+        const live_inst = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_live_inst") };
+        const live_name = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_live_name") };
+        if (wtgIsObj(live_inst) && !jsIsUndefined(live_name) && !jsIsException(live_name)) {
+            if (ip := JS_GetOpaque(live_inst, g_wasm_inst_class_id)) {
+                const idata = unsafe { @as(*WasmInstObjData, @ptrCast(ip)) };
+                if (ir := idata.handle.raw) {
+                    const alloc = std.heap.c_allocator;
+                    const ns = wtgToSlice(ctx, alloc, live_name);
+                    const nz = wtgDupeZ(alloc, ns) catch "";
+                    alloc.free(ns);
+                    if (nz.len > 0) {
+                        let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
+                        if (unsafe { wasm_runtime_get_export_table_inst(ir, @as([*:0]const u8, @ptrCast(nz.ptr)), &ti) }) {
+                            if (@as(u64, ti.cur_size) > best_len) best_len = @as(u64, ti.cur_size);
+                        }
+                        alloc.free(nz);
+                    }
+                }
+            }
+        }
+        if (!jsIsException(live_inst)) JS_FreeValue(ctx, live_inst) else wtgClearExc(ctx);
+        if (!jsIsException(live_name)) JS_FreeValue(ctx, live_name) else wtgClearExc(ctx);
+    }
+    return wtgWasmU64ToJs(ctx, best_len, data.is_i64);
 }
 
 @c fn wtgWasmTableProtoGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

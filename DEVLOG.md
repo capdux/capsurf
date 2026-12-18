@@ -533,3 +533,11 @@
   - `src/js/impl/window_css_rawmap_impl.cp`：修复 `@function` 局部变量未用 fallback 自环与外层局部遮蔽（`/css/css-mixins/functions/` 暴涨 **`+39 subtests`**，`function-conditionals` 达 `21/22`）。
   - 注：`1851C`（`filter-effects` +10 PASS）暂存 `temp/p1851c_filter.patch` 并干净回退（留待 Phase 1852A 消融剩余 3 个 `backdrop-root` 差异），严守 0 回归。
 - **验证**：72/72 全量验证 0 回归；总计 **`+10 PASS, +156 subtests -> 10,950 / 11,795 = 92.84%`（`FAIL = 845`，Subtests PASS `1,649,075`）**。
+
+### Phase 1852 (2026-12-18)
+- **目标**：3 路高回报收割（`/css/filter-effects/` 补丁清零 3 回归 + `wasm` `memory_grow`/`table_grow` + `CSSOM`/`GCS` 临门一脚）。
+- **关键修复**：
+  - `src/css/cascade.cp` + `painter.cp`：落地完整 CSS `filter` / `backdrop-filter` / `@keyframes` 滤镜链，补齐 `PROP_MIX_BLEND_MODE`、`clip_path_inset.has_clip`、根元素豁免与 Backdrop Root 单次透明度合成（`/css/filter-effects/` **+10 PASS**，60/60 冒烟 0 回归）。
+  - `src/js/impl/window_tail_globals_impl.cp`：同步重导出 Wasm 内存与表实时长度（`memory_grow.wast.js.html` 131/131、`table_grow.wast.js.html` 81/81 PASS）。
+  - `src/js/impl/window_css_gcs_impl.cp` + `cssom_computed_impl.cp`：`getComputedStyle` 相对 URL 解析与断连节点代理返回空串（`CSSStyleSheet-constructable.html` `27/32 → 29/32`）。
+- **验证**：60/60 冒烟 + 26/26 目标 0 回归；总计 **`+12 PASS, +17 subtests -> 10,962 / 11,795 = 92.94%`（`FAIL = 833`）**。

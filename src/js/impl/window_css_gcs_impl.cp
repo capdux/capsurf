@@ -2380,6 +2380,116 @@ fn gcsFixSubgridComputedAxes(
     }
 }
 
+fn gcsHasRelativeUrlCall(s: []const u8): bool {
+    if (s.len < 5 || !gcsContainsAsciiCI(s, "url(")) return false;
+    let i: usize = 0;
+    while (i + 4 <= s.len) : (i += 1) {
+        if (gcsStartsWithCI(s[i..], "url(") && (i == 0 || !gcsIsIdentChar(s[i - 1]))) {
+            let p = i + 4;
+            while (p < s.len && (s[p] == ' ' || s[p] == '\t' || s[p] == '\n' || s[p] == '\r')) : (p += 1) {}
+            if (p >= s.len) break;
+            let u_start = p;
+            let quote: u8 = 0;
+            if (s[p] == '"' || s[p] == '\'') {
+                quote = s[p];
+                u_start = p + 1;
+                p += 1;
+            }
+            let u_end = u_start;
+            while (p < s.len) : (p += 1) {
+                if (quote != 0) {
+                    if (s[p] == '\\' && p + 1 < s.len) { p += 1; continue; }
+                    if (s[p] == quote) { u_end = p; break; }
+                } else {
+                    if (s[p] == ')') { u_end = p; break; }
+                }
+            }
+            const inner = gcsTrim(s[u_start..u_end]);
+            if (inner.len > 0 && inner[0] != '#' &&
+                !gcsStartsWithCI(inner, "http://") && !gcsStartsWithCI(inner, "https://") &&
+                !gcsStartsWithCI(inner, "data:") && !gcsStartsWithCI(inner, "blob:") &&
+                !gcsStartsWithCI(inner, "about:"))
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn gcsResolveUrlBaseHref(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    live_doc: JSValue,
+    element: JSValue,
+    raw_map: JSValue,
+): []const u8 {
+    let doc_base: []const u8 = "";
+    if (gcsIsObj(live_doc)) {
+        doc_base = gcsGetStrProp(ctx, alloc, live_doc, "baseURI");
+    }
+    const od = if (doc_base.len == 0 && gcsIsObj(element)) JS_GetPropertyStr(ctx, element, "ownerDocument") else jsNull();
+    defer JS_FreeValue(ctx, od);
+    if (doc_base.len == 0 && gcsIsObj(od)) {
+        doc_base = gcsGetStrProp(ctx, alloc, od, "baseURI");
+    }
+    const loc = if (doc_base.len == 0) JS_GetPropertyStr(ctx, global_obj, "location") else jsNull();
+    defer JS_FreeValue(ctx, loc);
+    if (doc_base.len == 0 && gcsIsObj(loc)) {
+        doc_base = gcsGetStrProp(ctx, alloc, loc, "href");
+    }
+
+    let sheet_href = gcsGetStrProp(ctx, alloc, raw_map, "_linkVarSheetHref");
+    if (sheet_href.len == 0 && gcsIsObj(element)) {
+        let sn_args: [1]JSValue = [element];
+        const sns = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_getStyleNodesForElement", "getStyleNodesForElement", 1, unsafe { @ptrCast(&sn_args[0]) });
+        defer JS_FreeValue(ctx, sns);
+        const sn_len = gcsGetArrayLen(ctx, sns);
+        let si: usize = 0;
+        while (si < sn_len) : (si += 1) {
+            const sn = JS_GetPropertyUint32(ctx, sns, u32(si));
+            defer JS_FreeValue(ctx, sn);
+            let s_tag = gcsGetStrProp(ctx, alloc, sn, "localName");
+            if (s_tag.len == 0) s_tag = gcsGetStrProp(ctx, alloc, sn, "tagName");
+            if (gcsEqlCI(s_tag, "link")) {
+                const sh = JS_GetPropertyStr(ctx, sn, "sheet");
+                defer JS_FreeValue(ctx, sh);
+                let h = if (gcsIsObj(sh)) gcsGetStrProp(ctx, alloc, sh, "href") else "";
+                if (h.len == 0) h = gcsGetStrProp(ctx, alloc, sn, "href");
+                if (h.len > 0) {
+                    sheet_href = alloc.dupe(u8, h) catch "";
+                    break;
+                }
+            }
+        }
+    }
+
+    if (sheet_href.len > 0) {
+        if (!gcsStartsWithCI(sheet_href, "http://") && !gcsStartsWithCI(sheet_href, "https://") && doc_base.len > 0) {
+            const url_ctor = JS_GetPropertyStr(ctx, global_obj, "URL");
+            defer JS_FreeValue(ctx, url_ctor);
+            if (JS_IsFunction(ctx, url_ctor)) {
+                const j_sh = jsNewString(ctx, sheet_href);
+                const j_db = jsNewString(ctx, doc_base);
+                defer JS_FreeValue(ctx, j_sh);
+                defer JS_FreeValue(ctx, j_db);
+                let args: [2]JSValue = [j_sh, j_db];
+                const uo = JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&args[0]) });
+                if (jsIsException(uo)) {
+                    gcsClearEx(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, uo);
+                    const abs_h = gcsGetStrProp(ctx, alloc, uo, "href");
+                    if (abs_h.len > 0) return alloc.dupe(u8, abs_h) catch "";
+                }
+            }
+        }
+        return sheet_href;
+    }
+    return doc_base;
+}
+
 fn gcsCanonicalizeUrlWithModifiers(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -2585,6 +2695,50 @@ fn gcsBuildLiveComputedMap(
         if (raw_u := gcsMapGetOpt(ctx, alloc, raw_map, ump)) {
             if (canon_u := gcsCanonicalizeUrlWithModifiers(ctx, alloc, global_obj, live_doc, raw_u)) {
                 gcsMapSetStr(ctx, map, ump, canon_u);
+            }
+        }
+    }
+
+    const rel_url_props: [7][]const u8 = [
+        "background-image",
+        "mask-image",
+        "list-style-image",
+        "border-image-source",
+        "cursor",
+        "shape-outside",
+        "clip-path",
+    ];
+    let rel_base_href: []const u8 = "";
+    let rel_base_computed = false;
+    for (rup of rel_url_props) {
+        if (cur_u := gcsMapGetOpt(ctx, alloc, map, rup)) {
+            if (gcsHasRelativeUrlCall(cur_u)) {
+                if (!rel_base_computed) {
+                    rel_base_computed = true;
+                    rel_base_href = gcsResolveUrlBaseHref(ctx, alloc, global_obj, live_doc, element, raw_map);
+                }
+                if (rel_base_href.len > 0) {
+                    const res_url_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_resolveUrlsInCssText");
+                    defer JS_FreeValue(ctx, res_url_fn);
+                    if (JS_IsFunction(ctx, res_url_fn)) {
+                        const j_cur = jsNewString(ctx, cur_u);
+                        const j_base = jsNewString(ctx, rel_base_href);
+                        defer JS_FreeValue(ctx, j_cur);
+                        defer JS_FreeValue(ctx, j_base);
+                        let u_args: [2]JSValue = [j_cur, j_base];
+                        const u_res = JS_Call(ctx, res_url_fn, global_obj, 2, unsafe { @ptrCast(&u_args[0]) });
+                        if (jsIsException(u_res)) {
+                            gcsClearEx(ctx);
+                        } else {
+                            defer JS_FreeValue(ctx, u_res);
+                            if (resolved_s := gcsToStrOpt(ctx, alloc, u_res)) {
+                                if (resolved_s.len > 0 && !std.mem.eql(u8, resolved_s, cur_u)) {
+                                    gcsMapSetStr(ctx, map, rup, resolved_s);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

@@ -664,3 +664,11 @@
 - `src/js/impl/window_css_rawmap_impl.cp`:
   - Added `rwHasFuncLocal` and `func_frame_limit` scoping in `rwSubstituteStrTainted` / `rwResolveCustomProp` for `@function` local cycles & shadowing (`/css/css-mixins/functions/` **`+39 subtests`**, `function-conditionals` `12/22→21/22`, `dashed-function-eval` `30/89→54/89`).
 - Note: `1851C` (`filter-effects` +10 PASS) archived to `temp/p1851c_filter.patch` pending 3 `backdrop-root` parity fixes (`0 reg` preserved).
+
+## Phase 1852 (2026-12-18) — **92.94% (`10,962 / 11,795`, `FAIL = 833`, `+12 PASS`, `+17 subtests`, 0 reg)**
+- `src/css/cascade.cp`, `src/render/painter.cp`:
+  - Landed full CSS Filter Effects (`blur`/`brightness`/`contrast`/`grayscale`/`hue-rotate`/`invert`/`opacity`/`saturate`/`sepia`/`url(#id)`), `will-change` & `mix-blend-mode` (`PROP_MIX_BLEND_MODE = 172`), `clip_path_inset` Backdrop Root isolation, `@keyframes` filter interpolation, root-element `backdrop-filter` exemption, and single-pass Backdrop Root opacity compositing (`/css/filter-effects/` **125/147 → 135/147, +10 PASS**, 60/60 smoke 0 reg).
+- `src/js/impl/window_tail_globals_impl.cp`:
+  - Synced re-exported `WebAssembly.Memory` (`md.wamr_mem` / `md.pages`) and live `WebAssembly.Table` length (`__cap_wasm_live_inst`) across modules (`/wasm/core/` **+2 PASS** `memory_grow` 131/131, `table_grow` 81/81).
+- `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/cssom_computed_impl.cp`:
+  - Resolved relative `url(...)` in `gcsBuildLiveComputedMap` and returned `""` on disconnected elements in `qjs_computed_proxy_get` (`CSSStyleSheet-constructable.html` `27/32 → 29/32`).

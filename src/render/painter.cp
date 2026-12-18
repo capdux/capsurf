@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, PROP_DISPLAY, PROP_LIST_STYLE_TYPE, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, FilterOpKind, FilterOp, FilterChain, PROP_DISPLAY, PROP_LIST_STYLE_TYPE, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -3138,6 +3138,14 @@ fn paintSvgChildrenDirect(
                 const sh = rh * scale_y;
                 const srx = corner_rx * scale_x;
                 const sry = corner_ry * scale_y;
+                if (styles := styles_opt) {
+                    const ci = @as(usize, child);
+                    if (ci < styles.len && styles[ci].has_backdrop_filter) {
+                        const svg_r = Rect{ x: sx, y: sy, width: sw, height: sh, visible: true };
+                        const svg_ps = ResolvedPaintStyle{};
+                        paintBackdropFilterToCanvas(canvas, canvas, null, svg_r, &styles[ci], &svg_ps, clip, svg_op);
+                    }
+                }
                 if (fill_c.a > 0) {
                     if (srx > 0.0 || sry > 0.0) {
                         const rr = Rect {
@@ -4387,6 +4395,461 @@ fn invertColor(c: CssColor, amount: f32): CssColor {
     const ng = @as(u8, @intFromFloat(@round((gf * (1.0 - a) + (1.0 - gf) * a) * 255.0)));
     const nb = @as(u8, @intFromFloat(@round((bf * (1.0 - a) + (1.0 - bf) * a) * 255.0)));
     return CssColor.rgba(nr, ng, nb, c.a);
+}
+
+fn boxBlurPassH(src: []const f32, dst: []f32, w: usize, h: usize, rad: i32, clamp_edges: bool) {
+    const rw = @as(i32, @intCast(w));
+    const full_win = @as(f32, @floatFromInt(rad * 2 + 1));
+    let y: usize = 0;
+    while (y < h) : (y += 1) {
+        const row_off = y * w * 4;
+        let sr: f32 = 0.0;
+        let sg: f32 = 0.0;
+        let sb: f32 = 0.0;
+        let sa: f32 = 0.0;
+        const init_hi = @min(rw - 1, rad);
+        let kx: i32 = 0;
+        while (kx <= init_hi) : (kx += 1) {
+            const idx = row_off + @as(usize, @intCast(kx)) * 4;
+            sr += src[idx];
+            sg += src[idx + 1];
+            sb += src[idx + 2];
+            sa += src[idx + 3];
+        }
+        let x: i32 = 0;
+        while (x < rw) : (x += 1) {
+            if (x > 0) {
+                const add_x = x + rad;
+                if (add_x < rw) {
+                    const aidx = row_off + @as(usize, @intCast(add_x)) * 4;
+                    sr += src[aidx];
+                    sg += src[aidx + 1];
+                    sb += src[aidx + 2];
+                    sa += src[aidx + 3];
+                }
+                const rem_x = x - rad - 1;
+                if (rem_x >= 0) {
+                    const ridx = row_off + @as(usize, @intCast(rem_x)) * 4;
+                    sr -= src[ridx];
+                    sg -= src[ridx + 1];
+                    sb -= src[ridx + 2];
+                    sa -= src[ridx + 3];
+                }
+            }
+            let denom: f32 = full_win;
+            if (clamp_edges) {
+                const lo = @max(0, x - rad);
+                const hi = @min(rw - 1, x + rad);
+                denom = @as(f32, @floatFromInt(hi - lo + 1));
+            }
+            const didx = row_off + @as(usize, @intCast(x)) * 4;
+            dst[didx] = sr / denom;
+            dst[didx + 1] = sg / denom;
+            dst[didx + 2] = sb / denom;
+            dst[didx + 3] = sa / denom;
+        }
+    }
+}
+
+fn boxBlurPassV(src: []const f32, dst: []f32, w: usize, h: usize, rad: i32, clamp_edges: bool) {
+    const rh = @as(i32, @intCast(h));
+    const full_win = @as(f32, @floatFromInt(rad * 2 + 1));
+    let x: usize = 0;
+    while (x < w) : (x += 1) {
+        let sr: f32 = 0.0;
+        let sg: f32 = 0.0;
+        let sb: f32 = 0.0;
+        let sa: f32 = 0.0;
+        const init_hi = @min(rh - 1, rad);
+        let ky: i32 = 0;
+        while (ky <= init_hi) : (ky += 1) {
+            const idx = (@as(usize, @intCast(ky)) * w + x) * 4;
+            sr += src[idx];
+            sg += src[idx + 1];
+            sb += src[idx + 2];
+            sa += src[idx + 3];
+        }
+        let y: i32 = 0;
+        while (y < rh) : (y += 1) {
+            if (y > 0) {
+                const add_y = y + rad;
+                if (add_y < rh) {
+                    const aidx = (@as(usize, @intCast(add_y)) * w + x) * 4;
+                    sr += src[aidx];
+                    sg += src[aidx + 1];
+                    sb += src[aidx + 2];
+                    sa += src[aidx + 3];
+                }
+                const rem_y = y - rad - 1;
+                if (rem_y >= 0) {
+                    const ridx = (@as(usize, @intCast(rem_y)) * w + x) * 4;
+                    sr -= src[ridx];
+                    sg -= src[ridx + 1];
+                    sb -= src[ridx + 2];
+                    sa -= src[ridx + 3];
+                }
+            }
+            let denom: f32 = full_win;
+            if (clamp_edges) {
+                const lo = @max(0, y - rad);
+                const hi = @min(rh - 1, y + rad);
+                denom = @as(f32, @floatFromInt(hi - lo + 1));
+            }
+            const didx = (@as(usize, @intCast(y)) * w + x) * 4;
+            dst[didx] = sr / denom;
+            dst[didx + 1] = sg / denom;
+            dst[didx + 2] = sb / denom;
+            dst[didx + 3] = sa / denom;
+        }
+    }
+}
+
+fn applyBlurToBuffer(allocator: std.mem.Allocator, buf: []u8, buf_w: u32, buf_h: u32, x0: u32, y0: u32, x1: u32, y1: u32, sigma: f32, clamp_edges: bool) {
+    if (sigma <= 0.25 || x1 <= x0 || y1 <= y0) return;
+    const rw = @as(usize, x1 - x0);
+    const rh = @as(usize, y1 - y0);
+    const max_dim = @as(f32, @floatFromInt(@max(rw, rh)));
+    const eff_sigma = @min(sigma, max_dim * 2.0);
+    const d_raw = @as(u32, @intFromFloat(@floor(eff_sigma * 1.8799712 + 0.5)));
+    if (d_raw == 0) return;
+    const rad = @as(i32, @intCast(@max(@as(u32, 1), d_raw / 2)));
+
+    const total = rw * rh * 4;
+    let work = allocator.alloc(f32, total) catch return;
+    defer allocator.free(work);
+    const tmp = allocator.alloc(f32, total) catch return;
+    defer allocator.free(tmp);
+
+    const bw = @as(usize, buf_w);
+    let ry: usize = 0;
+    while (ry < rh) : (ry += 1) {
+        const sy = @as(usize, y0) + ry;
+        let rx: usize = 0;
+        while (rx < rw) : (rx += 1) {
+            const sx = @as(usize, x0) + rx;
+            const bi = (sy * bw + sx) * 4;
+            const wi = (ry * rw + rx) * 4;
+            const a = @as(f32, @floatFromInt(buf[bi + 3]));
+            const af = a / 255.0;
+            work[wi] = @as(f32, @floatFromInt(buf[bi])) * af;
+            work[wi + 1] = @as(f32, @floatFromInt(buf[bi + 1])) * af;
+            work[wi + 2] = @as(f32, @floatFromInt(buf[bi + 2])) * af;
+            work[wi + 3] = a;
+        }
+    }
+
+    let pass: u32 = 0;
+    while (pass < 3) : (pass += 1) {
+        boxBlurPassH(work, tmp, rw, rh, rad, clamp_edges);
+        boxBlurPassV(tmp, work, rw, rh, rad, clamp_edges);
+    }
+
+    ry = 0;
+    while (ry < rh) : (ry += 1) {
+        const sy = @as(usize, y0) + ry;
+        let rx: usize = 0;
+        while (rx < rw) : (rx += 1) {
+            const sx = @as(usize, x0) + rx;
+            const bi = (sy * bw + sx) * 4;
+            const wi = (ry * rw + rx) * 4;
+            const a_f = std.math.clamp(work[wi + 3], 0.0, 255.0);
+            const a_u8 = @as(u8, @intFromFloat(@round(a_f)));
+            if (a_u8 == 0) {
+                buf[bi] = 0;
+                buf[bi + 1] = 0;
+                buf[bi + 2] = 0;
+                buf[bi + 3] = 0;
+            } else {
+                const inv_a = 255.0 / a_f;
+                buf[bi] = @as(u8, @intFromFloat(@round(std.math.clamp(work[wi] * inv_a, 0.0, 255.0))));
+                buf[bi + 1] = @as(u8, @intFromFloat(@round(std.math.clamp(work[wi + 1] * inv_a, 0.0, 255.0))));
+                buf[bi + 2] = @as(u8, @intFromFloat(@round(std.math.clamp(work[wi + 2] * inv_a, 0.0, 255.0))));
+                buf[bi + 3] = a_u8;
+            }
+        }
+    }
+}
+
+fn applyFilterChainToBuffer(
+    allocator: std.mem.Allocator,
+    buf: []u8,
+    buf_w: u32,
+    buf_h: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    chain: FilterChain,
+    clamp_edges: bool,
+) {
+    if (x1 <= x0 || y1 <= y0) return;
+    const cnt = @min(@as(usize, chain.count), 12);
+    const bw = @as(usize, buf_w);
+    let oi: usize = 0;
+    while (oi < cnt) : (oi += 1) {
+        const op = chain.ops[oi];
+        if (op.kind == FilterOpKind.Blur) {
+            applyBlurToBuffer(allocator, buf, buf_w, buf_h, x0, y0, x1, y1, op.amount, clamp_edges);
+            continue;
+        }
+        let m: [9]f32 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let is_matrix = false;
+        if (op.kind == FilterOpKind.Grayscale) {
+            is_matrix = true;
+            const s = 1.0 - std.math.clamp(op.amount, 0.0, 1.0);
+            m = [
+                0.2126 + 0.7874 * s, 0.7152 - 0.7152 * s, 0.0722 - 0.0722 * s,
+                0.2126 - 0.2126 * s, 0.7152 + 0.2848 * s, 0.0722 - 0.0722 * s,
+                0.2126 - 0.2126 * s, 0.7152 - 0.7152 * s, 0.0722 + 0.9278 * s,
+            ];
+        } else if (op.kind == FilterOpKind.Sepia) {
+            is_matrix = true;
+            const s = 1.0 - std.math.clamp(op.amount, 0.0, 1.0);
+            m = [
+                0.393 + 0.607 * s, 0.769 - 0.769 * s, 0.189 - 0.189 * s,
+                0.349 - 0.349 * s, 0.686 + 0.314 * s, 0.168 - 0.168 * s,
+                0.272 - 0.272 * s, 0.534 - 0.534 * s, 0.131 + 0.869 * s,
+            ];
+        } else if (op.kind == FilterOpKind.Saturate) {
+            is_matrix = true;
+            const s = @max(0.0, op.amount);
+            m = [
+                0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s,
+                0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s,
+                0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.928 * s,
+            ];
+        } else if (op.kind == FilterOpKind.HueRotate) {
+            is_matrix = true;
+            const rad = op.amount * (3.14159265358979323846 / 180.0);
+            const c = @cos(rad);
+            const s = @sin(rad);
+            m = [
+                0.213 + 0.787 * c - 0.213 * s, 0.715 - 0.715 * c - 0.715 * s, 0.072 - 0.072 * c + 0.928 * s,
+                0.213 - 0.213 * c + 0.143 * s, 0.715 + 0.285 * c + 0.140 * s, 0.072 - 0.072 * c - 0.283 * s,
+                0.213 - 0.213 * c - 0.787 * s, 0.715 - 0.715 * c + 0.715 * s, 0.072 + 0.928 * c + 0.072 * s,
+            ];
+        }
+
+        let py: usize = @as(usize, y0);
+        while (py < @as(usize, y1)) : (py += 1) {
+            let px: usize = @as(usize, x0);
+            while (px < @as(usize, x1)) : (px += 1) {
+                const idx = (py * bw + px) * 4;
+                if (buf[idx + 3] == 0) continue;
+                if (op.kind == FilterOpKind.Opacity) {
+                    const oa = std.math.clamp(op.amount, 0.0, 1.0);
+                    buf[idx + 3] = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(buf[idx + 3])) * oa)));
+                } else if (op.kind == FilterOpKind.Invert) {
+                    const inv_a = std.math.clamp(op.amount, 0.0, 1.0);
+                    const rf = @as(f32, @floatFromInt(buf[idx])) / 255.0;
+                    const gf = @as(f32, @floatFromInt(buf[idx + 1])) / 255.0;
+                    const bf = @as(f32, @floatFromInt(buf[idx + 2])) / 255.0;
+                    buf[idx] = @as(u8, @intFromFloat(@round((rf * (1.0 - inv_a) + (1.0 - rf) * inv_a) * 255.0)));
+                    buf[idx + 1] = @as(u8, @intFromFloat(@round((gf * (1.0 - inv_a) + (1.0 - gf) * inv_a) * 255.0)));
+                    buf[idx + 2] = @as(u8, @intFromFloat(@round((bf * (1.0 - inv_a) + (1.0 - bf) * inv_a) * 255.0)));
+                } else if (op.kind == FilterOpKind.Brightness) {
+                    const b_a = @max(0.0, op.amount);
+                    const rf = std.math.clamp((@as(f32, @floatFromInt(buf[idx])) / 255.0) * b_a, 0.0, 1.0);
+                    const gf = std.math.clamp((@as(f32, @floatFromInt(buf[idx + 1])) / 255.0) * b_a, 0.0, 1.0);
+                    const bf = std.math.clamp((@as(f32, @floatFromInt(buf[idx + 2])) / 255.0) * b_a, 0.0, 1.0);
+                    buf[idx] = @as(u8, @intFromFloat(@round(rf * 255.0)));
+                    buf[idx + 1] = @as(u8, @intFromFloat(@round(gf * 255.0)));
+                    buf[idx + 2] = @as(u8, @intFromFloat(@round(bf * 255.0)));
+                } else if (op.kind == FilterOpKind.Contrast) {
+                    const k = @max(0.0, op.amount);
+                    const rf = std.math.clamp(((@as(f32, @floatFromInt(buf[idx])) / 255.0) - 0.5) * k + 0.5, 0.0, 1.0);
+                    const gf = std.math.clamp(((@as(f32, @floatFromInt(buf[idx + 1])) / 255.0) - 0.5) * k + 0.5, 0.0, 1.0);
+                    const bf = std.math.clamp(((@as(f32, @floatFromInt(buf[idx + 2])) / 255.0) - 0.5) * k + 0.5, 0.0, 1.0);
+                    buf[idx] = @as(u8, @intFromFloat(@round(rf * 255.0)));
+                    buf[idx + 1] = @as(u8, @intFromFloat(@round(gf * 255.0)));
+                    buf[idx + 2] = @as(u8, @intFromFloat(@round(bf * 255.0)));
+                } else if (is_matrix) {
+                    const rf = @as(f32, @floatFromInt(buf[idx])) / 255.0;
+                    const gf = @as(f32, @floatFromInt(buf[idx + 1])) / 255.0;
+                    const bf = @as(f32, @floatFromInt(buf[idx + 2])) / 255.0;
+                    const nr = std.math.clamp(m[0] * rf + m[1] * gf + m[2] * bf, 0.0, 1.0);
+                    const ng = std.math.clamp(m[3] * rf + m[4] * gf + m[5] * bf, 0.0, 1.0);
+                    const nb = std.math.clamp(m[6] * rf + m[7] * gf + m[8] * bf, 0.0, 1.0);
+                    buf[idx] = @as(u8, @intFromFloat(@round(nr * 255.0)));
+                    buf[idx + 1] = @as(u8, @intFromFloat(@round(ng * 255.0)));
+                    buf[idx + 2] = @as(u8, @intFromFloat(@round(nb * 255.0)));
+                }
+            }
+        }
+    }
+}
+
+fn pointInRoundedBorderBox(px: f32, py: f32, rect: Rect, ps: *const ResolvedPaintStyle): bool {
+    const has_per_corner = (ps.border_tl_radius > 0.0 || ps.border_tr_radius > 0.0 || ps.border_br_radius > 0.0 || ps.border_bl_radius > 0.0);
+    const r_tl = if (has_per_corner) ps.border_tl_radius else ps.border_radius;
+    const r_tr = if (has_per_corner) ps.border_tr_radius else ps.border_radius;
+    const r_br = if (has_per_corner) ps.border_br_radius else ps.border_radius;
+    const r_bl = if (has_per_corner) ps.border_bl_radius else ps.border_radius;
+    if (r_tl <= 0.0 && r_tr <= 0.0 && r_br <= 0.0 && r_bl <= 0.0) return true;
+    const x0 = rect.x;
+    const y0 = rect.y;
+    const x1 = rect.x + rect.width;
+    const y1 = rect.y + rect.height;
+    if (r_tl > 0.0 && px < x0 + r_tl && py < y0 + r_tl) {
+        const dx = (x0 + r_tl) - px;
+        const dy = (y0 + r_tl) - py;
+        return dx * dx + dy * dy <= r_tl * r_tl;
+    }
+    if (r_tr > 0.0 && px > x1 - r_tr && py < y0 + r_tr) {
+        const dx = px - (x1 - r_tr);
+        const dy = (y0 + r_tr) - py;
+        return dx * dx + dy * dy <= r_tr * r_tr;
+    }
+    if (r_br > 0.0 && px > x1 - r_br && py > y1 - r_br) {
+        const dx = px - (x1 - r_br);
+        const dy = py - (y1 - r_br);
+        return dx * dx + dy * dy <= r_br * r_br;
+    }
+    if (r_bl > 0.0 && px < x0 + r_bl && py > y1 - r_bl) {
+        const dx = (x0 + r_bl) - px;
+        const dy = py - (y1 - r_bl);
+        return dx * dx + dy * dy <= r_bl * r_bl;
+    }
+    return true;
+}
+
+fn resolveSvgFilterChainFromDoc(doc: *const Document, base_chain: FilterChain): FilterChain {
+    if (base_chain.count > 0 || base_chain.url_id.len == 0) return base_chain;
+    let out = FilterChain{ url_id: base_chain.url_id };
+    let si: usize = 1;
+    while (si < doc.nodes.items.len) : (si += 1) {
+        const sn = &doc.nodes.items[si];
+        if (sn.node_type == NodeType.Element && sn.hasTag("filter")) {
+            if (id_attr := sn.getAttribute("id")) {
+                if (std.mem.eql(u8, id_attr, base_chain.url_id)) {
+                    let ch = sn.first_child;
+                    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+                        const cn = &doc.nodes.items[@as(usize, ch)];
+                        if (cn.node_type == NodeType.Element) {
+                            if (cn.hasTag("feComponentTransfer") || cn.hasTag("fecomponenttransfer")) {
+                                let has_inv = false;
+                                let gc = cn.first_child;
+                                while (gc != NULL_NODE && @as(usize, gc) < doc.nodes.items.len) {
+                                    const gcn = &doc.nodes.items[@as(usize, gc)];
+                                    if (gcn.node_type == NodeType.Element) {
+                                        if (tv := gcn.getAttribute("tableValues") ?? gcn.getAttribute("tablevalues")) {
+                                            if (std.mem.indexOf(u8, tv, "1") != null && std.mem.indexOf(u8, tv, "0") != null) {
+                                                has_inv = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    gc = gcn.next_sibling;
+                                }
+                                if (has_inv && @as(usize, out.count) < 12) {
+                                    out.ops[@as(usize, out.count)] = FilterOp{ kind: FilterOpKind.Invert, amount: 1.0 };
+                                    out.count += 1;
+                                }
+                            } else if (cn.hasTag("feColorMatrix") || cn.hasTag("fecolormatrix")) {
+                                if (vals := cn.getAttribute("values")) {
+                                    if (std.mem.indexOf(u8, vals, "-1") != null && @as(usize, out.count) < 12) {
+                                        out.ops[@as(usize, out.count)] = FilterOp{ kind: FilterOpKind.Invert, amount: 1.0 };
+                                        out.count += 1;
+                                    }
+                                }
+                            } else if (cn.hasTag("feGaussianBlur") || cn.hasTag("fegaussianblur")) {
+                                if (sd := cn.getAttribute("stdDeviation") ?? cn.getAttribute("stddeviation")) {
+                                    if (v := parseSvgNum(sd)) {
+                                        if (v > 0.0 && @as(usize, out.count) < 12) {
+                                            out.ops[@as(usize, out.count)] = FilterOp{ kind: FilterOpKind.Blur, amount: v };
+                                            out.count += 1;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        ch = cn.next_sibling;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+    return out;
+}
+
+fn paintBackdropFilterToCanvas(
+    src_canvas: *const Canvas,
+    dst_canvas: *Canvas,
+    doc_opt: (*const Document)?,
+    rect: Rect,
+    style: *const ComputedStyle,
+    ps: *const ResolvedPaintStyle,
+    active_clip: ClipRect?,
+    opacity_scale: f32,
+) {
+    if (rect.width <= 0.0 || rect.height <= 0.0 || opacity_scale <= 0.0) return;
+    let bx0 = @as(i32, @intFromFloat(@floor(rect.x)));
+    let by0 = @as(i32, @intFromFloat(@floor(rect.y)));
+    let bx1 = @as(i32, @intFromFloat(@ceil(rect.x + rect.width)));
+    let by1 = @as(i32, @intFromFloat(@ceil(rect.y + rect.height)));
+    if (ac := active_clip) {
+        bx0 = @max(bx0, ac.x0);
+        by0 = @max(by0, ac.y0);
+        bx1 = @min(bx1, ac.x1);
+        by1 = @min(by1, ac.y1);
+    }
+    bx0 = @max(bx0, 0);
+    by0 = @max(by0, 0);
+    bx1 = @min(bx1, @as(i32, @intCast(src_canvas.width)));
+    by1 = @min(by1, @as(i32, @intCast(src_canvas.height)));
+    if (bx1 <= bx0 || by1 <= by0) return;
+
+    const bw = @as(u32, @intCast(bx1 - bx0));
+    const bh = @as(u32, @intCast(by1 - by0));
+    const byte_len = @as(usize, bw) * @as(usize, bh) * 4;
+    let bf_buf = dst_canvas.allocator.alloc(u8, byte_len) catch return;
+    defer dst_canvas.allocator.free(bf_buf);
+
+    const sw = @as(usize, src_canvas.width);
+    let ry: usize = 0;
+    while (ry < @as(usize, bh)) : (ry += 1) {
+        const sy = @as(usize, @intCast(by0)) + ry;
+        const src_row = (sy * sw + @as(usize, @intCast(bx0))) * 4;
+        const dst_row = ry * @as(usize, bw) * 4;
+        std.mem.copyForwards(u8, bf_buf[dst_row .. dst_row + @as(usize, bw) * 4], src_canvas.pixels[src_row .. src_row + @as(usize, bw) * 4]);
+    }
+
+    let eff_chain = style.backdrop_filter_chain;
+    if (eff_chain.count == 0 && eff_chain.url_id.len > 0) {
+        if (doc_ref := doc_opt) {
+            eff_chain = resolveSvgFilterChainFromDoc(doc_ref, eff_chain);
+        }
+    }
+    if (eff_chain.count == 0) return;
+    applyFilterChainToBuffer(dst_canvas.allocator, bf_buf, bw, bh, 0, 0, bw, bh, eff_chain, true);
+
+    const dw = @as(usize, dst_canvas.width);
+    const same_buf = (src_canvas == dst_canvas);
+    ry = 0;
+    while (ry < @as(usize, bh)) : (ry += 1) {
+        const py = by0 + @as(i32, @intCast(ry));
+        let rx: usize = 0;
+        while (rx < @as(usize, bw)) : (rx += 1) {
+            const px = bx0 + @as(i32, @intCast(rx));
+            if (!pointInRoundedBorderBox(@as(f32, @floatFromInt(px)) + 0.5, @as(f32, @floatFromInt(py)) + 0.5, rect, ps)) continue;
+            const cov = src_canvas.clipCoverage(px, py) * src_canvas.maskCoverage(px, py) * opacity_scale;
+            if (cov <= 0.0) continue;
+            const sidx = (ry * @as(usize, bw) + rx) * 4;
+            const sa = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(bf_buf[sidx + 3])) * std.math.clamp(cov, 0.0, 1.0))));
+            if (sa == 0) continue;
+            const col = CssColor.rgba(bf_buf[sidx], bf_buf[sidx + 1], bf_buf[sidx + 2], sa);
+            if (!same_buf && cov >= 0.999) {
+                const didx = (@as(usize, @intCast(py)) * dw + @as(usize, @intCast(px))) * 4;
+                dst_canvas.pixels[didx] = col.r;
+                dst_canvas.pixels[didx + 1] = col.g;
+                dst_canvas.pixels[didx + 2] = col.b;
+                dst_canvas.pixels[didx + 3] = col.a;
+            } else {
+                dst_canvas.blendPixel(px, py, col);
+            }
+        }
+    }
 }
 
 fn findMaskNodeById(doc: *const Document, target_id: []const u8): NodeId {
@@ -6456,10 +6919,10 @@ fn establishesPaintStackingContext(st: *const ComputedStyle, parent_is_flex_or_g
     if (st.opacity < 1.0) return true;
     if (st.position == CssPosition.Fixed || st.position == CssPosition.Sticky) return true;
     if (st.has_z_index && (st.position != CssPosition.Static || parent_is_flex_or_grid)) return true;
-    if (st.isolation_isolate || st.has_filter_effect || st.has_backdrop_filter) return true;
+    if (st.isolation_isolate || st.has_filter_effect || st.has_backdrop_filter || st.will_change_backdrop_root || st.has_mix_blend_mode) return true;
     if (st.contain_paint || st.contain_layout) return true;
     if (st.mask_image_kind != MaskImageKind.None) return true;
-    if (st.clip_path.kind != ClipPathKind.None) return true;
+    if (st.clip_path.kind != ClipPathKind.None || st.clip_path_inset.has_clip) return true;
     if (!st.transform_tx.is_auto && st.transform_tx.length.value != 0.0) return true;
     if (!st.transform_ty.is_auto && st.transform_ty.length.value != 0.0) return true;
     return false;
@@ -7705,6 +8168,18 @@ fn applyCollapsedBorderPaintToCell(
     }
 }
 
+fn subtreeHasBackdropFilter(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: u32): bool {
+    if (depth > 64 || node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return false;
+    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const ci = @as(usize, ch);
+        if (ci < styles.len && styles[ci].has_backdrop_filter) return true;
+        if (subtreeHasBackdropFilter(doc, styles, ch, depth + 1)) return true;
+        ch = doc.nodes.items[ci].next_sibling;
+    }
+    return false;
+}
+
 fn paintNodeRecursive(
     canvas: *Canvas,
     doc: *const Document,
@@ -7727,6 +8202,119 @@ fn paintNodeRecursive(
     sc_auto: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
     sc_pos: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
     sc_neg_painted: bool,
+) {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return;
+    if (group_opacity <= 0.0) return;
+    const node = &doc.nodes.items[@as(usize, node_id)];
+    const style = &styles[@as(usize, node_id)];
+    if (node.node_type == NodeType.Element && style.display.isNone()) return;
+    const own_op = if (node.node_type == NodeType.Element) std.math.clamp(style.opacity, 0.0, 1.0) else 1.0;
+    const eff_op = group_opacity * own_op;
+    if (eff_op <= 0.0) return;
+
+    const is_backdrop_root_candidate = (node.node_type == NodeType.Element)
+        && (own_op < 1.0
+            || style.clip_path.kind != ClipPathKind.None
+            || style.clip_path_inset.has_clip
+            || style.mask_image_kind != MaskImageKind.None
+            || style.isolation_isolate
+            || style.has_mix_blend_mode);
+    const needs_offscreen = (node.node_type == NodeType.Element)
+        && (style.has_filter_effect
+            || style.has_backdrop_filter
+            || style.will_change_backdrop_root
+            || (is_backdrop_root_candidate && subtreeHasBackdropFilter(doc, styles, node_id, 0)));
+    if (needs_offscreen) {
+        let off_canvas = Canvas.init(canvas.allocator, canvas.width, canvas.height, CssColor.rgba(0, 0, 0, 0)) catch return;
+        defer off_canvas.deinit();
+        off_canvas.clip_shapes = canvas.clip_shapes;
+        off_canvas.clip_shape_depth = canvas.clip_shape_depth;
+        off_canvas.mask_layers = canvas.mask_layers;
+        off_canvas.mask_layer_depth = canvas.mask_layer_depth;
+
+        paintNodeCore(&off_canvas, doc, styles, rects, node_id, vw, vh, opts, clip, abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, 1.0, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, canvas);
+
+        if (style.has_filter_effect && style.filter_chain.count > 0) {
+            const cw = off_canvas.width;
+            const ch = off_canvas.height;
+            let min_x: u32 = cw;
+            let min_y: u32 = ch;
+            let max_x: u32 = 0;
+            let max_y: u32 = 0;
+            let sy: u32 = 0;
+            while (sy < ch) : (sy += 1) {
+                let sx: u32 = 0;
+                while (sx < cw) : (sx += 1) {
+                    const idx = (@as(usize, sy) * @as(usize, cw) + @as(usize, sx)) * 4;
+                    if (off_canvas.pixels[idx + 3] > 0) {
+                        if (sx < min_x) min_x = sx;
+                        if (sy < min_y) min_y = sy;
+                        if (sx + 1 > max_x) max_x = sx + 1;
+                        if (sy + 1 > max_y) max_y = sy + 1;
+                    }
+                }
+            }
+            if (max_x > min_x && max_y > min_y) {
+                let max_blur: f32 = 0.0;
+                let fi: usize = 0;
+                while (fi < @as(usize, style.filter_chain.count)) : (fi += 1) {
+                    if (style.filter_chain.ops[fi].kind == FilterOpKind.Blur) {
+                        max_blur = @max(max_blur, style.filter_chain.ops[fi].amount);
+                    }
+                }
+                const pad = @min(@as(u32, 128), @as(u32, @intFromFloat(@ceil(max_blur * 3.0))));
+                const bx0 = if (min_x > pad) (min_x - pad) else 0;
+                const by0 = if (min_y > pad) (min_y - pad) else 0;
+                const bx1 = @min(cw, max_x + pad);
+                const by1 = @min(ch, max_y + pad);
+                applyFilterChainToBuffer(off_canvas.allocator, off_canvas.pixels, cw, ch, bx0, by0, bx1, by1, style.filter_chain, false);
+            }
+        }
+
+        const cw_u = @as(usize, off_canvas.width);
+        const ch_u = @as(usize, off_canvas.height);
+        let cy: usize = 0;
+        while (cy < ch_u) : (cy += 1) {
+            let cx: usize = 0;
+            while (cx < cw_u) : (cx += 1) {
+                const idx = (cy * cw_u + cx) * 4;
+                const oa = off_canvas.pixels[idx + 3];
+                if (oa == 0) continue;
+                const sa = if (eff_op < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(oa)) * eff_op))) else oa;
+                if (sa == 0) continue;
+                const col = CssColor.rgba(off_canvas.pixels[idx], off_canvas.pixels[idx + 1], off_canvas.pixels[idx + 2], sa);
+                canvas.blendPixel(@as(i32, @intCast(cx)), @as(i32, @intCast(cy)), col);
+            }
+        }
+        return;
+    }
+
+    paintNodeCore(canvas, doc, styles, rects, node_id, vw, vh, opts, clip, abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, group_opacity, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, null);
+}
+
+fn paintNodeCore(
+    canvas: *Canvas,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    node_id: NodeId,
+    vw: f32,
+    vh: f32,
+    opts: *const ScreenshotOptions,
+    clip: ClipRect?,
+    abs_clip: ClipRect?,
+    scroll_dx: f32,
+    scroll_dy: f32,
+    abs_scroll_dx: f32,
+    abs_scroll_dy: f32,
+    group_opacity: f32,
+    skip_inline_text: bool,
+    skip_bg_node_id: NodeId,
+    is_sc_root: bool,
+    sc_auto: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
+    sc_pos: (*std.ArrayListUnmanaged(DeferredPaintItem))?,
+    sc_neg_painted: bool,
+    backdrop_src: (*const Canvas)?,
 ) {
     if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) {
         return;
@@ -7754,7 +8342,7 @@ fn paintNodeRecursive(
         scroll_dy;
     r.x -= eff_scroll_dx;
     r.y -= eff_scroll_dy;
-    const own_op = if (node.node_type == NodeType.Element) std.math.clamp(style.opacity, 0.0, 1.0) else 1.0;
+    const own_op = if (backdrop_src == null && node.node_type == NodeType.Element) std.math.clamp(style.opacity, 0.0, 1.0) else 1.0;
     const eff_op = group_opacity * own_op;
     if (eff_op <= 0.0) {
         return;
@@ -7808,35 +8396,10 @@ fn paintNodeRecursive(
 
     const is_self_visible = (node.node_type != NodeType.Element) || (style.visibility == Visibility.Visible && r.visible);
     let paint_style = style.extractPaintStyle(r.width, 16.0, vw, vh);
-    if (node.node_type == NodeType.Element && style.filter_invert > 0.0) {
-        const inv = style.filter_invert;
-        paint_style.bg_color = invertColor(paint_style.bg_color, inv);
-        paint_style.text_color = invertColor(paint_style.text_color, inv);
-        paint_style.border_color = invertColor(paint_style.border_color, inv);
-        paint_style.border_top_color = invertColor(paint_style.border_top_color, inv);
-        paint_style.border_right_color = invertColor(paint_style.border_right_color, inv);
-        paint_style.border_bottom_color = invertColor(paint_style.border_bottom_color, inv);
-        paint_style.border_left_color = invertColor(paint_style.border_left_color, inv);
-        paint_style.outline_color = invertColor(paint_style.outline_color, inv);
-        if (paint_style.box_shadow.has_shadow) {
-            paint_style.box_shadow.color = invertColor(paint_style.box_shadow.color, inv);
-        }
-        if (paint_style.conic_gradient.has_gradient) {
-            let si: usize = 0;
-            while (si < paint_style.conic_gradient.stop_count) : (si += 1) {
-                paint_style.conic_gradient.stops[si].color = invertColor(paint_style.conic_gradient.stops[si].color, inv);
-            }
-        }
-        if (paint_style.bg_gradient.kind != BgGradientKind.None) {
-            let gi: usize = 0;
-            while (gi < paint_style.bg_gradient.stop_count) : (gi += 1) {
-                paint_style.bg_gradient.stops[gi].color = invertColor(paint_style.bg_gradient.stops[gi].color, inv);
-            }
-        }
-        paint_style.text_fill_color = invertColor(paint_style.text_fill_color, inv);
-        if (paint_style.has_caret_color) {
-            paint_style.caret_color = invertColor(paint_style.caret_color, inv);
-        }
+    if (backdrop_src != null && style.opacity < 1.0) {
+        let tmp_style = style.*;
+        tmp_style.opacity = 1.0;
+        paint_style = tmp_style.extractPaintStyle(r.width, 16.0, vw, vh);
     }
     let pushed_mask_layer = false;
     let owned_mask_alpha: ([]u8)? = null;
@@ -7953,7 +8516,16 @@ fn paintNodeRecursive(
     let pushed_clip_shape = false;
     defer if (pushed_clip_shape) canvas.popClipShape();
     if (node.node_type == NodeType.Element && style.clip_path.kind == ClipPathKind.Url) {
-        if (is_self_visible && style.backdrop_filter_invert > 0.0 && style.clip_path.url_id.len > 0) {
+        let bf_inv: f32 = 0.0;
+        let bfi: usize = 0;
+        while (bfi < @as(usize, style.backdrop_filter_chain.count)) : (bfi += 1) {
+            if (style.backdrop_filter_chain.ops[bfi].kind == FilterOpKind.Invert) {
+                bf_inv = style.backdrop_filter_chain.ops[bfi].amount;
+                break;
+            }
+        }
+        if (is_self_visible && bf_inv > 0.0 && style.clip_path.url_id.len > 0) {
+            const bf_src = backdrop_src ?? canvas;
             const box_clip = ClipRect.fromRect(r);
             const bf_clip: ClipRect = if (cc := active_clip) cc.intersect(box_clip) else box_clip;
             let cp_id: NodeId = NULL_NODE;
@@ -8003,7 +8575,8 @@ fn paintNodeRecursive(
                         if (txt.len > 0) {
                             const sx = r.x + tx;
                             const sy_top = r.y + ty - font_sz * 0.8;
-                            canvas.invertScaledTextClipped(sx, sy_top, txt, font_sz * 0.8, style.backdrop_filter_invert, bf_clip);
+                            * = bf_src;
+                            canvas.invertScaledTextClipped(sx, sy_top, txt, font_sz * 0.8, bf_inv, bf_clip);
                         }
                     }
                     child = cnode.next_sibling;
@@ -8018,6 +8591,12 @@ fn paintNodeRecursive(
         }
         canvas.pushClipShape(resolved_shape);
         pushed_clip_shape = true;
+    }
+
+    if (node.node_type == NodeType.Element && node_id != doc.root_element && is_self_visible && style.has_backdrop_filter && (style.backdrop_filter_chain.count > 0 || style.backdrop_filter_chain.url_id.len > 0) && style.clip_path.kind != ClipPathKind.Url) {
+        if (bsrc := backdrop_src) {
+            paintBackdropFilterToCanvas(bsrc, canvas, doc, r, style, &paint_style, active_clip, 1.0);
+        }
     }
 
     // Paint outline AFTER clip-path layer is pushed so clip-path clips outline as required by CSS Masking 1 §5.1.

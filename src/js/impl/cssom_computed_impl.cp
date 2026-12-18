@@ -3805,6 +3805,52 @@ fn cmResolveContainerPseudoProp(
     return val_js;
 }
 
+fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
+    if (!cmIsObject(el)) return true;
+    const v = JS_GetPropertyStr(ctx, el, "isConnected");
+    const has_bool = v.tag == JS_TAG_BOOL;
+    const b = if (has_bool) JS_ToBool(ctx, v) != 0 else true;
+    JS_FreeValue(ctx, v);
+    if (has_bool && !b) return false;
+    const nt0_v = JS_GetPropertyStr(ctx, el, "nodeType");
+    let nt0: i32 = 0;
+    const has_nt0 = JS_ToInt32(ctx, &nt0, nt0_v) == 0;
+    JS_FreeValue(ctx, nt0_v);
+    if (!has_nt0 || nt0 == 0) return b;
+    let curr = JS_DupValue(ctx, el);
+    let guard: i32 = 0;
+    while (cmIsObject(curr) && guard < 10000) : (guard += 1) {
+        const nt_v = JS_GetPropertyStr(ctx, curr, "nodeType");
+        let nt: i32 = 0;
+        const ok_nt = JS_ToInt32(ctx, &nt, nt_v) == 0;
+        JS_FreeValue(ctx, nt_v);
+        if (!ok_nt) {
+            JS_FreeValue(ctx, curr);
+            return false;
+        }
+        if (nt == 9) {
+            JS_FreeValue(ctx, curr);
+            return true;
+        }
+        if (nt == 11) {
+            const host = JS_GetPropertyStr(ctx, curr, "host");
+            if (cmIsObject(host)) {
+                JS_FreeValue(ctx, curr);
+                curr = host;
+                continue;
+            }
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, curr);
+            return false;
+        }
+        const next = JS_GetPropertyStr(ctx, curr, "parentNode");
+        JS_FreeValue(ctx, curr);
+        curr = next;
+    }
+    JS_FreeValue(ctx, curr);
+    return false;
+}
+
 @c fn qjs_computed_proxy_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -3843,6 +3889,15 @@ fn cmResolveContainerPseudoProp(
     if (std.mem.eql(u8, prop_s, "getPropertyValue")) {
         let gpv_data: [6]JSValue = [target, receiver, element, ov_obj, unsafe { func_data[3] }, pseudo_val];
         return JS_NewCFunctionData2(ctx, qjs_computed_get_property_value, "getPropertyValue", 1, 0, 6, unsafe { @ptrCast(&gpv_data[0]) });
+    }
+
+    if (!std.mem.eql(u8, prop_s, "length") && !std.mem.eql(u8, prop_s, "cssText") &&
+        !std.mem.eql(u8, prop_s, "item") && !std.mem.eql(u8, prop_s, "parentRule") &&
+        !std.mem.eql(u8, prop_s, "setProperty") && !std.mem.eql(u8, prop_s, "removeProperty") &&
+        !std.mem.eql(u8, prop_s, "getPropertyPriority") &&
+        cmIsObject(element) && !cmIsConnected(ctx, element))
+    {
+        return jsNewString(ctx, "");
     }
 
     if (std.mem.eql(u8, prop_s, "cssFloat") || std.mem.eql(u8, prop_s, "float")) {

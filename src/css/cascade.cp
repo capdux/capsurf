@@ -3059,7 +3059,9 @@ pub const PROP_BG_ATTACHMENT: usize = 167;
 pub const PROP_RUBY_POSITION: usize = 168;
 pub const PROP_WORD_SPACING: usize = 169;
 pub const PROP_TEXT_ORIENTATION: usize = 170;
-pub const TOTAL_PROP_SLOTS: usize = 171;
+pub const PROP_WILL_CHANGE: usize = 171;
+pub const PROP_MIX_BLEND_MODE: usize = 172;
+pub const TOTAL_PROP_SLOTS: usize = 173;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -4804,24 +4806,184 @@ fn parseMaskPosition(val: []const u8): MaskPosPair {
     return MaskPosPair{ x: ax_x, y: ax_y };
 }
 
-fn parseFilterInvert(val_str: []const u8): f32 {
+pub enum FilterOpKind: u8 {
+    None = 0,
+    Blur = 1,
+    Brightness = 2,
+    Contrast = 3,
+    Grayscale = 4,
+    HueRotate = 5,
+    Invert = 6,
+    Opacity = 7,
+    Saturate = 8,
+    Sepia = 9,
+}
+
+pub struct FilterOp {
+    kind: FilterOpKind = FilterOpKind.None;
+    amount: f32 = 0.0;
+}
+
+pub struct FilterChain {
+    ops: [12]FilterOp = [FilterOp{}; 12];
+    count: u8 = 0;
+    url_id: []const u8 = "";
+}
+
+fn filterOpIdentity(kind: FilterOpKind): f32 {
+    return switch (kind) {
+        .Brightness, .Contrast, .Opacity, .Saturate => 1.0,
+        else => 0.0,
+    };
+}
+
+fn parseFilterNumOrPct(inner: []const u8, default_val: f32, clamp_max_1: bool): f32 {
+    const s = std.mem.trim(u8, inner, " \t\r\n");
+    if (s.len == 0) return default_val;
+    let v: f32 = default_val;
+    if (s[s.len - 1] == '%') {
+        const num = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 1], " \t\r\n")) catch return default_val;
+        v = num / 100.0;
+    } else {
+        v = std.fmt.parseFloat(f32, s) catch return default_val;
+    }
+    if (v < 0.0) v = 0.0;
+    if (clamp_max_1 && v > 1.0) v = 1.0;
+    return v;
+}
+
+fn parseFilterBlurPx(inner: []const u8): f32 {
+    const s = std.mem.trim(u8, inner, " \t\r\n");
+    if (s.len == 0) return 0.0;
+    if (std.mem.eql(u8, s, "0")) return 0.0;
+    if (s.len >= 2 && std.ascii.eqlIgnoreCase(s[s.len - 2 ..], "px")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n")) catch return 0.0;
+        return @max(0.0, v);
+    }
+    if (s.len >= 3 && std.ascii.eqlIgnoreCase(s[s.len - 3 ..], "rem")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n")) catch return 0.0;
+        return @max(0.0, v * 16.0);
+    }
+    if (s.len >= 2 && std.ascii.eqlIgnoreCase(s[s.len - 2 ..], "em")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n")) catch return 0.0;
+        return @max(0.0, v * 16.0);
+    }
+    const v = std.fmt.parseFloat(f32, s) catch return 0.0;
+    return @max(0.0, v);
+}
+
+fn parseFilterAngleDeg(inner: []const u8): f32 {
+    const s = std.mem.trim(u8, inner, " \t\r\n");
+    if (s.len == 0) return 0.0;
+    if (std.mem.eql(u8, s, "0")) return 0.0;
+    if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[s.len - 4 ..], "grad")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 4], " \t\r\n")) catch return 0.0;
+        return v * 0.9;
+    }
+    if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[s.len - 4 ..], "turn")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 4], " \t\r\n")) catch return 0.0;
+        return v * 360.0;
+    }
+    if (s.len >= 3 && std.ascii.eqlIgnoreCase(s[s.len - 3 ..], "deg")) {
+        return std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n")) catch 0.0;
+    }
+    if (s.len >= 3 && std.ascii.eqlIgnoreCase(s[s.len - 3 ..], "rad")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n")) catch return 0.0;
+        return v * (180.0 / 3.14159265358979323846);
+    }
+    return std.fmt.parseFloat(f32, s) catch 0.0;
+}
+
+fn parseFilterChain(val_str: []const u8): FilterChain {
+    let chain = FilterChain{};
+    const tv = std.mem.trim(u8, val_str, " \t\r\n");
+    if (tv.len == 0 || std.ascii.eqlIgnoreCase(tv, "none") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+        return chain;
+    }
     let i: usize = 0;
-    while (i + 7 <= val_str.len) : (i += 1) {
-        if (std.ascii.eqlIgnoreCase(val_str[i .. i + 7], "invert(")) {
-            let j = i + 7;
-            while (j < val_str.len && val_str[j] != ')') : (j += 1) {}
-            if (j >= val_str.len) return 0.0;
-            const inner = std.mem.trim(u8, val_str[i + 7 .. j], " \t\r\n");
-            if (inner.len == 0) return 1.0;
-            if (inner[inner.len - 1] == '%') {
-                const num = std.fmt.parseFloat(f32, std.mem.trim(u8, inner[0 .. inner.len - 1], " \t\r\n")) catch return 0.0;
-                return std.math.clamp(num / 100.0, 0.0, 1.0);
+    while (i < tv.len) {
+        while (i < tv.len && (tv[i] == ' ' || tv[i] == '\t' || tv[i] == '\r' || tv[i] == '\n')) : (i += 1) {}
+        if (i >= tv.len) break;
+        const name_start = i;
+        while (i < tv.len && tv[i] != '(' && tv[i] != ' ' && tv[i] != '\t' && tv[i] != '\r' && tv[i] != '\n') : (i += 1) {}
+        if (i >= tv.len || tv[i] != '(') {
+            i += 1;
+            continue;
+        }
+        const fn_name = tv[name_start..i];
+        i += 1; // skip '('
+        const arg_start = i;
+        let depth: usize = 1;
+        while (i < tv.len && depth > 0) : (i += 1) {
+            if (tv[i] == '(') depth += 1
+            else if (tv[i] == ')') {
+                depth -= 1;
+                if (depth == 0) break;
             }
-            const num = std.fmt.parseFloat(f32, inner) catch return 0.0;
-            return std.math.clamp(num, 0.0, 1.0);
+        }
+        const inner = tv[arg_start..i];
+        if (i < tv.len && tv[i] == ')') i += 1;
+
+        if (std.ascii.eqlIgnoreCase(fn_name, "url")) {
+            let u = std.mem.trim(u8, inner, " \t\r\n");
+            if (u.len >= 2 && ((u[0] == '"' && u[u.len - 1] == '"') || (u[0] == '\'' && u[u.len - 1] == '\''))) {
+                u = std.mem.trim(u8, u[1 .. u.len - 1], " \t\r\n");
+            }
+            if (u.len > 1 && u[0] == '#') {
+                chain.url_id = u[1..];
+            } else if (u.len > 0) {
+                chain.url_id = u;
+            }
+            continue;
+        }
+        if (@as(usize, chain.count) >= 12) continue;
+        let op = FilterOp{};
+        if (std.ascii.eqlIgnoreCase(fn_name, "blur")) {
+            op = FilterOp{ kind: FilterOpKind.Blur, amount: parseFilterBlurPx(inner) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "brightness")) {
+            op = FilterOp{ kind: FilterOpKind.Brightness, amount: parseFilterNumOrPct(inner, 1.0, false) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "contrast")) {
+            op = FilterOp{ kind: FilterOpKind.Contrast, amount: parseFilterNumOrPct(inner, 1.0, false) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "grayscale")) {
+            op = FilterOp{ kind: FilterOpKind.Grayscale, amount: parseFilterNumOrPct(inner, 1.0, true) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "hue-rotate")) {
+            op = FilterOp{ kind: FilterOpKind.HueRotate, amount: parseFilterAngleDeg(inner) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "invert")) {
+            op = FilterOp{ kind: FilterOpKind.Invert, amount: parseFilterNumOrPct(inner, 1.0, true) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "opacity")) {
+            op = FilterOp{ kind: FilterOpKind.Opacity, amount: parseFilterNumOrPct(inner, 1.0, true) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "saturate")) {
+            op = FilterOp{ kind: FilterOpKind.Saturate, amount: parseFilterNumOrPct(inner, 1.0, false) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "sepia")) {
+            op = FilterOp{ kind: FilterOpKind.Sepia, amount: parseFilterNumOrPct(inner, 1.0, true) };
+        }
+        if (op.kind != FilterOpKind.None) {
+            chain.ops[@as(usize, chain.count)] = op;
+            chain.count += 1;
         }
     }
-    return 0.0;
+    return chain;
+}
+
+fn parseWillChangeBackdropRoot(val_str: []const u8): bool {
+    let it = std.mem.splitScalar(u8, val_str, ',');
+    while (part := it.next()) {
+        const p = std.mem.trim(u8, part, " \t\r\n");
+        if (std.ascii.eqlIgnoreCase(p, "filter")
+            || std.ascii.eqlIgnoreCase(p, "backdrop-filter")
+            || std.ascii.eqlIgnoreCase(p, "opacity")
+            || std.ascii.eqlIgnoreCase(p, "transform")
+            || std.ascii.eqlIgnoreCase(p, "mix-blend-mode")
+            || std.ascii.eqlIgnoreCase(p, "isolation")
+            || std.ascii.eqlIgnoreCase(p, "clip-path")
+            || std.ascii.eqlIgnoreCase(p, "mask")
+            || std.ascii.eqlIgnoreCase(p, "mask-image")
+            || std.ascii.eqlIgnoreCase(p, "perspective"))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 fn extractFirstCssUrl(val_str: []const u8): ([]const u8)? {
@@ -5347,9 +5509,11 @@ pub struct ComputedStyle {
     transform_tx: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     transform_ty: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     has_filter_effect: bool = false;
-    filter_invert: f32 = 0.0;
+    filter_chain: FilterChain = FilterChain{};
     has_backdrop_filter: bool = false;
-    backdrop_filter_invert: f32 = 0.0;
+    backdrop_filter_chain: FilterChain = FilterChain{};
+    will_change_backdrop_root: bool = false;
+    has_mix_blend_mode: bool = false;
     mask_image_kind: MaskImageKind = MaskImageKind.None;
     mask_gradient: BgGradient = BgGradient{};
     mask_image_url: []const u8 = "";
@@ -12551,10 +12715,10 @@ pub struct ComputedStyle {
                     || std.ascii.eqlIgnoreCase(tv, "unset"))
                 {
                     _.has_filter_effect = false;
-                    _.filter_invert = 0.0;
+                    _.filter_chain = FilterChain{};
                 } else {
                     _.has_filter_effect = true;
-                    _.filter_invert = parseFilterInvert(tv);
+                    _.filter_chain = parseFilterChain(tv);
                 }
             }
             return;
@@ -12567,11 +12731,28 @@ pub struct ComputedStyle {
                     || std.ascii.eqlIgnoreCase(tv, "unset"))
                 {
                     _.has_backdrop_filter = false;
-                    _.backdrop_filter_invert = 0.0;
+                    _.backdrop_filter_chain = FilterChain{};
                 } else {
                     _.has_backdrop_filter = true;
-                    _.backdrop_filter_invert = parseFilterInvert(tv);
+                    _.backdrop_filter_chain = parseFilterChain(tv);
                 }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "will-change")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_WILL_CHANGE, weight)) {
+                _.will_change_backdrop_root = parseWillChangeBackdropRoot(tv);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "mix-blend-mode")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_MIX_BLEND_MODE, weight)) {
+                _.has_mix_blend_mode = !std.ascii.eqlIgnoreCase(tv, "normal")
+                    && !std.ascii.eqlIgnoreCase(tv, "initial")
+                    && !std.ascii.eqlIgnoreCase(tv, "unset")
+                    && !std.ascii.eqlIgnoreCase(tv, "revert");
             }
             return;
         }
@@ -18592,6 +18773,54 @@ pub struct Cascade {
         return null;
     }
 
+    static fn getKeyframeFilterProp(stop: *const KeyframeStop, prop_name: []const u8): FilterChain? {
+        let i: usize = 0;
+        let found: FilterChain? = null;
+        while (i < stop.prop_count) : (i += 1) {
+            const p = &stop.properties[i];
+            const pn = canonicalizeCssPropertyName(std.mem.trim(u8, p.name, " \t\r\n"));
+            if (std.ascii.eqlIgnoreCase(pn, prop_name)) {
+                found = parseFilterChain(p.value);
+            }
+        }
+        return found;
+    }
+
+    static fn interpolateFilterChain(a: FilterChain, b: FilterChain, t: f32): FilterChain {
+        if (a.url_id.len > 0 || b.url_id.len > 0) {
+            return if (t < 0.5) a else b;
+        }
+        const na = @as(usize, a.count);
+        const nb = @as(usize, b.count);
+        const nmax = @max(na, nb);
+        const nmin = @min(na, nb);
+        let i: usize = 0;
+        while (i < nmin) : (i += 1) {
+            if (a.ops[i].kind != b.ops[i].kind) {
+                return if (t < 0.5) a else b;
+            }
+        }
+        let out = FilterChain{};
+        out.count = @as(u8, @intCast(nmax));
+        i = 0;
+        while (i < nmax) : (i += 1) {
+            const op_a = if (i < na) a.ops[i] else FilterOp{ kind: b.ops[i].kind, amount: filterOpIdentity(b.ops[i].kind) };
+            const op_b = if (i < nb) b.ops[i] else FilterOp{ kind: a.ops[i].kind, amount: filterOpIdentity(a.ops[i].kind) };
+            let val = op_a.amount + (op_b.amount - op_a.amount) * t;
+            switch (op_a.kind) {
+                .Blur, .Brightness, .Contrast, .Saturate => {
+                    if (val < 0.0) val = 0.0;
+                },
+                .Grayscale, .Invert, .Opacity, .Sepia => {
+                    val = std.math.clamp(val, 0.0, 1.0);
+                },
+                else => {},
+            }
+            out.ops[i] = FilterOp{ kind: op_a.kind, amount: val };
+        }
+        return out;
+    }
+
     static fn getKeyframeClipPathProp(stop: *const KeyframeStop): ClipPath? {
         let i: usize = 0;
         let found: ClipPath? = null;
@@ -18820,6 +19049,27 @@ pub struct Cascade {
                     style.clip_path = if (local_t < 0.5) ca else cb;
                 }
                 style.clip_path_inset = ClipPathInset{};
+            }
+        }
+
+        if ((style.weights[PROP_FILTER] >> 63) == 0) {
+            const fa = Cascade.getKeyframeFilterProp(stop_a, "filter");
+            const fb = Cascade.getKeyframeFilterProp(stop_b, "filter");
+            if (fa != null || fb != null) {
+                const ca = fa ?? style.filter_chain;
+                const cb = fb ?? style.filter_chain;
+                style.filter_chain = Cascade.interpolateFilterChain(ca, cb, local_t);
+                style.has_filter_effect = (style.filter_chain.count > 0 || style.filter_chain.url_id.len > 0);
+            }
+        }
+        if ((style.weights[PROP_BACKDROP_FILTER] >> 63) == 0) {
+            const bfa = Cascade.getKeyframeFilterProp(stop_a, "backdrop-filter");
+            const bfb = Cascade.getKeyframeFilterProp(stop_b, "backdrop-filter");
+            if (bfa != null || bfb != null) {
+                const ca = bfa ?? style.backdrop_filter_chain;
+                const cb = bfb ?? style.backdrop_filter_chain;
+                style.backdrop_filter_chain = Cascade.interpolateFilterChain(ca, cb, local_t);
+                style.has_backdrop_filter = (style.backdrop_filter_chain.count > 0 || style.backdrop_filter_chain.url_id.len > 0);
             }
         }
 
