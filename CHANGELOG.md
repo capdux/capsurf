@@ -722,3 +722,10 @@
   - Wrapped `Document.prototype.title` setter (`qjs_de_doc_title_set`) to sync `<title>.textContent` for XML serialization checks (`domparsing/innerhtml-01.xhtml` **1/2 → 2/2 PASS**).
 - `src/js/impl/ui_events_impl.cp`:
   - Registered `UIEvent.prototype.pseudoTarget` getter (`qjs_uievent_get_pseudotarget`) returning `null` with brand check (`uievents/ui_event_pseudo_target.html` **0/2 → 2/2 PASS**).
+
+## Phase 1860 (2026-12-18) — **93.1% (`10,978 / 11,795`, `FAIL = 817`, `+1 net PASS`, `+6 subtests`)**
+- `src/css/cascade.cp`:
+  - Implemented deferred logical margin resolution (`recordLogicalMargin` + `finalizeBorders` `resolveLogicalSide`) and direction-aware `revert` overlap checks (`intersection-observer/rtl-clipped-root.html` **1/2 → 2/2 PASS**).
+- `src/js/impl/messaging_impl.cp`:
+  - Added symmetric `BroadcastChannel` cross-context encoding/decoding for `NaN`/`Infinity`/`-0`/`ArrayBuffer`/`Date`/`RegExp`.
+- Verified `css/css-typed-om/stylevalue-objects/parseAll-invalid.html` **6/6 PASS**.

@@ -590,3 +590,11 @@
   - `src/js/impl/index_doc_ext_impl.cp`：包装 `Document.prototype.title` setter 同步更新 `<title>.textContent`（`domparsing/innerhtml-01.xhtml` **2/2 PASS**）。
   - `src/js/impl/ui_events_impl.cp`：注册 `UIEvent.prototype.pseudoTarget` 访问器（`ui_event_pseudo_target.html` **2/2 PASS**）。
 - **验证**：3/3 目标全过 + 冒烟 0 回归；总计 **`+3 PASS, +3 subtests -> 10,977 / 11,795 = 93.1%`（`FAIL = 818`，Subtests PASS `1,650,987`）**。
+
+### Phase 1860 (2026-12-18)
+- **目标**：修复 `cascade.cp` RTL 逻辑外边距与 `messaging_impl.cp` 跨上下文序列化。
+- **关键修复**：
+  - `src/css/cascade.cp`：延迟解析 `margin-inline-*` / `margin-block-*` 并结合 `direction: rtl` 翻转（`intersection-observer/rtl-clipped-root.html` **2/2 PASS**）。
+  - `src/js/impl/messaging_impl.cp`：补全 `BroadcastChannel` 跨上下文 `Date`/`RegExp`/`ArrayBuffer`/特殊数值编解码对称性。
+  - 同步实测入库 `css/css-typed-om/stylevalue-objects/parseAll-invalid.html` **6/6 PASS**。
+- **验证**：`10,978 / 11,795 = 93.1%`（`FAIL = 817`，Subtests PASS `1,650,993`）。

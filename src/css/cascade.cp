@@ -5356,6 +5356,8 @@ pub struct ComputedStyle {
     after_marker_content_len: usize = 0,
     logical_pad: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4],
     logical_pad_weights: [4]u64 = [0; 4],
+    logical_margin: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4],
+    logical_margin_weights: [4]u64 = [0; 4],
     list_style_type: ListStyleType = ListStyleType.Decimal,
     list_style_position: ListStylePosition = ListStylePosition.Outside,
     has_list_style_image: bool = false,
@@ -6771,6 +6773,26 @@ pub struct ComputedStyle {
         }
     }
 
+    fn recordLogicalMargin(*_, side: u8, lpa: LengthPercentageOrAuto, weight: u64) {
+        const idx = @as(usize, side);
+        if (idx < 4 && weight >= _.logical_margin_weights[idx]) {
+            _.logical_margin[idx] = lpa;
+            _.logical_margin_weights[idx] = weight;
+        }
+    }
+
+    fn applyPhysicalMargin(*_, side: u8, lpa: LengthPercentageOrAuto, weight: u64) {
+        if (side == 0) {
+            if (_.tryClaimSlot(PROP_MARGIN_TOP, weight)) _.margin_top = lpa;
+        } else if (side == 1) {
+            if (_.tryClaimSlot(PROP_MARGIN_RIGHT, weight)) _.margin_right = lpa;
+        } else if (side == 2) {
+            if (_.tryClaimSlot(PROP_MARGIN_BOTTOM, weight)) _.margin_bottom = lpa;
+        } else {
+            if (_.tryClaimSlot(PROP_MARGIN_LEFT, weight)) _.margin_left = lpa;
+        }
+    }
+
     fn finalizeBorders(*_) {
         const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
         _.border_top_width = if (_.border_top_style != 1) 0.0 else resolveRawBorderWidth(_.border_top_width_raw, _.border_top_width_unit, fs);
@@ -6779,9 +6801,14 @@ pub struct ComputedStyle {
         _.border_left_width = if (_.border_left_style != 1) 0.0 else resolveRawBorderWidth(_.border_left_width_raw, _.border_left_width_unit, fs);
         let lside: u8 = 0;
         while (lside < 4) : (lside += 1) {
+            const pside = _.resolveLogicalSide(lside);
             const w = _.logical_pad_weights[@as(usize, lside)];
             if (w > 0) {
-                _.applyPhysicalPadding(_.resolveLogicalSide(lside), _.logical_pad[@as(usize, lside)], w);
+                _.applyPhysicalPadding(pside, _.logical_pad[@as(usize, lside)], w);
+            }
+            const mw = _.logical_margin_weights[@as(usize, lside)];
+            if (mw > 0) {
+                _.applyPhysicalMargin(pside, _.logical_margin[@as(usize, lside)], mw);
             }
         }
     }
@@ -8074,7 +8101,7 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "margin-top") || std.ascii.eqlIgnoreCase(name, "margin-block-start")) {
+        if (std.ascii.eqlIgnoreCase(name, "margin-top")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_MARGIN_TOP, weight)) _.margin_top = lpa;
             }
@@ -8086,36 +8113,54 @@ pub struct ComputedStyle {
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "margin-bottom") || std.ascii.eqlIgnoreCase(name, "margin-block-end")) {
+        if (std.ascii.eqlIgnoreCase(name, "margin-bottom")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_MARGIN_BOTTOM, weight)) _.margin_bottom = lpa;
             }
             return;
         }
-        if (std.ascii.eqlIgnoreCase(name, "margin-left") || std.ascii.eqlIgnoreCase(name, "margin-inline-start")) {
+        if (std.ascii.eqlIgnoreCase(name, "margin-left")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (_.tryClaimSlot(PROP_MARGIN_LEFT, weight)) _.margin_left = lpa;
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "margin-block-start")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.recordLogicalMargin(0, lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "margin-block-end")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.recordLogicalMargin(1, lpa, weight);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "margin-inline-start")) {
+            if (lpa := LengthPercentageOrAuto.parse(val)) {
+                _.recordLogicalMargin(2, lpa, weight);
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "margin-inline-end")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
-                if (_.tryClaimSlot(PROP_MARGIN_RIGHT, weight)) _.margin_right = lpa;
+                _.recordLogicalMargin(3, lpa, weight);
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "margin-inline")) {
             if (quad := Cascade.parseBoxQuad(val)) {
                 // For 1 token: top=t1, right=t1. For 2 tokens: top=t1, right=t2.
-                if (_.tryClaimSlot(PROP_MARGIN_LEFT, weight)) _.margin_left = quad.top;
-                if (_.tryClaimSlot(PROP_MARGIN_RIGHT, weight)) _.margin_right = quad.right;
+                _.recordLogicalMargin(2, quad.top, weight);
+                _.recordLogicalMargin(3, quad.right, weight);
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "margin-block")) {
             if (quad := Cascade.parseBoxQuad(val)) {
-                if (_.tryClaimSlot(PROP_MARGIN_TOP, weight)) _.margin_top = quad.top;
-                if (_.tryClaimSlot(PROP_MARGIN_BOTTOM, weight)) _.margin_bottom = quad.right;
+                _.recordLogicalMargin(0, quad.top, weight);
+                _.recordLogicalMargin(1, quad.right, weight);
             }
             return;
         }
@@ -16557,22 +16602,26 @@ pub struct Cascade {
         return out_buf[0..out_len];
     }
 
-    static fn canonicalRevertPropName(raw_name: []const u8): []const u8 {
+    static fn canonicalRevertPropName(raw_name: []const u8, is_rtl: bool): []const u8 {
         const s = std.mem.trim(u8, raw_name, " \t\r\n");
         if (std.ascii.eqlIgnoreCase(s, "margin-block-start")) return "margin-top";
         if (std.ascii.eqlIgnoreCase(s, "margin-block-end")) return "margin-bottom";
-        if (std.ascii.eqlIgnoreCase(s, "margin-inline-start")) return "margin-left";
-        if (std.ascii.eqlIgnoreCase(s, "margin-inline-end")) return "margin-right";
+        if (std.ascii.eqlIgnoreCase(s, "margin-inline-start")) return if (is_rtl) "margin-right" else "margin-left";
+        if (std.ascii.eqlIgnoreCase(s, "margin-inline-end")) return if (is_rtl) "margin-left" else "margin-right";
         if (std.ascii.eqlIgnoreCase(s, "padding-block-start")) return "padding-top";
         if (std.ascii.eqlIgnoreCase(s, "padding-block-end")) return "padding-bottom";
-        if (std.ascii.eqlIgnoreCase(s, "padding-inline-start")) return "padding-left";
-        if (std.ascii.eqlIgnoreCase(s, "padding-inline-end")) return "padding-right";
+        if (std.ascii.eqlIgnoreCase(s, "padding-inline-start")) return if (is_rtl) "padding-right" else "padding-left";
+        if (std.ascii.eqlIgnoreCase(s, "padding-inline-end")) return if (is_rtl) "padding-left" else "padding-right";
         return s;
     }
 
     static fn propsOverlapForRevert(a_raw: []const u8, b_raw: []const u8): bool {
-        const a = Cascade.canonicalRevertPropName(a_raw);
-        const b = Cascade.canonicalRevertPropName(b_raw);
+        return Cascade.propsOverlapForRevertDir(a_raw, b_raw, false);
+    }
+
+    static fn propsOverlapForRevertDir(a_raw: []const u8, b_raw: []const u8, is_rtl: bool): bool {
+        const a = Cascade.canonicalRevertPropName(a_raw, is_rtl);
+        const b = Cascade.canonicalRevertPropName(b_raw, is_rtl);
         if (std.ascii.eqlIgnoreCase(a, b)) return true;
         if (std.ascii.eqlIgnoreCase(a, "background") && std.ascii.startsWithIgnoreCase(b, "background-")) return true;
         if (std.ascii.eqlIgnoreCase(b, "background") && std.ascii.startsWithIgnoreCase(a, "background-")) return true;
@@ -18280,7 +18329,7 @@ pub struct Cascade {
                             if (is_all && (std.mem.startsWith(u8, pname, "--") || std.ascii.eqlIgnoreCase(pname, "direction") || std.ascii.eqlIgnoreCase(pname, "unicode-bidi"))) {
                                 continue;
                             }
-                            if (!is_all && !Cascade.propsOverlapForRevert(dname, pname)) {
+                            if (!is_all && !Cascade.propsOverlapForRevertDir(dname, pname, style.direction == Direction.Rtl)) {
                                 continue;
                             }
                             if (is_rev_rule) {

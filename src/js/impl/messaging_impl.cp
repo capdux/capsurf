@@ -2005,6 +2005,82 @@ fn encodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
         * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "undef")) };
         return obj;
     }
+    if (v.tag == JS_TAG_FLOAT64) {
+        let num: f64 = 0.0;
+        * = JS_ToFloat64(ctx, &num, v);
+        if (std.math.isNan(num)) {
+            const obj = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "num")) };
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "v", newJsStr(ctx, "NaN")) };
+            return obj;
+        }
+        if (std.math.isPositiveInf(num)) {
+            const obj = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "num")) };
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "v", newJsStr(ctx, "Inf")) };
+            return obj;
+        }
+        if (std.math.isNegativeInf(num)) {
+            const obj = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "num")) };
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "v", newJsStr(ctx, "-Inf")) };
+            return obj;
+        }
+        if (num == 0.0 && std.math.signbit(num)) {
+            const obj = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "num")) };
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "v", newJsStr(ctx, "-0")) };
+            return obj;
+        }
+        return JS_DupValue(ctx, v);
+    }
+    if (JS_IsArrayBuffer(v)) {
+        let ab_len: usize = 0;
+        const ab_ptr = JS_GetArrayBuffer(ctx, &ab_len, v);
+        const obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "ab")) };
+        const arr = JS_NewArray(ctx);
+        if (ab_ptr != null) {
+            const bytes = unsafe { ab_ptr.?[0..ab_len] };
+            let i: usize = 0;
+            while (i < bytes.len) : (i += 1) {
+                * = JS_SetPropertyUint32(ctx, arr, @intCast(i), jsInt(@intCast(bytes[i])));
+            }
+        }
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "d", arr) };
+        return obj;
+    }
+    if (JS_IsDate(v)) {
+        const get_time = unsafe { JS_GetPropertyStr(ctx, v, "getTime") };
+        defer JS_FreeValue(ctx, get_time);
+        let empty_args: [0]JSValue = [];
+        const ts_val = unsafe { JS_Call(ctx, get_time, v, 0, @ptrCast(&empty_args)) };
+        const obj = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "date")) };
+        if (!jsIsException(ts_val)) {
+            let ms: f64 = 0.0;
+            * = JS_ToFloat64(ctx, &ms, ts_val);
+            JS_FreeValue(ctx, ts_val);
+            if (std.math.isNan(ms)) {
+                * = unsafe { JS_SetPropertyStr(ctx, obj, "v", jsNull()) };
+            } else {
+                * = unsafe { JS_SetPropertyStr(ctx, obj, "v", jsFloat(ms)) };
+            }
+        } else {
+            clearPendingException(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, obj, "v", jsNull()) };
+        }
+        return obj;
+    }
+    if (JS_IsRegExp(v)) {
+        const obj = JS_NewObject(ctx);
+        const s_val = unsafe { JS_GetPropertyStr(ctx, v, "source") };
+        const f_val = unsafe { JS_GetPropertyStr(ctx, v, "flags") };
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "__t", newJsStr(ctx, "re")) };
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "s", s_val) };
+        * = unsafe { JS_SetPropertyStr(ctx, obj, "f", f_val) };
+        return obj;
+    }
     if (JS_IsArray(v)) {
         const len_val = unsafe { JS_GetPropertyStr(ctx, v, "length") };
         let alen_i: i32 = 0;
@@ -2189,6 +2265,40 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
                         unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty_byte), 0) };
                     if (bytes.len > 0) alloc.free(bytes);
                     return ab;
+                }
+                if (std.mem.eql(u8, tslice, "date")) {
+                    JS_FreeCString(ctx, tptr);
+                    JS_FreeValue(ctx, tag_val);
+                    const dv = unsafe { JS_GetPropertyStr(ctx, v, "v") };
+                    defer JS_FreeValue(ctx, dv);
+                    if (jsIsNull(dv) || jsIsUndefined(dv)) {
+                        return JS_NewDate(ctx, std.math.nan(f64));
+                    }
+                    let ms: f64 = 0.0;
+                    if (JS_ToFloat64(ctx, &ms, dv) < 0) clearPendingException(ctx);
+                    return JS_NewDate(ctx, ms);
+                }
+                if (std.mem.eql(u8, tslice, "re")) {
+                    JS_FreeCString(ctx, tptr);
+                    JS_FreeValue(ctx, tag_val);
+                    const sv = unsafe { JS_GetPropertyStr(ctx, v, "s") };
+                    const fv = unsafe { JS_GetPropertyStr(ctx, v, "f") };
+                    const global = JS_GetGlobalObject(ctx);
+                    const re_ctor = unsafe { JS_GetPropertyStr(ctx, global, "RegExp") };
+                    JS_FreeValue(ctx, global);
+                    let re_obj = jsUndefined();
+                    if (JS_IsFunction(ctx, re_ctor)) {
+                        let args: [2]JSValue = [sv, fv];
+                        re_obj = unsafe { JS_CallConstructor(ctx, re_ctor, 2, @ptrCast(&args)) };
+                        if (jsIsException(re_obj)) {
+                            clearPendingException(ctx);
+                            re_obj = jsUndefined();
+                        }
+                    }
+                    JS_FreeValue(ctx, re_ctor);
+                    JS_FreeValue(ctx, sv);
+                    JS_FreeValue(ctx, fv);
+                    return re_obj;
                 }
                 JS_FreeCString(ctx, tptr);
             }
