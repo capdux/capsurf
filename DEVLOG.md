@@ -750,3 +750,10 @@
   - `src/js/impl/fetch_core_impl.cp` & `src/net/http_cache.cp` & `src/net/http_loader.cp`：接通 `__capsurf_credentials` 分区、`no-store`/`only-if-cached` 头及 `eff_strip_credentials` Cookie 剥离。
   - `src/js/impl/events_core_impl.cp`、`html_image_iframe_impl.cp`、`observable_impl.cp`、`cssom_cascade_impl.cp`：多全局 `onerror`/`ErrorEvent`、`isDetachedDoc` 与 Shadow DOM CSSOM 隔离加固。
 - **验证**：`FAST_BUILD_OK`（32s），`shadow-dom/innerHTML-setter.xhtml` (4/4)、`FileAPI/unicode.any.html` (4/4)、`FileAPI/reading-data-section/filereader_events.any.html` (2/2)、`quirks/percentage-height-quirk-excludes-flex-grid-002.html` (1/1) 全部 PASS；`stats.db` 更新至 **`11,039 / 11,795 = 93.6%`（`FAIL = 756`，Subtests PASS `1,652,785`）**。
+
+### Phase 1881 (2026-12-19)
+- **目标**：打通 `fetch` 凭证模式头透传至 `RichHttpCache` 分区与 `rawmap` 样式表相对 URL 缓存属性保留。
+- **关键修复**：
+  - `src/js/impl/fetch_core_impl.cp` & `src/eval/wpt_native_runner.cp`：`fcHeadersListToJSObject` 放行 `__capsurf_credentials` 并在 runner `fetch` 包装层补注，打通 `RichHttpCache` 匿名/凭证严格分区（`fetch/http-cache/credentials.tentative.any.html` **2/2 PASS**）。
+  - `src/js/impl/window_css_rawmap_impl.cp`：在 `hit_base_cache`/`hit_full_cache` 保留 `_linkVarSheetHref` 并过滤 `"about:blank"` base URI。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,040 / 11,795 = 93.6%`（`FAIL = 755`，Subtests PASS `1,652,787`）**。

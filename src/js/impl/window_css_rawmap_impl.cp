@@ -6591,21 +6591,21 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                 const od0 = rwGetPropStr(ctx, el_ref, "ownerDocument");
                                 defer JS_FreeValue(ctx, od0);
                                 if (b0 := rwGetStrProp(ctx, alloc, od0, "baseURI")) {
-                                    if (b0.len > 0) doc_base = b0;
+                                    if (b0.len > 0 && !rwEqlIgnoreCase(b0, "about:blank")) doc_base = b0;
                                 }
                             }
                             if (doc_base.len == 0) {
                                 const doc_b = rwGetPropStr(ctx, global_obj, "document");
                                 defer JS_FreeValue(ctx, doc_b);
                                 if (b1 := rwGetStrProp(ctx, alloc, doc_b, "baseURI")) {
-                                    if (b1.len > 0) doc_base = b1;
+                                    if (b1.len > 0 && !rwEqlIgnoreCase(b1, "about:blank")) doc_base = b1;
                                 }
                             }
                             if (doc_base.len == 0) {
                                 const loc_b = rwGetPropStr(ctx, global_obj, "location");
                                 defer JS_FreeValue(ctx, loc_b);
                                 if (b2 := rwGetStrProp(ctx, alloc, loc_b, "href")) {
-                                    if (b2.len > 0) doc_base = b2;
+                                    if (b2.len > 0 && !rwEqlIgnoreCase(b2, "about:blank")) doc_base = b2;
                                 }
                             }
                             if (doc_base.len > 0) {
@@ -6633,21 +6633,21 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                             const od = rwGetPropStr(ctx, el_ref, "ownerDocument");
                             defer JS_FreeValue(ctx, od);
                             if (b1 := rwGetStrProp(ctx, alloc, od, "baseURI")) {
-                                if (b1.len > 0) base_u = b1;
+                                if (b1.len > 0 && !rwEqlIgnoreCase(b1, "about:blank")) base_u = b1;
                             }
                         }
                         if (base_u.len == 0) {
                             const doc_u = rwGetPropStr(ctx, global_obj, "document");
                             defer JS_FreeValue(ctx, doc_u);
                             if (b2 := rwGetStrProp(ctx, alloc, doc_u, "baseURI")) {
-                                if (b2.len > 0) base_u = b2;
+                                if (b2.len > 0 && !rwEqlIgnoreCase(b2, "about:blank")) base_u = b2;
                             }
                         }
                         if (base_u.len == 0) {
                             const loc_u = rwGetPropStr(ctx, global_obj, "location");
                             defer JS_FreeValue(ctx, loc_u);
                             if (b3 := rwGetStrProp(ctx, alloc, loc_u, "href")) {
-                                if (b3.len > 0) base_u = b3;
+                                if (b3.len > 0 && !rwEqlIgnoreCase(b3, "about:blank")) base_u = b3;
                             }
                         }
                         if (base_u.len > 0) {
@@ -7404,10 +7404,13 @@ fn collectElementOwnDeclarationsImpl(
                             used_external_css = true;
                         }
                     }
-                    if (text.len > 0 && rwIndexOf(text, "var(") != null) {
+                    if (text.len > 0 && rwIndexOfIgnoreCase(text, "var(") != null) {
                         let sh_href = rwGetStrProp(ctx, alloc, sheet, "href") ?? "";
                         if (sh_href.len == 0) {
                             sh_href = rwGetStrProp(ctx, alloc, sn, "href") ?? "";
+                        }
+                        if (sh_href.len == 0) {
+                            sh_href = rwGetAttribute(ctx, alloc, sn, "href") ?? "";
                         }
                         if (sh_href.len > 0) {
                             * = JS_SetPropertyStr(ctx, target_map, "_linkVarSheetHref", jsNewString(ctx, sh_href));
@@ -8505,6 +8508,12 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                         * = JS_SetPropertyStr(ctx, cloned, "_attrResolvedWidth", jsBool(true));
                     }
                     JS_FreeValue(ctx, f_arw);
+                    const f_lvh = rwGetPropStr(ctx, f_cache, "linkVarSheetHref");
+                    if (f_lvh.tag == JS_TAG_STRING) {
+                        * = JS_SetPropertyStr(ctx, cloned, "_linkVarSheetHref", f_lvh);
+                    } else {
+                        JS_FreeValue(ctx, f_lvh);
+                    }
                     return cloned;
                 }
             }
@@ -8532,6 +8541,12 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                     defer JS_FreeValue(ctx, b_imp);
                     if (rwIsValidObj(b_imp) && rwGetIntProp(ctx, b_imp, "size", 0) > 0) {
                         * = JS_SetPropertyStr(ctx, computed_map, "_importantKeys", rwNewJsSet(ctx, global_obj, b_imp));
+                    }
+                    const b_lvh = rwGetPropStr(ctx, b_cache, "linkVarSheetHref");
+                    if (b_lvh.tag == JS_TAG_STRING) {
+                        * = JS_SetPropertyStr(ctx, computed_map, "_linkVarSheetHref", b_lvh);
+                    } else {
+                        JS_FreeValue(ctx, b_lvh);
                     }
                     if (raw_inline_self.len > 0) {
                         rwParseDeclarationsBlockInto(ctx, global_obj, element, raw_inline_self, computed_map, null);
@@ -8844,6 +8859,12 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, b_obj, "baseMap", JS_DupValue(ctx, base_snap));
         * = JS_SetPropertyStr(ctx, b_obj, "impKeys", imp_snap);
         * = JS_SetPropertyStr(ctx, b_obj, "ancestors", anc_js_arr);
+        const b_lvh_save = rwGetPropStr(ctx, computed_map, "_linkVarSheetHref");
+        if (b_lvh_save.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, b_obj, "linkVarSheetHref", b_lvh_save);
+        } else {
+            JS_FreeValue(ctx, b_lvh_save);
+        }
         * = JS_SetPropertyStr(ctx, element, cache_prop_opt.?, b_obj);
 
         if (raw_inline_self.len > 0) {
@@ -9347,6 +9368,12 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, f_obj, "attrTaintedProps", full_taint);
         * = JS_SetPropertyStr(ctx, f_obj, "calcMixWidth", jsBool(has_cmw));
         * = JS_SetPropertyStr(ctx, f_obj, "attrResolvedWidth", jsBool(has_arw));
+        const f_lvh_save = rwGetPropStr(ctx, computed_map, "_linkVarSheetHref");
+        if (f_lvh_save.tag == JS_TAG_STRING) {
+            * = JS_SetPropertyStr(ctx, f_obj, "linkVarSheetHref", f_lvh_save);
+        } else {
+            JS_FreeValue(ctx, f_lvh_save);
+        }
         * = JS_SetPropertyStr(ctx, element, full_cache_prop_opt.?, f_obj);
     } else if (full_cache_prop_opt != null && rwIsValidObj(element) && rwGetIntProp(ctx, element, "nodeType", 0) == 1) {
         rwDeletePropStr(ctx, element, full_cache_prop_opt.?);

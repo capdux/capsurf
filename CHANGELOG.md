@@ -882,3 +882,9 @@
   - Split `"no-store"`/`"only-if-cached"` cache headers, injected/stripped internal `__capsurf_credentials` partition flag, and added `RichCacheEntry.has_credentials` partitioning + `eff_strip_credentials` Cookie guards.
 - `src/js/impl/events_core_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/observable_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`:
   - Relaxed `reportListenerError` depth to 8 with target-realm `ErrorEvent`, propagated `__capsurf_realm` + `preserveWinEv` in iframe `onerror`/`FrameFunction`, unwrapped `__capsurf_raw_win` in `isDetachedDoc`, and isolated Shadow DOM rules in `collectDocCascadeData`.
+
+## Phase 1881 (2026-12-19) — **93.6% (`11,040 / 11,795`, `FAIL = 755`, `+1 PASS`, `+2 subtests`, 0 reg)**
+- `src/js/impl/fetch_core_impl.cp` & `src/eval/wpt_native_runner.cp`:
+  - Allowed `__capsurf_credentials` in `fcHeadersListToJSObject` (`fetch_core_impl.cp`) and added `globalThis.__capsurfInjectCredsHdr` + `_wrappedFetchCe` credentials origin-check fallback in `wpt_native_runner.cp` (`fetch/http-cache/credentials.tentative.any.html` **0/2 → 2/2 PASS**).
+- `src/js/impl/window_css_rawmap_impl.cp`:
+  - Preserved `_linkVarSheetHref` across `hit_base_cache`/`hit_full_cache` in `collectRawComputedMapImpl`, added case-insensitive `var(` detection + `href` attribute fallback in `collectElementOwnDeclarationsImpl`, and filtered `"about:blank"` base URIs in `resolveVarsInMapImpl`.

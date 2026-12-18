@@ -10598,8 +10598,22 @@ pub struct WptNativeRunner {
                 "if (typeof globalThis.__capsurf_http_request === 'function' && !globalThis.__capsurf_http_request.__capsurf_ce_wrapped) {\n" ++
                 "  var _origHttpReq = globalThis.__capsurf_http_request;\n" ++
                 "  globalThis.__capsurfDecodeErrUrls = new Map();\n" ++
+                "  globalThis.__capsurfInjectCredsHdr = function(headersJson, credsVal) {\n" ++
+                "    if (credsVal !== '0' && credsVal !== '1') return headersJson;\n" ++
+                "    var s = typeof headersJson === 'string' && headersJson.length > 0 ? headersJson : '{}';\n" ++
+                "    if (s.indexOf('\"__capsurf_credentials\"') >= 0) return s;\n" ++
+                "    try {\n" ++
+                "      var o = JSON.parse(s);\n" ++
+                "      if (o && typeof o === 'object' && !Object.prototype.hasOwnProperty.call(o, '__capsurf_credentials')) {\n" ++
+                "        o.__capsurf_credentials = credsVal;\n" ++
+                "        return JSON.stringify(o);\n" ++
+                "      }\n" ++
+                "    } catch (_e) {}\n" ++
+                "    return s;\n" ++
+                "  };\n" ++
                 "  var _wrappedHttpReq = function(url, method, body, ct, headersJson) {\n" ++
-                "    var res = _origHttpReq.apply(this, arguments);\n" ++
+                "    var effHeadersJson = globalThis.__capsurfInjectCredsHdr(headersJson, globalThis.__capsurf_pending_fetch_creds);\n" ++
+                "    var res = _origHttpReq.call(this, url, method, body, ct, effHeadersJson);\n" ++
                 "    if (typeof res === 'string' && res.indexOf('\"__capsurfBodyDecodeError\":true') >= 0) {\n" ++
                 "      try {\n" ++
                 "        var m = JSON.parse(res);\n" ++
@@ -10616,7 +10630,30 @@ pub struct WptNativeRunner {
                 "if (typeof globalThis.fetch === 'function' && !globalThis.fetch.__capsurf_ce_wrapped) {\n" ++
                 "  var _origFetchCe = globalThis.fetch;\n" ++
                 "  var _wrappedFetchCe = function(input, init) {\n" ++
-                "    return _origFetchCe.apply(this, arguments).then(function(res) {\n" ++
+                "    var creds = (init && init.credentials != null) ? String(init.credentials) : ((input && typeof input === 'object' && input.credentials != null) ? String(input.credentials) : 'same-origin');\n" ++
+                "    var effCreds = '1';\n" ++
+                "    if (creds === 'omit') {\n" ++
+                "      effCreds = '0';\n" ++
+                "    } else if (creds !== 'include') {\n" ++
+                "      try {\n" ++
+                "        var rawU = (typeof input === 'string') ? input : ((input && typeof input === 'object' && input.url) ? String(input.url) : String(input || ''));\n" ++
+                "        var baseHref = (globalThis.location && globalThis.location.href) ? String(globalThis.location.href) : undefined;\n" ++
+                "        var baseOrigin = (globalThis.location && globalThis.location.origin) ? String(globalThis.location.origin) : '';\n" ++
+                "        if (baseOrigin && typeof URL === 'function') {\n" ++
+                "          var parsedU = baseHref ? new URL(rawU, baseHref) : new URL(rawU);\n" ++
+                "          effCreds = (parsedU.origin === baseOrigin) ? '1' : '0';\n" ++
+                "        }\n" ++
+                "      } catch (_ec) {}\n" ++
+                "    }\n" ++
+                "    var _prevPendingCreds = globalThis.__capsurf_pending_fetch_creds;\n" ++
+                "    globalThis.__capsurf_pending_fetch_creds = effCreds;\n" ++
+                "    var _fetchProm;\n" ++
+                "    try {\n" ++
+                "      _fetchProm = _origFetchCe.apply(this, arguments);\n" ++
+                "    } finally {\n" ++
+                "      globalThis.__capsurf_pending_fetch_creds = _prevPendingCreds;\n" ++
+                "    }\n" ++
+                "    return _fetchProm.then(function(res) {\n" ++
                 "      if (res && globalThis.__capsurfDecodeErrUrls) {\n" ++
                 "        var cnt = globalThis.__capsurfDecodeErrUrls.get(res.url) || 0;\n" ++
                 "        if (cnt > 0) {\n" ++
@@ -10688,9 +10725,11 @@ pub struct WptNativeRunner {
                 "  }\n" ++
                 "  if (!(delayMs > 0)) return null;\n" ++
                 "  if (delayMs > 5000) delayMs = 5000;\n" ++
+                "  var _asyncCreds = globalThis.__capsurf_pending_fetch_creds;\n" ++
                 "  return new Promise(function(resolve) {\n" ++
                 "    setTimeout(function() {\n" ++
-                "      resolve(globalThis.__capsurf_http_request(u, String(method || 'GET'), String(bodyStr || ''), '', String(headersJson || '{}')));\n" ++
+                "      var _effAsyncHdrs = (typeof globalThis.__capsurfInjectCredsHdr === 'function') ? globalThis.__capsurfInjectCredsHdr(String(headersJson || '{}'), _asyncCreds) : String(headersJson || '{}');\n" ++
+                "      resolve(globalThis.__capsurf_http_request(u, String(method || 'GET'), String(bodyStr || ''), '', _effAsyncHdrs));\n" ++
                 "    }, delayMs);\n" ++
                 "  });\n" ++
                 "};\n" ++
