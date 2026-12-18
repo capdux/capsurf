@@ -4407,11 +4407,12 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    if (rw1 === rw2) return true;
             \\    var a = getWinDomainInfo(rw1);
             \\    var b = getWinDomainInfo(rw2);
-            \\    if (a.hasSet && b.hasSet) {
-            \\      return a.proto === b.proto && a.dom !== "" && a.dom === b.dom;
+            \\    if (a.opaque || b.opaque) return false;
+            \\    if (a.hasSet || b.hasSet) {
+            \\      return a.hasSet && b.hasSet && a.proto === b.proto && a.dom !== "" && a.dom === b.dom;
             \\    }
             \\    if (!a.orig || !b.orig || a.orig === "null" || b.orig === "null") {
-            \\      if (!a.opaque && !b.opaque && a.root && a.root === b.root) return true;
+            \\      if (a.root && a.root === b.root) return true;
             \\      return false;
             \\    }
             \\    return a.orig === b.orig;
@@ -4517,7 +4518,8 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\          if (fidx >= 0 && fidx < flen) {
             \\            var childWin = t[prop];
             \\            if (!childWin) return undefined;
-            \\            if (callerWin && !isSameOriginDomainWin(callerWin, childWin)) return wrapCrossOriginWin(childWin);
+            \\            var effCaller = callerWin || contentWindow;
+            \\            if (!effCaller || !isSameOriginDomainWin(effCaller, childWin)) return wrapCrossOriginWin(childWin);
             \\            return childWin;
             \\          }
             \\          return undefined;
@@ -4627,7 +4629,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (topWin && shouldWrapParentForCaller()) return wrapCrossOriginWin(topWin);
             \\      return topWin;
             \\    },
-            \\    frames: [],
+            \\    get frames() { return contentWindow; },
             \\    onmessage: null,
             \\    onload: null,
             \\    onerror: null,
@@ -4663,9 +4665,10 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      var stack = g.__capsurf_active_window_stack;
             \\      var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : (g.window || g);
             \\      if (callerWin && callerWin !== contentWindow && !isSameOriginDomainWin(callerWin, contentWindow)) {
-            \\        throw new DOMException("Blocked a frame with origin from accessing a cross-origin frame.", "SecurityError");
+            \\        var SecErr = (callerWin && callerWin.DOMException) || g.DOMException || DOMException;
+            \\        throw new SecErr("Blocked a frame with origin from accessing a cross-origin frame.", "SecurityError");
             \\      }
-            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || iframeEl._isTopLevelPopup) return null;
+            \\      if (!iframeEl || !isIframeAttached() || iframeEl._isTopLevelPopup) return null;
             \\      if (parentWin && parentWin !== contentWindow && !isSameOriginDomainWin(contentWindow, parentWin)) {
             \\        return null;
             \\      }

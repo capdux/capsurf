@@ -932,3 +932,11 @@
   - Restricted `isContentEditable` focusability in `wtgTdFindFocusableAncestor` and `heIsFocusableElement` to true editing hosts whose `parentElement` is not `isContentEditable` (`dom/events/no-focus-events-at-clicking-editable-content-in-link.html` **1/2 → 2/2 PASS**).
 - `src/js/impl/ui_events_impl.cp`:
   - Added `tryFallbackLayoutBoxEdge` using `__capsurf_get_layout_box(nid)` in `computeDynamicOffset` when `getBoundingClientRect()` returns a zero rect for slotted elements inside closed shadow roots (`shadow-dom/MouseEvent-prototype-offsetX-offsetY.html` **2/3 → 3/3 PASS**).
+
+## Phase 1888 (2026-12-19) — **93.7% (`11,050 / 11,795`, `FAIL = 745`, `+1 PASS`, `+2 subtests`, 0 reg)**
+- `src/js/impl/element_ext_impl.cp`:
+  - Wrapped `Element.prototype.getAttribute` (`qjs_element_ext_get_attribute`) to temporarily guard `this_val._settingAriaRef = true`, preventing `clearAriaOrPopoverExplicit` in `element_core_impl.cp` from clearing `_ariaExplicitMap` on `getAttribute("aria-*")` reads (`html/dom/aria-element-reflection-disconnected.html` **0/2 → 2/2 PASS**).
+- `src/js/impl/element_scroll_geom_impl.cp`:
+  - Added `sgGetAssignedSlotInternal` using `__capsurf_findAssignedSlot(node, true)` in `sgIsElementInlineOrJsDisplayNone` and `sgGetScrollParent` to traverse closed shadow roots (`shadow-dom/MouseEvent-prototype-offsetX-offsetY.html` **3/3 PASS**).
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - Guarded opaque sandboxed contexts in `isSameOriginDomainWin`, exposed dynamic `frames` getter on `rawContentWindow`, and aligned `frameElement` `SecurityError` + `isIframeAttached()`.

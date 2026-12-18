@@ -467,6 +467,21 @@ fn sgHasInlineDisplayNone(raw: []const u8): bool {
 // Core Functions
 // ============================================================================
 
+fn sgGetAssignedSlotInternal(ctx: *JSContext, node: JSValue): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const find_fn = sgGetPropSafe(ctx, global, "__capsurf_findAssignedSlot");
+    defer JS_FreeValue(ctx, find_fn);
+    if (JS_IsFunction(ctx, find_fn)) {
+        let args: [2]JSValue = [node, jsBool(true)];
+        const slot = JS_Call(ctx, find_fn, global, 2, &args);
+        if (!jsIsException(slot)) return slot;
+        JS_FreeValue(ctx, slot);
+        sgClearExc(ctx);
+    }
+    return sgGetPropSafe(ctx, node, "assignedSlot");
+}
+
 fn sgGetScrollParent(ctx: *JSContext, node: JSValue): JSValue {
     if (!sgIsObj(node)) return jsNull();
     const nt = sgGetNodeType(ctx, node);
@@ -477,7 +492,7 @@ fn sgGetScrollParent(ctx: *JSContext, node: JSValue): JSValue {
         JS_FreeValue(ctx, sr);
         if (has_sr) {
             JS_FreeValue(ctx, pn);
-            const slot = sgGetPropSafe(ctx, node, "assignedSlot");
+            const slot = sgGetAssignedSlotInternal(ctx, node);
             if (JS_ToBool(ctx, slot) > 0) return slot;
             JS_FreeValue(ctx, slot);
             return jsNull();
@@ -612,7 +627,7 @@ fn sgIsElementInlineOrJsDisplayNone(ctx: *JSContext, el: JSValue): bool {
             const has_sr = JS_ToBool(ctx, sr) > 0;
             JS_FreeValue(ctx, sr);
             if (has_sr) {
-                const slot = sgGetPropSafe(ctx, cur, "assignedSlot");
+                const slot = sgGetAssignedSlotInternal(ctx, cur);
                 const has_slot = JS_ToBool(ctx, slot) > 0;
                 JS_FreeValue(ctx, slot);
                 if (!has_slot) {

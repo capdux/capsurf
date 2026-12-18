@@ -796,3 +796,11 @@
   - `src/js/impl/html_element_impl.cp`：`heIsFocusableElement` 同步限制为仅 editing host 可聚焦（`no-focus-events-at-clicking-editable-content-in-link.html` **2/2 PASS**）。
   - `src/js/impl/ui_events_impl.cp`：`computeDynamicOffset` 对全零矩形通过 `__capsurf_get_layout_box` 回退（`MouseEvent-prototype-offsetX-offsetY.html` **3/3 PASS**）。
 - **验证**：**3-for-3 SLAM (9/9 文件, 15/15 subtests 全 PASS)**，0 回归；总通过率突破 **`93.7%` -> `11,049 / 11,795`（`FAIL = 746`，Subtests PASS `1,652,803`）**。
+
+### Phase 1888 (2026-12-19)
+- **目标**：修复 `getAttribute("aria-*")` 误清空 `_ariaExplicitMap`、closed shadow root slotted 元素隐藏误判与 `frameElement`/跨域判定。
+- **关键修复**：
+  - `src/js/impl/element_ext_impl.cp`：`qjs_element_ext_get_attribute` 保护 `_ariaExplicitMap` 不被 `getAttribute` 误删（`aria-element-reflection-disconnected.html` **2/2 PASS**）。
+  - `src/js/impl/element_scroll_geom_impl.cp`：`sgGetAssignedSlotInternal` 穿透 closed shadow root（`MouseEvent-prototype-offsetX-offsetY.html` **3/3 PASS**）。
+  - `src/js/impl/html_image_iframe_impl.cp`：完善 `isSameOriginDomainWin`、`rawContentWindow.frames` getter 与 `frameElement` 校验。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 突破 **`11,050`** 里程碑 -> **`11,050 / 11,795 = 93.7%`（`FAIL = 745`，Subtests PASS `1,652,805`）**。

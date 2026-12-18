@@ -76,6 +76,7 @@ struct ElementExtState {
     proto: JSValue;
     orig_tag_name_get: JSValue;
     internal_get_attribute: JSValue;
+    orig_core_get_attribute: JSValue;
     orig_prev_sib_get: JSValue;
     node_prev_sib_get: JSValue;
     orig_next_sib_get: JSValue;
@@ -132,6 +133,7 @@ struct ElementExtState {
         JS_FreeValueRT(rt, s.proto);
         JS_FreeValueRT(rt, s.orig_tag_name_get);
         JS_FreeValueRT(rt, s.internal_get_attribute);
+        JS_FreeValueRT(rt, s.orig_core_get_attribute);
         JS_FreeValueRT(rt, s.orig_prev_sib_get);
         JS_FreeValueRT(rt, s.node_prev_sib_get);
         JS_FreeValueRT(rt, s.orig_next_sib_get);
@@ -187,6 +189,7 @@ struct ElementExtState {
         JS_MarkValue(rt, s.proto, mark_func);
         JS_MarkValue(rt, s.orig_tag_name_get, mark_func);
         JS_MarkValue(rt, s.internal_get_attribute, mark_func);
+        JS_MarkValue(rt, s.orig_core_get_attribute, mark_func);
         JS_MarkValue(rt, s.orig_prev_sib_get, mark_func);
         JS_MarkValue(rt, s.node_prev_sib_get, mark_func);
         JS_MarkValue(rt, s.orig_next_sib_get, mark_func);
@@ -3502,6 +3505,25 @@ fn extFindElementByIdInRoot(ctx: *JSContext, root: JSValue, target_id: []const u
     const id_key = jsNewString(ctx, "id");
     defer JS_FreeValue(ctx, id_key);
     return extFindElementByIdInSubtree(ctx, root, id_key, target_id, 0);
+}
+
+@c fn qjs_element_ext_get_attribute(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const st = getExtState(ctx) orelse return jsNull();
+    if (!JS_IsFunction(ctx, st.orig_core_get_attribute)) return jsNull();
+    if (this_val.tag != JS_TAG_OBJECT) {
+        return unsafe { JS_Call(ctx, st.orig_core_get_attribute, this_val, argc, argv) };
+    }
+    const prev_aria = JS_GetPropertyStr(ctx, this_val, "_settingAriaRef");
+    const was_setting_aria = extIsTruthy(ctx, prev_aria);
+    JS_FreeValue(ctx, prev_aria);
+    if (!was_setting_aria) {
+        * = JS_SetPropertyStr(ctx, this_val, "_settingAriaRef", jsBool(true));
+    }
+    const res = unsafe { JS_Call(ctx, st.orig_core_get_attribute, this_val, argc, argv) };
+    if (!was_setting_aria) {
+        * = JS_SetPropertyStr(ctx, this_val, "_settingAriaRef", jsBool(false));
+    }
+    return res;
 }
 
 @c fn qjs_aria_active_descendant_el_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -7845,6 +7867,13 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     }
     JS_FreeValue(ctx, pec);
 
+    // Wrap element_core getAttribute so reading getAttribute("aria-*") does not clear _ariaExplicitMap.
+    JS_FreeValue(ctx, st.orig_core_get_attribute);
+    st.orig_core_get_attribute = JS_GetPropertyStr(ctx, proto, "getAttribute");
+    if (JS_IsFunction(ctx, st.orig_core_get_attribute)) {
+        webidlDefineMethod(ctx, proto, "getAttribute", qjs_element_ext_get_attribute, 1);
+    }
+
     // Wrap id
     JS_FreeValue(ctx, st.orig_id_get);
     JS_FreeValue(ctx, st.orig_id_set);
@@ -8141,6 +8170,7 @@ pub fn registerElementExt(ctx: *JSContext, global: JSValue) {
             proto: jsUndefined(),
             orig_tag_name_get: jsUndefined(),
             internal_get_attribute: jsUndefined(),
+            orig_core_get_attribute: jsUndefined(),
             orig_prev_sib_get: jsUndefined(),
             node_prev_sib_get: jsUndefined(),
             orig_next_sib_get: jsUndefined(),
