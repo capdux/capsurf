@@ -3177,6 +3177,18 @@ fn wtgHasUserActivation(ctx: *JSContext, global: JSValue, win: JSValue, fe: JSVa
     return false;
 }
 
+fn wtgUnwrapRawWin(ctx: *JSContext, v: JSValue): JSValue {
+    if (!wtgIsObj(v)) return JS_DupValue(ctx, v);
+    const raw = unsafe { JS_GetPropertyStr(ctx, v, "__capsurf_raw_win") };
+    if (jsIsException(raw)) {
+        wtgClearExc(ctx);
+        return JS_DupValue(ctx, v);
+    }
+    if (wtgIsObj(raw)) return raw;
+    JS_FreeValue(ctx, raw);
+    return JS_DupValue(ctx, v);
+}
+
 fn wtgIsCallerSandboxedForTopNav(ctx: *JSContext, global: JSValue, target_win: JSValue): bool {
     const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
     defer JS_FreeValue(ctx, stk);
@@ -3190,9 +3202,14 @@ fn wtgIsCallerSandboxedForTopNav(ctx: *JSContext, global: JSValue, target_win: J
 
     const caller_win = JS_GetPropertyUint32(ctx, stk, @intCast(slen - 1));
     defer JS_FreeValue(ctx, caller_win);
-    if (!wtgIsObj(caller_win) || wtgSameObj(caller_win, target_win)) return false;
+    const raw_target = wtgUnwrapRawWin(ctx, target_win);
+    defer JS_FreeValue(ctx, raw_target);
+    let cur = wtgUnwrapRawWin(ctx, caller_win);
+    if (!wtgIsObj(cur) || wtgSameObj(cur, raw_target)) {
+        JS_FreeValue(ctx, cur);
+        return false;
+    }
 
-    let cur = JS_DupValue(ctx, caller_win);
     let saw_sandbox = false;
     let allow_top_nav = true;
     let depth: i32 = 0;
@@ -3247,7 +3264,7 @@ fn wtgIsCallerSandboxedForTopNav(ctx: *JSContext, global: JSValue, target_win: J
             }
         }
         JS_FreeValue(ctx, fe);
-        if (wtgSameObj(cur, target_win)) {
+        if (wtgSameObj(cur, raw_target)) {
             JS_FreeValue(ctx, cur);
             return saw_sandbox && !allow_top_nav;
         }
@@ -3257,13 +3274,15 @@ fn wtgIsCallerSandboxedForTopNav(ctx: *JSContext, global: JSValue, target_win: J
             JS_FreeValue(ctx, cur);
             return false;
         }
-        if (!wtgIsObj(next_p) || wtgSameObj(next_p, cur)) {
-            JS_FreeValue(ctx, next_p);
+        const raw_next = wtgUnwrapRawWin(ctx, next_p);
+        JS_FreeValue(ctx, next_p);
+        if (!wtgIsObj(raw_next) || wtgSameObj(raw_next, cur)) {
+            JS_FreeValue(ctx, raw_next);
             JS_FreeValue(ctx, cur);
             break;
         }
         JS_FreeValue(ctx, cur);
-        cur = next_p;
+        cur = raw_next;
     }
     return false;
 }
@@ -3272,7 +3291,7 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     const parsed_loc = wtgCallNewURL(ctx, global, full_url, jsUndefined());
     if (!jsIsException(parsed_loc) && wtgIsObj(parsed_loc)) {
         unsafe {
-            * = JS_SetPropertyStr(ctx, popup_loc, "href", JS_GetPropertyStr(ctx, parsed_loc, "href"));
+            * = JS_SetPropertyStr(ctx, popup_loc, "_href", JS_GetPropertyStr(ctx, parsed_loc, "href"));
             * = JS_SetPropertyStr(ctx, popup_loc, "origin", JS_GetPropertyStr(ctx, parsed_loc, "origin"));
             * = JS_SetPropertyStr(ctx, popup_loc, "protocol", JS_GetPropertyStr(ctx, parsed_loc, "protocol"));
             * = JS_SetPropertyStr(ctx, popup_loc, "host", JS_GetPropertyStr(ctx, parsed_loc, "host"));
@@ -3286,8 +3305,22 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     } else {
         wtgClearExc(ctx);
         JS_FreeValue(ctx, parsed_loc);
-        unsafe { * = JS_SetPropertyStr(ctx, popup_loc, "href", JS_DupValue(ctx, full_url)); }
+        unsafe { * = JS_SetPropertyStr(ctx, popup_loc, "_href", JS_DupValue(ctx, full_url)); }
     }
+}
+
+@c fn wtgPopupLocHrefGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const popup_loc = unsafe { func_data[1] };
+    const hv = unsafe { JS_GetPropertyStr(ctx, popup_loc, "_href") };
+    if (jsIsUndefined(hv) || jsIsNull(hv)) {
+        JS_FreeValue(ctx, hv);
+        return jsNewString(ctx, "about:blank");
+    }
+    return hv;
 }
 
 @c fn wtgPopupLocationGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -3370,6 +3403,23 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
 
     wtgPopupDispatchSimpleEvent(ctx, global, popup_win, "beforeunload");
     wtgUpdatePopupLoc(ctx, global, popup_loc, resolved);
+
+    const osb_v = unsafe { JS_GetPropertyStr(ctx, popup_win, "_opaqueSandbox") };
+    const is_osb = jsToBool(ctx, osb_v);
+    JS_FreeValue(ctx, osb_v);
+    if (!is_osb) {
+        const lo = unsafe { JS_GetPropertyStr(ctx, popup_loc, "origin") };
+        if (jsToBool(ctx, lo)) {
+            const alloc_o = std.heap.c_allocator;
+            const lo_s = wtgToSlice(ctx, alloc_o, lo);
+            const is_null_orig = std.mem.eql(u8, lo_s, "null");
+            alloc_o.free(lo_s);
+            if (!is_null_orig) {
+                unsafe { * = JS_SetPropertyStr(ctx, popup_win, "origin", JS_DupValue(ctx, lo)); }
+            }
+        }
+        JS_FreeValue(ctx, lo);
+    }
 
     let lph_arr: [4]JSValue = [ popup_win, popup_loc, caller_win, resolved ];
     const lph_fn = unsafe { JS_NewCFunctionData2(ctx, wtgLoadPopupHtml, "loadPopupHtml", 0, 0, 4, @ptrCast(&lph_arr[0])) };
@@ -3540,7 +3590,7 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     const parsed_loc = wtgCallNewURL(ctx, global, full_url, jsUndefined());
     if (!jsIsException(parsed_loc) && wtgIsObj(parsed_loc)) {
         unsafe {
-            * = JS_SetPropertyStr(ctx, popup_loc, "href", JS_GetPropertyStr(ctx, parsed_loc, "href"));
+            * = JS_SetPropertyStr(ctx, popup_loc, "_href", JS_GetPropertyStr(ctx, parsed_loc, "href"));
             * = JS_SetPropertyStr(ctx, popup_loc, "origin", JS_GetPropertyStr(ctx, parsed_loc, "origin"));
             * = JS_SetPropertyStr(ctx, popup_loc, "protocol", JS_GetPropertyStr(ctx, parsed_loc, "protocol"));
             * = JS_SetPropertyStr(ctx, popup_loc, "host", JS_GetPropertyStr(ctx, parsed_loc, "host"));
@@ -3554,7 +3604,7 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     } else {
         wtgClearExc(ctx);
         JS_FreeValue(ctx, parsed_loc);
-        unsafe { * = JS_SetPropertyStr(ctx, popup_loc, "href", JS_DupValue(ctx, full_url)); }
+        unsafe { * = JS_SetPropertyStr(ctx, popup_loc, "_href", JS_DupValue(ctx, full_url)); }
     }
     defer JS_FreeValue(ctx, popup_loc);
 
@@ -3610,6 +3660,14 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
         const loc_atom = JS_NewAtom(ctx, "location");
         * = JS_DefinePropertyGetSet(ctx, popup_win, loc_atom, loc_get, loc_set, JS_PROP_CONFIGURABLE);
         JS_FreeAtom(ctx, loc_atom);
+        const href_get = JS_NewCFunctionData2(ctx, wtgPopupLocHrefGet, "get href", 0, 0, 3, @ptrCast(&loc_data[0]));
+        const href_set = JS_NewCFunctionData2(ctx, wtgPopupLocationSet, "set href", 1, 0, 3, @ptrCast(&loc_data[0]));
+        const href_atom = JS_NewAtom(ctx, "href");
+        * = JS_DefinePropertyGetSet(ctx, popup_loc, href_atom, href_get, href_set, JS_PROP_CONFIGURABLE);
+        JS_FreeAtom(ctx, href_atom);
+        * = JS_SetPropertyStr(ctx, popup_loc, "assign", JS_NewCFunctionData2(ctx, wtgPopupLocationSet, "assign", 1, 0, 3, @ptrCast(&loc_data[0])));
+        * = JS_SetPropertyStr(ctx, popup_loc, "replace", JS_NewCFunctionData2(ctx, wtgPopupLocationSet, "replace", 1, 0, 3, @ptrCast(&loc_data[0])));
+        * = JS_SetPropertyStr(ctx, popup_loc, "toString", JS_NewCFunctionData2(ctx, wtgPopupLocHrefGet, "toString", 0, 0, 3, @ptrCast(&loc_data[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "addEventListener", JS_NewCFunctionData2(ctx, wtgPopupAddEventListener, "addEventListener", 2, 0, 1, @ptrCast(&ld_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "removeEventListener", JS_NewCFunctionData2(ctx, wtgPopupRemoveEventListener, "removeEventListener", 2, 0, 1, @ptrCast(&ld_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "dispatchEvent", JS_NewCFunctionData2(ctx, wtgPopupDispatchEvent, "dispatchEvent", 1, 0, 2, @ptrCast(&ld_arr[0])));
@@ -3678,11 +3736,79 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     return popup_win;
 }
 
+@c fn wtgNavigationNavigate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (argc >= 1) {
+        const url_s = wtgToJsString(ctx, unsafe { argv[0] });
+        if (jsIsException(url_s)) return url_s;
+        const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+        if (wtgIsObj(loc)) {
+            const sr = unsafe { JS_SetPropertyStr(ctx, loc, "href", JS_DupValue(ctx, url_s)) };
+            if (sr < 0) wtgClearExc(ctx);
+        }
+        JS_FreeValue(ctx, loc);
+        JS_FreeValue(ctx, url_s);
+    }
+    const res = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, res, "committed", wtgPromiseResolve(ctx, global, jsUndefined()));
+        * = JS_SetPropertyStr(ctx, res, "finished", wtgPromiseResolve(ctx, global, jsUndefined()));
+    }
+    return res;
+}
+
+@c fn wtgNavigationReload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
+    if (wtgIsObj(loc)) {
+        const rl = unsafe { JS_GetPropertyStr(ctx, loc, "reload") };
+        if (JS_IsFunction(ctx, rl)) {
+            const rr = unsafe { JS_Call(ctx, rl, loc, 0, @ptrCast(&rl)) };
+            if (jsIsException(rr)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, rr);
+        }
+        JS_FreeValue(ctx, rl);
+    }
+    JS_FreeValue(ctx, loc);
+    const res = JS_NewObject(ctx);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, res, "committed", wtgPromiseResolve(ctx, global, jsUndefined()));
+        * = JS_SetPropertyStr(ctx, res, "finished", wtgPromiseResolve(ctx, global, jsUndefined()));
+    }
+    return res;
+}
+
 fn installWindowOpen(ctx: *JSContext, global: JSValue) {
     const open_fn = JS_NewCFunction2(ctx, wtgWindowOpen, "open", 3, JS_CFUNC_generic, 0);
     wtgMarkNative(ctx, global, open_fn, "open");
     wtgSetGlobalAll(ctx, global, "open", open_fn);
     JS_FreeValue(ctx, open_fn);
+
+    const existing_nav = unsafe { JS_GetPropertyStr(ctx, global, "navigation") };
+    const has_nav = wtgIsObj(existing_nav);
+    JS_FreeValue(ctx, existing_nav);
+    if (!has_nav) {
+        const nav_obj = JS_NewObject(ctx);
+        const nav_fn = JS_NewCFunction2(ctx, wtgNavigationNavigate, "navigate", 1, JS_CFUNC_generic, 0);
+        const rel_fn = JS_NewCFunction2(ctx, wtgNavigationReload, "reload", 0, JS_CFUNC_generic, 0);
+        wtgMarkNative(ctx, global, nav_fn, "navigate");
+        wtgMarkNative(ctx, global, rel_fn, "reload");
+        unsafe {
+            * = JS_SetPropertyStr(ctx, nav_obj, "navigate", nav_fn);
+            * = JS_SetPropertyStr(ctx, nav_obj, "reload", rel_fn);
+            * = JS_SetPropertyStr(ctx, nav_obj, "canGoBack", jsBool(false));
+            * = JS_SetPropertyStr(ctx, nav_obj, "canGoForward", jsBool(false));
+            * = JS_SetPropertyStr(ctx, nav_obj, "currentEntry", jsNull());
+        }
+        wtgSetGlobalAll(ctx, global, "navigation", nav_obj);
+        JS_FreeValue(ctx, nav_obj);
+    }
 }
 
 // ============================================================================

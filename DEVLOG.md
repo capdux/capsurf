@@ -391,3 +391,7 @@
 ### Phase 1825 (2026-12-18): `indent` 1329/1329 Full Slam + `subgrid` +3 PASS (`10,774/11,795 = 91.34%`)
 - **Editing (`editing_modelcontext_impl.cp`)**：`performIndent` 在子列表规范化前记录 `<li>` 内嵌套列表选中端点，拿下 `indent.html` 1329/1329 全绿；`performToggleList` 补齐选区恢复与专用 `listPerformToggleOff`（零侵入 `performOutdent`），将 `insertorderedlist?1-1000` 与 `insertunorderedlist?1-1000` 推至 998/1000（差 2）与 992/1000（差 8）。
 - **Layout (`taffy_driver.cp`)**：`SubgridRecord` 记录清空前的原始 `orig_size_w/h` 并对 `minmax(auto, <fixed>)` 实施 Pass 1 钳制 + Pass 2 恢复，配合 CSS Grid §11.7.1 `td_resolveIndefiniteFrParentSize`，斩获 `standalone-axis-size-004/009` 与 `contribution-size-flex-tracks-001` (+3 PASS)，139/139 文件 0 崩溃 0 回归。
+
+### Phase 1826 (2026-12-18): Mega-Wave +12 PASS (`10,786/11,795 = 91.45%`, `FAIL = 1,009`)
+- **Editing (`editing_modelcontext_impl.cp`)**：`listNormalizeSublistsForRange` 仅规范化跨选区的 `<li>` 子列表，`insertorderedlist?1-1000` & `insertunorderedlist?1-1000` 双 1000/1000 PASS；全新实现 `performInsertHorizontalRule` 一举拿下 `inserthorizontalrule.html` 1348/1348 全绿；`insertlinebreak?1-1000` 飙升至 987/1000（差 13 项）。
+- **Iframe (`html_image_iframe_impl.cp`, `window_tail_globals_impl.cp`)**：Popup `location.href` accessor + Proxy `__capsurf_raw_win` 解包 + 主 `window.navigation` + `iframe.contentWindow.history` `popstate` + `docReady !== "complete" && !(isLazyAttr && isDelayedUrl)` 精准时序，一次斩获 `the-iframe-element/` +9 PASS 且 `iframe-loading-lazy-load-event.html` 保持 2/2 0 回归。

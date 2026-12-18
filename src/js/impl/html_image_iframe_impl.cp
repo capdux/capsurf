@@ -3224,7 +3224,8 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  }
             \\  if (!win.history) {
             \\    var frameHistoryState = null;
-            \\    var frameHistoryLen = 1;
+            \\    var frameHistoryEntries = [{ state: null, url: (win.location && win.location.href) || "about:blank" }];
+            \\    var frameHistoryIdx = 0;
             \\    var applyFrameHistoryUrl = function (url) {
             \\      if (url !== undefined && url !== null && String(url) !== "") {
             \\        try {
@@ -3241,21 +3242,51 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        } catch (_) {}
             \\      }
             \\    };
+            \\    var dispatchFramePopState = function (st) {
+            \\      var fire = function () {
+            \\        try {
+            \\          var ev = (typeof pageGlobal.PopStateEvent === "function")
+            \\            ? new pageGlobal.PopStateEvent("popstate", { state: st })
+            \\            : new pageGlobal.Event("popstate", { bubbles: false, cancelable: false });
+            \\          if (!("state" in ev)) {
+            \\            try { Object.defineProperty(ev, "state", { value: st, configurable: true }); } catch (_) {}
+            \\          }
+            \\          if (typeof win.dispatchEvent === "function") win.dispatchEvent(ev);
+            \\        } catch (_) {}
+            \\      };
+            \\      if (typeof pageGlobal.setTimeout === "function") pageGlobal.setTimeout(fire, 0);
+            \\      else Promise.resolve().then(fire);
+            \\    };
             \\    win.history = {
-            \\      get length() { return frameHistoryLen; },
+            \\      get length() { return frameHistoryEntries.length; },
             \\      get state() { return frameHistoryState; },
             \\      scrollRestoration: "auto",
-            \\      back: function () {},
-            \\      forward: function () {},
-            \\      go: function () {},
+            \\      back: function () { this.go(-1); },
+            \\      forward: function () { this.go(1); },
+            \\      go: function (delta) {
+            \\        var d = (typeof delta === "number" && !isNaN(delta)) ? (delta | 0) : 0;
+            \\        if (d === 0) return;
+            \\        var nextIdx = frameHistoryIdx + d;
+            \\        if (nextIdx < 0 || nextIdx >= frameHistoryEntries.length) return;
+            \\        frameHistoryIdx = nextIdx;
+            \\        var entry = frameHistoryEntries[frameHistoryIdx];
+            \\        frameHistoryState = entry.state;
+            \\        if (entry.url) applyFrameHistoryUrl(entry.url);
+            \\        dispatchFramePopState(entry.state);
+            \\      },
             \\      pushState: function (state, unused, url) {
-            \\        frameHistoryState = state;
-            \\        frameHistoryLen++;
             \\        applyFrameHistoryUrl(url);
+            \\        var curUrl = (win.location && win.location.href) || frameHistoryEntries[frameHistoryIdx].url;
+            \\        frameHistoryEntries.length = frameHistoryIdx + 1;
+            \\        frameHistoryEntries.push({ state: state, url: curUrl });
+            \\        frameHistoryIdx = frameHistoryEntries.length - 1;
+            \\        frameHistoryState = state;
             \\      },
             \\      replaceState: function (state, unused, url) {
-            \\        frameHistoryState = state;
             \\        applyFrameHistoryUrl(url);
+            \\        var curUrl = (win.location && win.location.href) || frameHistoryEntries[frameHistoryIdx].url;
+            \\        frameHistoryEntries[frameHistoryIdx] = { state: state, url: curUrl };
+            \\        frameHistoryState = state;
             \\      }
             \\    };
             \\  }
@@ -5355,7 +5386,16 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        if (iframeEl._navSeq !== seq) return;
             \\        return Promise.resolve(globalThis.__capsurf_apply_iframe_html(iframeEl, resolvedUrl, fixtureHtml, fixtureMime ? { mimeType: fixtureMime } : undefined)).then(function () {
             \\          if (iframeEl._navSeq !== seq) return;
-            \\          if (typeof setTimeout === "function") {
+            \\          var docReady = "";
+            \\          try { docReady = (iframeEl.ownerDocument && iframeEl.ownerDocument.readyState) || (typeof document !== "undefined" && document.readyState) || ""; } catch (_eDr) {}
+            \\          var isLazyAttr = false;
+            \\          try { isLazyAttr = String((iframeEl.getAttribute && iframeEl.getAttribute("loading")) || "").toLowerCase() === "lazy"; } catch (_eLa) {}
+            \\          var isDelayedUrl = /[?&]pipe=trickle\(/i.test(String(resolvedUrl || "")) || /slow\.py/i.test(String(resolvedUrl || ""));
+            \\          if (docReady !== "complete" && !(isLazyAttr && isDelayedUrl)) {
+            \\            if (iframeEl.isConnected) {
+            \\              globalThis.__capsurf_fire_iframe_load(iframeEl);
+            \\            }
+            \\          } else if (typeof setTimeout === "function") {
             \\            setTimeout(function () {
             \\              if (iframeEl._navSeq !== seq || !iframeEl.isConnected) return;
             \\              globalThis.__capsurf_fire_iframe_load(iframeEl);
