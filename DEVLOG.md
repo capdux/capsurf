@@ -435,3 +435,7 @@
 ### Phase 1836 (2026-12-18): Triple-Directory Surge +7 PASS (`10,831/11,795 = 91.83%`, `FAIL = 964`)
 - **IntersectionObserver (`observer_impl.cp`)**：嵌套 `<svg>` 与 `clip-path` 动画裁剪斩获 +3 PASS（`101/111 = 91.0%`）；初测 `ioGetDocEffectiveOrigin` 对 `location.origin == "null"` 提前返回导致 `fixed-position-iframe-scroll` 回归，移除提前返回后允许 `srcdoc`/`about:blank` 沿父文档继承同源，恢复 3/3 零回归。
 - **CSSOM-View & DOM Events (`window_tail_globals_impl.cp`, `events_core_impl.cp`)**：`matchMedia` + `MediaQueryListEvent` 双满分（`95/103 = 92.2%`），`Event-isTrusted.any` + `pointer-event-document-move` 双 PASS 且 `Event-dispatch-single-activation-behavior` +48 至 124/132（`80/88 = 90.9%`）。
+
+### Phase 1837 (2026-12-18): `91.89%` (`10,839/11,795`, `FAIL = 956`) — `grid-items` +5 + `webmcp/imperative` +3
+- **Grid Layout (`taffy_driver.cp`)**：CSS Grid §6.6 `minmax(auto, 0)` + 非确定轨道 `calc(%)` Pass 2 延迟解析 + 正交垂直项单行拉伸，311/311 零回归斩获 +5 PASS（`165/173 = 95.4%`）。
+- **WebMCP (`editing_modelcontext_impl.cp`, `html_image_iframe_impl.cp`)**：斩获 +3 PASS（`36/44`）；初测 `qjs_mc_execute_tool` 扫描循环遇到旧的已卸载 `about:blank` 文档节点提前返回 `InvalidStateError` 误伤 `exposedTo-defaults-same-origin`，改为循环末尾判断 `saw_detached_target_win` 后恢复 4/4 零回归。

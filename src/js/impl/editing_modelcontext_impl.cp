@@ -153,7 +153,12 @@ fn valueToLowerSlice(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator): (
 
 fn getPropCStr(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
     if (!jsIsObj(obj)) return jsUndefined();
-    return unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    const v = unsafe { JS_GetPropertyStr(ctx, obj, name) };
+    if (jsIsException(v)) {
+        * = JS_GetException(ctx);
+        return jsUndefined();
+    }
+    return v;
 }
 
 fn getPropSliceString(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, alloc: std.mem.Allocator): ([]u8)? {
@@ -456,40 +461,61 @@ fn mcGetDocWindow(ctx: *JSContext, doc: JSValue): JSValue {
 }
 
 fn mcGetFrameElement(ctx: *JSContext, doc: JSValue, win: JSValue): JSValue {
-    if (jsIsObj(win)) {
-        const fe1 = getPropCStr(ctx, win, "_frameElement");
-        if (jsIsObj(fe1)) return fe1;
-        JS_FreeValue(ctx, fe1);
-        const fe2 = getPropCStr(ctx, win, "frameElement");
-        if (jsIsObj(fe2)) return fe2;
-        JS_FreeValue(ctx, fe2);
-    }
     if (jsIsObj(doc)) {
         const fe3 = getPropCStr(ctx, doc, "_iframeElement");
         if (jsIsObj(fe3)) return fe3;
         JS_FreeValue(ctx, fe3);
+    }
+    if (jsIsObj(win)) {
+        const raw_w = getPropCStr(ctx, win, "__capsurf_raw_win");
+        const w_eff = if (jsIsObj(raw_w)) raw_w else JS_DupValue(ctx, win);
+        if (!jsIsObj(raw_w)) JS_FreeValue(ctx, raw_w);
+        defer JS_FreeValue(ctx, w_eff);
+
+        const fe1 = getPropCStr(ctx, w_eff, "_frameElement");
+        if (jsIsObj(fe1)) return fe1;
+        JS_FreeValue(ctx, fe1);
+
+        const wdoc = getPropCStr(ctx, w_eff, "document");
+        if (jsIsObj(wdoc)) {
+            const fe_d = getPropCStr(ctx, wdoc, "_iframeElement");
+            JS_FreeValue(ctx, wdoc);
+            if (jsIsObj(fe_d)) return fe_d;
+            JS_FreeValue(ctx, fe_d);
+        } else {
+            JS_FreeValue(ctx, wdoc);
+        }
+
+        const fe2 = getPropCStr(ctx, w_eff, "frameElement");
+        if (jsIsObj(fe2)) return fe2;
+        JS_FreeValue(ctx, fe2);
     }
     return jsUndefined();
 }
 
 fn mcIsWindowDetached(ctx: *JSContext, win: JSValue): bool {
     if (!jsIsObj(win)) return false;
-    const det = getPropCStr(ctx, win, "_detached");
+    const raw_w = getPropCStr(ctx, win, "__capsurf_raw_win");
+    const w_eff = if (jsIsObj(raw_w)) raw_w else JS_DupValue(ctx, win);
+    if (!jsIsObj(raw_w)) JS_FreeValue(ctx, raw_w);
+    defer JS_FreeValue(ctx, w_eff);
+
+    const det = getPropCStr(ctx, w_eff, "_detached");
     const is_det = jsToBool(ctx, det);
     JS_FreeValue(ctx, det);
     if (is_det) return true;
 
-    const cl1 = getPropCStr(ctx, win, "_closed");
+    const cl1 = getPropCStr(ctx, w_eff, "_closed");
     const is_cl1 = jsToBool(ctx, cl1);
     JS_FreeValue(ctx, cl1);
     if (is_cl1) return true;
 
-    const cl2 = getPropCStr(ctx, win, "closed");
+    const cl2 = getPropCStr(ctx, w_eff, "closed");
     const is_cl2 = jsToBool(ctx, cl2);
     JS_FreeValue(ctx, cl2);
     if (is_cl2) return true;
 
-    const fe = mcGetFrameElement(ctx, jsUndefined(), win);
+    const fe = mcGetFrameElement(ctx, jsUndefined(), w_eff);
     defer JS_FreeValue(ctx, fe);
     if (jsIsObj(fe)) {
         const disc = getPropCStr(ctx, fe, "_capsurf_disconnected");
@@ -505,7 +531,13 @@ fn mcIsWindowDetached(ctx: *JSContext, win: JSValue): bool {
         const cw = getPropCStr(ctx, fe, "_contentWindow");
         defer JS_FreeValue(ctx, cw);
         if (jsIsNull(cw)) return true;
-        if (jsIsObj(cw) && !jsStrictEq(cw, win)) return true;
+        if (jsIsObj(cw)) {
+            const cw_raw = getPropCStr(ctx, cw, "__capsurf_raw_win");
+            const cw_eff = if (jsIsObj(cw_raw)) cw_raw else JS_DupValue(ctx, cw);
+            if (!jsIsObj(cw_raw)) JS_FreeValue(ctx, cw_raw);
+            defer JS_FreeValue(ctx, cw_eff);
+            if (!jsStrictEq(cw, w_eff) && !jsStrictEq(cw, win) && !jsStrictEq(cw_eff, w_eff)) return true;
+        }
     }
     return false;
 }
@@ -860,7 +892,14 @@ fn mcIsToolsPolicyAllowed(ctx: *JSContext, doc: JSValue): bool {
     defer alloc.free(cur_origin);
 
     let parent_origin: []u8 = [];
-    if (jsIsObj(win)) {
+    {
+        const owner_doc = getPropCStr(ctx, fe, "ownerDocument");
+        defer JS_FreeValue(ctx, owner_doc);
+        if (jsIsObj(owner_doc)) {
+            if (po := mcGetDocOrigin(ctx, owner_doc, alloc)) parent_origin = po;
+        }
+    }
+    if (parent_origin.len == 0 && jsIsObj(win)) {
         const pwin = getPropCStr(ctx, win, "parent");
         defer JS_FreeValue(ctx, pwin);
         if (jsIsObj(pwin)) {
@@ -2146,6 +2185,7 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     let found_tool = jsUndefined();
     let found_win = jsUndefined();
     let authorized = false;
+    let saw_detached_target_win = false;
 
     const nodes = if (jsIsObj(top_win)) getPropCStr(ctx, top_win, "__capsurf_mc_nodes") else jsUndefined();
     defer JS_FreeValue(ctx, nodes);
@@ -2167,6 +2207,9 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
             const node_win = mcGetDocWindow(ctx, node_doc);
             JS_FreeValue(ctx, node_doc);
             if (node_detached) {
+                if (jsIsObj(tool_win_req) && jsStrictEq(node_win, tool_win_req)) {
+                    saw_detached_target_win = true;
+                }
                 JS_FreeValue(ctx, node_win);
                 JS_FreeValue(ctx, node_mc);
                 continue;
@@ -2198,6 +2241,9 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     defer JS_FreeValue(ctx, found_tool);
     defer JS_FreeValue(ctx, found_win);
 
+    if (!jsIsObj(found_tool) && saw_detached_target_win) {
+        return mcRejectDOMException(ctx, this_val, "InvalidStateError", "executeTool: target frame is detached");
+    }
     if (!jsIsObj(found_tool) || !authorized) {
         return mcRejectDOMException(ctx, this_val, "UnknownError", "executeTool: tool not found or not authorized");
     }

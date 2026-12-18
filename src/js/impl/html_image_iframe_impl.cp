@@ -3105,6 +3105,10 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "XPathResult", "NodeFilter", "Window"
             \\  ];
             \\  var pageGlobal = typeof window !== "undefined" ? window : globalThis;
+            \\  var getPg = function (k) {
+            \\    var v = pageGlobal && pageGlobal[k];
+            \\    return v !== undefined ? v : globalThis[k];
+            \\  };
             \\  var markNativeFn = globalThis.__capsurf_markNative || function (fn, name) { return fn; };
             \\  var BOUND_WINDOW_METHODS = {
             \\    setTimeout: 1, clearTimeout: 1, setInterval: 1, clearInterval: 1,
@@ -3124,10 +3128,11 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  for (var i = 0; i < FRAME_WINDOW_GLOBALS.length; i++) {
             \\    var key = FRAME_WINDOW_GLOBALS[i];
             \\    if (key === "Element") continue;
-            \\    if (win[key] === undefined && pageGlobal[key] !== undefined) {
-            \\      if (key === "matchMedia" && typeof pageGlobal[key] === "function") {
-            \\        win[key] = markNativeFn(pageGlobal[key].bind(win), key);
-            \\      } else if ((key === "setTimeout" || key === "setInterval") && typeof pageGlobal[key] === "function") {
+            \\    var pgVal = getPg(key);
+            \\    if (win[key] === undefined && pgVal !== undefined) {
+            \\      if (key === "matchMedia" && typeof pgVal === "function") {
+            \\        win[key] = markNativeFn(pgVal.bind(win), key);
+            \\      } else if ((key === "setTimeout" || key === "setInterval") && typeof pgVal === "function") {
             \\        (function (origFn, kName) {
             \\          win[kName] = markNativeFn(function (cb) {
             \\            if (typeof cb === "function") {
@@ -3137,18 +3142,18 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\            }
             \\            return origFn.apply(pageGlobal, arguments);
             \\          }, kName);
-            \\        })(pageGlobal[key], key);
-            \\      } else if ((key === "requestAnimationFrame" || key === "queueMicrotask") && typeof pageGlobal[key] === "function") {
+            \\        })(pgVal, key);
+            \\      } else if ((key === "requestAnimationFrame" || key === "queueMicrotask") && typeof pgVal === "function") {
             \\        (function (origFn, kName) {
             \\          win[kName] = markNativeFn(function (cb) {
             \\            if (typeof cb === "function") return origFn.call(pageGlobal, wrapIframeRealmCb(cb));
             \\            return origFn.apply(pageGlobal, arguments);
             \\          }, kName);
-            \\        })(pageGlobal[key], key);
-            \\      } else if (BOUND_WINDOW_METHODS[key] && typeof pageGlobal[key] === "function") {
-            \\        win[key] = markNativeFn(pageGlobal[key].bind(pageGlobal), key);
+            \\        })(pgVal, key);
+            \\      } else if (BOUND_WINDOW_METHODS[key] && typeof pgVal === "function") {
+            \\        win[key] = markNativeFn(pgVal.bind(pageGlobal), key);
             \\      } else {
-            \\        win[key] = pageGlobal[key];
+            \\        win[key] = pgVal;
             \\      }
             \\    }
             \\  }
@@ -3407,8 +3412,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    OopifWorker.prototype = pageGlobal.Worker.prototype;
             \\    win.Worker = OopifWorker;
             \\  }
-            \\  if (typeof pageGlobal.Function === "function" && (!win.Function || win.Function === pageGlobal.Function)) {
-            \\    var BaseFn = pageGlobal.Function;
+            \\  var BaseFnPg = getPg("Function");
+            \\  if (typeof BaseFnPg === "function" && (!win.Function || win.Function === BaseFnPg)) {
+            \\    var BaseFn = BaseFnPg;
             \\    var FrameFunction = function Function() {
             \\      var fn = BaseFn.apply(null, arguments);
             \\      if (typeof fn === "function") {
@@ -3424,9 +3430,10 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    markNativeFn(FrameFunction, "Function");
             \\    win.Function = FrameFunction;
             \\  }
-            \\  if (!win.performance || win.performance === pageGlobal.performance) {
+            \\  var basePerfPg = getPg("performance");
+            \\  if (!win.performance || win.performance === basePerfPg) {
             \\    try {
-            \\      var basePerf = pageGlobal.performance;
+            \\      var basePerf = basePerfPg;
             \\      var startPerfNow = (basePerf && typeof basePerf.now === "function") ? basePerf.now() : 0;
             \\      var baseTimeOrigin = (basePerf && typeof basePerf.timeOrigin === "number") ? basePerf.timeOrigin : Date.now();
             \\      var framePerf = Object.create(basePerf || Object.prototype);
@@ -3439,10 +3446,11 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      win.performance = framePerf;
             \\    } catch (_) {}
             \\  }
-            \\  if (typeof pageGlobal.IntersectionObserver === "function" && (!win.IntersectionObserver || win.IntersectionObserver === pageGlobal.IntersectionObserver)) {
-            \\    var BaseIO = pageGlobal.IntersectionObserver;
+            \\  var BaseIOPg = getPg("IntersectionObserver");
+            \\  if (typeof BaseIOPg === "function" && (!win.IntersectionObserver || win.IntersectionObserver === BaseIOPg)) {
+            \\    var BaseIO = BaseIOPg;
             \\    var FrameIO = function IntersectionObserver(cb, opts) {
-            \\      var inst = new BaseIO(cb, opts);
+            \\      var inst = arguments.length >= 2 ? new BaseIO(cb, opts) : new BaseIO(cb);
             \\      try { Object.defineProperty(inst, "__capsurf_ownerWindow", { value: win, configurable: true, writable: true }); } catch (_) {}
             \\      return inst;
             \\    };
@@ -3458,8 +3466,9 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\        try { win.onerror(msg, "", 0, 0, err); } catch (_) {}
             \\        return;
             \\      }
-            \\      if (typeof pageGlobal.ErrorEvent === "function" && typeof win.dispatchEvent === "function") {
-            \\        try { win.dispatchEvent(new pageGlobal.ErrorEvent("error", { message: msg, error: err, cancelable: true })); } catch (_) {}
+            \\      var ErrEvCtor = getPg("ErrorEvent");
+            \\      if (typeof ErrEvCtor === "function" && typeof win.dispatchEvent === "function") {
+            \\        try { win.dispatchEvent(new ErrEvCtor("error", { message: msg, error: err, cancelable: true })); } catch (_) {}
             \\      }
             \\    };
             \\  }
@@ -4023,7 +4032,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
         }
     }
 
-    const initial_doc = iiCreateIframePlaceholderDoc(ctx, initial_url, iframe_el, true);
+    const initial_doc = iiCreateIframePlaceholderDoc(ctx, "about:blank", iframe_el, true);
     defer JS_FreeValue(ctx, initial_doc);
 
     const g = JS_GetGlobalObject(ctx);
@@ -4253,6 +4262,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  }
             \\  var rawContentWindow = {
             \\    document: initialDoc,
+            \\    _frameElement: iframeEl,
             \\    get parent() {
             \\      if (iframeEl && iframeEl._isTopLevelPopup) return contentWindow;
             \\      if (!isIframeAttached()) return null;
@@ -4745,7 +4755,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
     if (jsIsException(content_win) || !iiIsObjectOrFunction(content_win)) return content_win;
 
     iiDecorateIframeWindow(ctx, content_win);
-    const init_url_js = iiJsNewStringSlice(ctx, initial_url);
+    const init_url_js = iiJsNewStringSlice(ctx, "about:blank");
     const loc_res = iiEnsureIframeLocationFacade(ctx, content_win, iframe_el, init_url_js);
     JS_FreeValue(ctx, init_url_js);
     JS_FreeValue(ctx, loc_res);

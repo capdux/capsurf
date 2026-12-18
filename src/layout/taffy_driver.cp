@@ -378,6 +378,12 @@ struct GridPctItemRecord {
     pct_h: f32? = null,
     pct_min_h: f32? = null,
     pct_max_h: f32? = null,
+    calc_w: MoliCalcDim? = null,
+    calc_min_w: MoliCalcDim? = null,
+    calc_max_w: MoliCalcDim? = null,
+    calc_h: MoliCalcDim? = null,
+    calc_min_h: MoliCalcDim? = null,
+    calc_max_h: MoliCalcDim? = null,
     restore_justify_self: bool = false,
     orig_justify_self: taffy.AlignSelf = .Auto,
     restore_align_self: bool = false,
@@ -3318,6 +3324,8 @@ fn td_applyReplacedMeasurement(
     height_reverted_to_ua: bool,
     parent_def_row: bool,
     parent_implicit_stretch_row: bool,
+    parent_zero_max_col: bool,
+    parent_zero_max_row: bool,
 ): taffy.MeasureContext?! {
     const dom_id = node.dom_node;
     const tag = node.tag_name;
@@ -3902,13 +3910,31 @@ fn td_applyReplacedMeasurement(
             }
         }
     }
-    const need_stretch_ratio_measure = (parent_in_grid && (stretch_cross_w || stretch_cross_h))
+    let clamp_zero_w = false;
+    let clamp_zero_h = false;
+    if (parent_in_grid && style.position != .Absolute && style.position != .Fixed) {
+        if (parent_zero_max_col && style.size.width.isAuto() && style.min_size.width.isAuto()) {
+            clamp_zero_w = true;
+            style.min_size.width = taffy.Dimension.length(0.0);
+            if (style.overflow.x == .Visible) {
+                style.overflow.x = .Hidden;
+            }
+        }
+        if (parent_zero_max_row && style.size.height.isAuto() && style.min_size.height.isAuto()) {
+            clamp_zero_h = true;
+            style.min_size.height = taffy.Dimension.length(0.0);
+            if (style.overflow.y == .Visible) {
+                style.overflow.y = .Hidden;
+            }
+        }
+    }
+    const need_stretch_ratio_measure = (parent_in_grid && (stretch_cross_w || stretch_cross_h || clamp_zero_w || clamp_zero_h))
         || (eff_measure_ratio != null
             && ((stretch_cross_w && style.size.height.isAuto()) || (stretch_cross_h && style.size.width.isAuto())));
-    if (style.size.width.isAuto() && !stretch_cross_w && !(stretch_cross_h && eff_measure_ratio != null)) {
+    if (style.size.width.isAuto() && !stretch_cross_w && !clamp_zero_w && !(stretch_cross_h && eff_measure_ratio != null)) {
         style.size.width = taffy.Dimension.length(concrete[0]);
     }
-    if (style.size.height.isAuto() && !stretch_cross_h && !(stretch_cross_w && eff_measure_ratio != null)) {
+    if (style.size.height.isAuto() && !stretch_cross_h && !clamp_zero_h && !(stretch_cross_w && eff_measure_ratio != null)) {
         style.size.height = taffy.Dimension.length(concrete[1]);
     }
     if (style.max_size.width.kind == .Percent && std.math.isFinite(parent_avail_w) && std.math.isFinite(max_w)) {
@@ -9130,19 +9156,34 @@ fn td_buildTaffySubtree(
             }
         } else if (!def_col && parent_grid_cols >= 1) {
             let deferred_w_pct = false;
-            if (style.size.width.kind == .Percent) {
+            if (has_gp && gp_val.width_calc.hasPctDependency()) {
+                grid_pct_rec.calc_w = gp_val.width_calc;
+                style.size.width = taffy.Dimension.auto();
+                has_grid_pct_rec = true;
+                deferred_w_pct = true;
+            } else if (style.size.width.kind == .Percent) {
                 grid_pct_rec.pct_w = style.size.width.value;
                 style.size.width = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
                 deferred_w_pct = true;
             }
-            if (style.min_size.width.kind == .Percent) {
+            if (has_gp && gp_val.min_width_calc.hasPctDependency()) {
+                grid_pct_rec.calc_min_w = gp_val.min_width_calc;
+                style.min_size.width = taffy.Dimension.length(0.0);
+                has_grid_pct_rec = true;
+                deferred_w_pct = true;
+            } else if (style.min_size.width.kind == .Percent) {
                 grid_pct_rec.pct_min_w = style.min_size.width.value;
                 style.min_size.width = taffy.Dimension.length(0.0);
                 has_grid_pct_rec = true;
                 deferred_w_pct = true;
             }
-            if (style.max_size.width.kind == .Percent) {
+            if (has_gp && gp_val.max_width_calc.hasPctDependency()) {
+                grid_pct_rec.calc_max_w = gp_val.max_width_calc;
+                style.max_size.width = taffy.Dimension.auto();
+                has_grid_pct_rec = true;
+                deferred_w_pct = true;
+            } else if (style.max_size.width.kind == .Percent) {
                 grid_pct_rec.pct_max_w = style.max_size.width.value;
                 style.max_size.width = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
@@ -9176,19 +9217,34 @@ fn td_buildTaffySubtree(
             }
         } else if (!def_row && parent_grid_rows >= 1 && (parent_avail_h != null || is_subgrid_cols || is_subgrid_rows || (node.kind == .Replaced && style.size.height.kind == .Percent))) {
             let deferred_h_pct = false;
-            if (style.size.height.kind == .Percent) {
+            if (has_gp && gp_val.height_calc.hasPctDependency()) {
+                grid_pct_rec.calc_h = gp_val.height_calc;
+                style.size.height = taffy.Dimension.auto();
+                has_grid_pct_rec = true;
+                deferred_h_pct = true;
+            } else if (style.size.height.kind == .Percent) {
                 grid_pct_rec.pct_h = style.size.height.value;
                 style.size.height = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
                 deferred_h_pct = true;
             }
-            if (style.min_size.height.kind == .Percent) {
+            if (has_gp && gp_val.min_height_calc.hasPctDependency()) {
+                grid_pct_rec.calc_min_h = gp_val.min_height_calc;
+                style.min_size.height = taffy.Dimension.length(0.0);
+                has_grid_pct_rec = true;
+                deferred_h_pct = true;
+            } else if (style.min_size.height.kind == .Percent) {
                 grid_pct_rec.pct_min_h = style.min_size.height.value;
                 style.min_size.height = taffy.Dimension.length(0.0);
                 has_grid_pct_rec = true;
                 deferred_h_pct = true;
             }
-            if (style.max_size.height.kind == .Percent) {
+            if (has_gp && gp_val.max_height_calc.hasPctDependency()) {
+                grid_pct_rec.calc_max_h = gp_val.max_height_calc;
+                style.max_size.height = taffy.Dimension.auto();
+                has_grid_pct_rec = true;
+                deferred_h_pct = true;
+            } else if (style.max_size.height.kind == .Percent) {
                 grid_pct_rec.pct_max_h = style.max_size.height.value;
                 style.max_size.height = taffy.Dimension.auto();
                 has_grid_pct_rec = true;
@@ -9214,6 +9270,9 @@ fn td_buildTaffySubtree(
                     && (parent_justify_items == .Normal || parent_justify_items == .Auto || parent_justify_items == .Stretch));
             if (eff_j_stretch) {
                 style.min_size.width = taffy.Dimension.length(0.0);
+                if (style.overflow.x == .Visible) {
+                    style.overflow.x = .Hidden;
+                }
             }
         }
         if (zero_max_row && node.kind != .Replaced && style.size.height.isAuto() && style.min_size.height.isAuto()
@@ -9223,14 +9282,18 @@ fn td_buildTaffySubtree(
                 || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch));
             if (eff_a_stretch) {
                 style.min_size.height = taffy.Dimension.length(0.0);
+                if (style.overflow.y == .Visible) {
+                    style.overflow.y = .Hidden;
+                }
             }
         }
 
         // CSS Grid §6.1 / Writing Modes: When an orthogonal vertical-writing-mode grid item
-        // has `height: auto` and is stretched into a definite row track (e.g. `grid-auto-rows: 50px`),
+        // has `height: auto` and is stretched into a definite row track (e.g. `grid-auto-rows: 50px`
+        // or a single implicit `auto` row stretched to a definite grid height),
         // materialize its definite stretched height so vertical text wraps at the row track height
         // during column track sizing.
-        if (def_row && node.kind != .Replaced && style.size.height.isAuto()
+        if ((def_row || (parent_grid_flags & 64) != 0) && node.kind != .Replaced && style.size.height.isAuto()
             && !style.margin.top.isAuto() && !style.margin.bottom.isAuto())
         {
             const item_wm_g = td_getNodeWritingMode(ctx, if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node);
@@ -10514,6 +10577,8 @@ fn td_buildTaffySubtree(
             has_gp && gp_val.height_reverted_to_ua,
             parent_in_grid && (parent_grid_flags & 2) != 0,
             parent_in_grid && (parent_grid_flags & 64) != 0,
+            parent_in_grid && (parent_grid_flags & 4) != 0,
+            parent_in_grid && (parent_grid_flags & 8) != 0,
         )?;
     }
 
@@ -15589,27 +15654,45 @@ fn td_resolveGridPctItems(ctx: *TaffyDriverCtx): bool! {
             }
         }
         let item_changed = false;
-        if (pw := rec.pct_w) {
+        if (cw := rec.calc_w) {
+            mut_st.size.width = taffy.Dimension.length(cw.resolve(area_w));
+            item_changed = true;
+        } else if (pw := rec.pct_w) {
             mut_st.size.width = taffy.Dimension.length(pw * area_w);
             item_changed = true;
         }
-        if (pmw := rec.pct_min_w) {
+        if (cmw := rec.calc_min_w) {
+            mut_st.min_size.width = taffy.Dimension.length(cmw.resolve(area_w));
+            item_changed = true;
+        } else if (pmw := rec.pct_min_w) {
             mut_st.min_size.width = taffy.Dimension.length(pmw * area_w);
             item_changed = true;
         }
-        if (pmxw := rec.pct_max_w) {
+        if (cmxw := rec.calc_max_w) {
+            mut_st.max_size.width = taffy.Dimension.length(cmxw.resolve(area_w));
+            item_changed = true;
+        } else if (pmxw := rec.pct_max_w) {
             mut_st.max_size.width = taffy.Dimension.length(pmxw * area_w);
             item_changed = true;
         }
-        if (ph := rec.pct_h) {
+        if (ch := rec.calc_h) {
+            mut_st.size.height = taffy.Dimension.length(ch.resolve(area_h));
+            item_changed = true;
+        } else if (ph := rec.pct_h) {
             mut_st.size.height = taffy.Dimension.length(ph * area_h);
             item_changed = true;
         }
-        if (pmh := rec.pct_min_h) {
+        if (cmh := rec.calc_min_h) {
+            mut_st.min_size.height = taffy.Dimension.length(cmh.resolve(area_h));
+            item_changed = true;
+        } else if (pmh := rec.pct_min_h) {
             mut_st.min_size.height = taffy.Dimension.length(pmh * area_h);
             item_changed = true;
         }
-        if (pmxh := rec.pct_max_h) {
+        if (cmxh := rec.calc_max_h) {
+            mut_st.max_size.height = taffy.Dimension.length(cmxh.resolve(area_h));
+            item_changed = true;
+        } else if (pmxh := rec.pct_max_h) {
             mut_st.max_size.height = taffy.Dimension.length(pmxh * area_h);
             item_changed = true;
         }
