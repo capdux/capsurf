@@ -4058,7 +4058,25 @@ fn deHasCookieControlChars(s: []const u8): bool {
     * = argc;
     * = argv;
     * = magic;
+    if (!deIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const global = unsafe { func_data[0] };
+    const doc_proto = unsafe { func_data[1] };
+    if (deIsObj(doc_proto) && deSameObj(this_val, doc_proto)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (deHasOwnProp(ctx, global, this_val, "constructor")) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt: i32 = 0;
+    const nt_ok = JS_ToInt32(ctx, &nt, nt_v) == 0;
+    JS_FreeValue(ctx, nt_v);
+    if (!nt_ok || nt != 9) return webidlThrowTypeError(ctx, "Illegal invocation");
     const fn_val = JS_GetPropertyStr(ctx, global, "__capsurf_getOrCreateDocModelContext");
     defer JS_FreeValue(ctx, fn_val);
     if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
@@ -5661,16 +5679,18 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     JS_FreeValue(ctx, eval_xp);
 
     // modelContext
-    const mc_get = JS_NewCFunctionData2(ctx, qjs_de_doc_model_context_get, "get modelContext", 0, 0, 1, &ce_data);
+    let mc_data: [2]JSValue = [global, doc_proto];
+    const mc_get = JS_NewCFunctionData2(ctx, qjs_de_doc_model_context_get, "get modelContext", 0, 0, 2, &mc_data);
     deDefineGetSet(ctx, doc_proto, "modelContext", mc_get, jsUndefined(), JS_PROP_CONFIGURABLE);
 }
 
 fn deInstallGlobalDocBindings(ctx: *JSContext, global: JSValue, doc_proto: JSValue, gdoc: JSValue) {
     let gdata: [1]JSValue = [global];
+    let mc_gdata: [2]JSValue = [global, doc_proto];
 
     const cur_mc = JS_GetPropertyStr(ctx, gdoc, "modelContext");
     if (!jsToBool(ctx, cur_mc)) {
-        const mc_get = JS_NewCFunctionData2(ctx, qjs_de_doc_model_context_get, "get modelContext", 0, 0, 1, &gdata);
+        const mc_get = JS_NewCFunctionData2(ctx, qjs_de_doc_model_context_get, "get modelContext", 0, 0, 2, &mc_gdata);
         deDefineGetSet(ctx, gdoc, "modelContext", mc_get, jsUndefined(), JS_PROP_CONFIGURABLE);
     }
     JS_FreeValue(ctx, cur_mc);

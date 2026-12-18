@@ -656,10 +656,11 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             i += 1;
             continue;
         };
-        if (cp == 0x00AD || cp == 0x034F || (cp >= 0x180B && cp <= 0x180E) || cp == 0x200B ||
+        if (cp == 0x00AD || cp == 0x034F || cp == 0x115F || cp == 0x1160 ||
+            cp == 0x17B4 || cp == 0x17B5 || (cp >= 0x180B && cp <= 0x180E) || cp == 0x200B ||
             (cp >= 0x2060 && cp <= 0x2064) || (cp >= 0x206A && cp <= 0x206F) ||
-            (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF ||
-            (cp >= 0xE0100 && cp <= 0xE01EF)) {
+            (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF || cp == 0xFFA0 ||
+            (cp >= 0x1D173 && cp <= 0x1D17A) || (cp >= 0xE0100 && cp <= 0xE01EF)) {
             // UTS46 ignored code points
         } else if (cp == 0x3002 || cp == 0xFF0E || cp == 0xFF61) {
             out.append(alloc, '.') catch {};
@@ -880,7 +881,7 @@ fn isDisallowedIdnaCp(cp: u32): bool {
     if (cp > 0x10FFFF) return true;
     if (cp >= 0xFDD0 && cp <= 0xFDEF) return true;
     if ((cp >= 0xFFF9 && cp <= 0xFFFD) || (cp & 0xFFFF) >= 0xFFFE) return true;
-    if ((cp >= 0x32C00 && cp <= 0xDFFFF) || (cp >= 0xF0000 && cp <= 0x10FFFF)) return true;
+    if (cp >= 0x32C00 && cp <= 0x10FFFF) return true;
     if (isMathAlphaCn(cp)) return true;
     if (cp == 0x10BC0 || cp == 0x10D67 || cp == 0x10E06 || cp == 0x10E09 || cp == 0x10E11 ||
         cp == 0x110BD || cp == 0x110CD || cp == 0x114DD || (cp >= 0x13430 && cp <= 0x1343F) ||

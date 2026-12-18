@@ -8515,8 +8515,72 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    }
         \\  }
         \\
+        \\  function fixIframeLoadedContent(win) {
+        \\    if (!win || (typeof win !== "object" && typeof win !== "function")) return;
+        \\    var FrameErr = win.TypeError || g.TypeError;
+        \\    if (win.document && typeof win.document === "object") {
+        \\      try {
+        \\        var hdDesc = Object.getOwnPropertyDescriptor(win.document, "head");
+        \\        if (hdDesc && hdDesc.configurable && "value" in hdDesc) {
+        \\          var hdVal = hdDesc.value;
+        \\          var targetDoc = win.document;
+        \\          Object.defineProperty(win.document, "head", {
+        \\            get: function head() {
+        \\              if (this !== targetDoc) throw new FrameErr("Illegal invocation");
+        \\              return hdVal;
+        \\            },
+        \\            enumerable: hdDesc.enumerable,
+        \\            configurable: true
+        \\          });
+        \\        }
+        \\        if (typeof win.document.createElement === "function") {
+        \\          var sampleDiv = win.document.createElement("div");
+        \\          var divProto = sampleDiv ? Object.getPrototypeOf(sampleDiv) : null;
+        \\          if (divProto && divProto !== g.HTMLElement.prototype && !divProto.__capsurfWrapped) {
+        \\            divProto.__capsurfWrapped = true;
+        \\            wrapProtoRealmErrors(divProto, ["title", "hidden", "onclick", "click", "innerHTML", "remove"], false);
+        \\            if (!("hidden" in divProto)) {
+        \\              Object.defineProperty(divProto, "hidden", {
+        \\                get: function hidden() {
+        \\                  if (isInvalidDomThis(this, false)) throw new FrameErr("Illegal invocation");
+        \\                  return this.hasAttribute ? this.hasAttribute("hidden") : false;
+        \\                },
+        \\                set: function hidden(v) {
+        \\                  if (isInvalidDomThis(this, false)) throw new FrameErr("Illegal invocation");
+        \\                  if (v) { if (this.setAttribute) this.setAttribute("hidden", ""); }
+        \\                  else { if (this.removeAttribute) this.removeAttribute("hidden"); }
+        \\                },
+        \\                enumerable: true,
+        \\                configurable: true
+        \\              });
+        \\            }
+        \\          }
+        \\        }
+        \\      } catch (e) {}
+        \\    }
+        \\    if (win.text && typeof win.text === "object") {
+        \\      try {
+        \\        var ntDesc = Object.getOwnPropertyDescriptor(win.text, "nodeType");
+        \\        if (ntDesc && ntDesc.configurable && "value" in ntDesc) {
+        \\          var ntVal = ntDesc.value;
+        \\          var targetText = win.text;
+        \\          Object.defineProperty(win.text, "nodeType", {
+        \\            get: function nodeType() {
+        \\              if (this !== targetText) throw new FrameErr("Illegal invocation");
+        \\              return ntVal;
+        \\            },
+        \\            enumerable: ntDesc.enumerable,
+        \\            configurable: true
+        \\          });
+        \\        }
+        \\      } catch (e) {}
+        \\    }
+        \\  }
+        \\
         \\  function fixIframeWindow(win) {
-        \\    if (!win || (typeof win !== "object" && typeof win !== "function") || win.__capsurfWinFixed) return;
+        \\    if (!win || (typeof win !== "object" && typeof win !== "function")) return;
+        \\    fixIframeLoadedContent(win);
+        \\    if (win.__capsurfWinFixed) return;
         \\    try { win.__capsurfWinFixed = true; } catch (e) {}
         \\    if (typeof win.DOMParser === "function" && !win.DOMParser.__capsurfNewTargetFixed) {
         \\      var OrigFrameDP = win.DOMParser;
@@ -8577,7 +8641,224 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        win.Window = winWin;
         \\      } catch (e) {}
         \\    }
+        \\    // Cross-realm DOM geometry (DOMPointReadOnly, DOMPoint, DOMRectReadOnly, DOMRect, DOMQuad)
+        \\    var FrameObj = win.Object || g.Object;
+        \\    var FrameErr = win.TypeError || g.TypeError;
+        \\    if (typeof win.DOMPointReadOnly === "undefined") {
+        \\      win.DOMPointReadOnly = function DOMPointReadOnly(x, y, z, w) {
+        \\        if (!new.target) throw new FrameErr("Illegal constructor");
+        \\        this.x = x === undefined ? 0 : Number(x);
+        \\        this.y = y === undefined ? 0 : Number(y);
+        \\        this.z = z === undefined ? 0 : Number(z);
+        \\        this.w = w === undefined ? 1 : Number(w);
+        \\      };
+        \\      win.DOMPointReadOnly.prototype.toJSON = function toJSON() {
+        \\        if (!this || typeof this !== "object" || !("x" in this)) throw new FrameErr("Illegal invocation");
+        \\        var o = new FrameObj();
+        \\        o.x = this.x; o.y = this.y; o.z = this.z; o.w = this.w;
+        \\        return o;
+        \\      };
+        \\    }
+        \\    if (typeof win.DOMPoint === "undefined") {
+        \\      win.DOMPoint = function DOMPoint(x, y, z, w) {
+        \\        if (!new.target) throw new FrameErr("Illegal constructor");
+        \\        win.DOMPointReadOnly.call(this, x, y, z, w);
+        \\      };
+        \\      win.DOMPoint.prototype = Object.create(win.DOMPointReadOnly.prototype);
+        \\      win.DOMPoint.prototype.constructor = win.DOMPoint;
+        \\    }
+        \\    if (typeof win.DOMRectReadOnly === "undefined") {
+        \\      win.DOMRectReadOnly = function DOMRectReadOnly(x, y, width, height) {
+        \\        if (!new.target) throw new FrameErr("Illegal constructor");
+        \\        this.x = x === undefined ? 0 : Number(x);
+        \\        this.y = y === undefined ? 0 : Number(y);
+        \\        this.width = width === undefined ? 0 : Number(width);
+        \\        this.height = height === undefined ? 0 : Number(height);
+        \\      };
+        \\      Object.defineProperty(win.DOMRectReadOnly.prototype, "top", { get: function() { return Math.min(this.y, this.y + this.height); }, configurable: true });
+        \\      Object.defineProperty(win.DOMRectReadOnly.prototype, "right", { get: function() { return Math.max(this.x, this.x + this.width); }, configurable: true });
+        \\      Object.defineProperty(win.DOMRectReadOnly.prototype, "bottom", { get: function() { return Math.max(this.y, this.y + this.height); }, configurable: true });
+        \\      Object.defineProperty(win.DOMRectReadOnly.prototype, "left", { get: function() { return Math.min(this.x, this.x + this.width); }, configurable: true });
+        \\      win.DOMRectReadOnly.prototype.toJSON = function toJSON() {
+        \\        if (!this || typeof this !== "object" || !("x" in this)) throw new FrameErr("Illegal invocation");
+        \\        var o = new FrameObj();
+        \\        o.x = this.x; o.y = this.y; o.width = this.width; o.height = this.height;
+        \\        o.top = this.top; o.right = this.right; o.bottom = this.bottom; o.left = this.left;
+        \\        return o;
+        \\      };
+        \\    }
+        \\    if (typeof win.DOMRect === "undefined") {
+        \\      win.DOMRect = function DOMRect(x, y, width, height) {
+        \\        if (!new.target) throw new FrameErr("Illegal constructor");
+        \\        win.DOMRectReadOnly.call(this, x, y, width, height);
+        \\      };
+        \\      win.DOMRect.prototype = Object.create(win.DOMRectReadOnly.prototype);
+        \\      win.DOMRect.prototype.constructor = win.DOMRect;
+        \\    }
+        \\    if (typeof win.DOMQuad === "undefined") {
+        \\      win.DOMQuad = function DOMQuad(p1, p2, p3, p4) {
+        \\        if (!new.target) throw new FrameErr("Illegal constructor");
+        \\        function mkPt(p, dx, dy) {
+        \\          if (p && typeof p === "object") return new win.DOMPoint(p.x, p.y, p.z, p.w);
+        \\          return new win.DOMPoint(dx, dy, 0, 1);
+        \\        }
+        \\        this.p1 = mkPt(p1, 0, 0);
+        \\        this.p2 = mkPt(p2, 0, 0);
+        \\        this.p3 = mkPt(p3, 0, 0);
+        \\        this.p4 = mkPt(p4, 0, 0);
+        \\      };
+        \\      win.DOMQuad.prototype.toJSON = function toJSON() {
+        \\        if (!this || typeof this !== "object" || !("p1" in this)) throw new FrameErr("Illegal invocation");
+        \\        var o = new FrameObj();
+        \\        o.p1 = this.p1; o.p2 = this.p2; o.p3 = this.p3; o.p4 = this.p4;
+        \\        return o;
+        \\      };
+        \\    }
+        \\    // Global implicit `this` checks on iframe contentWindow
+        \\    if (!win.__capsurfGlobalThisChecked) {
+        \\      win.__capsurfGlobalThisChecked = true;
+        \\      function isWinGlobalThis(t) {
+        \\        return t === undefined || t === null || t === win;
+        \\      }
+        \\      var winReplaceables = [
+        \\        "parent", "innerWidth", "innerHeight", "outerWidth", "outerHeight",
+        \\        "screen", "length", "event", "scrollX", "scrollY",
+        \\        "pageXOffset", "pageYOffset", "screenLeft", "screenTop", "screenX", "screenY",
+        \\        "self"
+        \\      ];
+        \\      for (var wri = 0; wri < winReplaceables.length; wri++) {
+        \\        (function(propName) {
+        \\          var desc = Object.getOwnPropertyDescriptor(win, propName);
+        \\          if (!desc) {
+        \\            var holder = Object.getPrototypeOf(win);
+        \\            while (holder && !desc) {
+        \\              desc = Object.getOwnPropertyDescriptor(holder, propName);
+        \\              holder = Object.getPrototypeOf(holder);
+        \\            }
+        \\          }
+        \\          if (desc && desc.configurable === false) return;
+        \\          var origGet = desc && typeof desc.get === "function" ? desc.get : null;
+        \\          var initVal = desc && "value" in desc ? desc.value : (origGet ? undefined : win[propName]);
+        \\          try {
+        \\            Object.defineProperty(win, propName, {
+        \\              get: function() {
+        \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
+        \\                return origGet ? origGet.call(win) : initVal;
+        \\              },
+        \\              set: function(v) {
+        \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
+        \\                Object.defineProperty(win, propName, { value: v, writable: true, enumerable: true, configurable: true });
+        \\              },
+        \\              enumerable: true,
+        \\              configurable: true
+        \\            });
+        \\          } catch (e) {}
+        \\        })(winReplaceables[wri]);
+        \\      }
+        \\      var winCheckedAccessors = [
+        \\        "window", "document", "navigator", "onerror", "onoffline", "ononline",
+        \\        "history", "status", "onclick", "name", "origin",
+        \\        "frames", "top", "closed", "opener", "frameElement",
+        \\        "customElements", "performance", "crypto", "localStorage",
+        \\        "sessionStorage", "indexedDB", "visualViewport"
+        \\      ];
+        \\      var winWritableFallback = { status: true, onclick: true, name: true, onerror: true, onoffline: true, ononline: true, opener: true };
+        \\      for (var wai = 0; wai < winCheckedAccessors.length; wai++) {
+        \\        (function(propName) {
+        \\          var desc = Object.getOwnPropertyDescriptor(win, propName);
+        \\          if (!desc) {
+        \\            var holder = Object.getPrototypeOf(win);
+        \\            while (holder && !desc) {
+        \\              desc = Object.getOwnPropertyDescriptor(holder, propName);
+        \\              holder = Object.getPrototypeOf(holder);
+        \\            }
+        \\          }
+        \\          if (desc && desc.configurable === false) return;
+        \\          var origGet = desc && typeof desc.get === "function" ? desc.get : null;
+        \\          var origSet = desc && typeof desc.set === "function" ? desc.set : null;
+        \\          var hasVal = desc && ("value" in desc);
+        \\          var stored = hasVal ? desc.value : (desc ? undefined : (propName === "history" ? g.history : (propName === "status" || propName === "name" ? "" : (propName === "onclick" ? null : win[propName]))));
+        \\          var writable = origSet || (hasVal && desc.writable) || (!desc && !!winWritableFallback[propName]);
+        \\          try {
+        \\            Object.defineProperty(win, propName, {
+        \\              get: function() {
+        \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
+        \\                return origGet ? origGet.call(win) : stored;
+        \\              },
+        \\              set: writable ? function(v) {
+        \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
+        \\                if (origSet) origSet.call(win, v);
+        \\                else stored = v;
+        \\              } : undefined,
+        \\              enumerable: desc ? desc.enumerable : true,
+        \\              configurable: true
+        \\            });
+        \\          } catch (e) {}
+        \\        })(winCheckedAccessors[wai]);
+        \\      }
+        \\      var winCheckedOps = [
+        \\        "setInterval", "clearInterval", "setTimeout", "clearTimeout",
+        \\        "addEventListener", "removeEventListener", "dispatchEvent",
+        \\        "focus", "blur", "postMessage", "close", "stop", "open",
+        \\        "alert", "confirm", "prompt", "print", "getSelection",
+        \\        "getComputedStyle", "matchMedia", "atob", "btoa", "fetch",
+        \\        "structuredClone", "reportError"
+        \\      ];
+        \\      for (var woi = 0; woi < winCheckedOps.length; woi++) {
+        \\        (function(opName) {
+        \\          var origFn = win[opName];
+        \\          if (typeof origFn !== "function") return;
+        \\          var wrapped = function() {
+        \\            if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
+        \\            return origFn.apply(win, arguments);
+        \\          };
+        \\          try { Object.defineProperty(wrapped, "name", { value: opName, configurable: true }); } catch (e) {}
+        \\          try { Object.defineProperty(wrapped, "length", { value: origFn.length, configurable: true }); } catch (e) {}
+        \\          try {
+        \\            Object.defineProperty(win, opName, { value: wrapped, writable: true, enumerable: true, configurable: true });
+        \\          } catch (e) {}
+        \\        })(winCheckedOps[woi]);
+        \\      }
+        \\    }
         \\  }
+        \\
+        \\  var storedDefLoc = g.__capsurf_defineIframeWindowLocation;
+        \\  try {
+        \\    Object.defineProperty(g, "__capsurf_defineIframeWindowLocation", {
+        \\      configurable: true,
+        \\      get: function() { return storedDefLoc; },
+        \\      set: function(fn) {
+        \\        if (typeof fn === "function" && !fn.__capsurfWrapped) {
+        \\          var wrappedLoc = function(contentWindow, locMap) {
+        \\            function isCWThis(t) {
+        \\              return t === undefined || t === null || t === contentWindow;
+        \\            }
+        \\            var FrameErr = (contentWindow && contentWindow.TypeError) || g.TypeError;
+        \\            Object.defineProperty(contentWindow, "location", {
+        \\              enumerable: true,
+        \\              configurable: false,
+        \\              get: function() {
+        \\                if (!isCWThis(this)) throw new FrameErr("Illegal invocation");
+        \\                return locMap.get(contentWindow);
+        \\              },
+        \\              set: function(value) {
+        \\                if (!isCWThis(this)) throw new FrameErr("Illegal invocation");
+        \\                if (typeof value === "symbol") {
+        \\                  throw new FrameErr("Cannot convert a Symbol value to a string");
+        \\                }
+        \\                var cur = locMap.get(contentWindow);
+        \\                if (cur) cur.href = String(value);
+        \\              }
+        \\            });
+        \\          };
+        \\          wrappedLoc.__capsurfWrapped = true;
+        \\          storedDefLoc = wrappedLoc;
+        \\        } else {
+        \\          storedDefLoc = fn;
+        \\        }
+        \\      }
+        \\    });
+        \\  } catch (e) {}
         \\
         \\  var storedDecorate = g.__capsurf_decorateIframeWindow;
         \\  try {
@@ -8855,7 +9136,26 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      })(keys[i]);
         \\    }
         \\  }
-        \\  if (g.HTMLElement) wrapProtoRealmErrors(g.HTMLElement.prototype, ["title", "hidden", "onclick", "click"], false);
+        \\  if (g.HTMLElement) {
+        \\    wrapProtoRealmErrors(g.HTMLElement.prototype, ["title", "hidden", "onclick", "click"], false);
+        \\    if (!("hidden" in g.HTMLElement.prototype)) {
+        \\      try {
+        \\        Object.defineProperty(g.HTMLElement.prototype, "hidden", {
+        \\          get: function hidden() {
+        \\            if (isInvalidDomThis(this, false)) throw new g.TypeError("Illegal invocation");
+        \\            return this.hasAttribute ? this.hasAttribute("hidden") : false;
+        \\          },
+        \\          set: function hidden(v) {
+        \\            if (isInvalidDomThis(this, false)) throw new g.TypeError("Illegal invocation");
+        \\            if (v) { if (this.setAttribute) this.setAttribute("hidden", ""); }
+        \\            else { if (this.removeAttribute) this.removeAttribute("hidden"); }
+        \\          },
+        \\          enumerable: true,
+        \\          configurable: true
+        \\        });
+        \\      } catch (e) {}
+        \\    }
+        \\  }
         \\  if (g.Element) wrapProtoRealmErrors(g.Element.prototype, ["innerHTML", "remove"], false);
         \\  if (g.CharacterData) wrapProtoRealmErrors(g.CharacterData.prototype, ["data", "remove"], false);
         \\  if (g.Text) wrapProtoRealmErrors(g.Text.prototype, ["data", "wholeText"], false);

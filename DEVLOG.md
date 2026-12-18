@@ -644,3 +644,11 @@
   - `src/eval/wpt_native_runner.cp`：接入 `JS_SetDynamicImportFunc` 与微任务化 `URL.revokeObjectURL`（`blob-url.any.html` **6/6 PASS**）。
   - `src/js/impl/element_ext_impl.cp` & `src/js/dom_binding.cp`：1/64px 亚像素反量化与 flex 折叠表格宽度修正。
 - **验证**：6/6 冒烟 0 回退；总计 **`+1 PASS, +542 subtests -> 11,006 / 11,795 = 93.3%`（`FAIL = 789`，Subtests PASS `1,652,630`）**！
+
+### Phase 1867 (2026-12-18)
+- **目标**：攻克 `url/IdnaTestV2.any.html` 2671/2671 满贯、WebIDL 跨 realm 与 `CSS2/tables/`。
+- **关键修复**：
+  - `src/js/impl/url_impl.cp`：补齐 Plane 14 拦截与 UTS46 ignored 码点（`url/IdnaTestV2.any.html` **2671/2671 (100% SLAM!)**，`toascii` **784/784** 0 回退）。
+  - `src/js/impl/window_tail_globals_impl.cp`：iframe `DOMPoint`/`DOMRect`/`DOMQuad` `toJSON()` 与跨 realm 全局接收者校验（`default-toJSON-cross-realm.html` **2/2 PASS**，`global-object-implicit-this-value-cross-realm.html` `0→3/6`）。
+  - `src/layout/taffy_driver.cp` & `src/js/impl/index_doc_ext_impl.cp`：匿名单元格基线、`colspan` 列折叠与 `Document.prototype.modelContext` 原型校验。
+- **验证**：7/7 冒烟 0 回归；总计 **`+2 PASS, +52 subtests -> 11,008 / 11,795 = 93.3%`（`FAIL = 787`，Subtests PASS `1,652,682`）**！

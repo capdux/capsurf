@@ -7839,9 +7839,20 @@ fn td_applyTableVisibilityCollapse(
                 if (c_tid != NULL_TAFFY_NODE) {
                     if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                         if (c_style_val.colspan > 1) cs = @as(usize, c_style_val.colspan);
-                        if (cs == 1 && col_collapsed[cur_col]) {
+                        let collapsed_cnt: usize = 0;
+                        let span_i: usize = 0;
+                        while (span_i < cs && (cur_col + span_i) < col_count) : (span_i += 1) {
+                            if (col_collapsed[cur_col + span_i]) {
+                                collapsed_cnt += 1;
+                            }
+                        }
+                        if (collapsed_cnt > 0) {
                             let ns = c_style_val;
-                            ns.display = .None;
+                            if (collapsed_cnt >= cs) {
+                                ns.display = .None;
+                            } else {
+                                ns.colspan = @as(u16, @intCast(cs - collapsed_cnt));
+                            }
                             td_setStylePreservingTracks(ctx, c_tid, ns)?;
                         }
                     }
@@ -10957,6 +10968,35 @@ fn td_buildTaffySubtree(
                         td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                     }
                 }
+            }
+        } else {
+            let ic_id = node.first_child;
+            while (ic_id != NULL_BOX_ID) {
+                const ic_node = &ctx.box_tree.nodes.items[@as(usize, ic_id)];
+                if (ic_node.style.display == .Inline && ic_node.kind != .Replaced && !ic_node.style.position.isOutOfFlow()) {
+                    const ic_tid = ctx.box_to_taffy.items[@as(usize, ic_id)];
+                    if (ic_tid != NULL_TAFFY_NODE) {
+                        if (ic_style_val := ctx.taffy_tree.style(ic_tid) catch null) {
+                            let ic_style = ic_style_val;
+                            if (ic_style.max_size.width.isAuto()) {
+                                ic_style.max_size.width = taffy.Dimension.percent(1.0);
+                                td_setStylePreservingTracks(ctx, ic_tid, ic_style)?;
+                            }
+                        }
+                    }
+                } else if (ic_node.kind == .Replaced && !ic_node.style.position.isOutOfFlow()) {
+                    const ic_tid = ctx.box_to_taffy.items[@as(usize, ic_id)];
+                    if (ic_tid != NULL_TAFFY_NODE) {
+                        if (ic_style_val := ctx.taffy_tree.style(ic_tid) catch null) {
+                            let ic_style = ic_style_val;
+                            if (ic_style.flex_shrink != 0.0) {
+                                ic_style.flex_shrink = 0.0;
+                                td_setStylePreservingTracks(ctx, ic_tid, ic_style)?;
+                            }
+                        }
+                    }
+                }
+                ic_id = ic_node.next_sibling;
             }
         }
         const cell_row_tid = ctx.taffy_tree.newWithChildren(cell_row_style, child_taffy_ids.items)?;
@@ -16811,7 +16851,7 @@ fn td_applyTableCellBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         while (cid != NULL_BOX_ID && @as(usize, cid) < total_boxes && cell_count < 64) {
             const c_node = &ctx.box_tree.nodes.items[@as(usize, cid)];
             if ((c_node.kind == .TableCell || c_node.style.display == .TableCell) && !c_node.style.out_of_flow) {
-                let is_baseline = false;
+                let is_baseline = (c_node.dom_node == NULL_NODE);
                 if (cv := td_getComputedValues(ctx.styles, c_node.dom_node)) {
                     is_baseline = (cv.text_extra.vertical_align == .Baseline);
                 }

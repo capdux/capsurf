@@ -773,3 +773,11 @@
   - Integrated `JS_SetDynamicImportFunc` (`wptNativeDynamicImport`) and microtask-deferred `URL.revokeObjectURL` (`module/dynamic-import/blob-url.any.html` **5/6 → 6/6 PASS**).
 - `src/js/impl/element_ext_impl.cp` & `src/js/dom_binding.cp`:
   - Added `extTryUnquantizeSubpixelSize` for 1/64px fixed-point scroll metrics and flex collapsed-table `base_cw` adjustment.
+
+## Phase 1867 (2026-12-18) — **93.3% (`11,008 / 11,795`, `FAIL = 787`, `+2 PASS`, `+52 subtests`, 0 reg)**
+- `src/js/impl/url_impl.cp`:
+  - Extended `isDisallowedIdnaCp` across Plane 14 (`0x32C00..0x10FFFF`) and added `U+115F`/`U+1160`/`U+17B4`/`U+17B5`/`U+FFA0`/`U+1D173..0x1D17A` to UTS46 ignored codepoints (`url/IdnaTestV2.any.html` **2624/2671 → 2671/2671 PASS (100%)**, `url/toascii` **784/784 PASS**).
+- `src/js/impl/window_tail_globals_impl.cp`:
+  - Installed iframe `DOMPoint`/`DOMRect`/`DOMQuad` `toJSON()`, cross-realm `head`/`nodeType`/`hidden` getters, and iframe `Window` `[Replaceable]`/`location` receiver checks (`default-toJSON-cross-realm.html` **0/2 → 2/2 PASS**, `global-object-implicit-this-value-cross-realm.html` `0→3/6`).
+- `src/layout/taffy_driver.cp` & `src/js/impl/index_doc_ext_impl.cp`:
+  - Added anonymous `TableCell` baseline default, `TableCell` IFC flex-shrink/max-width constraints, multi-colspan `visibility: collapse`, and `Document.prototype.modelContext` prototype guard.
