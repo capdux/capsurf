@@ -403,3 +403,7 @@
 ### Phase 1828 (2026-12-18): HISTORIC `FAIL < 1,000` (`10,796/11,795 = 91.53%`, `FAIL = 999`)
 - **Editing (`editing_modelcontext_impl.cp`)**：`inserthtml`、`insertlinebreak` 双切片与 `inserttext?1-1000` 一举四连满分（`editing/run/` 跃升至 36/120），UTF-16/UTF-8 偏移转换与 W3C `canonicalSpaceSequence` 同步带动 `inserttext?1001-2000` 飙升至 959/1000 (+135)。
 - **UIEvents & DOM Core (`ui_events_impl.cp`, `node_dom_core_impl.cp`, `html_classes_batch2_impl.cp`)**：补全 `AltGraph`/`CapsLock` 与 WebIDL 参数/品牌校验，斩获 `uievents` +2 PASS 与 `dom/idlharness` +46 subtests，45/45 全量 31s 零回归。
+
+### Phase 1829 (2026-12-18): W3C `insertParagraph` + ShadowRoot XML `innerHTML` (`10,797/11,795 = 91.54%`, `FAIL = 998`)
+- **Editing (`editing_modelcontext_impl.cp`)**：全新实现 `performInsertParagraph` 推动 5 个切片跃升 +561 subtests（`?1-1000` 999/1000 仅差 1 项），并拿下 `shadow-dom/execcommand-insertList-in-shadow.html` PASS。
+- **Shadow DOM (`fragment_shadow_impl.cp`)**：XML `ShadowRoot.innerHTML` 保留祖先命名空间前缀（`innerHTML-setter.xhtml` 1→3/4）；另发现 `dom_binding.cp:2128` `applyShadowRootStyles` 遗漏 `scope_shadow_root = sr_nid`，已排入 Phase 1830 立即收割。

@@ -2107,9 +2107,248 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
     return jsNewString(ctx, buf.items);
 }
 
+fn fsAppendXmlEscapedAttr(alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8), s: []const u8) {
+    for (ch of s) {
+        if (ch == '&') {
+            out.appendSlice(alloc, "&amp;") catch {};
+        } else if (ch == '<') {
+            out.appendSlice(alloc, "&lt;") catch {};
+        } else if (ch == '"') {
+            out.appendSlice(alloc, "&quot;") catch {};
+        } else {
+            out.append(alloc, ch) catch {};
+        }
+    }
+}
+
+fn fsHasSeenXmlns(seen: []const []u8, name: []const u8): bool {
+    for (item of seen) {
+        if (std.mem.eql(u8, item, name)) return true;
+    }
+    return false;
+}
+
+fn fsCollectAncestorXmlns(ctx: *JSContext, host: JSValue, alloc: std.mem.Allocator, out: *std.ArrayListUnmanaged(u8)) {
+    let seen = std.ArrayListUnmanaged([]u8).empty;
+    defer {
+        for (item of seen.items) alloc.free(item);
+        seen.deinit(alloc);
+    }
+
+    let cur = JS_DupValue(ctx, host);
+    let hops: u32 = 0;
+    while (cur.tag == JS_TAG_OBJECT && hops < 64) : (hops += 1) {
+        if (fsGetIntProp(ctx, cur, "nodeType", 0) == ELEMENT_NODE) {
+            const attrs = JS_GetPropertyStr(ctx, cur, "attributes");
+            if (attrs.tag == JS_TAG_OBJECT) {
+                const alen = fsGetIntProp(ctx, attrs, "length", 0);
+                let ai: i32 = 0;
+                while (ai < alen) : (ai += 1) {
+                    const attr = JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(ai)));
+                    if (attr.tag == JS_TAG_OBJECT) {
+                        const nv = JS_GetPropertyStr(ctx, attr, "name");
+                        if (ns_name := fsValToAllocSlice(ctx, nv, alloc)) {
+                            const is_xmlns = std.mem.eql(u8, ns_name, "xmlns") ||
+                                (ns_name.len > 6 && std.mem.eql(u8, ns_name[0..6], "xmlns:"));
+                            if (is_xmlns && !fsHasSeenXmlns(seen.items, ns_name)) {
+                                seen.append(alloc, ns_name) catch {
+                                    alloc.free(ns_name);
+                                };
+                                const vv = JS_GetPropertyStr(ctx, attr, "value");
+                                const ns_val = fsValToAllocSlice(ctx, vv, alloc) orelse (alloc.alloc(u8, 0) catch "");
+                                JS_FreeValue(ctx, vv);
+                                out.append(alloc, ' ') catch {};
+                                out.appendSlice(alloc, ns_name) catch {};
+                                out.appendSlice(alloc, "=\"") catch {};
+                                fsAppendXmlEscapedAttr(alloc, out, ns_val);
+                                out.append(alloc, '"') catch {};
+                                if (ns_val.len > 0) alloc.free(ns_val);
+                            } else {
+                                alloc.free(ns_name);
+                            }
+                        }
+                        JS_FreeValue(ctx, nv);
+                    }
+                    JS_FreeValue(ctx, attr);
+                }
+            }
+            JS_FreeValue(ctx, attrs);
+        }
+        const next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+
+    if (!fsHasSeenXmlns(seen.items, "xmlns") && host.tag == JS_TAG_OBJECT) {
+        const pfx_v = JS_GetPropertyStr(ctx, host, "prefix");
+        const has_pfx = pfx_v.tag == JS_TAG_STRING;
+        let pfx_nonempty = false;
+        if (has_pfx) {
+            if (ps := fsValToAllocSlice(ctx, pfx_v, alloc)) {
+                pfx_nonempty = ps.len > 0;
+                alloc.free(ps);
+            }
+        }
+        JS_FreeValue(ctx, pfx_v);
+        if (!pfx_nonempty) {
+            const ns_v = JS_GetPropertyStr(ctx, host, "namespaceURI");
+            if (ns_v.tag == JS_TAG_STRING) {
+                if (ns_s := fsValToAllocSlice(ctx, ns_v, alloc)) {
+                    if (ns_s.len > 0) {
+                        out.appendSlice(alloc, " xmlns=\"") catch {};
+                        fsAppendXmlEscapedAttr(alloc, out, ns_s);
+                        out.append(alloc, '"') catch {};
+                    }
+                    alloc.free(ns_s);
+                }
+            }
+            JS_FreeValue(ctx, ns_v);
+        }
+    }
+}
+
 @c fn qjs_sr_set_inner_html(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = getShadowRootData(this_val) orelse return webidlThrowTypeError(ctx, "Illegal invocation");
     const val = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "");
+
+    const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    const doc = fsResolveDoc(ctx, owner_doc);
+    JS_FreeValue(ctx, owner_doc);
+    defer JS_FreeValue(ctx, doc);
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const alloc = std.heap.c_allocator;
+    let is_xml_doc = false;
+    if (doc.tag == JS_TAG_OBJECT) {
+        const ct_v = JS_GetPropertyStr(ctx, doc, "contentType");
+        if (ct_s := fsValToAllocSlice(ctx, ct_v, alloc)) {
+            if (ct_s.len > 0 && !std.mem.eql(u8, ct_s, "text/html")) {
+                is_xml_doc = true;
+            }
+            alloc.free(ct_s);
+        }
+        JS_FreeValue(ctx, ct_v);
+    }
+
+    if (is_xml_doc) {
+        let markup: []u8 = "";
+        let markup_owned = false;
+        if (!jsIsNull(val) && !jsIsUndefined(val)) {
+            if (ms := fsValToAllocSlice(ctx, val, alloc)) {
+                markup = ms;
+                markup_owned = true;
+            }
+        }
+        defer if (markup_owned) alloc.free(markup);
+
+        let parsed_root = jsNull();
+        defer JS_FreeValue(ctx, parsed_root);
+
+        if (markup.len > 0) {
+            const host = JS_GetPropertyStr(ctx, this_val, "host");
+            defer JS_FreeValue(ctx, host);
+
+            let wrapped = std.ArrayListUnmanaged(u8).empty;
+            defer wrapped.deinit(alloc);
+            wrapped.appendSlice(alloc, "<__capsurf_xml_frag") catch {};
+            fsCollectAncestorXmlns(ctx, host, alloc, &wrapped);
+            wrapped.append(alloc, '>') catch {};
+            wrapped.appendSlice(alloc, markup) catch {};
+            wrapped.appendSlice(alloc, "</__capsurf_xml_frag>") catch {};
+
+            const dp_ctor = JS_GetPropertyStr(ctx, global, "DOMParser");
+            defer JS_FreeValue(ctx, dp_ctor);
+            if (JS_IsFunction(ctx, dp_ctor)) {
+                let dummy: [1]JSValue = [jsUndefined()];
+                const dp = unsafe { JS_CallConstructor(ctx, dp_ctor, 0, @ptrCast(&dummy[0])) };
+                defer JS_FreeValue(ctx, dp);
+                if (jsIsException(dp)) return dp;
+                const w_js = jsNewString(ctx, wrapped.items);
+                const mime_js = jsNewString(ctx, "application/xml");
+                const pdoc = fsCallMethod2(ctx, dp, "parseFromString", w_js, mime_js);
+                JS_FreeValue(ctx, w_js);
+                JS_FreeValue(ctx, mime_js);
+                defer JS_FreeValue(ctx, pdoc);
+                if (jsIsException(pdoc)) return pdoc;
+
+                let has_err = false;
+                if (pdoc.tag == JS_TAG_OBJECT) {
+                    const de = JS_GetPropertyStr(ctx, pdoc, "documentElement");
+                    if (de.tag == JS_TAG_OBJECT) {
+                        const ln_v = JS_GetPropertyStr(ctx, de, "localName");
+                        if (ln_s := fsValToAllocSlice(ctx, ln_v, alloc)) {
+                            if (std.mem.eql(u8, ln_s, "parsererror")) has_err = true;
+                            alloc.free(ln_s);
+                        }
+                        JS_FreeValue(ctx, ln_v);
+                        if (!has_err) {
+                            const pe_tag = jsNewString(ctx, "parsererror");
+                            const pe_list = fsCallMethod1(ctx, pdoc, "getElementsByTagName", pe_tag);
+                            JS_FreeValue(ctx, pe_tag);
+                            if (pe_list.tag == JS_TAG_OBJECT && fsGetIntProp(ctx, pe_list, "length", 0) > 0) {
+                                has_err = true;
+                            }
+                            if (jsIsException(pe_list)) fsClearException(ctx) else JS_FreeValue(ctx, pe_list);
+                        }
+                        if (!has_err) {
+                            parsed_root = de;
+                        } else {
+                            JS_FreeValue(ctx, de);
+                        }
+                    } else {
+                        JS_FreeValue(ctx, de);
+                        has_err = true;
+                    }
+                } else {
+                    has_err = true;
+                }
+                if (has_err) {
+                    return webidlThrowDOMException(ctx, "The provided markup is not well-formed XML.", "SyntaxError");
+                }
+            }
+        }
+
+        let guard_x: i32 = 0;
+        while (guard_x < 10000) : (guard_x += 1) {
+            const fc = JS_GetPropertyStr(ctx, this_val, "firstChild");
+            if (fc.tag != JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, fc);
+                break;
+            }
+            const rm = fsCallMethod1(ctx, this_val, "removeChild", fc);
+            JS_FreeValue(ctx, fc);
+            if (jsIsException(rm)) return rm;
+            JS_FreeValue(ctx, rm);
+        }
+
+        if (parsed_root.tag == JS_TAG_OBJECT) {
+            let guard_x2: i32 = 0;
+            while (guard_x2 < 10000) : (guard_x2 += 1) {
+                const ch = JS_GetPropertyStr(ctx, parsed_root, "firstChild");
+                if (ch.tag != JS_TAG_OBJECT) {
+                    JS_FreeValue(ctx, ch);
+                    break;
+                }
+                const rm = fsCallMethod1(ctx, parsed_root, "removeChild", ch);
+                if (jsIsException(rm)) fsClearException(ctx);
+                JS_FreeValue(ctx, rm);
+
+                if (doc.tag == JS_TAG_OBJECT) {
+                    const adopt = fsCallMethod1(ctx, doc, "adoptNode", ch);
+                    if (jsIsException(adopt)) fsClearException(ctx);
+                    JS_FreeValue(ctx, adopt);
+                }
+                const app = fsCallMethod1(ctx, this_val, "appendChild", ch);
+                JS_FreeValue(ctx, ch);
+                if (jsIsException(app)) return app;
+                JS_FreeValue(ctx, app);
+            }
+        }
+        return jsUndefined();
+    }
 
     let guard: i32 = 0;
     while (guard < 10000) : (guard += 1) {
@@ -2123,14 +2362,6 @@ fn getShadowRootData(val: JSValue): (*ShadowRootData)? {
         if (jsIsException(rm)) return rm;
         JS_FreeValue(ctx, rm);
     }
-
-    const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    const doc = fsResolveDoc(ctx, owner_doc);
-    JS_FreeValue(ctx, owner_doc);
-    defer JS_FreeValue(ctx, doc);
-
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
 
     let temp = jsNull();
     const native_create = JS_GetPropertyStr(ctx, global, "__capsurf_native_createElement");
