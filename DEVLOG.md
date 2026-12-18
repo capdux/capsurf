@@ -486,3 +486,11 @@
   - `src/layout/taffy_driver.cp`：垂直写作模式 Flex lowering 强制 `style.direction = .Ltr`，一举全清 `static-position/` 6/6（`2/8 -> 8/8 = 100%`）；新增 `td_layoutPagedRowFlexboxes`（并跳过嵌套 flex 避免影响 `082a..d-print`），`/css/css-break/flexbox/` 推进至 `38/39 = 97.4%`（`+4`）。
   - `src/js/impl/events_core_impl.cp` + `src/js/impl/window_tail_globals_impl.cp`：补全 `GlobalEventHandlers` 与 `body`/`frameset` 的 `onpagereveal`/`onpageswap` 转发、修正 `onscrollend` 非反射属性、跳过脚本禁用文档未编译内容事件处理器 getter（`/html/webappapis/scripting/events/` `+5 PASS`）。移除了会回归 17 个 `webmessaging/` 用例的 `postMessage` 覆写块，恢复 0 回归并额外 `+1 PASS`。
 - **验证**：164/164 全量扫描仅 1 条既有旧快照 `eventhandler-cancellation.html`（`ph=1625`）；总计 **`+16 PASS / +15 net -> 10,921 / 11,795 = 92.59%`（`FAIL = 874`）**。
+
+### Phase 1846 (2026-12-18)
+- **目标**：攻坚 `/css/css-values/urls/`、`/css/css-values/tree-counting/`、`css/printing/background-image-print.html` 与 `html_image_iframe_impl.cp` 沙盒弹窗导航。
+- **关键修复**：
+  - `src/css/cascade.cp`：`bg_image_url_buf` 扩容至 `1024` 字节解决 data-URI 截断；`applyPropertyWithContainerUnits` 对 `sibling-index()`/`sibling-count()` 替换缓冲调用 `internResolvedCustomProp` 根治栈悬垂切片。
+  - `src/js/impl/css_values_valid_impl.cp` + `window_css_gcs_impl.cp` + `window_css_rawmap_impl.cp`：实现 CSS Values 4/5 `url(... <url-modifier>)` 合法性校验与规范化 computed 输出（`url-request-modifiers-invalid` 38/38、`url-request-modifiers-computed` 23/23）。
+  - `src/js/impl/html_image_iframe_impl.cp`：补齐沙盒 iframe popup 二次导航、iframe `<a>` `href` 反射与 `video[autoplay]` `onplay`（移除触发 `Range-cloneContents` 回归的 `eval` 改写，187/187 0 回归）。
+- **验证**：**`+4 PASS -> 10,925 / 11,795 = 92.62%`（`FAIL = 870`，Subtests PASS `1,648,818`，0 回归）**。

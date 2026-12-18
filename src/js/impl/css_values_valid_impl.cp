@@ -5059,6 +5059,177 @@ fn stripCssComments(alloc: std.mem.Allocator, s: []const u8): []const u8 {
     return trimCss(out.items);
 }
 
+fn isValidUrlIdentStart(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '-' || c >= 0x80;
+}
+
+fn isValidReferrerPolicyKw(s: []const u8): bool {
+    return eqlIgnoreCase(s, "no-referrer") ||
+        eqlIgnoreCase(s, "no-referrer-when-downgrade") ||
+        eqlIgnoreCase(s, "same-origin") ||
+        eqlIgnoreCase(s, "origin") ||
+        eqlIgnoreCase(s, "strict-origin") ||
+        eqlIgnoreCase(s, "origin-when-cross-origin") ||
+        eqlIgnoreCase(s, "strict-origin-when-cross-origin") ||
+        eqlIgnoreCase(s, "unsafe-url");
+}
+
+fn isValidUrlWithModifiers(s_raw: []const u8): bool {
+    const s = trimCss(s_raw);
+    if (s.len < 5 || !startsWithIgnoreCase(s, "url(") || s[s.len - 1] != ')') return false;
+    const inner = trimCss(s[4 .. s.len - 1]);
+    if (inner.len == 0) return true;
+
+    // Unquoted <url>: cannot accept any <url-modifier>s (no unescaped whitespace, quotes, or parens).
+    if (inner[0] != '"' && inner[0] != '\'') {
+        let ui: usize = 0;
+        while (ui < inner.len) : (ui += 1) {
+            const c = inner[ui];
+            if (c == '\\' && ui + 1 < inner.len) {
+                ui += 1;
+                continue;
+            }
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '"' || c == '\'' || c == '(' || c == ')') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // Quoted <url>: parse <string> then optional <url-modifier>*
+    const q = inner[0];
+    let i: usize = 1;
+    let closed_q = false;
+    while (i < inner.len) : (i += 1) {
+        const c = inner[i];
+        if (c == '\\' && i + 1 < inner.len) {
+            i += 1;
+            continue;
+        }
+        if (c == q) {
+            i += 1;
+            closed_q = true;
+            break;
+        }
+    }
+    if (!closed_q) return false;
+
+    while (i < inner.len && (inner[i] == ' ' || inner[i] == '\t' || inner[i] == '\r' || inner[i] == '\n')) : (i += 1) {}
+    if (i >= inner.len) return true;
+
+    let has_cross_origin = false;
+    let has_integrity = false;
+    let has_referrer_policy = false;
+    let seen_unk_names: [16][]const u8 = [""; 16];
+    let seen_unk_is_fn: [16]bool = [false; 16];
+    let seen_unk_count: usize = 0;
+
+    while (i < inner.len) {
+        while (i < inner.len && (inner[i] == ' ' || inner[i] == '\t' || inner[i] == '\r' || inner[i] == '\n')) : (i += 1) {}
+        if (i >= inner.len) break;
+
+        if (!isValidUrlIdentStart(inner[i])) return false;
+        const name_start = i;
+        while (i < inner.len && isIdentChar(inner[i])) : (i += 1) {}
+        const mod_name = inner[name_start..i];
+        if (mod_name.len == 0) return false;
+
+        if (i < inner.len && inner[i] == '(') {
+            const arg_start = i + 1;
+            let p_depth: i32 = 1;
+            let b_depth: i32 = 0;
+            let c_depth: i32 = 0;
+            let in_q: u8 = 0;
+            i += 1;
+            while (i < inner.len && p_depth > 0) : (i += 1) {
+                const ch = inner[i];
+                if (in_q != 0) {
+                    if (ch == '\\' && i + 1 < inner.len) {
+                        i += 1;
+                    } else if (ch == in_q) {
+                        in_q = 0;
+                    }
+                    continue;
+                }
+                if (ch == '"' || ch == '\'') {
+                    in_q = ch;
+                } else if (ch == '(') {
+                    p_depth += 1;
+                } else if (ch == ')') {
+                    p_depth -= 1;
+                    if (p_depth == 0) break;
+                } else if (ch == '[') {
+                    b_depth += 1;
+                } else if (ch == ']') {
+                    if (b_depth <= 0) return false;
+                    b_depth -= 1;
+                } else if (ch == '{') {
+                    c_depth += 1;
+                } else if (ch == '}') {
+                    if (c_depth <= 0) return false;
+                    c_depth -= 1;
+                }
+            }
+            if (p_depth != 0 || b_depth != 0 || c_depth != 0 || in_q != 0 || i >= inner.len || inner[i] != ')') return false;
+            const arg_raw = trimCss(inner[arg_start..i]);
+            i += 1; // skip ')'
+
+            // After ')' must be whitespace or end
+            if (i < inner.len && inner[i] != ' ' && inner[i] != '\t' && inner[i] != '\r' && inner[i] != '\n') return false;
+
+            if (eqlIgnoreCase(mod_name, "cross-origin")) {
+                if (has_cross_origin) return false;
+                if (!eqlIgnoreCase(arg_raw, "anonymous") && !eqlIgnoreCase(arg_raw, "use-credentials")) return false;
+                has_cross_origin = true;
+            } else if (eqlIgnoreCase(mod_name, "integrity")) {
+                if (has_integrity) return false;
+                if (!isQuotedString(arg_raw)) return false;
+                // Ensure it is a single quoted string with no trailing tokens
+                const iq = arg_raw[0];
+                let k: usize = 1;
+                while (k < arg_raw.len) : (k += 1) {
+                    if (arg_raw[k] == '\\' && k + 1 < arg_raw.len) {
+                        k += 1;
+                        continue;
+                    }
+                    if (arg_raw[k] == iq) {
+                        if (k + 1 != arg_raw.len) return false;
+                        break;
+                    }
+                }
+                has_integrity = true;
+            } else if (eqlIgnoreCase(mod_name, "referrer-policy")) {
+                if (has_referrer_policy) return false;
+                if (!isValidReferrerPolicyKw(arg_raw)) return false;
+                has_referrer_policy = true;
+            } else {
+                let ui: usize = 0;
+                while (ui < seen_unk_count) : (ui += 1) {
+                    if (seen_unk_is_fn[ui] && eqlIgnoreCase(seen_unk_names[ui], mod_name)) return false;
+                }
+                if (seen_unk_count < 16) {
+                    seen_unk_names[seen_unk_count] = mod_name;
+                    seen_unk_is_fn[seen_unk_count] = true;
+                    seen_unk_count += 1;
+                }
+            }
+        } else {
+            // Ident-form modifier: must be followed by whitespace or end
+            if (i < inner.len && inner[i] != ' ' && inner[i] != '\t' && inner[i] != '\r' && inner[i] != '\n') return false;
+            let ui: usize = 0;
+            while (ui < seen_unk_count) : (ui += 1) {
+                if (!seen_unk_is_fn[ui] && eqlIgnoreCase(seen_unk_names[ui], mod_name)) return false;
+            }
+            if (seen_unk_count < 16) {
+                seen_unk_names[seen_unk_count] = mod_name;
+                seen_unk_is_fn[seen_unk_count] = false;
+                seen_unk_count += 1;
+            }
+        }
+    }
+    return true;
+}
+
 fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): bool {
     const raw_trimmed = trimCss(value);
     if (raw_trimmed.len == 0) return false;
@@ -8027,7 +8198,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                             img_tok = ct[0];
                         } else return false;
                     }
-                    if (!startsWithIgnoreCase(img_tok, "url(") && !isValidGradientFull(vctx, img_tok) && !isValidColor(vctx, img_tok)) return false;
+                    if (!isValidUrlWithModifiers(img_tok) && !isValidGradientFull(vctx, img_tok) && !isValidColor(vctx, img_tok)) return false;
                 }
                 continue;
             }
@@ -8046,7 +8217,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
                 if (!isValidImageSet(vctx, bl)) return false;
                 continue;
             }
-            if (startsWithIgnoreCase(bl, "url(") || isValidGradientFull(vctx, bl)) continue;
+            if (isValidUrlWithModifiers(bl) || isValidGradientFull(vctx, bl)) continue;
             return false;
         }
         return true;

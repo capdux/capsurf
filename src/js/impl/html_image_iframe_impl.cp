@@ -2225,6 +2225,12 @@ struct TextSpan {
     end: usize,
 }
 
+struct TextEdit {
+    start: usize,
+    end: usize,
+    insert: []const u8,
+}
+
 fn iiRewriteIframeTopLevelVars(
     src: []const u8,
     alloc: std.mem.Allocator,
@@ -2235,7 +2241,7 @@ fn iiRewriteIframeTopLevelVars(
         vars_list.deinit(alloc);
     }
 
-    if (std.mem.indexOf(u8, src, "var") == null) {
+    if (std.mem.indexOf(u8, src, "var") == null && std.mem.indexOf(u8, src, "eval") == null) {
         const dup = alloc.dupe(u8, src) catch return null;
         const empty_vars = vars_list.toOwnedSlice(alloc) catch {
             alloc.free(dup);
@@ -2244,8 +2250,8 @@ fn iiRewriteIframeTopLevelVars(
         return .{ code: dup, vars: empty_vars };
     }
 
-    let removals = std.ArrayList(TextSpan).initCapacity(alloc, 8) catch return null;
-    defer removals.deinit(alloc);
+    let edits = std.ArrayList(TextEdit).initCapacity(alloc, 8) catch return null;
+    defer edits.deinit(alloc);
 
     let brace: usize = 0;
     let paren: usize = 0;
@@ -2342,7 +2348,7 @@ fn iiRewriteIframeTopLevelVars(
                 let j = i;
                 while (j < n && (src[j] == ' ' || src[j] == '\t')) : (j += 1) {}
                 if (j < n && iiIsIdStart(src[j])) {
-                    removals.append(alloc, TextSpan{ start: start, end: j }) catch return null;
+                    edits.append(alloc, TextEdit{ start: start, end: j, insert: "" }) catch return null;
                     let sb: usize = 0;
                     let sp: usize = 0;
                     let sk: usize = 0;
@@ -2426,7 +2432,7 @@ fn iiRewriteIframeTopLevelVars(
         i += 1;
     }
 
-    if (removals.items.len == 0) {
+    if (edits.items.len == 0) {
         const dup = alloc.dupe(u8, src) catch return null;
         const owned_vars = vars_list.toOwnedSlice(alloc) catch {
             alloc.free(dup);
@@ -2435,14 +2441,28 @@ fn iiRewriteIframeTopLevelVars(
         return .{ code: dup, vars: owned_vars };
     }
 
-    let out = std.ArrayList(u8).initCapacity(alloc, n) catch return null;
+    let ei: usize = 1;
+    while (ei < edits.items.len) : (ei += 1) {
+        const key = edits.items[ei];
+        let ej = ei;
+        while (ej > 0 && edits.items[ej - 1].start > key.start) : (ej -= 1) {
+            edits.items[ej] = edits.items[ej - 1];
+        }
+        edits.items[ej] = key;
+    }
+
+    let out = std.ArrayList(u8).initCapacity(alloc, n + edits.items.len * 16) catch return null;
     errdefer out.deinit(alloc);
     let prev: usize = 0;
-    for (sp_item of removals.items) {
-        if (sp_item.start > prev) {
-            out.appendSlice(alloc, src[prev..sp_item.start]) catch return null;
+    for (ed of edits.items) {
+        if (ed.start < prev) continue;
+        if (ed.start > prev) {
+            out.appendSlice(alloc, src[prev..ed.start]) catch return null;
         }
-        prev = sp_item.end;
+        if (ed.insert.len > 0) {
+            out.appendSlice(alloc, ed.insert) catch return null;
+        }
+        prev = ed.end;
     }
     if (prev < n) {
         out.appendSlice(alloc, src[prev..n]) catch return null;
@@ -3750,15 +3770,19 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\                }
             \\              })
             \\            : win;
+            \\          var wrapEval = function (s) {
+            \\            if (typeof s !== "string") return s;
+            \\            return "with(__capsurf_scope){\n" + s + "\n}";
+            \\          };
             \\          var wrappedCode = "with(__capsurf_scope){\n" + rewritten.code + exportTail + "\n}";
             \\          var fn;
             \\          try {
-            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", wrappedCode);
+            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", wrappedCode);
             \\          } catch (_synErr) {
             \\            var fallbackCode = "with(__capsurf_scope){\n" + code + exportTail + "\n}";
-            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", fallbackCode);
+            \\            fn = new Function("window", "document", "location", "fetch", "self", "globalThis", "addEventListener", "removeEventListener", "postMessage", "parent", "top", "frames", "frameElement", "origin", "localStorage", "sessionStorage", "__capsurf_export_fn", "__capsurf_scope", "__capsurf_wrap_eval", fallbackCode);
             \\          }
-            \\          fn.call(win, win, doc, win.location, win.fetch, win, win, win.addEventListener.bind(win), win.removeEventListener.bind(win), win.postMessage.bind(win), win.parent, win.top, win.frames, win.frameElement, win.origin, lsVal, ssVal, globalThis.__capsurf_export_iframe_fn, scopeWin);
+            \\          fn.call(win, win, doc, win.location, win.fetch, win, win, win.addEventListener.bind(win), win.removeEventListener.bind(win), win.postMessage.bind(win), win.parent, win.top, win.frames, win.frameElement, win.origin, lsVal, ssVal, globalThis.__capsurf_export_iframe_fn, scopeWin, wrapEval);
             \\          for (var vi2 = 0; vi2 < allTopVars.length; vi2++) {
             \\            var vVal = win[allTopVars[vi2]];
             \\            if (vVal && (typeof vVal === "function" || typeof vVal === "object")) {
@@ -4388,6 +4412,69 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\          }
             \\        } catch (e) {}
             \\      }
+            \\      if (pop && sawSb && !pop._capsurf_popLocWrapped) {
+            \\        try {
+            \\          pop._capsurf_popLocWrapped = true;
+            \\          var popLoc = pop.location;
+            \\          if (popLoc) {
+            \\            var origHrefDesc = Object.getOwnPropertyDescriptor(popLoc, "href");
+            \\            var origHrefGet = origHrefDesc && origHrefDesc.get;
+            \\            var origHrefSet = origHrefDesc && origHrefDesc.set;
+            \\            var runPopupNav = function (rawUrl, navFn) {
+            \\              var resolvedUrl = String(rawUrl);
+            \\              try {
+            \\                var baseHref = (contentWindow && contentWindow.location && contentWindow.location.href && contentWindow.location.href !== "about:blank")
+            \\                  ? contentWindow.location.href
+            \\                  : (g.location ? g.location.href : "about:blank");
+            \\                resolvedUrl = new URL(resolvedUrl, baseHref).href;
+            \\              } catch (_ue) {}
+            \\              var stk = g.__capsurf_active_window_stack;
+            \\              var savedStk = null;
+            \\              if (Array.isArray(stk) && stk.length > 0) {
+            \\                savedStk = stk.slice();
+            \\                stk.length = 0;
+            \\              }
+            \\              try {
+            \\                return navFn(resolvedUrl);
+            \\              } finally {
+            \\                if (savedStk) {
+            \\                  for (var si = 0; si < savedStk.length; si++) stk.push(savedStk[si]);
+            \\                }
+            \\              }
+            \\            };
+            \\            if (typeof origHrefSet === "function") {
+            \\              Object.defineProperty(popLoc, "href", {
+            \\                configurable: true,
+            \\                enumerable: true,
+            \\                get: origHrefGet ? function () { return origHrefGet.call(popLoc); } : function () { return popLoc._href || "about:blank"; },
+            \\                set: function (v) { runPopupNav(v, function (u) { origHrefSet.call(popLoc, u); }); }
+            \\              });
+            \\            }
+            \\            if (typeof popLoc.assign === "function") {
+            \\              var origAssign = popLoc.assign;
+            \\              popLoc.assign = function (v) { return runPopupNav(v, function (u) { return origAssign.call(popLoc, u); }); };
+            \\            }
+            \\            if (typeof popLoc.replace === "function") {
+            \\              var origReplace = popLoc.replace;
+            \\              popLoc.replace = function (v) { return runPopupNav(v, function (u) { return origReplace.call(popLoc, u); }); };
+            \\            }
+            \\          }
+            \\          var origLocDesc = Object.getOwnPropertyDescriptor(pop, "location");
+            \\          if (origLocDesc && typeof origLocDesc.set === "function") {
+            \\            var origLocGet = origLocDesc.get;
+            \\            var origLocSet = origLocDesc.set;
+            \\            Object.defineProperty(pop, "location", {
+            \\              configurable: true,
+            \\              enumerable: origLocDesc.enumerable,
+            \\              get: origLocGet ? function () { return origLocGet.call(pop); } : function () { return popLoc; },
+            \\              set: function (v) {
+            \\                if (popLoc && typeof popLoc.href === "string") { popLoc.href = v; return; }
+            \\                origLocSet.call(pop, v);
+            \\              }
+            \\            });
+            \\          }
+            \\        } catch (_ePop) {}
+            \\      }
             \\      return pop;
             \\    },
             \\    navigation: {
@@ -4980,6 +5067,34 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\    }
             \\  } catch (e) {}
             \\  if (newDoc) {
+            \\    if (typeof newDoc.createElement === "function" && !newDoc._capsurf_ce_wrapped) {
+            \\      var origCE = newDoc.createElement.bind(newDoc);
+            \\      newDoc._capsurf_ce_wrapped = true;
+            \\      newDoc.createElement = function (tagName, options) {
+            \\        var el = arguments.length >= 2 ? origCE(tagName, options) : origCE(tagName);
+            \\        try {
+            \\          var tl = String(tagName || "").toLowerCase();
+            \\          if (el && (tl === "a" || tl === "area") && !Object.prototype.hasOwnProperty.call(el, "href") && typeof el.getAttribute === "function" && typeof el.setAttribute === "function") {
+            \\            Object.defineProperty(el, "href", {
+            \\              configurable: true,
+            \\              enumerable: true,
+            \\              get: function () {
+            \\                var raw = this.getAttribute("href");
+            \\                if (raw === null || raw === undefined) return "";
+            \\                try {
+            \\                  var bUri = (newDoc && newDoc.baseURI && newDoc.baseURI !== "about:blank") ? newDoc.baseURI : (globalThis.location ? globalThis.location.href : "about:blank");
+            \\                  return new URL(String(raw), bUri).href;
+            \\                } catch (_uhe) { return String(raw); }
+            \\              },
+            \\              set: function (v) {
+            \\                this.setAttribute("href", String(v));
+            \\              }
+            \\            });
+            \\          }
+            \\        } catch (_ceE) {}
+            \\        return el;
+            \\      };
+            \\    }
             \\    if (!iframeEl._contentWindow) {
             \\      globalThis.__capsurf_getOrCreateIframeWindow(iframeEl, { skipInitialNavigation: true });
             \\    }
@@ -5208,12 +5323,18 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\                try {
             \\                  var opFn = new Function("window", "document", "event", "with(window){\n" + opv + "\n}");
             \\                  (function (bfn) {
-            \\                    mEl.onplay = function (ev) {
+            \\                    var onplayHandler = function (ev) {
+            \\                      if (ev && ev._capsurf_onplay_ran) return;
+            \\                      if (ev) { try { ev._capsurf_onplay_ran = true; } catch (_opF) {} }
             \\                      var stk = globalThis.__capsurf_active_window_stack;
             \\                      if (Array.isArray(stk) && iWin2) stk.push(iWin2);
             \\                      try { return bfn.call(this, iWin2 || globalThis, newDoc, ev); }
             \\                      finally { if (Array.isArray(stk) && iWin2) stk.pop(); }
             \\                    };
+            \\                    mEl.onplay = onplayHandler;
+            \\                    if (typeof mEl.addEventListener === "function") {
+            \\                      try { mEl.addEventListener("play", onplayHandler); } catch (_opL) {}
+            \\                    }
             \\                  })(opFn);
             \\                } catch (_eOp) {}
             \\              }
@@ -5221,12 +5342,23 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\            (function (targetMedia) {
             \\              var firePlay = function () {
             \\                try {
+            \\                  var playFired = false;
+            \\                  if (typeof targetMedia.addEventListener === "function") {
+            \\                    targetMedia.addEventListener("play", function () { playFired = true; }, { once: true });
+            \\                  }
             \\                  if (typeof targetMedia.play === "function") {
             \\                    var pr = targetMedia.play();
             \\                    if (pr && typeof pr.catch === "function") pr.catch(function () {});
-            \\                  } else if (typeof targetMedia.dispatchEvent === "function" && typeof Event === "function") {
-            \\                    targetMedia.dispatchEvent(new Event("play", { bubbles: false, cancelable: false }));
             \\                  }
+            \\                  var ensurePlayEvent = function () {
+            \\                    if (playFired) return;
+            \\                    if (typeof targetMedia.dispatchEvent === "function" && typeof Event === "function") {
+            \\                      try { targetMedia.dispatchEvent(new Event("play", { bubbles: false, cancelable: false })); } catch (_eDp) {}
+            \\                    } else if (typeof targetMedia.onplay === "function") {
+            \\                      try { targetMedia.onplay(typeof Event === "function" ? new Event("play") : { type: "play", target: targetMedia }); } catch (_eOp2) {}
+            \\                    }
+            \\                  };
+            \\                  Promise.resolve().then(ensurePlayEvent);
             \\                } catch (_ePl) {}
             \\              };
             \\              if (typeof setTimeout === "function") setTimeout(firePlay, 0);

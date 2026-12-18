@@ -1317,6 +1317,7 @@ fn rwMathHasRelevantKeyword(s: []const u8): bool {
     if (rwIndexOfIgnoreCase(s, "sign(") != null) return true;
     if (rwIndexOfIgnoreCase(s, "sibling-index") != null) return true;
     if (rwIndexOfIgnoreCase(s, "sibling-count") != null) return true;
+    if (rwIndexOfIgnoreCase(s, "sin(") != null || rwIndexOfIgnoreCase(s, "cos(") != null || rwIndexOfIgnoreCase(s, "tan(") != null) return true;
     if (rwIndexOf(s, "/0") != null || rwIndexOf(s, "/ 0") != null) return true;
     return false;
 }
@@ -1789,7 +1790,7 @@ fn rwFormatCssMathResult(alloc: std.mem.Allocator, prop: []const u8, res: RwCssM
     return rwJoin2(alloc, num_f, "px");
 }
 
-fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64): ([]const u8)? {
+fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64, sib_idx: f64, sib_cnt: f64): ([]const u8)? {
     if (!rwMathHasRelevantKeyword(val)) return null;
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let changed = false;
@@ -1808,10 +1809,18 @@ fn rwSimplifyTransformMath(alloc: std.mem.Allocator, val: []const u8, fs_px: f64
             const close_pos = rwFindMatchingParen(val, open_pos) ?? val.len;
             const inner = rwTrim(val[open_pos + 1 .. close_pos]);
             if (rwMathHasRelevantKeyword(inner)) {
-                if (res := rwEvalCssMathFull(alloc, inner, fs_px, 1.0, 1.0)) {
+                if (res := rwEvalCssMathFull(alloc, inner, fs_px, sib_idx, sib_cnt)) {
                     if (rwMathIsNanOrInf(res.val)) {
                         out.appendSlice(alloc, val[i .. open_pos + 1]) catch return null;
                         out.appendSlice(alloc, "0deg)") catch return null;
+                        i = if (close_pos < val.len) close_pos + 1 else val.len;
+                        changed = true;
+                        continue;
+                    } else if (res.unit == .deg) {
+                        const fmt_deg = rwFormatFixed6Clean(alloc, res.val);
+                        out.appendSlice(alloc, val[i .. open_pos + 1]) catch return null;
+                        out.appendSlice(alloc, fmt_deg) catch return null;
+                        out.appendSlice(alloc, "deg)") catch return null;
                         i = if (close_pos < val.len) close_pos + 1 else val.len;
                         changed = true;
                         continue;
@@ -2002,21 +2011,24 @@ fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: s
         const val = rwTrim(rwToAllocStr(ctx, alloc, vv) ?? "");
         if (val.len == 0 || !rwMathHasRelevantKeyword(val)) continue;
 
-        if (rwEqlIgnoreCase(ks, "transform")) {
-            if (new_t := rwSimplifyTransformMath(alloc, val, fs_px)) {
-                rwMapSetStr(ctx, computed_map, ks, new_t);
-            }
-            continue;
-        }
         if (!sib_computed && (rwIndexOfIgnoreCase(val, "sibling-index") != null || rwIndexOfIgnoreCase(val, "sibling-count") != null)) {
             sib_stats = rwComputeSiblingStats(ctx, element);
             sib_computed = true;
         }
+        if (rwEqlIgnoreCase(ks, "transform")) {
+            if (new_t := rwSimplifyTransformMath(alloc, val, fs_px, sib_stats.idx, sib_stats.cnt)) {
+                rwMapSetStr(ctx, computed_map, ks, new_t);
+            }
+            continue;
+        }
         const is_mix = rwIndexOfIgnoreCase(val, "calc-mix(") != null;
         const is_direct_sib = rwEqlIgnoreCase(val, "sibling-index()") || rwEqlIgnoreCase(val, "sibling-count()");
+        const is_rotate_trig = rwEqlIgnoreCase(ks, "rotate") &&
+            (rwIndexOfIgnoreCase(val, "sibling-") != null || rwIndexOfIgnoreCase(val, "sin(") != null ||
+             rwIndexOfIgnoreCase(val, "cos(") != null || rwIndexOfIgnoreCase(val, "tan(") != null);
         let simplified = false;
         if (res := rwEvalCssMathFull(alloc, val, fs_px, sib_stats.idx, sib_stats.cnt)) {
-            if (fmt := rwFormatCssMathResult(alloc, ks, res, is_mix || is_direct_sib)) {
+            if (fmt := rwFormatCssMathResult(alloc, ks, res, is_mix || is_direct_sib || is_rotate_trig)) {
                 rwMapSetStr(ctx, computed_map, ks, fmt);
                 if (is_mix && rwEqlIgnoreCase(ks, "width")) {
                     * = unsafe { JS_SetPropertyStr(ctx, computed_map, "_calcMixWidth", jsBool(true)) };
@@ -5600,6 +5612,55 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                     }
                     * = JS_SetPropertyStr(ctx, computed_map, "_attrResolvedWidth", jsBool(true));
                 }
+                if (rwIndexOfIgnoreCase(res, "url(") != null &&
+                    (rwEqlIgnoreCase(item.key, "background-image") || rwEqlIgnoreCase(item.key, "background") ||
+                     rwEqlIgnoreCase(item.key, "cursor") || rwEqlIgnoreCase(item.key, "list-style-image") ||
+                     rwEqlIgnoreCase(item.key, "list-style") || rwEqlIgnoreCase(item.key, "mask-image") ||
+                     rwEqlIgnoreCase(item.key, "mask") || rwEqlIgnoreCase(item.key, "border-image-source") ||
+                     rwEqlIgnoreCase(item.key, "border-image") || rwEqlIgnoreCase(item.key, "content") ||
+                     rwEqlIgnoreCase(item.key, "shape-outside") || rwEqlIgnoreCase(item.key, "clip-path")))
+                {
+                    const res_url_fn = rwGetPropStr(ctx, global_obj, "__capsurf_resolveUrlsInCssText");
+                    defer JS_FreeValue(ctx, res_url_fn);
+                    if (JS_IsFunction(ctx, res_url_fn)) {
+                        let base_u: []const u8 = rwGetStrProp(ctx, alloc, computed_map, "_linkVarSheetHref") ?? "";
+                        if (base_u.len == 0 && rwIsValidObj(el_ref)) {
+                            const od = rwGetPropStr(ctx, el_ref, "ownerDocument");
+                            defer JS_FreeValue(ctx, od);
+                            if (b1 := rwGetStrProp(ctx, alloc, od, "baseURI")) {
+                                if (b1.len > 0) base_u = b1;
+                            }
+                        }
+                        if (base_u.len == 0) {
+                            const doc_u = rwGetPropStr(ctx, global_obj, "document");
+                            defer JS_FreeValue(ctx, doc_u);
+                            if (b2 := rwGetStrProp(ctx, alloc, doc_u, "baseURI")) {
+                                if (b2.len > 0) base_u = b2;
+                            }
+                        }
+                        if (base_u.len == 0) {
+                            const loc_u = rwGetPropStr(ctx, global_obj, "location");
+                            defer JS_FreeValue(ctx, loc_u);
+                            if (b3 := rwGetStrProp(ctx, alloc, loc_u, "href")) {
+                                if (b3.len > 0) base_u = b3;
+                            }
+                        }
+                        if (base_u.len > 0) {
+                            const j_res_u = jsNewString(ctx, res);
+                            const j_base_u = jsNewString(ctx, base_u);
+                            defer JS_FreeValue(ctx, j_res_u);
+                            defer JS_FreeValue(ctx, j_base_u);
+                            let u_args: [2]JSValue = [j_res_u, j_base_u];
+                            const out_u = JS_Call(ctx, res_url_fn, global_obj, 2, unsafe { @ptrCast(&u_args[0]) });
+                            defer JS_FreeValue(ctx, out_u);
+                            if (jsIsException(out_u)) {
+                                rwClearEx(ctx);
+                            } else if (resolved_u := rwToAllocStr(ctx, alloc, out_u)) {
+                                if (resolved_u.len > 0) res = resolved_u;
+                            }
+                        }
+                    }
+                }
                 rwMapSetStr(ctx, computed_map, item.key, res);
                 if (has_exp_fn) {
                     const j_k = jsNewString(ctx, item.key);
@@ -6321,6 +6382,15 @@ fn collectElementOwnDeclarationsImpl(
                         if (ext_css.len > 0) {
                             text = ext_css;
                             used_external_css = true;
+                        }
+                    }
+                    if (text.len > 0 && rwIndexOf(text, "var(") != null) {
+                        let sh_href = rwGetStrProp(ctx, alloc, sheet, "href") ?? "";
+                        if (sh_href.len == 0) {
+                            sh_href = rwGetStrProp(ctx, alloc, sn, "href") ?? "";
+                        }
+                        if (sh_href.len > 0) {
+                            * = JS_SetPropertyStr(ctx, target_map, "_linkVarSheetHref", jsNewString(ctx, sh_href));
                         }
                     }
                 }

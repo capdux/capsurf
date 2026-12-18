@@ -5286,7 +5286,7 @@ pub struct ComputedStyle {
     bg_clip_is_text: [4]bool = [false; 4];
     bg_clip_count: usize = 0;
     background_clip: BackgroundClip = BackgroundClip.BorderBox;
-    bg_image_url_buf: [256]u8 = [0; 256];
+    bg_image_url_buf: [1024]u8 = [0; 1024];
     bg_image_url_len: usize = 0;
     content_url: []const u8 = "";
     bg_size_kw: BgSizeKeyword = BgSizeKeyword.Auto;
@@ -5425,7 +5425,7 @@ pub struct ComputedStyle {
     parent_max_height: LengthPercentageOrAuto = LengthPercentageOrAuto.noneVal();
     parent_bg_pos: ObjectPos = ObjectPos { x_pct: 0.0, x_px: 0.0, y_pct: 0.0, y_px: 0.0 };
     parent_bg_color: CssColor = CssColor.rgba(0, 0, 0, 0);
-    parent_bg_image_url_buf: [256]u8 = [0; 256];
+    parent_bg_image_url_buf: [1024]u8 = [0; 1024];
     parent_bg_image_url_len: usize = 0;
     parent_bg_repeat_x: BgRepeatMode = BgRepeatMode.Repeat;
     parent_bg_repeat_y: BgRepeatMode = BgRepeatMode.Repeat;
@@ -16588,7 +16588,7 @@ pub struct Cascade {
             }
         }
         let sib_buf: [256]u8 = [0; 256];
-        const val_after_sib = if (Cascade.hasSiblingFnIgnoreCase(val_after_attr))
+        let val_after_sib = if (Cascade.hasSiblingFnIgnoreCase(val_after_attr))
             Cascade.resolveSiblingFnsInValue(val_after_attr, doc, node_id, sib_buf[0..])
         else
             val_after_attr;
@@ -16596,6 +16596,8 @@ pub struct Cascade {
             if (std.mem.eql(u8, val_after_sib, prop.value)) {
                 style.applyProperty(prop, weight, root_font_px);
             } else {
+                // Intern stack-buffered value so calc_expr / custom props never hold a dangling slice
+                val_after_sib = internResolvedCustomProp(val_after_sib);
                 let p_sib = prop.*;
                 p_sib.value = val_after_sib;
                 style.applyProperty(&p_sib, weight, root_font_px);
@@ -16603,7 +16605,7 @@ pub struct Cascade {
             return;
         }
         let cq_buf: [256]u8 = [0; 256];
-        const resolved_val = Cascade.resolveContainerUnitsInValue(
+        let resolved_val = Cascade.resolveContainerUnitsInValue(
             val_after_sib,
             doc,
             node_id,
@@ -16613,6 +16615,9 @@ pub struct Cascade {
             root_font_px,
             cq_buf[0..],
         );
+        if (!std.mem.eql(u8, resolved_val, prop.value)) {
+            resolved_val = internResolvedCustomProp(resolved_val);
+        }
         let p_copy = prop.*;
         p_copy.value = resolved_val;
         style.applyProperty(&p_copy, weight, root_font_px);

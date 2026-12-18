@@ -2353,6 +2353,155 @@ fn gcsFixSubgridComputedAxes(
     }
 }
 
+fn gcsCanonicalizeUrlWithModifiers(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    live_doc: JSValue,
+    raw_val: []const u8,
+): ([]const u8)? {
+    const t = gcsTrim(raw_val);
+    if (t.len < 6 || !gcsStartsWithCI(t, "url(") || t[t.len - 1] != ')') return null;
+    if (!gcsContainsAsciiCI(t, "cross-origin(") && !gcsContainsAsciiCI(t, "integrity(") && !gcsContainsAsciiCI(t, "referrer-policy(")) {
+        return null;
+    }
+
+    let inner = gcsTrim(t[4 .. t.len - 1]);
+    // Unwrap cssom_norm outer quote wrapper if present: url("\"http://...\" cross-origin(...)")
+    if (inner.len >= 4 && inner[0] == '"' && inner[inner.len - 1] == '"') {
+        const unwrapped = inner[1 .. inner.len - 1];
+        if (unwrapped.len >= 2 && (unwrapped[0] == '"' || unwrapped[0] == '\'' || (unwrapped[0] == '\\' && (unwrapped[1] == '"' || unwrapped[1] == '\'')))) {
+            let unesc: std.ArrayListUnmanaged(u8) = .empty;
+            let ui: usize = 0;
+            while (ui < unwrapped.len) : (ui += 1) {
+                if (unwrapped[ui] == '\\' && ui + 1 < unwrapped.len && (unwrapped[ui + 1] == '"' || unwrapped[ui + 1] == '\\')) {
+                    ui += 1;
+                }
+                unesc.append(alloc, unwrapped[ui]) catch return null;
+            }
+            inner = gcsTrim(unesc.items);
+        }
+    }
+
+    if (inner.len < 2 || (inner[0] != '"' && inner[0] != '\'')) return null;
+    const q = inner[0];
+    let i: usize = 1;
+    let url_start: usize = 1;
+    let url_end: usize = 1;
+    let closed_q = false;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '\\' && i + 1 < inner.len) {
+            i += 1;
+            continue;
+        }
+        if (inner[i] == q) {
+            url_end = i;
+            i += 1;
+            closed_q = true;
+            break;
+        }
+    }
+    if (!closed_q) return null;
+    const raw_url = inner[url_start..url_end];
+
+    let co_mod: []const u8 = "";
+    let int_mod: []const u8 = "";
+    let rp_mod: []const u8 = "";
+
+    while (i < inner.len) {
+        while (i < inner.len && (inner[i] == ' ' || inner[i] == '\t' || inner[i] == '\r' || inner[i] == '\n')) : (i += 1) {}
+        if (i >= inner.len) break;
+        const ns = i;
+        while (i < inner.len && ((inner[i] >= 'a' && inner[i] <= 'z') || (inner[i] >= 'A' && inner[i] <= 'Z') || (inner[i] >= '0' && inner[i] <= '9') || inner[i] == '-' || inner[i] == '_')) : (i += 1) {}
+        const mname = inner[ns..i];
+        if (mname.len == 0) break;
+        if (i < inner.len && inner[i] == '(') {
+            const arg_s = i + 1;
+            let pd: i32 = 1;
+            let in_q: u8 = 0;
+            i += 1;
+            while (i < inner.len && pd > 0) : (i += 1) {
+                const ch = inner[i];
+                if (in_q != 0) {
+                    if (ch == '\\' && i + 1 < inner.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+                    continue;
+                }
+                if (ch == '"' || ch == '\'') { in_q = ch; } else if (ch == '(') { pd += 1; } else if (ch == ')') {
+                    pd -= 1;
+                    if (pd == 0) break;
+                }
+            }
+            if (pd != 0 || i >= inner.len) break;
+            const arg = gcsTrim(inner[arg_s..i]);
+            i += 1;
+            if (gcsEqlCI(mname, "cross-origin")) {
+                co_mod = std.fmt.allocPrint(alloc, "cross-origin({s})", .{ gcsToLowerAlloc(alloc, arg) }) catch co_mod;
+            } else if (gcsEqlCI(mname, "integrity")) {
+                if (arg.len >= 2 && (arg[0] == '"' || arg[0] == '\'') && arg[arg.len - 1] == arg[0]) {
+                    int_mod = std.fmt.allocPrint(alloc, "integrity(\"{s}\")", .{ arg[1 .. arg.len - 1] }) catch int_mod;
+                }
+            } else if (gcsEqlCI(mname, "referrer-policy")) {
+                rp_mod = std.fmt.allocPrint(alloc, "referrer-policy({s})", .{ gcsToLowerAlloc(alloc, arg) }) catch rp_mod;
+            }
+        }
+    }
+
+    // Resolve URL against document baseURI if relative
+    let resolved_url = raw_url;
+    if (raw_url.len > 0 && raw_url[0] != '#' &&
+        !gcsStartsWithCI(raw_url, "http://") && !gcsStartsWithCI(raw_url, "https://") &&
+        !gcsStartsWithCI(raw_url, "data:") && !gcsStartsWithCI(raw_url, "blob:"))
+    {
+        const url_ctor = JS_GetPropertyStr(ctx, global_obj, "URL");
+        defer JS_FreeValue(ctx, url_ctor);
+        if (JS_IsFunction(ctx, url_ctor)) {
+            let base_s: []const u8 = "";
+            if (gcsIsObj(live_doc)) {
+                base_s = gcsGetStrProp(ctx, alloc, live_doc, "baseURI");
+            }
+            const loc = if (base_s.len == 0) JS_GetPropertyStr(ctx, global_obj, "location") else jsUndefined();
+            defer JS_FreeValue(ctx, loc);
+            if (base_s.len == 0 && gcsIsObj(loc)) {
+                base_s = gcsGetStrProp(ctx, alloc, loc, "href");
+            }
+            if (base_s.len > 0) {
+                const j_u = jsNewString(ctx, raw_url);
+                const j_b = jsNewString(ctx, base_s);
+                defer JS_FreeValue(ctx, j_u);
+                defer JS_FreeValue(ctx, j_b);
+                let uargs: [2]JSValue = [j_u, j_b];
+                const uobj = JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&uargs[0]) });
+                if (jsIsException(uobj)) {
+                    gcsClearEx(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, uobj);
+                    const href_s = gcsGetStrProp(ctx, alloc, uobj, "href");
+                    if (href_s.len > 0) resolved_url = alloc.dupe(u8, href_s) catch resolved_url;
+                }
+            }
+        }
+    }
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    out.appendSlice(alloc, "url(\"") catch return null;
+    out.appendSlice(alloc, resolved_url) catch return null;
+    out.append(alloc, '"') catch return null;
+    if (co_mod.len > 0) {
+        out.append(alloc, ' ') catch return null;
+        out.appendSlice(alloc, co_mod) catch return null;
+    }
+    if (int_mod.len > 0) {
+        out.append(alloc, ' ') catch return null;
+        out.appendSlice(alloc, int_mod) catch return null;
+    }
+    if (rp_mod.len > 0) {
+        out.append(alloc, ' ') catch return null;
+        out.appendSlice(alloc, rp_mod) catch return null;
+    }
+    out.append(alloc, ')') catch return null;
+    return out.items;
+}
+
 fn gcsBuildLiveComputedMap(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -2403,6 +2552,15 @@ fn gcsBuildLiveComputedMap(
     let ap_args: [3]JSValue = [element, map, jp];
     const ap_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap_args[0]) });
     JS_FreeValue(ctx, ap_r);
+
+    const url_mod_props: [2][]const u8 = ["background-image", "mask-image"];
+    for (ump of url_mod_props) {
+        if (raw_u := gcsMapGetOpt(ctx, alloc, raw_map, ump)) {
+            if (canon_u := gcsCanonicalizeUrlWithModifiers(ctx, alloc, global_obj, live_doc, raw_u)) {
+                gcsMapSetStr(ctx, map, ump, canon_u);
+            }
+        }
+    }
 
     const b_width_keys: [4][]const u8 = ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
     const b_style_keys: [4][]const u8 = ["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"];
