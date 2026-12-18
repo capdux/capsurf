@@ -1691,6 +1691,10 @@ fn gcsTryNativeComputedProp(
         alloc.free(res);
         return null;
     }
+    if (std.mem.eql(u8, kebab_prop, "rotate") && std.mem.eql(u8, res, "none")) {
+        alloc.free(res);
+        return null;
+    }
 
     if (std.mem.eql(u8, kebab_prop, "background-color") && std.mem.eql(u8, res, "rgba(0, 0, 0, 0)")) {
         const p_el = JS_GetPropertyStr(ctx, element, "parentElement");

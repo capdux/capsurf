@@ -1470,7 +1470,9 @@ struct BroadcastChannelData {
     seq: u64,
     name: []u8,
     origin: []u8,
+    partition_key: []u8,
     closed: bool,
+    owner_win: JSValue,
     onmessage: JSValue,
     onmessageerror: JSValue,
 }
@@ -1529,11 +1531,13 @@ fn freeBcSlot(slot_id: u32) {
     if (ptr := JS_GetOpaque(val, g_broadcastchannel_class_id)) {
         const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
         freeBcSlot(data.slot_id);
+        JS_FreeValueRT(rt, data.owner_win);
         JS_FreeValueRT(rt, data.onmessage);
         JS_FreeValueRT(rt, data.onmessageerror);
         const alloc = std.heap.c_allocator;
         freeOptSlice(alloc, data.name);
         freeOptSlice(alloc, data.origin);
+        freeOptSlice(alloc, data.partition_key);
         alloc.destroy(data);
     }
 }
@@ -1541,30 +1545,262 @@ fn freeBcSlot(slot_id: u32) {
 @c fn qjs_broadcastchannel_gc_mark(rt: *JSRuntime, val: JSValue, mark_func: (@c fn(rt: *JSRuntime, gp: *JSGCObjectHeader))?) {
     if (ptr := JS_GetOpaque(val, g_broadcastchannel_class_id)) {
         const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr)) };
+        JS_MarkValue(rt, data.owner_win, mark_func);
         JS_MarkValue(rt, data.onmessage, mark_func);
         JS_MarkValue(rt, data.onmessageerror, mark_func);
     }
 }
 
-fn getBroadcastOrigin(ctx: *JSContext): []u8 {
+fn getBcOwnerWindow(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor_win = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_ctor_win") };
+    if (ctor_win.tag == JS_TAG_OBJECT && !jsIsNull(ctor_win)) {
+        return ctor_win;
+    }
+    JS_FreeValue(ctx, ctor_win);
+    const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+    defer JS_FreeValue(ctx, stk);
+    if (JS_IsArray(stk)) {
+        const lval = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+        let slen: i32 = 0;
+        if (JS_ToInt32(ctx, &slen, lval) < 0) clearPendingException(ctx);
+        JS_FreeValue(ctx, lval);
+        if (slen > 0) {
+            const top_win = JS_GetPropertyUint32(ctx, stk, @intCast(slen - 1));
+            if (top_win.tag == JS_TAG_OBJECT && !jsIsNull(top_win) && top_win.u.uint64 != global.u.uint64) {
+                return top_win;
+            }
+            JS_FreeValue(ctx, top_win);
+        }
+    }
+    return jsUndefined();
+}
+
+fn isBcWindowDetached(ctx: *JSContext, win: JSValue): bool {
+    if (win.tag != JS_TAG_OBJECT || jsIsNull(win)) return false;
+    const det = unsafe { JS_GetPropertyStr(ctx, win, "_detached") };
+    const is_det = !jsIsException(det) && jsToBool(ctx, det);
+    if (jsIsException(det)) clearPendingException(ctx) else JS_FreeValue(ctx, det);
+    if (is_det) return true;
+
+    const cl = unsafe { JS_GetPropertyStr(ctx, win, "closed") };
+    const is_cl = !jsIsException(cl) && jsToBool(ctx, cl);
+    if (jsIsException(cl)) clearPendingException(ctx) else JS_FreeValue(ctx, cl);
+    if (is_cl) return true;
+
+    const fe = unsafe { JS_GetPropertyStr(ctx, win, "_frameElement") };
+    if (jsIsException(fe)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, fe);
+    if (fe.tag == JS_TAG_OBJECT && !jsIsNull(fe)) {
+        const conn = unsafe { JS_GetPropertyStr(ctx, fe, "isConnected") };
+        if (jsIsException(conn)) {
+            clearPendingException(ctx);
+            return false;
+        }
+        const disconn = conn.tag == JS_TAG_BOOL && !jsToBool(ctx, conn);
+        JS_FreeValue(ctx, conn);
+        if (disconn) return true;
+    }
+    return false;
+}
+
+fn isBcOwnerDetached(ctx: *JSContext, data: *BroadcastChannelData): bool {
+    return isBcWindowDetached(ctx, data.owner_win);
+}
+
+fn isAboutBlankOrSrcdoc(href: []const u8): bool {
+    if (std.mem.eql(u8, href, "about:blank") || std.mem.eql(u8, href, "about:srcdoc")) return true;
+    if (std.mem.startsWith(u8, href, "about:blank?") || std.mem.startsWith(u8, href, "about:blank#")) return true;
+    return false;
+}
+
+fn getWindowOriginOwned(ctx: *JSContext, win_in: JSValue): []u8 {
     const alloc = std.heap.c_allocator;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
-    defer JS_FreeValue(ctx, loc);
-    if (loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) {
-        const orig = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
-        defer JS_FreeValue(ctx, orig);
-        if (!jsIsUndefined(orig) && !jsIsNull(orig) && !jsIsException(orig) && jsToBool(ctx, orig)) {
+
+    let cur = if (win_in.tag == JS_TAG_OBJECT && !jsIsNull(win_in)) JS_DupValue(ctx, win_in) else JS_DupValue(ctx, global);
+    let depth: u32 = 0;
+    while (depth < 32) : (depth += 1) {
+        // Check opaque sandbox first
+        const opq = unsafe { JS_GetPropertyStr(ctx, cur, "_opaqueSandbox") };
+        const is_opq = !jsIsException(opq) && jsToBool(ctx, opq);
+        if (jsIsException(opq)) clearPendingException(ctx) else JS_FreeValue(ctx, opq);
+        if (is_opq) {
+            JS_FreeValue(ctx, cur);
+            return dupeSlice(alloc, "null");
+        }
+
+        const win_orig = unsafe { JS_GetPropertyStr(ctx, cur, "origin") };
+        if (!jsIsException(win_orig) && win_orig.tag == JS_TAG_STRING) {
             let olen: usize = 0;
-            if (optr := JS_ToCStringLen2(ctx, &olen, orig, 0)) {
-                const res = dupeSlice(alloc, unsafe { optr[0..olen] });
+            if (optr := JS_ToCStringLen2(ctx, &olen, win_orig, 0)) {
+                const oslice = unsafe { optr[0..olen] };
+                if (oslice.len > 0 && !std.mem.eql(u8, oslice, "null")) {
+                    const res = dupeSlice(alloc, oslice);
+                    JS_FreeCString(ctx, optr);
+                    JS_FreeValue(ctx, win_orig);
+                    JS_FreeValue(ctx, cur);
+                    return res;
+                }
                 JS_FreeCString(ctx, optr);
-                return res;
+            }
+        }
+        if (jsIsException(win_orig)) clearPendingException(ctx) else JS_FreeValue(ctx, win_orig);
+
+        let inherit_parent = false;
+        const loc = unsafe { JS_GetPropertyStr(ctx, cur, "location") };
+        if (!jsIsException(loc) && loc.tag == JS_TAG_OBJECT && !jsIsNull(loc)) {
+            const orig = unsafe { JS_GetPropertyStr(ctx, loc, "origin") };
+            if (!jsIsException(orig) && orig.tag == JS_TAG_STRING) {
+                let olen: usize = 0;
+                if (optr := JS_ToCStringLen2(ctx, &olen, orig, 0)) {
+                    const oslice = unsafe { optr[0..olen] };
+                    if (oslice.len > 0 && !std.mem.eql(u8, oslice, "null")) {
+                        const res = dupeSlice(alloc, oslice);
+                        JS_FreeCString(ctx, optr);
+                        JS_FreeValue(ctx, orig);
+                        JS_FreeValue(ctx, loc);
+                        JS_FreeValue(ctx, cur);
+                        return res;
+                    }
+                    JS_FreeCString(ctx, optr);
+                }
+            }
+            if (jsIsException(orig)) clearPendingException(ctx) else JS_FreeValue(ctx, orig);
+
+            const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+            if (!jsIsException(href) && href.tag == JS_TAG_STRING) {
+                let hlen: usize = 0;
+                if (hptr := JS_ToCStringLen2(ctx, &hlen, href, 0)) {
+                    const hslice = unsafe { hptr[0..hlen] };
+                    if (isAboutBlankOrSrcdoc(hslice)) {
+                        inherit_parent = true;
+                    }
+                    JS_FreeCString(ctx, hptr);
+                }
+            }
+            if (jsIsException(href)) clearPendingException(ctx) else JS_FreeValue(ctx, href);
+        }
+        if (jsIsException(loc)) clearPendingException(ctx) else JS_FreeValue(ctx, loc);
+
+        if (!inherit_parent) {
+            JS_FreeValue(ctx, cur);
+            return dupeSlice(alloc, "null");
+        }
+        const parent = unsafe { JS_GetPropertyStr(ctx, cur, "parent") };
+        if (jsIsException(parent)) {
+            clearPendingException(ctx);
+            JS_FreeValue(ctx, cur);
+            return dupeSlice(alloc, "null");
+        }
+        if (parent.tag != JS_TAG_OBJECT || jsIsNull(parent) || parent.u.uint64 == cur.u.uint64) {
+            JS_FreeValue(ctx, parent);
+            JS_FreeValue(ctx, cur);
+            return dupeSlice(alloc, "null");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, cur);
+    return dupeSlice(alloc, "null");
+}
+
+fn isIpv4Host(host: []const u8): bool {
+    if (host.len == 0) return false;
+    let has_dot = false;
+    for (c of host) {
+        if (c == '.') {
+            has_dot = true;
+        } else if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return has_dot;
+}
+
+fn computeSchemefulSite(alloc: std.mem.Allocator, origin: []const u8): []u8 {
+    if (std.mem.eql(u8, origin, "null")) return dupeSlice(alloc, "null");
+    const sep = std.mem.indexOf(u8, origin, "://") orelse return dupeSlice(alloc, origin);
+    const scheme = origin[0..sep];
+    const rest = origin[sep + 3..];
+    let host_end: usize = rest.len;
+    if (rest.len > 0 && rest[0] == '[') {
+        if (rb := std.mem.indexOfScalar(u8, rest, ']')) {
+            host_end = rb + 1;
+        }
+    } else {
+        let i: usize = 0;
+        while (i < rest.len) : (i += 1) {
+            if (rest[i] == ':' || rest[i] == '/') {
+                host_end = i;
+                break;
             }
         }
     }
-    return dupeSlice(alloc, "null");
+    const host = rest[0..host_end];
+    let reg_domain = host;
+    if (host.len > 0 && host[0] != '[' && !isIpv4Host(host)) {
+        if (last_dot := std.mem.lastIndexOfScalar(u8, host, '.')) {
+            if (prev_dot := std.mem.lastIndexOfScalar(u8, host[0..last_dot], '.')) {
+                reg_domain = host[prev_dot + 1..];
+            }
+        }
+    }
+    return std.fmt.allocPrint(alloc, "{s}://{s}", .{ scheme, reg_domain }) catch dupeSlice(alloc, origin);
+}
+
+fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8): []u8 {
+    const alloc = std.heap.c_allocator;
+    if (std.mem.eql(u8, origin, "null")) {
+        if (owner_win.tag == JS_TAG_OBJECT && !jsIsNull(owner_win)) {
+            return std.fmt.allocPrint(alloc, "opaque:{x}", .{owner_win.u.uint64}) catch dupeSlice(alloc, "opaque:0");
+        }
+        const ctx_addr: usize = unsafe { @intFromPtr(ctx) };
+        return std.fmt.allocPrint(alloc, "opaque:ctx:{x}", .{ctx_addr}) catch dupeSlice(alloc, "opaque:ctx:0");
+    }
+    const my_site = computeSchemefulSite(alloc, origin);
+    defer alloc.free(my_site);
+
+    if (owner_win.tag != JS_TAG_OBJECT || jsIsNull(owner_win)) {
+        return std.fmt.allocPrint(alloc, "{s}|{s}|0", .{ origin, my_site }) catch dupeSlice(alloc, origin);
+    }
+
+    let top_site = dupeSlice(alloc, my_site);
+    defer alloc.free(top_site);
+    let has_cross_site = false;
+
+    let cur = JS_DupValue(ctx, owner_win);
+    let depth: u32 = 0;
+    while (depth < 32) : (depth += 1) {
+        const parent = unsafe { JS_GetPropertyStr(ctx, cur, "parent") };
+        if (jsIsException(parent)) {
+            clearPendingException(ctx);
+            break;
+        }
+        if (parent.tag != JS_TAG_OBJECT || jsIsNull(parent) || parent.u.uint64 == cur.u.uint64) {
+            JS_FreeValue(ctx, parent);
+            break;
+        }
+        const anc_origin = getWindowOriginOwned(ctx, parent);
+        const anc_site = computeSchemefulSite(alloc, anc_origin);
+        freeOptSlice(alloc, anc_origin);
+        if (!std.mem.eql(u8, anc_site, my_site)) {
+            has_cross_site = true;
+        }
+        alloc.free(top_site);
+        top_site = anc_site;
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, cur);
+
+    const cross_flag: []const u8 = if (has_cross_site) "1" else "0";
+    return std.fmt.allocPrint(alloc, "{s}|{s}|{s}", .{ origin, top_site, cross_flag }) catch dupeSlice(alloc, origin);
 }
 
 @c fn qjs_broadcastchannel_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1582,34 +1818,43 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
     const name_owned = dupeSlice(alloc, unsafe { nptr.?[0..nlen] });
     JS_FreeCString(ctx, nptr);
 
-    const origin_owned = getBroadcastOrigin(ctx);
+    const owner_win = getBcOwnerWindow(ctx);
+    const origin_owned = getWindowOriginOwned(ctx, owner_win);
+    const part_key_owned = computeBcPartitionKey(ctx, owner_win, origin_owned);
+    const detached_at_ctor = isBcWindowDetached(ctx, owner_win);
 
     let bc_id: i64 = 0;
-    const global = JS_GetGlobalObject(ctx);
-    const bc_open = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_open") };
-    if (JS_IsFunction(ctx, bc_open)) {
-        const orig_val = newJsStr(ctx, origin_owned);
-        const name_val = newJsStr(ctx, name_owned);
-        let args: [2]JSValue = [orig_val, name_val];
-        const id_val = unsafe { JS_Call(ctx, bc_open, global, 2, @ptrCast(&args)) };
-        JS_FreeValue(ctx, orig_val);
-        JS_FreeValue(ctx, name_val);
-        if (!jsIsException(id_val)) {
-            let id32: i32 = 0;
-            * = JS_ToInt32(ctx, &id32, id_val);
-            bc_id = @intCast(id32);
-            JS_FreeValue(ctx, id_val);
-        } else {
-            clearPendingException(ctx);
+    if (!detached_at_ctor) {
+        const global = JS_GetGlobalObject(ctx);
+        const bc_open = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_open") };
+        if (JS_IsFunction(ctx, bc_open)) {
+            const is_default_part = !std.mem.eql(u8, origin_owned, "null") && std.mem.endsWith(u8, part_key_owned, "|0");
+            const bridge_key = if (is_default_part) origin_owned else part_key_owned;
+            const orig_val = newJsStr(ctx, bridge_key);
+            const name_val = newJsStr(ctx, name_owned);
+            let args: [2]JSValue = [orig_val, name_val];
+            const id_val = unsafe { JS_Call(ctx, bc_open, global, 2, @ptrCast(&args)) };
+            JS_FreeValue(ctx, orig_val);
+            JS_FreeValue(ctx, name_val);
+            if (!jsIsException(id_val)) {
+                let id32: i32 = 0;
+                * = JS_ToInt32(ctx, &id32, id_val);
+                bc_id = @intCast(id32);
+                JS_FreeValue(ctx, id_val);
+            } else {
+                clearPendingException(ctx);
+            }
         }
+        JS_FreeValue(ctx, bc_open);
+        JS_FreeValue(ctx, global);
     }
-    JS_FreeValue(ctx, bc_open);
-    JS_FreeValue(ctx, global);
 
     const obj = JS_NewObjectClass(ctx, g_broadcastchannel_class_id);
     if (jsIsException(obj)) {
         freeOptSlice(alloc, name_owned);
         freeOptSlice(alloc, origin_owned);
+        freeOptSlice(alloc, part_key_owned);
+        JS_FreeValue(ctx, owner_win);
         return obj;
     }
 
@@ -1622,6 +1867,8 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
     let data = alloc.create(BroadcastChannelData) catch {
         freeOptSlice(alloc, name_owned);
         freeOptSlice(alloc, origin_owned);
+        freeOptSlice(alloc, part_key_owned);
+        JS_FreeValue(ctx, owner_win);
         JS_FreeValue(ctx, obj);
         return webidlThrowTypeError(ctx, "Out of memory");
     };
@@ -1633,7 +1880,9 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
         seq: my_seq,
         name: name_owned,
         origin: origin_owned,
+        partition_key: part_key_owned,
         closed: false,
+        owner_win: owner_win,
         onmessage: jsNull(),
         onmessageerror: jsNull(),
     };
@@ -1729,7 +1978,7 @@ fn getBroadcastOrigin(ctx: *JSContext): []u8 {
     const ptr = JS_GetOpaque(peer_obj, g_broadcastchannel_class_id);
     if (ptr == null) return jsUndefined();
     const pdata = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
-    if (pdata.closed) return jsUndefined();
+    if (pdata.closed || isBcOwnerDetached(ctx, pdata)) return jsUndefined();
 
     let olen: usize = 0;
     let origin_slice: []const u8 = "null";
@@ -1982,6 +2231,9 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
     if (data.closed) {
         return webidlThrowDOMException(ctx, "Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed", "InvalidStateError");
     }
+    if (isBcOwnerDetached(ctx, data)) {
+        return jsUndefined();
+    }
 
     const clone_res = structuredCloneInternal(ctx, unsafe { argv[0] }, jsUndefined(), jsUndefined());
     if (!clone_res.ok) return jsException();
@@ -2029,7 +2281,8 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
         }
         if (pdata := slot.data_ptr) {
             if (pdata.slot_id == data.slot_id || pdata.closed) continue;
-            if (!std.mem.eql(u8, pdata.origin, data.origin)) continue;
+            if (isBcOwnerDetached(ctx, pdata)) continue;
+            if (!std.mem.eql(u8, pdata.partition_key, data.partition_key)) continue;
             if (!std.mem.eql(u8, pdata.name, data.name)) continue;
             peer_indices.append(std.heap.c_allocator, si) catch {};
         }
@@ -2108,8 +2361,14 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
     let found = false;
     for (slot of g_bc_slots.items) {
         if (!slot.active) continue;
+        if (slot_ctx := slot.ctx) {
+            if (slot_ctx != ctx) continue;
+        } else {
+            continue;
+        }
         if (pdata := slot.data_ptr) {
             if (pdata.bc_id == ch_id && !pdata.closed) {
+                if (isBcOwnerDetached(ctx, pdata)) return jsUndefined();
                 target_obj = slot.bc_obj;
                 found = true;
                 break;

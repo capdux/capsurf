@@ -1315,6 +1315,8 @@ fn rwMathHasRelevantKeyword(s: []const u8): bool {
     if (rwIndexOfIgnoreCase(s, "nan") != null) return true;
     if (rwIndexOfIgnoreCase(s, "calc-mix(") != null) return true;
     if (rwIndexOfIgnoreCase(s, "sign(") != null) return true;
+    if (rwIndexOfIgnoreCase(s, "sibling-index") != null) return true;
+    if (rwIndexOfIgnoreCase(s, "sibling-count") != null) return true;
     if (rwIndexOf(s, "/0") != null || rwIndexOf(s, "/ 0") != null) return true;
     return false;
 }
@@ -1844,7 +1846,24 @@ fn rwComputeSiblingStats(ctx: *JSContext, element: JSValue): RwSiblingStats {
             }
             JS_FreeValue(ctx, child);
         }
-    } else {
+    }
+    if (cnt == 0) {
+        const cn_arr = rwGetPropStr(ctx, parent, "childNodes");
+        defer JS_FreeValue(ctx, cn_arr);
+        if (rwIsValidObj(cn_arr)) {
+            const cn_len = rwGetArrayLen(ctx, cn_arr);
+            let i: u32 = 0;
+            while (i < cn_len) : (i += 1) {
+                const child = JS_GetPropertyUint32(ctx, cn_arr, i);
+                if (rwIsValidObj(child) && rwGetIntProp(ctx, child, "nodeType", 0) == 1) {
+                    cnt += 1;
+                    if (rwSameJsValue(child, element)) idx = cnt;
+                }
+                JS_FreeValue(ctx, child);
+            }
+        }
+    }
+    if (cnt == 0) {
         let cur = rwGetPropStr(ctx, parent, "firstChild");
         while (rwIsValidObj(cur)) {
             if (rwGetIntProp(ctx, cur, "nodeType", 0) == 1) {
@@ -1862,6 +1881,33 @@ fn rwComputeSiblingStats(ctx: *JSContext, element: JSValue): RwSiblingStats {
         idx: @as(f64, @floatFromInt(idx)),
         cnt: @as(f64, @floatFromInt(cnt)),
     };
+}
+
+fn rwReplaceSiblingCallsWithOne(alloc: std.mem.Allocator, s: []const u8): []const u8 {
+    if (rwIndexOfIgnoreCase(s, "sibling-index") == null && rwIndexOfIgnoreCase(s, "sibling-count") == null) return s;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (i + 13 <= s.len && (rwStartsWithIgnoreCase(s[i..], "sibling-index") || rwStartsWithIgnoreCase(s[i..], "sibling-count"))) {
+            const prev_ok = (i == 0) || !rwIsIdentChar(s[i - 1]);
+            if (prev_ok) {
+                let j = i + 13;
+                while (j < s.len && rwIsWs(s[j])) : (j += 1) {}
+                if (j < s.len && s[j] == '(') {
+                    j += 1;
+                    while (j < s.len && rwIsWs(s[j])) : (j += 1) {}
+                    if (j < s.len && s[j] == ')') {
+                        out.append(alloc, '1') catch return s;
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, s[i]) catch return s;
+        i += 1;
+    }
+    return out.items;
 }
 
 fn rwSimplifyNestedCalcMix(alloc: std.mem.Allocator, val: []const u8, fs_px: f64, sib_idx: f64, sib_cnt: f64): ([]const u8)? {
@@ -1967,9 +2013,10 @@ fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: s
             sib_computed = true;
         }
         const is_mix = rwIndexOfIgnoreCase(val, "calc-mix(") != null;
+        const is_direct_sib = rwEqlIgnoreCase(val, "sibling-index()") || rwEqlIgnoreCase(val, "sibling-count()");
         let simplified = false;
         if (res := rwEvalCssMathFull(alloc, val, fs_px, sib_stats.idx, sib_stats.cnt)) {
-            if (fmt := rwFormatCssMathResult(alloc, ks, res, is_mix)) {
+            if (fmt := rwFormatCssMathResult(alloc, ks, res, is_mix || is_direct_sib)) {
                 rwMapSetStr(ctx, computed_map, ks, fmt);
                 if (is_mix && rwEqlIgnoreCase(ks, "width")) {
                     * = unsafe { JS_SetPropertyStr(ctx, computed_map, "_calcMixWidth", jsBool(true)) };
@@ -2699,6 +2746,87 @@ fn canonicalizeRegisteredPropValImpl(
 
             const resolved_col = rwResolveCurrentColorFromTree(ctx, global_obj, alloc, el_opt, computed_map_opt, active_el_ref);
             col_val = rwReplaceCurrentColor(alloc, col_val, resolved_col);
+        }
+        if (rwStartsWithIgnoreCase(col_val, "color(srgb ") &&
+            col_val.len >= 13 && col_val[col_val.len - 1] == ')' &&
+            std.mem.indexOfScalar(u8, col_val, '%') == null &&
+            rwIndexOfIgnoreCase(col_val, "from ") == null &&
+            rwIndexOfIgnoreCase(col_val, "var(") == null &&
+            rwIndexOfIgnoreCase(col_val, "currentcolor") == null &&
+            (rwIndexOfIgnoreCase(col_val, "calc(") != null ||
+             rwIndexOfIgnoreCase(col_val, "sibling-index") != null ||
+             rwIndexOfIgnoreCase(col_val, "sibling-count") != null))
+        {
+            const body_srgb = rwTrim(col_val[11 .. col_val.len - 1]);
+            let toks_srgb: std.ArrayListUnmanaged([]const u8) = .empty;
+            let ti_s: usize = 0;
+            while (ti_s < body_srgb.len) {
+                while (ti_s < body_srgb.len && rwIsWs(body_srgb[ti_s])) : (ti_s += 1) {}
+                if (ti_s >= body_srgb.len) break;
+                if (body_srgb[ti_s] == '/') {
+                    toks_srgb.append(alloc, "/") catch {};
+                    ti_s += 1;
+                    continue;
+                }
+                const ts_start = ti_s;
+                let p_dep: i32 = 0;
+                while (ti_s < body_srgb.len) : (ti_s += 1) {
+                    const c = body_srgb[ti_s];
+                    if (c == '(') p_dep += 1
+                    else if (c == ')') { if (p_dep > 0) p_dep -= 1; }
+                    else if (p_dep == 0 && (rwIsWs(c) || c == '/')) break;
+                }
+                if (ti_s > ts_start) {
+                    toks_srgb.append(alloc, body_srgb[ts_start..ti_s]) catch {};
+                }
+            }
+            const has_alpha = toks_srgb.items.len == 5 && std.mem.eql(u8, toks_srgb.items[3], "/");
+            if (toks_srgb.items.len == 3 || has_alpha) {
+                let srgb_sib = RwSiblingStats{ idx: 1.0, cnt: 1.0 };
+                if (rwIndexOfIgnoreCase(col_val, "sibling-index") != null || rwIndexOfIgnoreCase(col_val, "sibling-count") != null) {
+                    const sib_el = if (rwIsValidObj(el_opt)) el_opt else active_el_ref;
+                    srgb_sib = rwComputeSiblingStats(ctx, sib_el);
+                }
+                let ch_strs: [3][]const u8 = ["0", "0", "0"];
+                let all_ok = true;
+                let ci_s: usize = 0;
+                while (ci_s < 3) : (ci_s += 1) {
+                    const tok = toks_srgb.items[ci_s];
+                    if (rwEqlIgnoreCase(tok, "none")) {
+                        ch_strs[ci_s] = "none";
+                    } else if (mv := rwEvalCssMathFull(alloc, tok, fs_px, srgb_sib.idx, srgb_sib.cnt)) {
+                        if (mv.unit == .none && !std.math.isNan(mv.val) && !std.math.isInf(mv.val)) {
+                            ch_strs[ci_s] = rwFormatFixed6Clean(alloc, mv.val);
+                        } else {
+                            all_ok = false;
+                            break;
+                        }
+                    } else {
+                        all_ok = false;
+                        break;
+                    }
+                }
+                if (all_ok) {
+                    if (!has_alpha) {
+                        return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) catch col_val;
+                    } else {
+                        const atok = toks_srgb.items[4];
+                        if (rwEqlIgnoreCase(atok, "none")) {
+                            return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s} / none)", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) catch col_val;
+                        } else if (av := rwEvalCssMathFull(alloc, atok, fs_px, srgb_sib.idx, srgb_sib.cnt)) {
+                            if (av.unit == .none && !std.math.isNan(av.val) && !std.math.isInf(av.val)) {
+                                let clamped = av.val;
+                                if (clamped < 0.0) clamped = 0.0;
+                                if (clamped > 1.0) clamped = 1.0;
+                                if (@abs(clamped - 1.0) < 1.0e-7) {
+                                    return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2] }) catch col_val;
+                                }
+                                return std.fmt.allocPrint(alloc, "color(srgb {s} {s} {s} / {s})", .{ ch_strs[0], ch_strs[1], ch_strs[2], rwFormatFixed6Clean(alloc, clamped) }) catch col_val;
+                            }
+                        }
+                    }
+                }
+            }
         }
         if (std.mem.startsWith(u8, col_val, "color(srgb ") &&
             col_val.len >= 13 && col_val[col_val.len - 1] == ')' &&
@@ -6492,6 +6620,9 @@ fn collectElementOwnDeclarationsImpl(
                 }
             }
             for (*layer of outer_layers.items) {
+                for (*d_item of layer.decls.items) {
+                    d_item.decl = rwReplaceSiblingCallsWithOne(alloc, d_item.decl);
+                }
                 rwApplyScopedDeclsWithLayers(ctx, global_obj, alloc, element, target_map, &layer.ls, layer.decls.items, "normal");
             }
             const outer_imp_map = rwNewJsMap(ctx, global_obj, null);

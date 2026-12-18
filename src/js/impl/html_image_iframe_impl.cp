@@ -3227,6 +3227,28 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    FrameDOMParser.prototype = BaseDP.prototype;
             \\    win.DOMParser = FrameDOMParser;
             \\  }
+            \\  if (typeof pageGlobal.BroadcastChannel === "function" && (!win.BroadcastChannel || win.BroadcastChannel === pageGlobal.BroadcastChannel)) {
+            \\    var BaseBC = pageGlobal.BroadcastChannel;
+            \\    var FrameBroadcastChannel = function BroadcastChannel(name) {
+            \\      if (!(this instanceof FrameBroadcastChannel)) {
+            \\        throw new TypeError("Failed to construct 'BroadcastChannel': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+            \\      }
+            \\      if (arguments.length < 1) {
+            \\        throw new TypeError("Failed to construct 'BroadcastChannel': 1 argument required, but only 0 present.");
+            \\      }
+            \\      var prev = globalThis.__capsurf_bc_ctor_win;
+            \\      globalThis.__capsurf_bc_ctor_win = win;
+            \\      try {
+            \\        return Reflect.construct(BaseBC, arguments, new.target || FrameBroadcastChannel);
+            \\      } finally {
+            \\        globalThis.__capsurf_bc_ctor_win = prev;
+            \\      }
+            \\    };
+            \\    FrameBroadcastChannel.prototype = BaseBC.prototype;
+            \\    Object.setPrototypeOf(FrameBroadcastChannel, BaseBC);
+            \\    markNativeFn(FrameBroadcastChannel, "BroadcastChannel");
+            \\    win.BroadcastChannel = FrameBroadcastChannel;
+            \\  }
             \\  if (!win.history) {
             \\    var frameHistoryState = null;
             \\    var frameHistoryEntries = [{ state: null, url: (win.location && win.location.href) || "about:blank" }];
@@ -5490,6 +5512,12 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\      !(navOpts && navOpts.method && String(navOpts.method).toUpperCase() !== "GET") &&
             \\      typeof globalThis.__capsurf_native_load_fixture === "function") {
             \\    var fixtureHtml = globalThis.__capsurf_native_load_fixture(resolvedUrl);
+            \\    if (fixtureHtml === null || fixtureHtml === undefined) {
+            \\      var wptSubMatch = String(resolvedUrl).match(/^(https?:\/\/)[^\/]+\.((?:not-)?web-platform\.test(?::\d+)?)(\/.*)?$/i);
+            \\      if (wptSubMatch) {
+            \\        fixtureHtml = globalThis.__capsurf_native_load_fixture(wptSubMatch[1] + wptSubMatch[2] + (wptSubMatch[3] || "/"));
+            \\      }
+            \\    }
             \\    if (fixtureHtml !== null && fixtureHtml !== undefined) {
             \\      if (resolvedUrl.indexOf("/oopif-kind-child.html") !== -1) {
             \\        var kindMatch = resolvedUrl.match(/[?&]kind=([^&#]+)/);
