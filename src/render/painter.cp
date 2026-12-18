@@ -8742,9 +8742,19 @@ fn paintNodeCore(
                     }
                 }
                 if (is_vert_m) {
-                    const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
-                    line_h = @max(li_line_h, marker_fsz * 1.2);
-                    marker_y = if (is_inside) (r.y + effective_paint_style.border_top_width + pad_t) else (r.y - marker_w_px);
+                    if (is_inside) {
+                        const li_asc = @round(fsz * (17.0 / 16.0));
+                        const m_asc = @round(marker_fsz * (17.0 / 16.0));
+                        const m_desc = @round(marker_fsz * (5.0 / 16.0));
+                        const m_nat = m_asc + m_desc;
+                        const baseline_y = @max(li_asc, m_asc);
+                        line_h = if (style.has_line_height) @max(style.line_height_px, m_nat) else m_nat;
+                        marker_y = r.y + effective_paint_style.border_top_width + pad_t + (baseline_y - m_asc);
+                    } else {
+                        const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
+                        line_h = @max(li_line_h, marker_fsz * 1.2);
+                        marker_y = r.y - marker_w_px;
+                    }
                 }
                 const marker_x = if (is_vert_m && !is_inside)
                     (first_text_x ?? (r.x + effective_paint_style.border_left_width + pad_l))
@@ -9620,7 +9630,7 @@ fn paintNodeCore(
                         }
                     }
                 }
-                const draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (line_box_h - scaled_h) * 0.5)) else (r.y + 2.0);
+                let draw_y = if (is_ahem || fsz >= 14.0) (r.y + @max(0.0, (line_box_h - scaled_h) * 0.5)) else (r.y + 2.0);
                 if (is_ahem) {
                     if (txt_color.a > 0) {
                         const is_vert_txt = if (ps := p_style_opt) ps.writing_mode.isVertical() else false;
@@ -9681,7 +9691,7 @@ fn paintNodeCore(
                                     p_rect_x -= eff_scroll_dx;
                                 }
                                 const p_pad_l = ps.padding_left.resolvePx(p_rect_w, fsz, 16.0, vw, vh);
-                                if ((pnode_t.hasTag("li") || ps.display.isListItem()) && ps.list_style_position == ListStylePosition.Inside && !ps.writing_mode.isVertical() && pnode_t.parent != NULL_NODE) {
+                                if ((pnode_t.hasTag("li") || ps.display.isListItem()) && ps.list_style_position == ListStylePosition.Inside && pnode_t.parent != NULL_NODE) {
                                     let mbuf_t: [128]u8 = undefined;
                                     const mstr_t = formatListMarker(doc, styles, parent_id, &mbuf_t);
                                     if (mstr_t.len > 0) {
@@ -9692,6 +9702,13 @@ fn paintNodeCore(
                                         const is_ahem_m = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
                                         const m_scaled_h = if (is_ahem_m) m_fsz else (if (m_fsz >= 14.0) (m_fsz * 0.75) else 8.0);
                                         text_x = p_rect_x + p_ps.border_left_width + p_pad_l + @as(f32, @floatFromInt(cols)) * m_scaled_h;
+                                        if (ps.writing_mode.isVertical() && m_fsz > fsz) {
+                                            const li_asc = @round(fsz * (17.0 / 16.0));
+                                            const m_asc = @round(m_fsz * (17.0 / 16.0));
+                                            if (m_asc > li_asc) {
+                                                draw_y += (m_asc - li_asc);
+                                            }
+                                        }
                                     }
                                 } else if (ps.has_before_content && ps.before_content_len > 0) {
                                     let b_not_none = true;

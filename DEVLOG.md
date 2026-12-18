@@ -877,3 +877,10 @@
   - `src/css/cascade.cp`：`evalSingleContainerClause` 透传 `container_node` 并对 `style(--prop: expected)` 调用 `expandCssAttrInValue`（`attr-container-style-query.html` **1/1 PASS**）。
   - `src/css/attr_evaluator.cp`、`src/layout/taffy_driver.cp`、`src/render/painter.cp`：补充 `type(<invalid>)` 语法拒绝、空 `inline-table` 下外边距边缘基线对齐及竖排 `::marker` 坐标对齐。
 - **验证**：核心冒烟 + 回归全部 PASS，0 回归；`stats.db` 跃升至 **`11,070 / 11,795 = 93.9%`（`FAIL = 725`，Subtests PASS `1,652,844`）**。
+
+### Phase 1905 (2026-12-19)
+- **目标**：打通 `font-size: calc(...)` 原生求值、`@media` 负长度 range clamping、`attr()` 括号平衡校验与竖排/浮动基线布局修复。
+- **关键修复**：
+  - `src/css/cascade.cp`：`font-size` 数学表达式调用 `evalCalcPxWithWritingMode` 原生求值（`calc-ch-ex-lang.html` & `calc-rem-lang.html` **1/1 PASS**）；`normalizeMediaPreludeBuf` 将 `@media` 负长度 calc 结果钳制为 `0.0`（`calc-in-media-queries-002.html` **1/1 PASS**）。
+  - `src/css/attr_evaluator.cp`、`src/layout/taffy_driver.cp`、`src/render/painter.cp`：补齐 `parseAttrExpr` 括号平衡检查、`is_floated_ifc_wrap` shrink-to-fit 与竖排 `inside` 文本避让。
+- **验证**：7/7 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,073 / 11,795 = 93.9%`（`FAIL = 722`，Subtests PASS `1,652,847`）**。

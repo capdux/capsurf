@@ -12386,8 +12386,12 @@ fn td_buildTaffySubtree(
             }
         }
     }
+    const is_floated_ifc_wrap = is_ifc_wrap_block
+        && style.float != .None
+        && style.position != .Absolute
+        && style.position != .Fixed;
     const has_w_intr = has_gp && (td_isContentIntrinsic(gp_val.width_intrinsic) || gp_val.width_intrinsic == .Stretch);
-    if ((is_atomic_inline || is_non_stretched_col_flex_item) && style.size.width.isAuto() && !has_w_intr && !(has_subgrid_descendant && node.style.display == .InlineGrid)) {
+    if ((is_atomic_inline || is_non_stretched_col_flex_item || is_floated_ifc_wrap) && style.size.width.isAuto() && !has_w_intr && !(has_subgrid_descendant && node.style.display == .InlineGrid)) {
         if (has_gp && gp_val.contain_width && style.aspect_ratio == null) {
             style.size.width = taffy.Dimension.length(0.0);
             if (!parent_is_flex && style.min_size.width.isAuto()) {

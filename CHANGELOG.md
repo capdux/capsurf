@@ -1031,3 +1031,14 @@
   - Defaulted `final_exact_descent = 0.0` in `td_applyInlineTableBaselineAlignment` so rowless/cell-less `inline-table` boxes align to their bottom margin edge per CSS 2.1 §17.5.3.
 - `src/render/painter.cp`:
   - Fixed `is_vert_m && !is_inside` `marker_x` alignment and vertical `line_h` calculation for vertical writing-mode list markers.
+
+## Phase 1905 (2026-12-19)
+- `src/css/cascade.cp`:
+  - Evaluated `font-size: calc(...)` / math expressions natively via `LengthPercentageOrAuto.evalCalcPxWithWritingMode` before falling back to `font_size_needs_js` (`css/css-values/calc-ch-ex-lang.html` & `calc-rem-lang.html` **0/1 → 1/1 PASS**).
+  - Clamped negative `evalMediaCalcExpr` results to `0.0` in `StyleSheet.normalizeMediaPreludeBuf` (`css/css-values/calc-in-media-queries-002.html` **0/1 → 1/1 PASS**).
+- `src/css/attr_evaluator.cp`:
+  - Added full balanced-paren/quote tracking and `isInvalidTypeSyntax(type_name)` pre-validation in `parseAttrExpr`, returning `""` in `evaluateCssAttr` when `!parsed.is_valid`.
+- `src/layout/taffy_driver.cp`:
+  - Added `is_floated_ifc_wrap` to CSS shrink-to-fit width resolution in `td_buildTaffyNode`.
+- `src/render/painter.cp`:
+  - Removed `!ps.writing_mode.isVertical()` gate on `list-style-position: inside` first-line text advance and aligned vertical marker natural ascent/line-height offsets.

@@ -11171,7 +11171,29 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "font-size")) {
             const trimmed_fs = std.mem.trim(u8, val, " \t\r\n");
-            if (isCssRevertKeyword(trimmed_fs) || hasCssMathOrEnvFunc(trimmed_fs)) {
+            if (isCssRevertKeyword(trimmed_fs)) {
+                if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_needs_js = true;
+                return;
+            }
+            if (hasCssMathOrEnvFunc(trimmed_fs)) {
+                if (v := LengthPercentageOrAuto.evalCalcPxWithWritingMode(
+                    trimmed_fs,
+                    _.parent_font_size_px,
+                    _.parent_font_size_px,
+                    root_font_px,
+                    g_cascade_viewport_w,
+                    g_cascade_viewport_h,
+                    _.writing_mode.isVertical(),
+                )) {
+                    if (std.math.isFinite(v)) {
+                        if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) {
+                            _.font_size_needs_js = false;
+                            const v_f32: f32 = @floatCast(v);
+                            _.font_size_px = @max(@as(f32, 0.0), v_f32);
+                        }
+                        return;
+                    }
+                }
                 if (_.tryClaimSlot(PROP_FONT_SIZE, weight)) _.font_size_needs_js = true;
                 return;
             }
@@ -15568,8 +15590,9 @@ pub struct StyleSheet {
                 }
                 if (depth == 0) {
                     if (px := StyleSheet.evalMediaCalcExpr(cond[i + 5 .. j - 1], vw, vh)) {
+                        const clamped_px = @max(@as(f64, 0.0), px);
                         let tmp: [48]u8 = undefined;
-                        const fs = std.fmt.bufPrint(&tmp, "{d:.4}px", .{px}) catch "";
+                        const fs = std.fmt.bufPrint(&tmp, "{d:.4}px", .{clamped_px}) catch "";
                         if (fs.len > 0 && out_len + fs.len <= out_buf.len) {
                             @memcpy(out_buf[out_len .. out_len + fs.len], fs);
                             out_len += fs.len;

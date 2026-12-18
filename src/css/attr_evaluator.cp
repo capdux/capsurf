@@ -39,9 +39,11 @@ pub fn parseAttrExpr(expr: []const u8): ParsedAttr {
     }
 
     // Find comma at depth 0 (outside quoted strings) separating `<attr-name> [type(<type-name>)]?` and `[, <fallback>]?`
+    // Also validate balanced parentheses and closed quotes across the entire inner expression.
     let comma_pos_opt: usize? = null;
     let depth: usize = 0;
     let in_quote: u8 = 0;
+    let unbalanced = false;
     let i: usize = 0;
     while (i < inner.len) : (i += 1) {
         const c = inner[i];
@@ -60,11 +62,23 @@ pub fn parseAttrExpr(expr: []const u8): ParsedAttr {
         if (c == '(') {
             depth += 1;
         } else if (c == ')') {
-            if (depth > 0) depth -= 1;
-        } else if (c == ',' && depth == 0) {
+            if (depth == 0) {
+                unbalanced = true;
+                break;
+            }
+            depth -= 1;
+        } else if (c == ',' && depth == 0 && comma_pos_opt == null) {
             comma_pos_opt = i;
-            break;
         }
+    }
+
+    if (unbalanced || depth != 0 || in_quote != 0) {
+        return ParsedAttr{
+            attr_name: "",
+            type_name: "",
+            fallback: null,
+            is_valid: false,
+        };
     }
 
     let head: []const u8 = "";
@@ -125,6 +139,15 @@ pub fn parseAttrExpr(expr: []const u8): ParsedAttr {
                 is_valid: false,
             };
         }
+    }
+
+    if (isInvalidTypeSyntax(type_name)) {
+        return ParsedAttr{
+            attr_name: "",
+            type_name: "",
+            fallback: null,
+            is_valid: false,
+        };
     }
 
     return ParsedAttr{
@@ -381,7 +404,6 @@ fn isInvalidTypeSyntax(type_str: []const u8): bool {
 pub fn evaluateCssAttr(expr: []const u8, attr_val: ([]const u8)?): []const u8 {
     const parsed = parseAttrExpr(expr);
     if (!parsed.is_valid) {
-        if (v := attr_val) return v;
         return "";
     }
 
