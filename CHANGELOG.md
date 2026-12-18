@@ -598,3 +598,8 @@
 - `src/js/impl/cssom_rules_impl.cp`、`src/js/impl/cssom_cascade_impl.cp`：实现 `sheetLoadLinkIfNeeded`（`data:` base64/%XX 解码、同源 XHR、`@import` 独立子表）与 `adoptedStyleSheets` disabled 过滤 → **`cssimportrule-sheet-identity.html` (1/1)**（+1 PASS）、`stylesheet-same-origin.sub` 3→**6/7**、`CSSStyleSheet-constructable` 23→**27/32**。
 - `src/layout/taffy_driver.cp`：`td_gridItemSpansMultiWithFlex` 展开 `RepeatCount`、`td_measureContentSize` 内在 flex 轨道替换及 indefinite `< 1fr` two-pass → **`flex-and-intrinsic-sizes-001.html` (8/8 PASS)**。228/228 全量 80s 零回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,861 / 11,795 = 92.08%`**（`FAIL = 934`，`subtests PASS = 1,655,097`）。
+
+## Phase 1841 (2026-12-18) — 92.17%! `css-break` +7 (`139/150`) + `cssom` +3 (`118/122 = 96.7%`) (+10 PASS, 0 reg -> 10,871/11,795 = 92.17%, FAIL = 924)
+- `src/eval/wpt_native_runner.cp`、`src/js/impl/node_dom_core_impl.cp`：reftest 采集 `document`/`shadowRoot` `adoptedStyleSheets`、同步 `_explicitlyEnabled` 回 `data-capsurf-alt-enabled`、`adoptSubtreeOnInsertHelper` 识别 `_inertTemplateDoc` → **`CSSStyleSheet-constructable-insertRule-base-uri`**、**`CSSStyleSheet-template-adoption`**、**`HTMLLinkElement-disabled-alternate`**（+3 PASS，`/css/cssom/` 升至 **118/122 = 96.7%**）。
+- `src/layout/taffy_driver.cp`：CSS Text 3 §4.1.3 满宽断行折叠空白消除、混合流匿名块首位 `<br style="clear:...">` 清除传递、abspos shrink-to-fit 边距保留与 `fit_w` 下界对齐 → **`css-break/flexbox/multi-line-row-flex-fragmentation-082a/b/c/d-print`** (+4) + **`css-break/block-001-wm-vlr/vrl-print`** (+2) + **`float-with-large-margin-bottom-cross-page-001-print`** (+1)，合计 **+7 PASS**。292/292 全量 74s 零新增回归。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,871 / 11,795 = 92.17%`**（`FAIL = 924`，`subtests PASS = 1,655,107`）。

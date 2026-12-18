@@ -3578,6 +3578,11 @@ fn wptAppendShadowCssToSheet(
     }
 }
 
+pub struct WptShadowAdoptedCss {
+    sr_id: NodeId,
+    css: []u8,
+}
+
 fn wptExecuteReftestScripts(
     allocator: std.mem.Allocator,
     doc: *Document,
@@ -3591,6 +3596,8 @@ fn wptExecuteReftestScripts(
     out_win_scroll_y: *f32,
     out_form_values: *std.ArrayListUnmanaged(FormControlValue),
     out_form_val_allocs: *std.ArrayListUnmanaged([]u8),
+    out_adopted_css: *std.ArrayListUnmanaged(u8),
+    out_shadow_adopted: *std.ArrayListUnmanaged(WptShadowAdoptedCss),
 )! {
     let dom_ctx: (*JsDomContext)? = null;
     defer {
@@ -3843,8 +3850,10 @@ fn wptExecuteReftestScripts(
             "      var lkDis = !!(lk.disabled || (lk._sheet && lk._sheet.disabled));\n" ++
             "      if (lkDis) {\n" ++
             "        if (lk.setAttribute) lk.setAttribute('data-capsurf-style-disabled', '1');\n" ++
+            "        if (lk.removeAttribute) lk.removeAttribute('data-capsurf-alt-enabled');\n" ++
             "      } else {\n" ++
             "        if (lk.removeAttribute) lk.removeAttribute('data-capsurf-style-disabled');\n" ++
+            "        if (lk._explicitlyEnabled && lk.setAttribute) lk.setAttribute('data-capsurf-alt-enabled', '1');\n" ++
             "      }\n" ++
             "    }\n" ++
             "    if (document.styleSheets) {\n" ++
@@ -3863,6 +3872,109 @@ fn wptExecuteReftestScripts(
             ctx.freeValue(exc);
         } else {
             ctx.freeValue(val_dis);
+        }
+    }
+
+    // Extract document.adoptedStyleSheets and shadowRoot.adoptedStyleSheets CSS before tearing down JS context
+    {
+        const js_adopted =
+            "(function() {\n" ++
+            "  try {\n" ++
+            "    function getSheetCss(sh) {\n" ++
+            "      if (!sh || sh.disabled) return '';\n" ++
+            "      var ct = sh._cascadeCssText;\n" ++
+            "      if (typeof ct === 'string' && ct.length > 0) return ct;\n" ++
+            "      var ct2 = sh._cssText;\n" ++
+            "      if (typeof ct2 === 'string' && ct2.length > 0) return ct2;\n" ++
+            "      if (sh.cssRules && sh.cssRules.length > 0) {\n" ++
+            "        var parts = [];\n" ++
+            "        for (var r = 0; r < sh.cssRules.length; r++) {\n" ++
+            "          if (sh.cssRules[r] && typeof sh.cssRules[r].cssText === 'string') parts.push(sh.cssRules[r].cssText);\n" ++
+            "        }\n" ++
+            "        return parts.join('\\n');\n" ++
+            "      }\n" ++
+            "      return '';\n" ++
+            "    }\n" ++
+            "    function collectAdopted(root) {\n" ++
+            "      if (!root || !root.adoptedStyleSheets || !root.adoptedStyleSheets.length) return '';\n" ++
+            "      var out = [];\n" ++
+            "      for (var i = 0; i < root.adoptedStyleSheets.length; i++) {\n" ++
+            "        var c = getSheetCss(root.adoptedStyleSheets[i]);\n" ++
+            "        if (c) out.push(c);\n" ++
+            "      }\n" ++
+            "      return out.join('\\n');\n" ++
+            "    }\n" ++
+            "    var docCss = (typeof document !== 'undefined') ? collectAdopted(document) : '';\n" ++
+            "    var shadowOut = [];\n" ++
+            "    var seen = [];\n" ++
+            "    function walk(node) {\n" ++
+            "      if (!node) return;\n" ++
+            "      var sr = node.shadowRoot || node._shadowRoot;\n" ++
+            "      if (sr && seen.indexOf(sr) === -1) {\n" ++
+            "        seen.push(sr);\n" ++
+            "        var srNid = (typeof sr._nid === 'number') ? sr._nid : 0;\n" ++
+            "        var srCss = collectAdopted(sr);\n" ++
+            "        if (srNid > 0 && srCss.length > 0) {\n" ++
+            "          shadowOut.push(srNid);\n" ++
+            "          shadowOut.push(srCss);\n" ++
+            "        }\n" ++
+            "        walk(sr);\n" ++
+            "      }\n" ++
+            "      var kids = node.childNodes || node._children;\n" ++
+            "      if (kids && kids.length) {\n" ++
+            "        for (var k = 0; k < kids.length; k++) walk(kids[k]);\n" ++
+            "      }\n" ++
+            "    }\n" ++
+            "    if (typeof document !== 'undefined' && document.documentElement) walk(document.documentElement);\n" ++
+            "    return [docCss, shadowOut];\n" ++
+            "  } catch (_e) {\n" ++
+            "    return ['', []];\n" ++
+            "  }\n" ++
+            "})();";
+        const val_ad = ctx.eval(js_adopted);
+        if (jsIsException(val_ad)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            if (JS_IsArray(val_ad)) {
+                const v_doc = JS_GetPropertyUint32(ctx.raw_ctx, val_ad, 0);
+                const doc_css_s = ctx.toCString(v_doc);
+                if (doc_css_s.len > 0) {
+                    out_adopted_css.appendSlice(allocator, doc_css_s) catch {};
+                    out_adopted_css.append(allocator, '\n') catch {};
+                }
+                ctx.freeValue(v_doc);
+
+                const v_sh = JS_GetPropertyUint32(ctx.raw_ctx, val_ad, 1);
+                if (JS_IsArray(v_sh)) {
+                    const slen_v = JS_GetPropertyStr(ctx.raw_ctx, v_sh, "length");
+                    let slen: i32 = 0;
+                    * = JS_ToInt32(ctx.raw_ctx, &slen, slen_v);
+                    ctx.freeValue(slen_v);
+                    let si: i32 = 0;
+                    while (si + 1 < slen) : (si += 2) {
+                        const vn = JS_GetPropertyUint32(ctx.raw_ctx, v_sh, @as(u32, @intCast(si)));
+                        const vc = JS_GetPropertyUint32(ctx.raw_ctx, v_sh, @as(u32, @intCast(si + 1)));
+                        let sr_nid_i: i32 = 0;
+                        * = JS_ToInt32(ctx.raw_ctx, &sr_nid_i, vn);
+                        const sr_css_s = ctx.toCString(vc);
+                        if (sr_nid_i > 0 && sr_css_s.len > 0) {
+                            if (dup := allocator.dupe(u8, sr_css_s) catch null) {
+                                out_shadow_adopted.append(allocator, WptShadowAdoptedCss{
+                                    sr_id: @as(NodeId, @intCast(sr_nid_i)),
+                                    css: dup,
+                                }) catch {
+                                    allocator.free(dup);
+                                };
+                            }
+                        }
+                        ctx.freeValue(vn);
+                        ctx.freeValue(vc);
+                    }
+                }
+                ctx.freeValue(v_sh);
+            }
+            ctx.freeValue(val_ad);
         }
     }
 
@@ -4257,6 +4369,15 @@ fn wptRenderHtmlToRgba(
         if (script_nodes.items.len > 0 || has_onload_attr) {
             let link_css_buf = std.ArrayListUnmanaged(u8).empty;
             defer link_css_buf.deinit(allocator);
+            let adopted_doc_css = std.ArrayListUnmanaged(u8).empty;
+            defer adopted_doc_css.deinit(allocator);
+            let shadow_adopted = std.ArrayListUnmanaged(WptShadowAdoptedCss).empty;
+            defer {
+                for (sa of shadow_adopted.items) {
+                    if (sa.css.len > 0) allocator.free(sa.css);
+                }
+                shadow_adopted.deinit(allocator);
+            }
             wptCollectCssFromDocFiltered(&doc, allocator, wpt_root, rel_path, &link_css_buf, false) catch {};
             wptExecuteReftestScripts(
                 allocator,
@@ -4271,12 +4392,28 @@ fn wptRenderHtmlToRgba(
                 &win_scroll_y,
                 &form_values,
                 &form_val_allocs,
+                &adopted_doc_css,
+                &shadow_adopted,
             ) catch {};
 
             css_buf.clearRetainingCapacity();
             wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
+            if (adopted_doc_css.items.len > 0) {
+                css_buf.append(allocator, '\n')?;
+                css_buf.appendSlice(allocator, adopted_doc_css.items)?;
+            }
             StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
             wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, vw, false, &shadow_css_bufs)?;
+            for (*sa of shadow_adopted.items) {
+                if (sa.css.len > 0) {
+                    const owned_sa = sa.css;
+                    shadow_css_bufs.append(allocator, owned_sa) catch {
+                        continue;
+                    };
+                    sa.css = owned_sa[0..0];
+                    StyleSheet.appendScopedCss(sheet_ptr, allocator, owned_sa, vw, false, sa.sr_id) catch {};
+                }
+            }
 
             const new_node_count = doc.nodeCount();
             if (new_node_count > alloc_count) {

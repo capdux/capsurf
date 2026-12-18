@@ -1830,6 +1830,27 @@ fn notifyDisconnectedCustomElementsHelper(ctx: *JSContext, node: JSValue) {
     }
 }
 
+fn isInertTemplateDocOf(ctx: *JSContext, host_doc: JSValue, maybe_inert: JSValue): bool {
+    if (host_doc.tag != JS_TAG_OBJECT || maybe_inert.tag != JS_TAG_OBJECT) return false;
+    let cur = JS_DupValue(ctx, host_doc);
+    let step: i32 = 0;
+    while (step < 4) : (step += 1) {
+        const next = JS_GetPropertyStr(ctx, cur, "_inertTemplateDoc");
+        JS_FreeValue(ctx, cur);
+        if (next.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next);
+            return false;
+        }
+        if (jsSameObj(next, maybe_inert)) {
+            JS_FreeValue(ctx, next);
+            return true;
+        }
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, new_doc: JSValue) {
     if (node.tag != JS_TAG_OBJECT) return;
     const nt = getNodeType(ctx, node);
@@ -1866,7 +1887,11 @@ fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, 
                 JS_FreeValue(ctx, eff_new);
                 eff_new = JS_DupValue(ctx, new_doc);
             }
-            if (eff_old.tag == JS_TAG_OBJECT && eff_new.tag == JS_TAG_OBJECT && !jsSameObj(eff_old, eff_new)) {
+            const same_doc_family =
+                eff_old.tag == JS_TAG_OBJECT &&
+                eff_new.tag == JS_TAG_OBJECT &&
+                (jsSameObj(eff_old, eff_new) || isInertTemplateDocOf(ctx, eff_old, eff_new) || isInertTemplateDocOf(ctx, eff_new, eff_old));
+            if (eff_old.tag == JS_TAG_OBJECT && eff_new.tag == JS_TAG_OBJECT && !same_doc_family) {
                 const ass = JS_GetPropertyStr(ctx, node, "adoptedStyleSheets");
                 if (JS_IsArray(ass)) {
                     * = JS_SetPropertyStr(ctx, ass, "length", jsInt(0));

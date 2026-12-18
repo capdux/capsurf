@@ -10371,6 +10371,23 @@ fn td_buildTaffySubtree(
                         line_ids.append(ctx.allocator, row_tid)?;
                     }
                     if (is_break) {
+                        let br_clears_prev_float = false;
+                        if (ci == 0
+                            && seg_len == 0
+                            && !is_vert_wm
+                            && node.kind == .AnonymousBlock
+                            && node.anonymous_reason == .MixedFlowInlineRun
+                            && ci < child_box_ids.items.len)
+                        {
+                            const br_bid = child_box_ids.items[ci];
+                            if (br_bid != NULL_BOX_ID && @as(usize, br_bid) < ctx.box_tree.nodes.items.len) {
+                                const br_clear = ctx.box_tree.nodes.items[@as(usize, br_bid)].style.taffy_style.clear;
+                                if (br_clear != .None && td_hasPrecedingMatchingFloat(ctx, node.parent, box_id, br_clear)) {
+                                    style.clear = br_clear;
+                                    br_clears_prev_float = true;
+                                }
+                            }
+                        }
                         let br_s = taffy.Style{};
                         if (is_vert_wm) {
                             br_s.size.width = taffy.Dimension.length(
@@ -10380,7 +10397,7 @@ fn td_buildTaffySubtree(
                         } else {
                             br_s.size.width = taffy.Dimension.length(0.0);
                             br_s.size.height = taffy.Dimension.length(
-                                if (seg_len == 0 && parent_strut_h > 0.0) parent_strut_h else 0.0,
+                                if (seg_len == 0 && !br_clears_prev_float && parent_strut_h > 0.0) parent_strut_h else 0.0,
                             );
                         }
                         td_setStylePreservingTracks(ctx, child_taffy_ids.items[ci], br_s)?;
@@ -10453,6 +10470,80 @@ fn td_buildTaffySubtree(
                     if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
                         style.justify_content = jc;
                     }
+                }
+                // CSS Text 3 §4.1.3: Collapsible whitespace-only text nodes at a guaranteed line break
+                // (e.g. between 50%+50% inline-blocks filling 100% of the line) collapse to zero width
+                // rather than wrapping onto the start of the next flex line and pushing items to line 3.
+                if (style.flex_wrap == .Wrap
+                    && std.math.isFinite(cur_cb_w)
+                    && cur_cb_w > 0.0
+                    && child_taffy_ids.items.len >= 3
+                    && child_box_ids.items.len == child_taffy_ids.items.len)
+                {
+                    let line_w: f32 = 0.0;
+                    let line_known: bool = true;
+                    let w_ws: usize = 0;
+                    let r_ws: usize = 0;
+                    while (r_ws < child_taffy_ids.items.len) : (r_ws += 1) {
+                        const c_tid_ws = child_taffy_ids.items[r_ws];
+                        const c_bid_ws = child_box_ids.items[r_ws];
+                        let drop_ws = false;
+                        if (c_bid_ws != NULL_BOX_ID && @as(usize, c_bid_ws) < ctx.box_tree.nodes.items.len) {
+                            const c_node_ws = &ctx.box_tree.nodes.items[@as(usize, c_bid_ws)];
+                            if (!c_node_ws.style.out_of_flow) {
+                                if (c_node_ws.kind == .Text
+                                    && td_isWhitespaceOnly(c_node_ws.text_slice)
+                                    && td_nodeIsCollapsibleWs(ctx, c_node_ws))
+                                {
+                                    if (line_known && line_w > 0.0) {
+                                        if (line_w >= cur_cb_w - 0.5) {
+                                            drop_ws = true;
+                                            line_w = 0.0;
+                                        } else if (r_ws + 1 < child_taffy_ids.items.len) {
+                                            if (nw := td_resolveKnownIfcChildOuterWidth(ctx, child_taffy_ids.items[r_ws + 1], cur_cb_w)) {
+                                                if (nw > 0.0 && line_w + nw > cur_cb_w + 0.5) {
+                                                    drop_ws = true;
+                                                    line_w = 0.0;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (!drop_ws) {
+                                        line_known = false;
+                                    }
+                                } else {
+                                    if (cw := td_resolveKnownIfcChildOuterWidth(ctx, c_tid_ws, cur_cb_w)) {
+                                        if (line_known) {
+                                            if (line_w > 0.0 && line_w + cw > cur_cb_w + 0.5) {
+                                                line_w = cw;
+                                            } else {
+                                                line_w += cw;
+                                            }
+                                        }
+                                    } else {
+                                        line_known = false;
+                                    }
+                                }
+                            }
+                        } else {
+                            line_known = false;
+                        }
+                        if (!drop_ws) {
+                            child_taffy_ids.items[w_ws] = child_taffy_ids.items[r_ws];
+                            child_box_ids.items[w_ws] = child_box_ids.items[r_ws];
+                            child_orders.items[w_ws] = child_orders.items[r_ws];
+                            child_is_br.items[w_ws] = child_is_br.items[r_ws];
+                            child_is_text.items[w_ws] = child_is_text.items[r_ws];
+                            child_is_box_only.items[w_ws] = child_is_box_only.items[r_ws];
+                            w_ws += 1;
+                        }
+                    }
+                    child_taffy_ids.items.len = w_ws;
+                    child_box_ids.items.len = w_ws;
+                    child_orders.items.len = w_ws;
+                    child_is_br.items.len = w_ws;
+                    child_is_text.items.len = w_ws;
+                    child_is_box_only.items.len = w_ws;
                 }
                 // CSS Text 3 §5 / UAX #14: Prevent soft line breaks before closing punctuation (CL)
                 // across inline element boundaries (e.g. `あ<span>す</span>）か`).
@@ -12222,6 +12313,8 @@ fn td_resolveOutOfFlowBox(
             } else if (!is_fixed && right_px == null && !node.style.display.isGridContainer() && !node.style.display.isFlexContainer()) {
                 // Static-position abspos without horizontal insets: avoid wrapping inside a narrower static parent,
                 // while still clamping shrink-to-fit width to the containing block's available space (CSS 2.1 §10.3.7).
+                const orig_margin_l = t_layout.margin.left;
+                const orig_margin_r = t_layout.margin.right;
                 const max_avail = TSize<TAvail>{ width: TAvail.maxContent(), height: TAvail.maxContent() };
                 ctx.taffy_tree.computeLayoutWithMeasure(tid, max_avail, td_measureTaffyNode, null)?;
                 t_layout.* = ctx.taffy_tree.layout(tid)?;
@@ -12229,10 +12322,11 @@ fn td_resolveOutOfFlowBox(
                 const is_rtl = (cv.inherited_box.direction == .Rtl);
                 const orig_static_right = static_x + orig_box_w;
                 const raw_avail_w = if (is_rtl)
-                    (orig_static_right - cb_x - t_layout.margin.left - t_layout.margin.right)
+                    (orig_static_right - cb_x - orig_margin_l - orig_margin_r)
                 else
-                    ((cb_x + cb_w) - static_x - t_layout.margin.left - t_layout.margin.right);
+                    ((cb_x + cb_w) - static_x - orig_margin_l - orig_margin_r);
                 const cb_avail_w = if (raw_avail_w > 0.0) raw_avail_w else cb_w;
+                let fit_w_floor: f32 = 0.0;
                 if (cb_avail_w > 0.0 && std.math.isFinite(cb_avail_w) && max_w > cb_avail_w) {
                     const min_avail = TSize<TAvail>{ width: TAvail.minContent(), height: TAvail.maxContent() };
                     ctx.taffy_tree.computeLayoutWithMeasure(tid, min_avail, td_measureTaffyNode, null)?;
@@ -12245,8 +12339,11 @@ fn td_resolveOutOfFlowBox(
                         max_avail;
                     ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
                     t_layout.* = ctx.taffy_tree.layout(tid)?;
+                    if (fit_w < max_w) {
+                        fit_w_floor = fit_w;
+                    }
                 }
-                box_w = t_layout.size.width;
+                box_w = if (fit_w_floor > 0.0) @max(t_layout.size.width, fit_w_floor) else t_layout.size.width;
                 box_h = t_layout.size.height;
                 if (is_rtl) {
                     static_x = orig_static_right - box_w;
@@ -14851,6 +14948,44 @@ fn td_ifcSliceHasPureLtrText(ctx: *const TaffyDriverCtx, box_ids: []const u32): 
         if (!td_boxSubtreeHasPureLtrText(ctx, bid, 0, &found_ltr)) return false;
     }
     return found_ltr;
+}
+
+fn td_resolveKnownIfcChildOuterWidth(ctx: *const TaffyDriverCtx, c_tid: taffy.NodeId, cb_w: f32): f32? {
+    const cs = ctx.taffy_tree.style(c_tid) catch return null;
+    if (cs.position == .Absolute || cs.position == .Fixed) return 0.0;
+    let w: f32 = 0.0;
+    if (w_val := cs.size.width.resolve(cb_w)) {
+        w = w_val;
+    } else {
+        return null;
+    }
+    if (!std.math.isFinite(w) || w < 0.0) return null;
+    const ml = cs.margin.left.resolveOrZero(cb_w);
+    const mr = cs.margin.right.resolveOrZero(cb_w);
+    const pb: f32 = if (cs.box_sizing == .ContentBox)
+        (cs.padding.left.resolveOrZero(cb_w) + cs.padding.right.resolveOrZero(cb_w)
+            + cs.border.left.resolveOrZero(cb_w) + cs.border.right.resolveOrZero(cb_w))
+    else
+        0.0;
+    return @max(0.0, w + ml + mr + pb);
+}
+
+fn td_hasPrecedingMatchingFloat(ctx: *const TaffyDriverCtx, parent_bid: u32, cur_bid: u32, clear_kind: taffy.Clear): bool {
+    if (parent_bid == NULL_BOX_ID || @as(usize, parent_bid) >= ctx.box_tree.nodes.items.len) return false;
+    const pnode = &ctx.box_tree.nodes.items[@as(usize, parent_bid)];
+    let sid = pnode.first_child;
+    let guard: u32 = 0;
+    while (sid != NULL_BOX_ID && sid != cur_bid && @as(usize, sid) < ctx.box_tree.nodes.items.len && guard < 4096) : (guard += 1) {
+        const snode = &ctx.box_tree.nodes.items[@as(usize, sid)];
+        const fl = snode.style.taffy_style.float;
+        if (fl != .None) {
+            if (clear_kind == .Both || (clear_kind == .Left && fl == .Left) || (clear_kind == .Right && fl == .Right)) {
+                return true;
+            }
+        }
+        sid = snode.next_sibling;
+    }
+    return false;
 }
 
 fn td_ifcRowJustifyContent(ta: stylo.TextAlignKind, is_rtl: bool, flex_is_rtl: bool): taffy.JustifyContent? {

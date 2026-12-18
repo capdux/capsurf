@@ -451,3 +451,7 @@
 ### Phase 1840 (2026-12-18): `92.08%` (`10,861/11,795`, `FAIL = 934`) — `tree-counting` +2 + `cssom` +1 + `layout-algorithm` +1
 - **CSS Container Queries + Tree-Counting (`window_css_rules_impl.cp`)**：`wcrEvalContainerQuery` 补齐 size/style 查询内 `sibling-index()`/`sibling-count()` + `calc()`，拿下双满分（`18/23`），25 个 `container-queries` 基线 0 回归。
 - **CSSOM & Grid (`cssom_rules_impl.cp`, `cssom_cascade_impl.cp`, `taffy_driver.cp`)**：拿下 `cssimportrule-sheet-identity` 与 `flex-and-intrinsic-sizes-001` (+2 PASS)，推动 `stylesheet-same-origin.sub` 至 6/7、`CSSStyleSheet-constructable` 至 27/32，228/228 全量零回归。
+
+### Phase 1841 (2026-12-18): Mega-Wave +10 PASS (`10,871/11,795 = 92.17%`, `FAIL = 924`)
+- **CSSOM (`wpt_native_runner.cp`, `node_dom_core_impl.cp`)**：reftest 采集 `adoptedStyleSheets` + alternate link 启用同步 + `_inertTemplateDoc` 识别拿下 +3 PASS（`/css/cssom/` 达 `118/122 = 96.7%`）。
+- **CSS Break (`taffy_driver.cp`)**：满宽行断点折叠空白消除 + `<br style="clear:...">` 清除传递 + abspos shrink-to-fit `fit_w` 下界对齐，一举斩获 +7 PASS（`082a/b/c/d` 4 连 PASS + `block-001-wm-vlr/vrl` + `float-with-large-margin-bottom-cross-page-001`），292/292 全量 0 新增回归。
