@@ -747,6 +747,22 @@ fn gcsMapSetVal(ctx: *JSContext, map_obj: JSValue, key: []const u8, val: JSValue
     }
 }
 
+fn gcsMapDelete(ctx: *JSContext, map_obj: JSValue, key: []const u8) {
+    if (!gcsIsObj(map_obj)) return;
+    const f = JS_GetPropertyStr(ctx, map_obj, "delete");
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return;
+    const jk = jsNewString(ctx, key);
+    defer JS_FreeValue(ctx, jk);
+    let args: [1]JSValue = [jk];
+    const r = JS_Call(ctx, f, map_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(r)) {
+        gcsClearEx(ctx);
+    } else {
+        JS_FreeValue(ctx, r);
+    }
+}
+
 fn gcsMapSize(ctx: *JSContext, map_obj: JSValue): usize {
     if (!gcsIsObj(map_obj)) return 0;
     const v = JS_GetPropertyStr(ctx, map_obj, "size");
@@ -1484,6 +1500,7 @@ fn gcsTryNativeComputedProp(
                     gcsContainsAsciiCI(txt, "env(") ||
                     gcsContainsFuncAsciiCI(txt, "attr(") ||
                     gcsContainsFuncAsciiCI(txt, "if(") ||
+                    (std.mem.indexOf(u8, txt, "@container") != null && gcsContainsFuncAsciiCI(txt, "style(")) ||
                     gcsContainsAsciiCI(txt, "revert") ||
                     gcsContainsAsciiCI(txt, ":visited") ||
                     gcsContainsAsciiCI(txt, ":link"))) {
@@ -2593,10 +2610,37 @@ fn gcsBuildLiveComputedMap(
                 if (gcsIsObj(element)) {
                     * = JS_SetPropertyStr(ctx, re_map, "_element", JS_DupValue(ctx, element));
                 }
+                const raw_taint = JS_GetPropertyStr(ctx, raw_map, "_attrTaintedProps");
+                if (JS_IsArray(raw_taint)) {
+                    * = JS_SetPropertyStr(ctx, re_map, "_attrTaintedProps", raw_taint);
+                } else {
+                    JS_FreeValue(ctx, raw_taint);
+                }
                 let rv_args: [1]JSValue = [re_map];
                 const rv_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_resolveVarsInMap", "resolveVarsInMap", 1, unsafe { @ptrCast(&rv_args[0]) });
                 JS_FreeValue(ctx, rv_r);
                 * = JS_SetPropertyStr(ctx, re_map, "_element", jsUndefined());
+                if (gcsIsObj(var_tpls)) {
+                    const vt_keys2 = gcsArrayFromMapKeys(ctx, global_obj, var_tpls);
+                    defer JS_FreeValue(ctx, vt_keys2);
+                    const vtk_len2 = gcsGetArrayLen(ctx, vt_keys2);
+                    let vti2: usize = 0;
+                    while (vti2 < vtk_len2) : (vti2 += 1) {
+                        const kv2 = JS_GetPropertyUint32(ctx, vt_keys2, u32(vti2));
+                        const ks2 = gcsToStr(ctx, alloc, kv2);
+                        JS_FreeValue(ctx, kv2);
+                        if (!std.mem.eql(u8, ks2, "line-height") && !std.mem.eql(u8, ks2, "font-size") && !std.mem.startsWith(u8, ks2, "--")) {
+                            if (!gcsMapHas(ctx, re_map, ks2) && gcsMapHas(ctx, map, ks2)) {
+                                const mv2 = gcsMapGetOpt(ctx, alloc, map, ks2);
+                                const pv2 = gcsMapGetOpt(ctx, alloc, pre_snapshot, ks2);
+                                const same_pre2 = (mv2 == null && pv2 == null) || (mv2 != null && pv2 != null && std.mem.eql(u8, mv2.?, pv2.?));
+                                if (same_pre2) {
+                                    gcsMapDelete(ctx, map, ks2);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             let ap2_args: [3]JSValue = [element, re_map, jp];
             const ap2_r = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_applyUsedValuesToComputedMap", "applyUsedValuesToComputedMap", 3, unsafe { @ptrCast(&ap2_args[0]) });

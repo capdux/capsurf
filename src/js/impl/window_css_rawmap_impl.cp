@@ -847,20 +847,190 @@ fn rwCallWinHelper(ctx: *JSContext, global_obj: JSValue, primary: [*c]const u8, 
     return res;
 }
 
-fn rwEvaluateMediaQuery(ctx: *JSContext, global_obj: JSValue, query: []const u8): bool {
-    const mm = rwGetPropStr(ctx, global_obj, "matchMedia");
+fn rwParseNonNegInt(s_raw: []const u8): i64? {
+    const s = rwTrim(s_raw);
+    if (s.len == 0) return null;
+    let i: usize = 0;
+    if (s[0] == '+') {
+        i = 1;
+        if (i >= s.len) return null;
+    }
+    let val: i64 = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c < '0' || c > '9') return null;
+        if (val > 1_000_000_000) return 1_000_000_000;
+        val = val * 10 + @as(i64, c - '0');
+    }
+    return val;
+}
+
+fn rwColorFeatureDefault(name: []const u8): i64? {
+    if (rwEqlIgnoreCase(name, "color")) return 8;
+    if (rwEqlIgnoreCase(name, "monochrome")) return 0;
+    if (rwEqlIgnoreCase(name, "color-index")) return 0;
+    return null;
+}
+
+fn rwEvalColorMediaFeature(inner_raw: []const u8): bool? {
+    const inner = rwTrim(inner_raw);
+    if (inner.len == 0) return null;
+    // Colon form: (color: 8), (min-color: 1), (max-color: 8), (monochrome: 0), (color-index: 0)
+    if (c_idx := rwIndexOf(inner, ":")) {
+        const feat = rwTrim(inner[0..c_idx]);
+        const val_s = rwTrim(inner[c_idx + 1 ..]);
+        let mode: u8 = 0; // 0=eq, 1=min, 2=max
+        let base_name = feat;
+        if (rwStartsWithIgnoreCase(feat, "min-")) {
+            mode = 1;
+            base_name = feat[4..];
+        } else if (rwStartsWithIgnoreCase(feat, "max-")) {
+            mode = 2;
+            base_name = feat[4..];
+        }
+        const cur_val = rwColorFeatureDefault(base_name) ?? return null;
+        const rhs_val = rwParseNonNegInt(val_s) ?? return false;
+        if (mode == 1) return cur_val >= rhs_val;
+        if (mode == 2) return cur_val <= rhs_val;
+        return cur_val == rhs_val;
+    }
+    // Boolean form: (color), (monochrome), (color-index)
+    if (cur_val := rwColorFeatureDefault(inner)) {
+        return cur_val > 0;
+    }
+    // Simple range form: (color >= 1), (1 <= color), (color > 0), etc.
+    let op_idx: usize? = null;
+    let op_len: usize = 0;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        const ch = inner[i];
+        if (ch == '<' || ch == '>' || ch == '=') {
+            op_idx = i;
+            op_len = if ((ch == '<' || ch == '>') && i + 1 < inner.len && inner[i + 1] == '=') 2 else 1;
+            break;
+        }
+    }
+    if (oi := op_idx) {
+        const lhs = rwTrim(inner[0..oi]);
+        const op = inner[oi .. oi + op_len];
+        const rhs = rwTrim(inner[oi + op_len ..]);
+        if (rwIndexOf(rhs, "<") != null || rwIndexOf(rhs, ">") != null || rwIndexOf(rhs, "=") != null) return null;
+        if (cur_l := rwColorFeatureDefault(lhs)) {
+            const rv = rwParseNonNegInt(rhs) ?? return false;
+            if (std.mem.eql(u8, op, "<")) return cur_l < rv;
+            if (std.mem.eql(u8, op, "<=")) return cur_l <= rv;
+            if (std.mem.eql(u8, op, ">")) return cur_l > rv;
+            if (std.mem.eql(u8, op, ">=")) return cur_l >= rv;
+            return cur_l == rv;
+        }
+        if (cur_r := rwColorFeatureDefault(rhs)) {
+            const lv = rwParseNonNegInt(lhs) ?? return false;
+            if (std.mem.eql(u8, op, "<")) return lv < cur_r;
+            if (std.mem.eql(u8, op, "<=")) return lv <= cur_r;
+            if (std.mem.eql(u8, op, ">")) return lv > cur_r;
+            if (std.mem.eql(u8, op, ">=")) return lv >= cur_r;
+            return lv == cur_r;
+        }
+    }
+    return null;
+}
+
+fn rwNormalizeColorMediaFeatures(alloc: std.mem.Allocator, query: []const u8): []const u8 {
+    if (rwIndexOfIgnoreCase(query, "color") == null && rwIndexOfIgnoreCase(query, "monochrome") == null) {
+        return query;
+    }
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < query.len) {
+        if (query[i] == '(') {
+            if (close_idx := rwFindMatchingParen(query, i)) {
+                const inner = query[i + 1 .. close_idx];
+                if (rwIndexOf(inner, "(") == null) {
+                    if (res := rwEvalColorMediaFeature(inner)) {
+                        changed = true;
+                        out.appendSlice(alloc, if (res) "(min-width: 0px)" else "(min-width: 99999999px)") catch return query;
+                        i = close_idx + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, query[i]) catch return query;
+        i += 1;
+    }
+    return if (changed) out.items else query;
+}
+
+fn rwEvaluateMediaQueryOnWin(ctx: *JSContext, target_win: JSValue, query: []const u8): bool {
+    const mm = rwGetPropStr(ctx, target_win, "matchMedia");
     defer JS_FreeValue(ctx, mm);
     if (!JS_IsFunction(ctx, mm)) return true;
     const j_q = jsNewString(ctx, query);
     defer JS_FreeValue(ctx, j_q);
     let args: [1]JSValue = [j_q];
-    const mql = JS_Call(ctx, mm, global_obj, 1, unsafe { @ptrCast(&args[0]) });
+    const mql = JS_Call(ctx, mm, target_win, 1, unsafe { @ptrCast(&args[0]) });
     defer JS_FreeValue(ctx, mql);
     if (jsIsException(mql)) {
         rwClearEx(ctx);
         return true;
     }
     return rwGetBoolProp(ctx, mql, "matches", true);
+}
+
+fn rwEvaluateMediaQuery(ctx: *JSContext, global_obj: JSValue, query: []const u8): bool {
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const norm_q = rwNormalizeColorMediaFeatures(arena.allocator(), query);
+    return rwEvaluateMediaQueryOnWin(ctx, global_obj, norm_q);
+}
+
+fn rwEvaluateMediaQueryForEl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, query: []const u8): bool {
+    const norm_q = rwNormalizeColorMediaFeatures(alloc, query);
+    if (rwIsValidObj(element)) {
+        const doc = rwGetPropStr(ctx, element, "ownerDocument");
+        defer JS_FreeValue(ctx, doc);
+        if (rwIsValidObj(doc)) {
+            const win = rwGetPropStr(ctx, doc, "defaultView");
+            defer JS_FreeValue(ctx, win);
+            if (rwIsValidObj(win)) {
+                const mm = rwGetPropStr(ctx, win, "matchMedia");
+                const is_fn = JS_IsFunction(ctx, mm);
+                JS_FreeValue(ctx, mm);
+                if (is_fn) {
+                    return rwEvaluateMediaQueryOnWin(ctx, win, norm_q);
+                }
+            }
+        }
+    }
+    return rwEvaluateMediaQueryOnWin(ctx, global_obj, norm_q);
+}
+
+struct RwVpDims {
+    vw: f64,
+    vh: f64,
+}
+
+fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue): RwVpDims {
+    let target = global_obj;
+    let owned_win: JSValue = jsNull();
+    if (rwIsValidObj(element)) {
+        const doc = rwGetPropStr(ctx, element, "ownerDocument");
+        defer JS_FreeValue(ctx, doc);
+        if (rwIsValidObj(doc)) {
+            const win = rwGetPropStr(ctx, doc, "defaultView");
+            if (rwIsValidObj(win)) {
+                owned_win = win;
+                target = owned_win;
+            } else {
+                JS_FreeValue(ctx, win);
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, owned_win);
+    const vw = rwGetFloatProp(ctx, target, "innerWidth", 0.0);
+    const vh = rwGetFloatProp(ctx, target, "innerHeight", 0.0);
+    return RwVpDims{ vw: vw, vh: vh };
 }
 
 fn rwEvaluateSupportsCondition(ctx: *JSContext, global_obj: JSValue, cond: []const u8): bool {
@@ -4290,7 +4460,7 @@ fn rwEvalIfCondition(st: *VarResolverState, cond_raw: []const u8, depth: i32, ou
             !rwStartsWithIgnoreCase(inner_m, "print")) {
             mq = std.fmt.allocPrint(st.alloc, "({s})", .{inner_m}) catch inner_m;
         }
-        return rwEvaluateMediaQuery(st.ctx, st.global_obj, mq);
+        return rwEvaluateMediaQueryForEl(st.ctx, st.global_obj, st.alloc, st.element, mq);
     }
     if (rwStartsWithIgnoreCase(cond, "supports(") && cond[cond.len - 1] == ')') {
         const inner_s = rwTrim(cond[9 .. cond.len - 1]);
@@ -7068,6 +7238,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         }
         sheet_key = sk_buf.items;
 
+        const cur_vp = rwGetElementViewDims(ctx, global_obj, element);
         if (can_use_full_cache && rwIsValidObj(element)) {
             const f_cache = rwGetPropStr(ctx, element, full_cache_prop_opt.?);
             defer JS_FreeValue(ctx, f_cache);
@@ -7082,6 +7253,8 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                     same_sk && same_ae &&
                     rwGetIntProp(ctx, f_cache, "hoveredNid", -999) == cur_hovered_nid &&
                     rwGetIntProp(ctx, f_cache, "styleCount", -1) == @as(i32, @intCast(sn_len)) &&
+                    rwGetFloatProp(ctx, f_cache, "vw", -1.0) == cur_vp.vw &&
+                    rwGetFloatProp(ctx, f_cache, "vh", -1.0) == cur_vp.vh &&
                     same_in) {
                     const fm = rwGetPropStr(ctx, f_cache, "map");
                     defer JS_FreeValue(ctx, fm);
@@ -7095,6 +7268,11 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                     defer JS_FreeValue(ctx, f_tpl);
                     if (rwIsValidObj(f_tpl) && rwGetIntProp(ctx, f_tpl, "size", 0) > 0) {
                         * = JS_SetPropertyStr(ctx, cloned, "_varTemplates", rwNewJsMap(ctx, global_obj, f_tpl));
+                    }
+                    const f_taint = rwGetPropStr(ctx, f_cache, "attrTaintedProps");
+                    defer JS_FreeValue(ctx, f_taint);
+                    if (JS_IsArray(f_taint)) {
+                        * = JS_SetPropertyStr(ctx, cloned, "_attrTaintedProps", JS_DupValue(ctx, f_taint));
                     }
                     const f_cmw = rwGetPropStr(ctx, f_cache, "calcMixWidth");
                     if (JS_ToBool(ctx, f_cmw) > 0) {
@@ -7725,7 +7903,6 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, computed_map, "_element", JS_DupValue(ctx, element));
     }
     resolveVarsInMapImpl(ctx, global_obj, alloc, computed_map);
-    rwDeletePropStr(ctx, computed_map, "_attrTaintedProps");
     rwDeletePropStr(ctx, computed_map, "_element");
     rwDeletePropStr(ctx, computed_map, "_inheritedSnap");
     rwDeletePropStr(ctx, computed_map, "_prevLayerSnap");
@@ -7920,12 +8097,18 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         const c_tpl = rwGetPropStr(ctx, computed_map, "_varTemplates");
         defer JS_FreeValue(ctx, c_tpl);
         const full_tpl = if (rwIsValidObj(c_tpl)) rwNewJsMap(ctx, global_obj, c_tpl) else jsNull();
+        const c_taint = rwGetPropStr(ctx, computed_map, "_attrTaintedProps");
+        const full_taint = if (JS_IsArray(c_taint)) c_taint else blk_ft: {
+            JS_FreeValue(ctx, c_taint);
+            break :blk_ft jsNull();
+        };
         const c_cmw = rwGetPropStr(ctx, computed_map, "_calcMixWidth");
         const has_cmw = JS_ToBool(ctx, c_cmw) > 0;
         JS_FreeValue(ctx, c_cmw);
         const c_arw = rwGetPropStr(ctx, computed_map, "_attrResolvedWidth");
         const has_arw = JS_ToBool(ctx, c_arw) > 0;
         JS_FreeValue(ctx, c_arw);
+        const f_vp = rwGetElementViewDims(ctx, global_obj, element);
 
         const f_obj = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, f_obj, "domEpoch", jsFloat(cur_dom_epoch));
@@ -7934,10 +8117,13 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, f_obj, "activeEl", JS_DupValue(ctx, cur_active_el));
         * = JS_SetPropertyStr(ctx, f_obj, "hoveredNid", jsInt(cur_hovered_nid));
         * = JS_SetPropertyStr(ctx, f_obj, "styleCount", jsInt(@intCast(sn_len)));
+        * = JS_SetPropertyStr(ctx, f_obj, "vw", jsFloat(f_vp.vw));
+        * = JS_SetPropertyStr(ctx, f_obj, "vh", jsFloat(f_vp.vh));
         * = JS_SetPropertyStr(ctx, f_obj, "elInline", jsNewString(ctx, el_inline_self));
         * = JS_SetPropertyStr(ctx, f_obj, "map", full_snap);
         * = JS_SetPropertyStr(ctx, f_obj, "impKeys", full_imp);
         * = JS_SetPropertyStr(ctx, f_obj, "varTemplates", full_tpl);
+        * = JS_SetPropertyStr(ctx, f_obj, "attrTaintedProps", full_taint);
         * = JS_SetPropertyStr(ctx, f_obj, "calcMixWidth", jsBool(has_cmw));
         * = JS_SetPropertyStr(ctx, f_obj, "attrResolvedWidth", jsBool(has_arw));
         * = JS_SetPropertyStr(ctx, element, full_cache_prop_opt.?, f_obj);

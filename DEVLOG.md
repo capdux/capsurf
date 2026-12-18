@@ -383,3 +383,7 @@
 ### Phase 1823 (2026-12-18): `formatblock`/`outdent`/`removeformat` + CSS `if()`/GCS Fast-Path (`10,768/11,795 = 91.29%`)
 - **Editing (`editing_modelcontext_impl.cp`)**：实现 `removeformat` 与 `outdent` 并补齐 `formatblock` 内联收窄/表格单元格/`<dl>` 拆分/全块空白合并。初测在 `formatblock?1-1000` 与 `outdent?1-1000` 触发 `freeJSValueList` GPF，定位为 `list.deinit(alloc)` 后未将 `list.*` 置回 `.empty` 导致 `defer` 二次释放毒化切片；1 行幂等修复后全线 0 崩溃 0 回归，斩获 `formatblock?1-1000` & `outdent?1-1000` 双 1000/1000 PASS，并将 `removeformat.html` 推至 1828/1832（仅差 4 项）。
 - **CSS Values (`window_css_gcs_impl.cp`, `window_css_rawmap_impl.cp`)**：GCS 快路径纳入 `attr(`/`if(` 放行 `raw_map`，收割 `attr-IACVT.html` & `if-initial-unregistered.html` 2 个 PASS；`if()`/`style()` 完整范围与逻辑组合子将 `if-conditionals.html` 推至 200/203（仅差 3 项 `min-color: 1` 媒体查询），25 个 `container-queries` 基线全绿 0 回归。
+
+### Phase 1824 (2026-12-18): Milestone `10,770` (`91.31%`) — `removeformat` 1832/1832, `if-conditionals` 203/203, `indent` 1328/1329
+- **Editing (`editing_modelcontext_impl.cp`)**：`removeformat` 通过 `rfPushDownBlockInlineStyles` 补齐 `<p style="font-weight:bold">` 样式下推，达成 1832/1832 全绿；全新实现 `indent`、`insertorderedlist`、`insertunorderedlist`（修除 `performIndent` 中 `uso > kids.items.len` 1 行越界），`indent.html` 飙升至 1328/1329（仅剩 1 项嵌套 `<ol>` 选区），列表命令 4 切片合计 +599 subtests，0 回归。
+- **CSS Values (`window_css_rawmap_impl.cp`, `window_css_rules_impl.cp`, `window_css_gcs_impl.cp`)**：补齐 `color`/`monochrome`/`color-index` 媒体特征规范化，拿下 `if-conditionals.html` 203/203 满分。

@@ -849,16 +849,16 @@ fn wcrEvaluateAttr(wctx: WcrCtx, element: JSValue, inside: []const u8): []const 
 }
 
 fn wcrResolveAttrExpressions(wctx: WcrCtx, element: JSValue, val: []const u8): []const u8 {
-    if (wcrIndexOf(val, "attr(") == null) return val;
+    if (wcrIndexOfIgnoreCase(val, "attr(") == null) return val;
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
     while (i < val.len) {
-        const idx_opt = wcrIndexOfFrom(val, "attr(", i);
-        if (idx_opt == null) {
+        const rel_opt = wcrIndexOfIgnoreCase(val[i..], "attr(");
+        if (rel_opt == null) {
             out.appendSlice(wctx.alloc, val[i..]) catch {};
             break;
         }
-        const idx = idx_opt.?;
+        const idx = i + rel_opt.?;
         out.appendSlice(wctx.alloc, val[i..idx]) catch {};
         let depth: i32 = 1;
         let j: usize = idx + 5;
@@ -3488,7 +3488,133 @@ fn wcrNormalizeMediaQuery(alloc: std.mem.Allocator, query: []const u8, vw: f64, 
     return if (changed) out.items else query;
 }
 
-fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query: []const u8): bool {
+fn wcrParseNonNegInt(s_raw: []const u8): i64? {
+    const s = wcrTrim(s_raw);
+    if (s.len == 0) return null;
+    let i: usize = 0;
+    if (s[0] == '+') {
+        i = 1;
+        if (i >= s.len) return null;
+    }
+    let val: i64 = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c < '0' || c > '9') return null;
+        if (val > 1_000_000_000) return 1_000_000_000;
+        val = val * 10 + @as(i64, c - '0');
+    }
+    return val;
+}
+
+fn wcrColorFeatureDefault(name: []const u8): i64? {
+    if (wcrEqlIgnoreCase(name, "color")) return 8;
+    if (wcrEqlIgnoreCase(name, "monochrome")) return 0;
+    if (wcrEqlIgnoreCase(name, "color-index")) return 0;
+    return null;
+}
+
+fn wcrEvalColorMediaFeature(inner_raw: []const u8): bool? {
+    const inner = wcrTrim(inner_raw);
+    if (inner.len == 0) return null;
+    if (c_idx := wcrIndexOfByte(inner, ':')) {
+        const feat = wcrTrim(inner[0..c_idx]);
+        const val_s = wcrTrim(inner[c_idx + 1 ..]);
+        let mode: u8 = 0;
+        let base_name = feat;
+        if (wcrStartsWithIgnoreCase(feat, "min-")) {
+            mode = 1;
+            base_name = feat[4..];
+        } else if (wcrStartsWithIgnoreCase(feat, "max-")) {
+            mode = 2;
+            base_name = feat[4..];
+        }
+        const cur_val = wcrColorFeatureDefault(base_name) ?? return null;
+        const rhs_val = wcrParseNonNegInt(val_s) ?? return false;
+        if (mode == 1) return cur_val >= rhs_val;
+        if (mode == 2) return cur_val <= rhs_val;
+        return cur_val == rhs_val;
+    }
+    if (cur_val := wcrColorFeatureDefault(inner)) {
+        return cur_val > 0;
+    }
+    let op_idx: usize? = null;
+    let op_len: usize = 0;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        const ch = inner[i];
+        if (ch == '<' || ch == '>' || ch == '=') {
+            op_idx = i;
+            op_len = if ((ch == '<' || ch == '>') && i + 1 < inner.len && inner[i + 1] == '=') 2 else 1;
+            break;
+        }
+    }
+    if (oi := op_idx) {
+        const lhs = wcrTrim(inner[0..oi]);
+        const op = inner[oi .. oi + op_len];
+        const rhs = wcrTrim(inner[oi + op_len ..]);
+        if (wcrIndexOfByte(rhs, '<') != null || wcrIndexOfByte(rhs, '>') != null || wcrIndexOfByte(rhs, '=') != null) return null;
+        if (cur_l := wcrColorFeatureDefault(lhs)) {
+            const rv = wcrParseNonNegInt(rhs) ?? return false;
+            if (wcrEql(op, "<")) return cur_l < rv;
+            if (wcrEql(op, "<=")) return cur_l <= rv;
+            if (wcrEql(op, ">")) return cur_l > rv;
+            if (wcrEql(op, ">=")) return cur_l >= rv;
+            return cur_l == rv;
+        }
+        if (cur_r := wcrColorFeatureDefault(rhs)) {
+            const lv = wcrParseNonNegInt(lhs) ?? return false;
+            if (wcrEql(op, "<")) return lv < cur_r;
+            if (wcrEql(op, "<=")) return lv <= cur_r;
+            if (wcrEql(op, ">")) return lv > cur_r;
+            if (wcrEql(op, ">=")) return lv >= cur_r;
+            return lv == cur_r;
+        }
+    }
+    return null;
+}
+
+fn wcrNormalizeColorMediaFeatures(alloc: std.mem.Allocator, query: []const u8): []const u8 {
+    if (wcrIndexOfIgnoreCase(query, "color") == null && wcrIndexOfIgnoreCase(query, "monochrome") == null) {
+        return query;
+    }
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let changed = false;
+    let i: usize = 0;
+    while (i < query.len) {
+        if (query[i] == '(') {
+            let d: i32 = 0;
+            let k = i;
+            let close_opt: usize? = null;
+            while (k < query.len) : (k += 1) {
+                if (query[k] == '(') d += 1
+                else if (query[k] == ')') {
+                    d -= 1;
+                    if (d == 0) {
+                        close_opt = k;
+                        break;
+                    }
+                }
+            }
+            if (close_idx := close_opt) {
+                const inner = query[i + 1 .. close_idx];
+                if (wcrIndexOfByte(inner, '(') == null) {
+                    if (res := wcrEvalColorMediaFeature(inner)) {
+                        changed = true;
+                        out.appendSlice(alloc, if (res) "(min-width: 0px)" else "(min-width: 99999999px)") catch return query;
+                        i = close_idx + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, query[i]) catch return query;
+        i += 1;
+    }
+    return if (changed) out.items else query;
+}
+
+fn wcrEvalMediaQuery(wctx: WcrCtx, element: JSValue, query_raw: []const u8): bool {
+    const query = wcrNormalizeColorMediaFeatures(wctx.alloc, query_raw);
     if (wcrIsValidObj(element)) {
         const doc = JS_GetPropertyStr(wctx.ctx, element, "ownerDocument");
         defer JS_FreeValue(wctx.ctx, doc);
@@ -3897,6 +4023,52 @@ fn wcrEvalContainerStyleCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, c
         }
         if (!wraps_all) break;
         cond = wcrTrim(cond[1 .. cond.len - 1]);
+    }
+    let or_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let and_parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    {
+        let start: usize = 0;
+        let d: i32 = 0;
+        let in_q: u8 = 0;
+        let i: usize = 0;
+        while (i < cond.len) : (i += 1) {
+            const ch = cond[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < cond.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+            if (ch == '(') { d += 1; continue; }
+            if (ch == ')') { if (d > 0) d -= 1; continue; }
+            if (d == 0) {
+                if (i + 4 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 3], "or") && wcrIsWs(cond[i + 3])) {
+                    or_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    start = i + 4;
+                    i += 3;
+                } else if (i + 5 <= cond.len && wcrIsWs(cond[i]) && wcrEqlIgnoreCase(cond[i + 1 .. i + 4], "and") && wcrIsWs(cond[i + 4])) {
+                    and_parts.append(wctx.alloc, wcrTrim(cond[start..i])) catch {};
+                    start = i + 5;
+                    i += 4;
+                }
+            }
+        }
+        if (or_parts.items.len > 0) {
+            or_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+        } else if (and_parts.items.len > 0) {
+            and_parts.append(wctx.alloc, wcrTrim(cond[start..])) catch {};
+        }
+    }
+    if (or_parts.items.len > 1) {
+        for (op of or_parts.items) {
+            if (wcrEvalContainerStyleCond(wctx, container_el, cs, op)) return true;
+        }
+        return false;
+    }
+    if (and_parts.items.len > 1) {
+        for (ap of and_parts.items) {
+            if (!wcrEvalContainerStyleCond(wctx, container_el, cs, ap)) return false;
+        }
+        return true;
     }
     if (wcrStartsWithIgnoreCase(cond, "not ") || wcrStartsWithIgnoreCase(cond, "not(")) {
         return !wcrEvalContainerStyleCond(wctx, container_el, cs, wcrTrim(cond[3..]));
