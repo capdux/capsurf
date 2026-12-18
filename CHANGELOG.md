@@ -644,3 +644,11 @@
 - `src/js/impl/cssom_cascade_impl.cp`: Collected `<link rel="stylesheet">` sheets in `collectDocCascadeData` with `sheet_href` propagation, protected already-resolved absolute `url(...)` values from relative cascade overwrites, passed through `--ident(` values (including guaranteed-invalid), and skipped `@function`/`@keyframes`/`@font-face`/`@mixin` blocks in `walkCascadeBlock` (`css/css-values/urls/resolve-relative-to-base.sub.html` **2/2 PASS -> `7/9`**, `resolve-relative-to-stylesheet.html` `0/3 → 2/3`, `/css/css-mixins/functions/` `+7 subtests`).
 - `src/js/impl/window_css_rawmap_impl.cp`: Added `is_rotate_calc` pass-through in `rwSimplifyCssMathInComputedMap` for substituted `rotate: calc(...)` expressions.
 - `GEMINI.md`: Codified 92%+ tail-acceleration rules (3-way disjoint concurrency + 10s `WPT_THREADS=1` smoke pre-gate + `<= 2` subtest near-pass clustering).
+
+## Phase 1849 (2026-12-18) — **92.72% (`10,936 / 11,795`, `FAIL = 859`, `+7 PASS`, `+17 subtests`, 0 reg)**
+- `src/js/impl/performance_impl.cp`, `src/js/impl/window_hit_pointer_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`:
+  - Added `framePerf` lazy `Performance` delegate (`__capsurf_perf_delegate`) for cross-frame `timeOrigin`/`timing`/`navigation` parity, Worker slot recycling on `NO_SLOT`, `document.timeline.currentTime` rAF timestamp sync, RTL `scrollLeft` scrollbar offset, and `Element.prototype.client*` zoom/root/table adjustments (`/hr-time/` **7/14 → 11/14, +4 PASS**; `/css/cssom-view/` **+2 PASS** `client-props-zoom`, `scrollLeftTop`).
+- `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/window_css_used_p1_impl.cp`:
+  - Handled `malformed-http-response.asis` `origin_clean = false`, `constructor_doc` fallback invalidation for `adoptedStyleSheets`, and `1/64px` quantization in `_attrResolvedWidth` (`/css/cssom/` **118/122 → 119/122, +1 PASS** `stylesheet-same-origin.sub.html`; `attr-all-types.html` `177/179 → 178/179`).
+- `src/css/cascade.cp`, `src/render/painter.cp`:
+  - Deferred `padding-inline-*`/`padding-block-*` logical resolution to `finalizeBorders` and added `::before::marker` / `::after::marker` & `display: list-item` pseudo marker painting foundation (0 reg).

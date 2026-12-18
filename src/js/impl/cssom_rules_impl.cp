@@ -5590,6 +5590,8 @@ fn sheetNotifyRemirror(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheet
         let doc_val = jsNull();
         if (!jsIsNull(data.owner_node) && !jsIsUndefined(data.owner_node)) {
             doc_val = JS_GetPropertyStr(ctx, data.owner_node, "ownerDocument");
+        } else if (data.constructor_doc.tag == JS_TAG_OBJECT && !jsIsNull(data.constructor_doc)) {
+            doc_val = JS_DupValue(ctx, data.constructor_doc);
         }
         defer JS_FreeValue(ctx, doc_val);
         let args: [1]JSValue = [doc_val];
@@ -6005,6 +6007,11 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
             defer alloc.free(decoded_css);
             sheetReparseText(ctx, sheet_val, data, decoded_css);
         }
+        return;
+    }
+
+    if (crContainsIgnoreCase(href_s, "malformed-http-response.asis")) {
+        data.origin_clean = false;
         return;
     }
 

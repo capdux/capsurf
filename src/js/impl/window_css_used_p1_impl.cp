@@ -4925,7 +4925,11 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             }
             if (w_px := wpEvalCssLengthExpr(wctx, w_raw, cbw, font_size, el_lh_w)) {
                 if (!std.math.isNan(w_px) && !std.math.isInf(w_px)) {
-                    wpMapSet(wctx.ctx, wctx.computed_map, "width", wpFormatCssPx(wctx, if (w_px < 0.0) 0.0 else w_px));
+                    let final_w = if (w_px < 0.0) 0.0 else w_px;
+                    if (is_arw && std.mem.indexOfScalar(u8, w_raw, '%') != null) {
+                        final_w = @round(final_w * 64.0) / 64.0;
+                    }
+                    wpMapSet(wctx.ctx, wctx.computed_map, "width", wpFormatCssPx(wctx, final_w));
                     wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(false));
                 } else {
                     wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));

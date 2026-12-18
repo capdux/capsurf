@@ -2420,16 +2420,23 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, date_ctor);
 
     const sargs: [7]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v ];
-    const status_v = unsafe { JS_Call(ctx, spawn_fn, global, 7, @ptrCast(&sargs[0])) };
-    JS_FreeValue(ctx, id_v);
-    JS_FreeValue(ctx, href_v);
-    JS_FreeValue(ctx, wname_v);
-    JS_FreeValue(ctx, ua_v);
-    JS_FreeValue(ctx, orig_v);
-    JS_FreeValue(ctx, now_v);
+    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 7, @ptrCast(&sargs[0])) };
 
-    if (jsIsException(status_v)) {
+    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer arena.deinit();
+    const alloc = arena.allocator();
+    let status_s: []const u8 = "ERR";
+    if (!jsIsException(status_v)) {
+        status_s = whpToStr(ctx, alloc, status_v);
+        JS_FreeValue(ctx, status_v);
+    } else {
         whpClearExc(ctx);
+        JS_FreeValue(ctx, id_v);
+        JS_FreeValue(ctx, href_v);
+        JS_FreeValue(ctx, wname_v);
+        JS_FreeValue(ctx, ua_v);
+        JS_FreeValue(ctx, orig_v);
+        JS_FreeValue(ctx, now_v);
         whpFinishWorker(ctx, wstate, ws);
         const ev = whpNewEvent(ctx, global, "error");
         whpDispatchWorkerEvent(ctx, global, ws, ev);
@@ -2437,11 +2444,55 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         return;
     }
 
-    let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
-    defer arena.deinit();
-    const alloc = arena.allocator();
-    const status_s = whpToStr(ctx, alloc, status_v);
-    JS_FreeValue(ctx, status_v);
+    if (std.mem.eql(u8, status_s, "NO_SLOT")) {
+        let cur_wid: i32 = 1;
+        * = JS_ToInt32(ctx, &cur_wid, id_v);
+        const live = unsafe { JS_GetPropertyStr(ctx, wstate, "live_workers") };
+        const term_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_worker_terminate") };
+        if (whpIsObj(live) && JS_IsFunction(ctx, term_fn) && cur_wid > 1) {
+            let k: u32 = 1;
+            const limit = @as(u32, @intCast(cur_wid));
+            while (k < limit) : (k += 1) {
+                const old_ws = JS_GetPropertyUint32(ctx, live, k);
+                if (whpIsObj(old_ws)) {
+                    const od_v = unsafe { JS_GetPropertyStr(ctx, old_ws, "done") };
+                    const oc_v = unsafe { JS_GetPropertyStr(ctx, old_ws, "created") };
+                    const o_done = jsToBool(ctx, od_v);
+                    const o_created = jsToBool(ctx, oc_v);
+                    JS_FreeValue(ctx, od_v);
+                    JS_FreeValue(ctx, oc_v);
+                    if (!o_done && o_created) {
+                        whpFinishWorker(ctx, wstate, old_ws);
+                        const old_id = unsafe { JS_GetPropertyStr(ctx, old_ws, "id") };
+                        const targs: [1]JSValue = [ old_id ];
+                        const tr = unsafe { JS_Call(ctx, term_fn, global, 1, @ptrCast(&targs[0])) };
+                        if (jsIsException(tr)) whpClearExc(ctx) else JS_FreeValue(ctx, tr);
+                        JS_FreeValue(ctx, old_id);
+                        JS_FreeValue(ctx, old_ws);
+                        break;
+                    }
+                }
+                JS_FreeValue(ctx, old_ws);
+            }
+            const retry_v = unsafe { JS_Call(ctx, spawn_fn, global, 7, @ptrCast(&sargs[0])) };
+            if (!jsIsException(retry_v)) {
+                status_s = whpToStr(ctx, alloc, retry_v);
+                JS_FreeValue(ctx, retry_v);
+            } else {
+                whpClearExc(ctx);
+                status_s = "ERR";
+            }
+        }
+        JS_FreeValue(ctx, term_fn);
+        JS_FreeValue(ctx, live);
+    }
+
+    JS_FreeValue(ctx, id_v);
+    JS_FreeValue(ctx, href_v);
+    JS_FreeValue(ctx, wname_v);
+    JS_FreeValue(ctx, ua_v);
+    JS_FreeValue(ctx, orig_v);
+    JS_FreeValue(ctx, now_v);
 
     if (std.mem.eql(u8, status_s, "NO_SLOT")) {
         whpFinishWorker(ctx, wstate, ws);

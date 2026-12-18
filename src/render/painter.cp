@@ -2,7 +2,7 @@
 // CapSurf 2D Software Rasterizer & Screenshot Entrypoint (Milestone 5)
 
 import { Document, NodeData, NodeType, NodeId, NULL_NODE } from "../dom/dom.cp";
-import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, PROP_DISPLAY, formatListMarker } from "../css/cascade.cp";
+import { ComputedStyle, ResolvedPaintStyle, CssPosition, CssTextAlign, CssUnit, CornerShape, Visibility, OverflowMode, BgGradientKind, BackgroundClip, MaskImageKind, MaskMode, CssMaskComposite, MaskClip, MaskPosAxis, BgGradient, FloatMode, ListStyleType, ListStylePosition, ObjectFit, BgSizeKeyword, BgRepeatMode, ObjectPos, ObjectViewBox, ObjectViewBoxRect, ClipPath, ClipPathKind, ClipRadiusKind, ClipRefBox, CaptionSide, BorderCollapse, WhiteSpace, DisplayInside, PROP_DISPLAY, PROP_LIST_STYLE_TYPE, formatListMarker } from "../css/cascade.cp";
 import {
     Direction,
     UnicodeBidi,
@@ -6138,6 +6138,86 @@ fn countCollapsedUtf8Cols(s: []const u8): usize {
     return cols;
 }
 
+fn formatPseudoMarkerText(
+    doc: *const Document,
+    node: *const NodeData,
+    style: *const ComputedStyle,
+    has_explicit_marker: bool,
+    explicit_marker: []const u8,
+    has_val: bool,
+    val: i32,
+    out_buf: []u8,
+): []const u8 {
+    if (has_explicit_marker) {
+        return explicit_marker;
+    }
+    let owner_is_ul = false;
+    let cur = node.parent;
+    let steps: usize = 0;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && steps < 32) : (steps += 1) {
+        const an = &doc.nodes.items[@as(usize, cur)];
+        if (an.hasTag("ul") || an.hasTag("menu")) {
+            owner_is_ul = true;
+            break;
+        }
+        if (an.hasTag("ol")) {
+            break;
+        }
+        cur = an.parent;
+    }
+    const has_explicit_lt = style.weights[PROP_LIST_STYLE_TYPE] != 0;
+    if (style.list_style_type == ListStyleType.None) return "";
+    if ((owner_is_ul && !has_explicit_lt) || style.list_style_type == ListStyleType.Disc) return "\xE2\x80\xA2 ";
+    if (style.list_style_type == ListStyleType.Circle) return "\xE2\x97\xA6 ";
+    if (style.list_style_type == ListStyleType.Square) return "\xE2\x96\xAA ";
+    const n = if (has_val) val else @as(i32, 1);
+    return std.fmt.bufPrint(out_buf, "{d}. ", .{n}) catch "1. ";
+}
+
+fn paintPseudoListItemMarker(
+    canvas: *Canvas,
+    doc: *const Document,
+    node: *const NodeData,
+    style: *const ComputedStyle,
+    r: Rect,
+    text_x: f32,
+    draw_y: f32,
+    fsz: f32,
+    is_ahem: bool,
+    is_inside: bool,
+    has_explicit_marker: bool,
+    explicit_marker: []const u8,
+    has_val: bool,
+    val: i32,
+    color: CssColor,
+    clip: ClipRect?,
+): f32 {
+    if (color.a == 0) return 0.0;
+    let mbuf: [128]u8 = undefined;
+    const mstr = formatPseudoMarkerText(doc, node, style, has_explicit_marker, explicit_marker, has_val, val, &mbuf);
+    if (mstr.len == 0) return 0.0;
+    const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+    const cols = countUtf8Cols(mstr);
+    const mw_px = @as(f32, @floatFromInt(cols)) * scaled_h;
+    const is_rtl = (style.direction == Direction.Rtl);
+    const mx = if (is_inside)
+        text_x
+    else if (is_rtl)
+        (if (has_explicit_marker || mstr[mstr.len - 1] == ' ') (r.x + r.width) else (r.x + r.width + scaled_h))
+    else if (has_explicit_marker || mstr[mstr.len - 1] == ' ')
+        (r.x - mw_px)
+    else
+        (r.x - @as(f32, @floatFromInt(cols + 1)) * scaled_h);
+    if (is_ahem) {
+        canvas.drawAhemTextClipped(mx, draw_y, mstr, fsz, color, clip);
+    } else if (fsz >= 14.0) {
+        canvas.drawScaledTextClipped(mx, draw_y, mstr, scaled_h, color, clip);
+    } else {
+        canvas.drawTextClipped(mx, draw_y, mstr, color, clip);
+    }
+    return if (is_inside) mw_px else 0.0;
+}
+
 fn advanceInlineScaledX(
     doc: *const Document,
     styles: []const ComputedStyle,
@@ -8648,22 +8728,29 @@ fn paintNodeRecursive(
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+            const before_is_li = if (bd := style.before_display) bd.isListItem() else false;
+            const before_is_inside = if (style.has_before_list_style_position) (style.before_list_style_position == ListStylePosition.Inside) else (style.list_style_position == ListStylePosition.Inside);
+            const before_is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
             let eff_before_h = @max(0.0, r.height - pad_t);
             if (tr_b := findFirstTextRect(doc, styles, rects, node_id)) {
                 if (tr_b.height > 0.0 && tr_b.height < eff_before_h && @abs(tr_b.y - (r.y + pad_t)) < fsz * 1.5) {
                     eff_before_h = tr_b.height;
                 }
             }
-            if (style.hasFontFamily("ahem") || style.webfont.is_ahem) {
-                const draw_y = r.y + pad_t + @max(0.0, (eff_before_h - fsz) * 0.5);
-                computed_before_x = r.x + pad_l;
+            if (before_is_ahem) {
+                const draw_y = if (before_is_li) (r.y + pad_t) else (r.y + pad_t + @max(0.0, (eff_before_h - fsz) * 0.5));
+                let before_x = r.x + pad_l;
+                if (before_is_li) {
+                    before_x += paintPseudoListItemMarker(canvas, doc, node, style, r, before_x, draw_y, fsz, true, before_is_inside, style.has_before_marker_content, style.before_marker_content_buf[0..style.before_marker_content_len], style.has_before_resolved_list_item_val, style.before_resolved_list_item_val, before_color, active_clip);
+                }
+                computed_before_x = before_x;
                 has_computed_before_x = true;
                 canvas.drawAhemTextClipped(computed_before_x, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
-                const draw_y = r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5);
+                const draw_y = if (before_is_li) (r.y + pad_t + @max(0.0, (fsz - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5));
                 let before_x = r.x + pad_l;
-                if (!style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
+                if (!before_is_li && !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
                     let ifc_root = node.parent;
                     let guard: usize = 0;
                     while (ifc_root != NULL_NODE && @as(usize, ifc_root) < doc.nodes.items.len && @as(usize, ifc_root) < styles.len && guard < 48) : (guard += 1) {
@@ -8682,11 +8769,19 @@ fn paintNodeRecursive(
                         }
                     }
                 }
+                if (before_is_li) {
+                    before_x += paintPseudoListItemMarker(canvas, doc, node, style, r, before_x, draw_y, fsz, false, before_is_inside, style.has_before_marker_content, style.before_marker_content_buf[0..style.before_marker_content_len], style.has_before_resolved_list_item_val, style.before_resolved_list_item_val, before_color, active_clip);
+                }
                 computed_before_x = before_x;
                 has_computed_before_x = true;
                 canvas.drawScaledTextClipped(before_x, draw_y, before_pseudo_txt, scaled_h, before_color, active_clip);
             } else {
-                canvas.drawTextClipped(r.x + pad_l + 1.0, r.y + pad_t + 2.0, before_pseudo_txt, before_color, active_clip);
+                let before_x = r.x + pad_l + 1.0;
+                const draw_y = r.y + pad_t + 2.0;
+                if (before_is_li) {
+                    before_x += paintPseudoListItemMarker(canvas, doc, node, style, r, before_x, draw_y, fsz, false, before_is_inside, style.has_before_marker_content, style.before_marker_content_buf[0..style.before_marker_content_len], style.has_before_resolved_list_item_val, style.before_resolved_list_item_val, before_color, active_clip);
+                }
+                canvas.drawTextClipped(before_x, draw_y, before_pseudo_txt, before_color, active_clip);
             }
         }
         let after_vis = is_self_visible;
@@ -8770,15 +8865,31 @@ fn paintNodeRecursive(
                     cid = cnode.next_sibling;
                 }
             }
-            const draw_x = inline_end_x;
+            const after_is_li = if (ad := style.after_display) ad.isListItem() else false;
+            const after_is_inside = if (style.has_after_list_style_position) (style.after_list_style_position == ListStylePosition.Inside) else (style.list_style_position == ListStylePosition.Inside);
+            const pad_l_a = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+            const pad_t_a = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
+            let draw_x = if (after_is_li) (r.x + pad_l_a) else inline_end_x;
             if (is_ahem) {
-                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5);
+                const draw_y = if (after_is_li) (r.y + @max(pad_t_a, r.height - fsz)) else (r.y + pad_t + @max(0.0, (r.height - pad_t - fsz) * 0.5));
+                if (after_is_li) {
+                    draw_x += paintPseudoListItemMarker(canvas, doc, node, style, r, draw_x, draw_y, fsz, true, after_is_inside, style.has_after_marker_content, style.after_marker_content_buf[0..style.after_marker_content_len], style.has_after_resolved_list_item_val, style.after_resolved_list_item_val, paint_style.text_color, active_clip);
+                }
                 canvas.drawAhemTextClipped(draw_x, draw_y, after_pseudo_txt, fsz, paint_style.text_color, active_clip);
             } else if (fsz >= 14.0) {
-                const draw_y = r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5);
+                const draw_y = if (after_is_li) (r.y + @max(pad_t_a, r.height - fsz) + @max(0.0, (fsz - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5));
+                if (after_is_li) {
+                    draw_x += paintPseudoListItemMarker(canvas, doc, node, style, r, draw_x, draw_y, fsz, false, after_is_inside, style.has_after_marker_content, style.after_marker_content_buf[0..style.after_marker_content_len], style.has_after_resolved_list_item_val, style.after_resolved_list_item_val, paint_style.text_color, active_clip);
+                }
                 canvas.drawScaledTextClipped(draw_x, draw_y, after_pseudo_txt, scaled_h, paint_style.text_color, active_clip);
             } else {
-                canvas.drawTextClipped(draw_x + 1.0, r.y + pad_t + 2.0, after_pseudo_txt, paint_style.text_color, active_clip);
+                const draw_y = if (after_is_li) (r.y + @max(pad_t_a, r.height - fsz) + 2.0) else (r.y + pad_t + 2.0);
+                if (after_is_li) {
+                    draw_x += paintPseudoListItemMarker(canvas, doc, node, style, r, draw_x, draw_y, fsz, false, after_is_inside, style.has_after_marker_content, style.after_marker_content_buf[0..style.after_marker_content_len], style.has_after_resolved_list_item_val, style.after_resolved_list_item_val, paint_style.text_color, active_clip);
+                } else {
+                    draw_x += 1.0;
+                }
+                canvas.drawTextClipped(draw_x, draw_y, after_pseudo_txt, paint_style.text_color, active_clip);
             }
         }
 

@@ -1778,6 +1778,55 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
 }
 
 fn getPerfPtr(ctx: *JSContext, val: JSValue): (*PerfData)? {
+    if (ptr := JS_GetOpaque(val, g_perf_class_id)) {
+        return unsafe { @as(*PerfData, @ptrCast(ptr)) };
+    }
+    if (val.tag == JS_TAG_OBJECT) {
+        const spn_v = unsafe { JS_GetPropertyStr(ctx, val, "__capsurf_startPerfNow") };
+        if (jsIsException(spn_v)) {
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        } else {
+            const is_num = (spn_v.tag == JS_TAG_INT || spn_v.tag == JS_TAG_FLOAT64);
+            let spn: f64 = 0.0;
+            const has_spn = is_num && (JS_ToFloat64(ctx, &spn, spn_v) >= 0) && !std.math.isNan(spn);
+            JS_FreeValue(ctx, spn_v);
+            if (has_spn) {
+                const del_v = unsafe { JS_GetPropertyStr(ctx, val, "__capsurf_perf_delegate") };
+                if (!jsIsException(del_v)) {
+                    if (dptr := JS_GetOpaque(del_v, g_perf_class_id)) {
+                        JS_FreeValue(ctx, del_v);
+                        return unsafe { @as(*PerfData, @ptrCast(dptr)) };
+                    }
+                    JS_FreeValue(ctx, del_v);
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+
+                let epoch_ms: f64 = @as(f64, @floatFromInt(getHostMilliTimestamp()));
+                const to_v = unsafe { JS_GetPropertyStr(ctx, val, "timeOrigin") };
+                if (!jsIsException(to_v)) {
+                    let tv: f64 = 0.0;
+                    if ((to_v.tag == JS_TAG_INT || to_v.tag == JS_TAG_FLOAT64) && JS_ToFloat64(ctx, &tv, to_v) >= 0 && !std.math.isNan(tv) && tv > 0.0) {
+                        epoch_ms = tv;
+                    }
+                    JS_FreeValue(ctx, to_v);
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+
+                const offset_ns: u64 = if (spn > 0.0) @as(u64, @intFromFloat(spn * 1000000.0)) else 0;
+                const frame_mono = if (g_origin_mono_ns > 0) g_origin_mono_ns + offset_ns else osMonotonicNs();
+                const del = makePerformanceInstance(ctx, frame_mono, epoch_ms);
+                if (!jsIsException(del)) {
+                    const dptr = JS_GetOpaque(del, g_perf_class_id);
+                    unsafe { * = JS_DefinePropertyValueStr(ctx, val, "__capsurf_perf_delegate", del, 0); }
+                    if (dptr != null) return unsafe { @as(*PerfData, @ptrCast(dptr.?)) };
+                } else {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+            }
+        }
+    }
     if (ptr := webidlCheckBrand(ctx, val, g_perf_class_id)) {
         return unsafe { @as(*PerfData, @ptrCast(ptr)) };
     }

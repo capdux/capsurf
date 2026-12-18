@@ -509,3 +509,11 @@
   - `src/js/impl/cssom_cascade_impl.cp`：补全 `<link rel="stylesheet">` 样式表收集与 `sheet_href` 透传、保护已解析绝对 `url(...)`、透传 `--ident(` 计算值并跳过 `@function` 等规则块（`resolve-relative-to-base.sub.html` 2/2 PASS，`resolve-relative-to-stylesheet.html` 0→2/3，`/css/css-mixins/functions/` +7 subtests）。
   - `src/js/impl/window_css_rawmap_impl.cp`：补充 `rotate` + `calc(...)` 简化通道。
   - **10 秒冒烟前置门禁实效验证**：8 秒内即捕获 `1848B`（`CSS2/tables`）触发的 2 条 `border-collapse` 回归并秒级回滚（省去 3 分钟无效全目录重扫），最终 **`+1 PASS, +10 subtests -> 10,929 / 11,795 = 92.66%`（`FAIL = 866`，0 回归）**，已将实测有效加速方案固化进 `GEMINI.md`。
+
+### Phase 1849 (2026-12-18)
+- **目标**：3 路高回报收割（`/css/css-lists/` + `/css/cssom/` + `/css/css-values/` 临门一脚 + `/css/cssom-view/` + `/hr-time/`）。
+- **关键修复**：
+  - `src/js/impl/performance_impl.cp` + `window_hit_pointer_impl.cp` + `window_tail_globals_impl.cp`：跨 frame `Performance` 代理实例、Worker 槽位回收、`rAF` 与 `document.timeline.currentTime` 同步、RTL `scrollLeft` 及 `client*` zoom/table 修正（`/hr-time/` +4、`/css/cssom-view/` +2）。
+  - `src/js/impl/cssom_rules_impl.cp` + `window_css_used_p1_impl.cp`：修复 `malformed-http-response.asis` `SecurityError`（`stylesheet-same-origin.sub.html` 7/7 PASS）、构造样式表跨 TreeScope 失效及 `_attrResolvedWidth` 1/64px 量化（`attr-all-types.html` 177→178/179）。
+  - `src/css/cascade.cp` + `painter.cp`：逻辑 padding 延迟到 `finalizeBorders` 解析并补齐 `::before::marker`/`::after::marker` 基础设施（62/62 冒烟 0 回归）。
+- **验证**：62/62 冒烟 + 44/44 目标 100% 0 回归；总计 **`+7 PASS, +17 subtests -> 10,936 / 11,795 = 92.72%`（`FAIL = 859`）**。

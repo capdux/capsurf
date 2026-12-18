@@ -5158,6 +5158,13 @@ pub struct ComputedStyle {
     before_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
     before_content_expr_buf: [128]u8 = [0; 128],
     before_content_expr_len: usize = 0,
+    before_list_style_position: ListStylePosition = ListStylePosition.Outside,
+    has_before_list_style_position: bool = false,
+    before_resolved_list_item_val: i32 = 0,
+    has_before_resolved_list_item_val: bool = false,
+    has_before_marker_content: bool = false,
+    before_marker_content_buf: [128]u8 = [0; 128],
+    before_marker_content_len: usize = 0,
     after_content_buf: [64]u8 = [0; 64],
     after_content_len: usize = 0,
     has_after_content: bool = false,
@@ -5178,6 +5185,15 @@ pub struct ComputedStyle {
     after_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal(),
     after_content_expr_buf: [128]u8 = [0; 128],
     after_content_expr_len: usize = 0,
+    after_list_style_position: ListStylePosition = ListStylePosition.Outside,
+    has_after_list_style_position: bool = false,
+    after_resolved_list_item_val: i32 = 0,
+    has_after_resolved_list_item_val: bool = false,
+    has_after_marker_content: bool = false,
+    after_marker_content_buf: [128]u8 = [0; 128],
+    after_marker_content_len: usize = 0,
+    logical_pad: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4],
+    logical_pad_weights: [4]u64 = [0; 4],
     list_style_type: ListStyleType = ListStyleType.Decimal,
     list_style_position: ListStylePosition = ListStylePosition.Outside,
     has_list_style_image: bool = false,
@@ -5899,6 +5915,32 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "list-style-position")) {
+            if (lp := ListStylePosition.parse(val)) {
+                if (is_before) {
+                    _.before_list_style_position = lp;
+                    _.has_before_list_style_position = true;
+                }
+                if (is_after) {
+                    _.after_list_style_position = lp;
+                    _.has_after_list_style_position = true;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "list-style-position")) {
+            if (lp := ListStylePosition.parse(val)) {
+                if (is_before) {
+                    _.before_list_style_position = lp;
+                    _.has_before_list_style_position = true;
+                }
+                if (is_after) {
+                    _.after_list_style_position = lp;
+                    _.has_after_list_style_position = true;
+                }
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "border")) {
             const bw = Cascade.parseBorderWidthToken(val, root_font_px);
             if (is_before) { _.before_border_top = bw; _.before_border_right = bw; _.before_border_bottom = bw; _.before_border_left = bw; }
@@ -6557,12 +6599,27 @@ pub struct ComputedStyle {
         }
     }
 
+    fn recordLogicalPadding(*_, side: u8, lpa: LengthPercentageOrAuto, weight: u64) {
+        const idx = @as(usize, side);
+        if (idx < 4 && weight >= _.logical_pad_weights[idx]) {
+            _.logical_pad[idx] = lpa;
+            _.logical_pad_weights[idx] = weight;
+        }
+    }
+
     fn finalizeBorders(*_) {
         const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
         _.border_top_width = if (_.border_top_style != 1) 0.0 else resolveRawBorderWidth(_.border_top_width_raw, _.border_top_width_unit, fs);
         _.border_right_width = if (_.border_right_style != 1) 0.0 else resolveRawBorderWidth(_.border_right_width_raw, _.border_right_width_unit, fs);
         _.border_bottom_width = if (_.border_bottom_style != 1) 0.0 else resolveRawBorderWidth(_.border_bottom_width_raw, _.border_bottom_width_unit, fs);
         _.border_left_width = if (_.border_left_style != 1) 0.0 else resolveRawBorderWidth(_.border_left_width_raw, _.border_left_width_unit, fs);
+        let lside: u8 = 0;
+        while (lside < 4) : (lside += 1) {
+            const w = _.logical_pad_weights[@as(usize, lside)];
+            if (w > 0) {
+                _.applyPhysicalPadding(_.resolveLogicalSide(lside), _.logical_pad[@as(usize, lside)], w);
+            }
+        }
     }
 
     fn applyPhysicalBorderWidthParsed(*_, side: u8, bw: ParsedBorderWidth, weight: u64) {
@@ -7935,39 +7992,39 @@ pub struct ComputedStyle {
         }
         if (std.ascii.eqlIgnoreCase(name, "padding-block-start")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
-                _.applyPhysicalPadding(_.resolveLogicalSide(0), lpa, weight);
+                _.recordLogicalPadding(0, lpa, weight);
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "padding-block-end")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
-                _.applyPhysicalPadding(_.resolveLogicalSide(1), lpa, weight);
+                _.recordLogicalPadding(1, lpa, weight);
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "padding-inline-start")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
-                _.applyPhysicalPadding(_.resolveLogicalSide(2), lpa, weight);
+                _.recordLogicalPadding(2, lpa, weight);
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "padding-inline-end")) {
             if (lpa := LengthPercentageOrAuto.parse(val)) {
-                _.applyPhysicalPadding(_.resolveLogicalSide(3), lpa, weight);
+                _.recordLogicalPadding(3, lpa, weight);
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "padding-inline")) {
             if (quad := Cascade.parseBoxQuad(val)) {
-                _.applyPhysicalPadding(_.resolveLogicalSide(2), quad.top, weight);
-                _.applyPhysicalPadding(_.resolveLogicalSide(3), quad.right, weight);
+                _.recordLogicalPadding(2, quad.top, weight);
+                _.recordLogicalPadding(3, quad.right, weight);
             }
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "padding-block")) {
             if (quad := Cascade.parseBoxQuad(val)) {
-                _.applyPhysicalPadding(_.resolveLogicalSide(0), quad.top, weight);
-                _.applyPhysicalPadding(_.resolveLogicalSide(1), quad.right, weight);
+                _.recordLogicalPadding(0, quad.top, weight);
+                _.recordLogicalPadding(1, quad.right, weight);
             }
             return;
         }
@@ -16731,6 +16788,18 @@ pub struct Cascade {
         return null;
     }
 
+    static fn findBeforeMarkerPseudo(raw_sel: []const u8): usize? {
+        if (p := std.mem.indexOf(u8, raw_sel, "::before::marker")) return p;
+        if (p := std.mem.indexOf(u8, raw_sel, ":before::marker")) return p;
+        return null;
+    }
+
+    static fn findAfterMarkerPseudo(raw_sel: []const u8): usize? {
+        if (p := std.mem.indexOf(u8, raw_sel, "::after::marker")) return p;
+        if (p := std.mem.indexOf(u8, raw_sel, ":after::marker")) return p;
+        return null;
+    }
+
     static fn findBeforePseudo(raw_sel: []const u8): usize? {
         if (p := std.mem.indexOf(u8, raw_sel, "::before")) return p;
         let i: usize = 0;
@@ -17286,6 +17355,8 @@ pub struct Cascade {
                 let matched_range_thumb = false;
                 let matched_before_pseudo = false;
                 let matched_after_pseudo = false;
+                let matched_before_marker_pseudo = false;
+                let matched_after_marker_pseudo = false;
                 let matched_marker_pseudo = false;
                 let matched_first_letter_pseudo = false;
                 let matched_first_line_pseudo = false;
@@ -17318,6 +17389,24 @@ pub struct Cascade {
                                 placeholder_spec = sp;
                             }
                             matched_placeholder_pseudo = true;
+                        }
+                    } else if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
+                        if (!matched_before_marker_pseudo) {
+                            const base_raw = std.mem.trim(u8, raw_sel[0..bmp], " \t\r\n");
+                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            const base_list = SelectorList.parse(base_sel_str);
+                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                matched_before_marker_pseudo = true;
+                            }
+                        }
+                    } else if (amp := Cascade.findAfterMarkerPseudo(raw_sel)) {
+                        if (!matched_after_marker_pseudo) {
+                            const base_raw = std.mem.trim(u8, raw_sel[0..amp], " \t\r\n");
+                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            const base_list = SelectorList.parse(base_sel_str);
+                            if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                matched_after_marker_pseudo = true;
+                            }
                         }
                     } else if (bp := Cascade.findBeforePseudo(raw_sel)) {
                         if (!matched_before_pseudo) {
@@ -17601,6 +17690,26 @@ pub struct Cascade {
                             }
                         } else {
                             style.applyPseudoStyleDecl(matched_before_pseudo, matched_after_pseudo, decl.name, decl.value, effective_root_font_px);
+                        }
+                    }
+                }
+                if (matched_before_marker_pseudo || matched_after_marker_pseudo) {
+                    let bmd_i: usize = 0;
+                    while (bmd_i < rule.decl_count) : (bmd_i += 1) {
+                        const decl = &rule.declarations[bmd_i];
+                        if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+                            if (matched_before_marker_pseudo) {
+                                if (clen := parsePseudoContentValue(decl.value, style.before_marker_content_buf[0..])) {
+                                    style.before_marker_content_len = clen;
+                                    style.has_before_marker_content = true;
+                                }
+                            }
+                            if (matched_after_marker_pseudo) {
+                                if (clen := parsePseudoContentValue(decl.value, style.after_marker_content_buf[0..])) {
+                                    style.after_marker_content_len = clen;
+                                    style.has_after_marker_content = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -19192,6 +19301,10 @@ pub struct Cascade {
                     if (bd.isListItem()) {
                         const b_delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
                         stack.increment("list-item", b_delta);
+                        if (li_val_b := stack.getCounterValue("list-item")) {
+                            st.before_resolved_list_item_val = li_val_b;
+                            st.has_before_resolved_list_item_val = true;
+                        }
                     }
                 }
             }
@@ -19281,6 +19394,10 @@ pub struct Cascade {
                     if (after_is_li && !after_inc_list_item) {
                         const a_delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
                         stack.increment("list-item", a_delta);
+                        if (li_val_a := stack.getCounterValue("list-item")) {
+                            st_after.after_resolved_list_item_val = li_val_a;
+                            st_after.has_after_resolved_list_item_val = true;
+                        }
                     }
                     if (st_after.after_counter_set_count > 0) {
                         let asi: usize = 0;
@@ -20498,6 +20615,8 @@ pub struct Cascade {
                     let matched_range_thumb = false;
                     let matched_before_pseudo = false;
                     let matched_after_pseudo = false;
+                    let matched_before_marker_pseudo = false;
+                    let matched_after_marker_pseudo = false;
                     let matched_marker_pseudo = false;
                     let matched_first_letter_pseudo = false;
                     let matched_first_line_pseudo = false;
@@ -20531,6 +20650,24 @@ pub struct Cascade {
                                         placeholder_spec = sp;
                                     }
                                     matched_placeholder_pseudo = true;
+                                }
+                            }
+                        } else if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_before_marker_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..bmp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_before_marker_pseudo = true;
+                                }
+                            }
+                        } else if (amp := Cascade.findAfterMarkerPseudo(raw_sel)) {
+                            if (pseudo_cond_ok && !matched_after_marker_pseudo) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..amp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
+                                    matched_after_marker_pseudo = true;
                                 }
                             }
                         } else if (bp := Cascade.findBeforePseudo(raw_sel)) {
@@ -20642,6 +20779,26 @@ pub struct Cascade {
                             let pi_i: usize = 0;
                             while (pi_i < rule.important_count) : (pi_i += 1) {
                                 Cascade.applyPseudoRuleDecl(*out_styles[nid], matched_before_pseudo, matched_after_pseudo, &rule.important_declarations[pi_i], effective_root_font_px);
+                            }
+                        }
+                        if (matched_before_marker_pseudo || matched_after_marker_pseudo) {
+                            let bmd_i: usize = 0;
+                            while (bmd_i < rule.decl_count) : (bmd_i += 1) {
+                                const decl = &rule.declarations[bmd_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "content")) {
+                                    if (matched_before_marker_pseudo) {
+                                        if (clen := parsePseudoContentValue(decl.value, out_styles[nid].before_marker_content_buf[0..])) {
+                                            out_styles[nid].before_marker_content_len = clen;
+                                            out_styles[nid].has_before_marker_content = true;
+                                        }
+                                    }
+                                    if (matched_after_marker_pseudo) {
+                                        if (clen := parsePseudoContentValue(decl.value, out_styles[nid].after_marker_content_buf[0..])) {
+                                            out_styles[nid].after_marker_content_len = clen;
+                                            out_styles[nid].has_after_marker_content = true;
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (matched_marker_pseudo) {
