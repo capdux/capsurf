@@ -1869,53 +1869,63 @@ pub struct TreeBuilder {
     fn processText(*_, tok: Token): NextTokenizerState {
         switch (tok) {
             .CData => |text| {
+                _.ignore_leading_lf = false;
                 _.insertCharacter(text);
                 return _.text_tokenizer_state;
             },
             .Characters => |text| {
-                if (_.is_xhtml && _.text_tokenizer_state == NextTokenizerState.ScriptData && std.mem.indexOfScalar(u8, text, '&') != null) {
+                let eff_text = text;
+                if (_.ignore_leading_lf) {
+                    _.ignore_leading_lf = false;
+                    if (eff_text.len > 0 && eff_text[0] == '\n') {
+                        if (eff_text.len == 1) return _.text_tokenizer_state;
+                        eff_text = eff_text[1..];
+                    }
+                }
+                if (_.is_xhtml && _.text_tokenizer_state == NextTokenizerState.ScriptData && std.mem.indexOfScalar(u8, eff_text, '&') != null) {
                     const alloc = std.heap.c_allocator;
                     let dec_buf = std.ArrayListUnmanaged(u8).empty;
                     defer dec_buf.deinit(alloc);
                     let ri: usize = 0;
-                    while (ri < text.len) {
-                        if (text[ri] == '&') {
-                            if (ri + 4 <= text.len && std.mem.eql(u8, text[ri .. ri + 4], "&lt;")) {
+                    while (ri < eff_text.len) {
+                        if (eff_text[ri] == '&') {
+                            if (ri + 4 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 4], "&lt;")) {
                                 dec_buf.append(alloc, '<') catch {};
                                 ri += 4;
                                 continue;
                             }
-                            if (ri + 4 <= text.len && std.mem.eql(u8, text[ri .. ri + 4], "&gt;")) {
+                            if (ri + 4 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 4], "&gt;")) {
                                 dec_buf.append(alloc, '>') catch {};
                                 ri += 4;
                                 continue;
                             }
-                            if (ri + 5 <= text.len && std.mem.eql(u8, text[ri .. ri + 5], "&amp;")) {
+                            if (ri + 5 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 5], "&amp;")) {
                                 dec_buf.append(alloc, '&') catch {};
                                 ri += 5;
                                 continue;
                             }
-                            if (ri + 6 <= text.len && std.mem.eql(u8, text[ri .. ri + 6], "&quot;")) {
+                            if (ri + 6 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 6], "&quot;")) {
                                 dec_buf.append(alloc, '"') catch {};
                                 ri += 6;
                                 continue;
                             }
-                            if (ri + 6 <= text.len && std.mem.eql(u8, text[ri .. ri + 6], "&apos;")) {
+                            if (ri + 6 <= eff_text.len && std.mem.eql(u8, eff_text[ri .. ri + 6], "&apos;")) {
                                 dec_buf.append(alloc, '\'') catch {};
                                 ri += 6;
                                 continue;
                             }
                         }
-                        dec_buf.append(alloc, text[ri]) catch {};
+                        dec_buf.append(alloc, eff_text[ri]) catch {};
                         ri += 1;
                     }
                     _.insertCharacter(dec_buf.items);
                 } else {
-                    _.insertCharacter(text);
+                    _.insertCharacter(eff_text);
                 }
                 return _.text_tokenizer_state;
             },
             .Tag => |*tag_tok| {
+                _.ignore_leading_lf = false;
                 if (tag_tok.kind == TagKind.End) {
                     _.popElement();
                     _.mode = _.orig_mode;
@@ -1924,6 +1934,7 @@ pub struct TreeBuilder {
                 }
             },
             .Eof => {
+                _.ignore_leading_lf = false;
                 _.popElement();
                 _.mode = _.orig_mode;
                 _.text_tokenizer_state = NextTokenizerState.Data;

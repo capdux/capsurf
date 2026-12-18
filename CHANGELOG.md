@@ -829,3 +829,11 @@
 - `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/formdata_filereader_impl.cp`:
   - Focused `HTMLTextAreaElement` in `qjs_ta_select` and added `dirname` directionality entries in `fdPopulateFromForm`.
 - Verified `css/css-grid/layout-algorithm/flex-sizing-rows-indefinite-height-002.html` **1/1 PASS**.
+
+## Phase 1874 (2026-12-18) — **93.6% (`11,037 / 11,795`, `FAIL = 758`, `+2 PASS`, `+7 subtests`, 0 reg)**
+- `src/js/impl/html_forms_core_impl.cp`:
+  - Overrode `HTMLInputElement.prototype.name` with `DOMString` attribute reflection (`htmlReflectGetStr` / `htmlReflectSetStr`) preserving unpaired surrogates (`xhr/formdata/constructor-formelement.html` **0/1 → 1/1 PASS**).
+- `src/js/impl/window_css_rawmap_impl.cp`:
+  - Canonicalized `@function` typed parameters/returns (`canonicalizeRegisteredPropValImpl`), added default parameter scoping, IACVT argument shadowing, local CSS-wide keywords (`initial`/`inherit`/`unset`/`revert*`), and whitespace `result: ;` preservation (`css/css-mixins/functions/function-parameter-types.tentative.html` **3/7 → 7/7 PASS**, `dashed-function-cycles.html` `13→15/25`).
+- `src/html/tree_builder.cp` & `src/eval/wpt_native_runner.cp`:
+  - Handled `ignore_leading_lf` in `processText` `.Characters` and bumped `wptNativeDynamicImport` async timer delay to `15ms` avoiding `qjs_drain_hop_job` preemption.

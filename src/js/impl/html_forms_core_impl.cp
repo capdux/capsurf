@@ -4747,6 +4747,17 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
         JS_FreeValue(ctx, form_proxy);
     }
 
+    // Override HTMLInputElement.prototype.name to use DOMString reflection (preserving unpaired surrogates).
+    const input_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "HTMLInputElement") };
+    defer JS_FreeValue(ctx, input_ctor);
+    if (fcIsObj(input_ctor)) {
+        const input_proto = unsafe { JS_GetPropertyStr(ctx, input_ctor, "prototype") };
+        defer JS_FreeValue(ctx, input_proto);
+        if (fcIsObj(input_proto)) {
+            webidlDefineGetterSetter(ctx, input_proto, "name", qjs_form_get_name, qjs_form_set_name);
+        }
+    }
+
     JS_FreeValue(ctx, form_ctor);
     JS_FreeValue(ctx, opt_ctor);
     JS_FreeValue(ctx, og_ctor);

@@ -699,3 +699,11 @@
   - `src/eval/wpt_native_runner.cp` & `src/net/http_cache.cp`：`fetch/http-cache/` 睡眠预算放宽至 `25000ms` 并在 `apply304` 刷新 `vary`/`no-vary-search`（`304-update.any.html` **5/5 PASS**、`cc-request.any.html` **12/12 PASS**！）。
   - `src/js/impl/html_forms_core_impl.cp` & `formdata_filereader_impl.cp`：`qjs_ta_select` 聚焦与 `FormData` `dirname` 条目；实测入库 `flex-sizing-rows-indefinite-height-002.html` **1/1 PASS**。
 - **验证**：5/5 冒烟 0 回归；总计 **`+3 PASS, +14 subtests -> 11,035 / 11,795 = 93.6%`（`FAIL = 760`，Subtests PASS `1,652,770`）**！
+
+### Phase 1874 (2026-12-18)
+- **目标**：闭合 `xhr/formdata/constructor-formelement.html`、`@function` 参数类型与 `<textarea>` 首换行。
+- **关键修复**：
+  - `src/js/impl/html_forms_core_impl.cp`：`HTMLInputElement.prototype.name` 按 `DOMString` 保留未配对代理项（`constructor-formelement.html` **1/1 PASS**）。
+  - `src/js/impl/window_css_rawmap_impl.cp`：`@function` 参数类型规范化、默认参数作用域、IACVT 遮蔽与局部 CSS-wide 关键字（`function-parameter-types.tentative.html` **7/7 PASS**、`dashed-function-cycles.html` `13→15/25`）。
+  - `src/html/tree_builder.cp` & `wpt_native_runner.cp`：`processText` `ignore_leading_lf` 与 `15ms` 动态导入调度防抢跑。
+- **验证**：9/9 冒烟 0 回归；总计 **`+2 PASS, +7 subtests -> 11,037 / 11,795 = 93.6%`（`FAIL = 758`，Subtests PASS `1,652,777`）**！

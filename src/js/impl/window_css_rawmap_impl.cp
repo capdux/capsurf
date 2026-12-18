@@ -3153,6 +3153,9 @@ struct RwFuncLocalEntry {
     is_resolved: bool,
     is_invalid: bool,
     is_visiting: bool,
+    has_param_initial: bool,
+    param_initial_val: ([]const u8)?,
+    param_initial_invalid: bool,
 }
 
 struct RwFuncStackFrame {
@@ -3190,7 +3193,7 @@ const VarResolverState = struct {
     funcs_loaded: bool,
     funcs: std.StringHashMapUnmanaged(RwCssFuncDef),
     func_frames: std.ArrayListUnmanaged(RwFuncStackFrame),
-    func_frame_limit: usize?,
+    func_frame_limit: i64?,
     active_funcs: std.StringHashMapUnmanaged(u8),
 };
 
@@ -5193,24 +5196,9 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
             if (br.len == 0) continue;
             if (std.mem.eql(u8, br, "<color>")) {
                 if (rwCssSupports2(st.ctx, st.global_obj, "color", val)) {
-                    const norm_fn = rwGetPropStr(st.ctx, st.global_obj, "__capsurf_normalizeCssValue");
-                    defer JS_FreeValue(st.ctx, norm_fn);
-                    if (JS_IsFunction(st.ctx, norm_fn)) {
-                        const j_p = jsNewString(st.ctx, "color");
-                        const j_v = jsNewString(st.ctx, val);
-                        defer JS_FreeValue(st.ctx, j_p);
-                        defer JS_FreeValue(st.ctx, j_v);
-                        let args: [2]JSValue = [j_p, j_v];
-                        const r = JS_Call(st.ctx, norm_fn, st.global_obj, 2, unsafe { @ptrCast(&args[0]) });
-                        defer JS_FreeValue(st.ctx, r);
-                        if (!jsIsException(r)) {
-                            if (ns := rwToAllocStr(st.ctx, st.alloc, r)) {
-                                if (ns.len > 0) return ns;
-                            }
-                        } else {
-                            rwClearEx(st.ctx);
-                        }
-                    }
+                    const fs_px = rwGetElementFontSizePx(st);
+                    const canon = canonicalizeRegisteredPropValImpl(st.ctx, st.global_obj, st.alloc, "<color>", val, fs_px, st.element, null, st.computed_map, st.element);
+                    if (canon.len > 0) return st.alloc.dupe(u8, canon) catch val;
                     return val;
                 }
                 continue;
@@ -5227,6 +5215,9 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
             }
             let dummy_t = false;
             if (m := rwMatchSingleAttrType(st, br, val, &dummy_t)) {
+                const fs_px = rwGetElementFontSizePx(st);
+                const canon = canonicalizeRegisteredPropValImpl(st.ctx, st.global_obj, st.alloc, br, m, fs_px, st.element, null, st.computed_map, st.element);
+                if (canon.len > 0) return st.alloc.dupe(u8, canon) catch m;
                 return m;
             }
         }
@@ -5296,11 +5287,17 @@ fn rwExecFunctionBody(st: *VarResolverState, frame: *RwFuncStackFrame, body: []c
             const pname = rwTrim(decl[0..c_pos]);
             const pval = rwTrim(decl[c_pos + 1 ..]);
             if (rwEqlIgnoreCase(pname, "result")) {
-                frame.result_raw = pval;
+                frame.result_raw = if (pval.len == 0 && decl[c_pos + 1 ..].len > 0) " " else pval;
             } else if (rwStartsWith(pname, "--") && pname.len > 2) {
                 let existing_type: []const u8 = "";
+                let has_pi = false;
+                let pi_val: ([]const u8)? = null;
+                let pi_inv = false;
                 if (prev := frame.locals.get(pname)) {
                     existing_type = prev.type_syntax;
+                    has_pi = prev.has_param_initial;
+                    pi_val = prev.param_initial_val;
+                    pi_inv = prev.param_initial_invalid;
                 }
                 frame.locals.put(st.alloc, pname, RwFuncLocalEntry{
                     raw: pval,
@@ -5309,6 +5306,9 @@ fn rwExecFunctionBody(st: *VarResolverState, frame: *RwFuncStackFrame, body: []c
                     is_resolved: false,
                     is_invalid: false,
                     is_visiting: false,
+                    has_param_initial: has_pi,
+                    param_initial_val: pi_val,
+                    param_initial_invalid: pi_inv,
                 }) catch {};
             }
         }
@@ -5329,39 +5329,52 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     }
     if (call_args.len > def.params.len) return null;
 
-    // Evaluate argument values in caller scope
-    let eval_vals: std.ArrayListUnmanaged([]const u8) = .empty;
+    // Evaluate provided call arguments in caller scope
+    const ParamInitArg = struct {
+        has_val: bool,
+        val: []const u8,
+        was_passed_invalid: bool,
+    };
+    let init_args: std.ArrayListUnmanaged(ParamInitArg) = .empty;
     let pi: usize = 0;
     while (pi < def.params.len) : (pi += 1) {
         const param = def.params[pi];
-        let arg_val_opt: ([]const u8)? = null;
+        let has_val = false;
+        let val_s: []const u8 = "";
+        let was_passed_invalid = false;
         if (pi < call_args.len) {
             let raw_a = rwTrim(call_args[pi]);
             if (raw_a.len >= 2 && raw_a[0] == '{' && raw_a[raw_a.len - 1] == '}') {
                 raw_a = rwTrim(raw_a[1 .. raw_a.len - 1]);
             }
             if (raw_a.len > 0) {
-                arg_val_opt = if (rwHasVarOrEnvCall(raw_a))
+                let arg_val_opt = if (rwHasVarOrEnvCall(raw_a))
                     rwSubstituteStrTainted(st, raw_a, depth + 1, out_tainted)
                 else
                     raw_a;
-            }
-        }
-        if (arg_val_opt == null) {
-            if (dv := param.default_val) {
-                arg_val_opt = if (rwHasVarOrEnvCall(dv))
-                    rwSubstituteStrTainted(st, dv, depth + 1, out_tainted)
-                else
-                    dv;
+                if (av := arg_val_opt) {
+                    if (param.type_syntax.len > 0 && !std.mem.eql(u8, param.type_syntax, "*")) {
+                        arg_val_opt = rwValidateFuncTypeValue(st, param.type_syntax, av);
+                    }
+                }
+                if (fv := arg_val_opt) {
+                    has_val = true;
+                    val_s = fv;
+                } else {
+                    was_passed_invalid = true;
+                }
             } else {
-                return null;
+                was_passed_invalid = true;
             }
         }
-        let final_a = arg_val_opt orelse return null;
-        if (param.type_syntax.len > 0 && !std.mem.eql(u8, param.type_syntax, "*")) {
-            final_a = rwValidateFuncTypeValue(st, param.type_syntax, final_a) orelse return null;
+        if (!has_val && param.default_val == null && !was_passed_invalid) {
+            return null;
         }
-        eval_vals.append(st.alloc, final_a) catch return null;
+        init_args.append(st.alloc, ParamInitArg{
+            has_val: has_val,
+            val: val_s,
+            was_passed_invalid: was_passed_invalid,
+        }) catch return null;
     }
 
     // Push stack frame
@@ -5371,18 +5384,6 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
         result_raw: null,
         return_type: def.return_type,
     };
-    pi = 0;
-    while (pi < def.params.len) : (pi += 1) {
-        const param = def.params[pi];
-        frame.locals.put(st.alloc, param.name, RwFuncLocalEntry{
-            raw: eval_vals.items[pi],
-            type_syntax: param.type_syntax,
-            resolved: eval_vals.items[pi],
-            is_resolved: true,
-            is_invalid: false,
-            is_visiting: false,
-        }) catch return null;
-    }
 
     st.active_funcs.put(st.alloc, fn_name, 1) catch return null;
     st.func_frames.append(st.alloc, frame) catch {
@@ -5398,6 +5399,64 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     }
 
     const top_idx = st.func_frames.items.len - 1;
+    pi = 0;
+    while (pi < def.params.len) : (pi += 1) {
+        const param = def.params[pi];
+        const ia = init_args.items[pi];
+        if (ia.has_val) {
+            st.func_frames.items[top_idx].locals.put(st.alloc, param.name, RwFuncLocalEntry{
+                raw: ia.val,
+                type_syntax: param.type_syntax,
+                resolved: ia.val,
+                is_resolved: true,
+                is_invalid: false,
+                is_visiting: false,
+                has_param_initial: true,
+                param_initial_val: ia.val,
+                param_initial_invalid: false,
+            }) catch return null;
+        } else if (dv := param.default_val) {
+            st.func_frames.items[top_idx].locals.put(st.alloc, param.name, RwFuncLocalEntry{
+                raw: dv,
+                type_syntax: param.type_syntax,
+                resolved: null,
+                is_resolved: false,
+                is_invalid: false,
+                is_visiting: false,
+                has_param_initial: false,
+                param_initial_val: null,
+                param_initial_invalid: false,
+            }) catch return null;
+        } else {
+            st.func_frames.items[top_idx].locals.put(st.alloc, param.name, RwFuncLocalEntry{
+                raw: "",
+                type_syntax: param.type_syntax,
+                resolved: null,
+                is_resolved: false,
+                is_invalid: true,
+                is_visiting: false,
+                has_param_initial: true,
+                param_initial_val: null,
+                param_initial_invalid: true,
+            }) catch return null;
+        }
+    }
+
+    // Evaluate defaulted parameters in order inside the function frame
+    pi = 0;
+    while (pi < def.params.len) : (pi += 1) {
+        const param = def.params[pi];
+        const ia = init_args.items[pi];
+        if (!ia.has_val && param.default_val != null) {
+            const def_res = rwResolveCustomProp(st, param.name, depth + 1);
+            if (ep_def := st.func_frames.items[top_idx].locals.getPtr(param.name)) {
+                ep_def.has_param_initial = true;
+                ep_def.param_initial_invalid = (def_res == null);
+                ep_def.param_initial_val = def_res;
+            }
+        }
+    }
+
     rwExecFunctionBody(st, &st.func_frames.items[top_idx], def.body_text);
 
     const res_raw = st.func_frames.items[top_idx].result_raw orelse return null;
@@ -5747,7 +5806,9 @@ fn rwHasFuncLocal(st: *VarResolverState, name: []const u8): bool {
     if (st.func_frames.items.len == 0) return false;
     let max_fi: usize = st.func_frames.items.len - 1;
     if (lim := st.func_frame_limit) {
-        if (lim < max_fi) max_fi = lim;
+        if (lim < 0) return false;
+        const u_lim = @as(usize, @intCast(lim));
+        if (u_lim < max_fi) max_fi = u_lim;
     }
     let fi: i64 = @as(i64, max_fi);
     while (fi >= 0) : (fi -= 1) {
@@ -5759,11 +5820,17 @@ fn rwHasFuncLocal(st: *VarResolverState, name: []const u8): bool {
 
 fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]const u8)? {
     if (st.func_frames.items.len > 0) {
+        let skip_frames = false;
         let max_fi: usize = st.func_frames.items.len - 1;
         if (lim := st.func_frame_limit) {
-            if (lim < max_fi) max_fi = lim;
+            if (lim < 0) {
+                skip_frames = true;
+            } else {
+                const u_lim = @as(usize, @intCast(lim));
+                if (u_lim < max_fi) max_fi = u_lim;
+            }
         }
-        let fi: i64 = @as(i64, max_fi);
+        let fi: i64 = if (skip_frames) -1 else @as(i64, max_fi);
         while (fi >= 0) : (fi -= 1) {
             const f_idx = @as(usize, @intCast(fi));
             if (ent_ptr := st.func_frames.items[f_idx].locals.getPtr(name)) {
@@ -5777,7 +5844,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 const local_type = ent_ptr.type_syntax;
                 ent_ptr.is_visiting = true;
                 const prev_limit = st.func_frame_limit;
-                st.func_frame_limit = f_idx;
+                st.func_frame_limit = @as(i64, @intCast(f_idx));
                 let loc_tainted = false;
                 let res_opt: ([]const u8)? = if (rwHasVarOrEnvCall(local_raw))
                     rwSubstituteStrTainted(st, local_raw, depth + 1, &loc_tainted)
@@ -5794,6 +5861,44 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                     return null;
                 }
                 let final_loc = res_opt.?;
+                if (rwIsCssWideKeyword(final_loc)) {
+                    if (rwEqlIgnoreCase(rwTrim(final_loc), "inherit")) {
+                        const prev_lim2 = st.func_frame_limit;
+                        st.func_frame_limit = @as(i64, @intCast(f_idx)) - 1;
+                        const inh_res = rwResolveCustomProp(st, name, depth + 1);
+                        st.func_frame_limit = prev_lim2;
+                        if (inh_res == null) {
+                            if (ep2 := st.func_frames.items[f_idx].locals.getPtr(name)) {
+                                ep2.is_invalid = true;
+                            }
+                            return null;
+                        }
+                        final_loc = inh_res.?;
+                    } else if (rwEqlIgnoreCase(rwTrim(final_loc), "initial")) {
+                        let got_init = false;
+                        if (ep_i := st.func_frames.items[f_idx].locals.get(name)) {
+                            if (ep_i.has_param_initial) {
+                                if (!ep_i.param_initial_invalid) {
+                                    if (piv := ep_i.param_initial_val) {
+                                        final_loc = piv;
+                                        got_init = true;
+                                    }
+                                }
+                            }
+                        }
+                        if (!got_init) {
+                            if (ep2 := st.func_frames.items[f_idx].locals.getPtr(name)) {
+                                ep2.is_invalid = true;
+                            }
+                            return null;
+                        }
+                    } else {
+                        if (ep2 := st.func_frames.items[f_idx].locals.getPtr(name)) {
+                            ep2.is_invalid = true;
+                        }
+                        return null;
+                    }
+                }
                 if (local_type.len > 0 && !std.mem.eql(u8, local_type, "*")) {
                     if (typed_v := rwValidateFuncTypeValue(st, local_type, final_loc)) {
                         final_loc = typed_v;

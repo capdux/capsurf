@@ -5988,7 +5988,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     };
 
     let sched_buf: [128]u8 = undefined;
-    const sched_js = std.fmt.bufPrint(&sched_buf, "setTimeout(function(){{__capsurf_run_dynamic_import({d});}},1);", .{id}) catch {
+    const sched_js = std.fmt.bufPrint(&sched_buf, "setTimeout(function(){{__capsurf_run_dynamic_import({d});}},15);", .{id}) catch {
         const removed = g_wpt_pending_dyn_imports.orderedRemove(g_wpt_pending_dyn_imports.items.len - 1);
         alloc.free(removed.basename);
         alloc.free(removed.filename);
