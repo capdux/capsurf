@@ -5032,6 +5032,108 @@ fn clearAllStyleOverrides(ctx: *JSContext, st: JSValue) {
     }
 }
 
+fn hasAnyBoolStyleOverride(ctx: *JSContext, st: JSValue): bool {
+    if (!jsIsObj(st)) return false;
+    return getStyleOverride(ctx, st, "bold") != null ||
+        getStyleOverride(ctx, st, "italic") != null ||
+        getStyleOverride(ctx, st, "underline") != null ||
+        getStyleOverride(ctx, st, "strikethrough") != null ||
+        getStyleOverride(ctx, st, "subscript") != null ||
+        getStyleOverride(ctx, st, "superscript") != null;
+}
+
+fn isOverridePropActive(ctx: *JSContext, st: JSValue, prop: [*:0]const u8): bool {
+    const v = getPropCStr(ctx, st, prop);
+    const active = !jsIsNull(v) && !jsIsUndefined(v) && !jsIsException(v);
+    JS_FreeValue(ctx, v);
+    return active;
+}
+
+fn hasAnyValueOverride(ctx: *JSContext, st: JSValue): bool {
+    if (!jsIsObj(st)) return false;
+    return isOverridePropActive(ctx, st, "override_fontname") ||
+        isOverridePropActive(ctx, st, "override_fontsize") ||
+        isOverridePropActive(ctx, st, "override_forecolor") ||
+        isOverridePropActive(ctx, st, "override_backcolor");
+}
+
+fn hasAnyActiveOverride(ctx: *JSContext, st: JSValue): bool {
+    return hasAnyBoolStyleOverride(ctx, st) || hasAnyValueOverride(ctx, st);
+}
+
+fn refreshOverrideRangeIfActive(ctx: *JSContext, this_val: JSValue, st: JSValue, fallback_range: JSValue) {
+    if (!jsIsObj(st)) return;
+    const cur_range = getActiveEditingRange(ctx, this_val);
+    if (jsIsObj(cur_range)) {
+        recordOverrideRange(ctx, st, cur_range);
+        JS_FreeValue(ctx, cur_range);
+    } else {
+        JS_FreeValue(ctx, cur_range);
+        recordOverrideRange(ctx, st, fallback_range);
+    }
+}
+
+fn wrapNodeWithBoolStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: []const u8, style_with_css: bool) {
+    if (!jsIsObj(node)) return;
+    const tag_name = commandTagName(cmd);
+    if (tag_name.len == 0) return;
+    const parent = getPropCStr(ctx, node, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const wrapper = createStyleWrapperForCmd(ctx, doc, cmd, tag_name, style_with_css);
+    if (!jsIsObj(wrapper)) {
+        JS_FreeValue(ctx, wrapper);
+        return;
+    }
+    defer JS_FreeValue(ctx, wrapper);
+    const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+    const app_fn = getPropCStr(ctx, wrapper, "appendChild");
+    defer JS_FreeValue(ctx, ins_fn);
+    defer JS_FreeValue(ctx, app_fn);
+    if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn)) {
+        let ia: [2]JSValue = [wrapper, node];
+        const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia[0])) };
+        if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+        let aa: [1]JSValue = [node];
+        const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+    }
+}
+
+fn applyBoolStyleOverridesToNode(ctx: *JSContext, doc: JSValue, node: JSValue, st: JSValue, style_with_css: bool) {
+    if (!jsIsObj(node) || !jsIsObj(st)) return;
+    if (ov := getStyleOverride(ctx, st, "bold")) {
+        if (ov && !isNodeStyledForCommand(ctx, node, "bold")) {
+            wrapNodeWithBoolStyleOverride(ctx, doc, node, "bold", style_with_css);
+        }
+    }
+    if (ov := getStyleOverride(ctx, st, "italic")) {
+        if (ov && !isNodeStyledForCommand(ctx, node, "italic")) {
+            wrapNodeWithBoolStyleOverride(ctx, doc, node, "italic", style_with_css);
+        }
+    }
+    if (ov := getStyleOverride(ctx, st, "underline")) {
+        if (ov && !isNodeStyledForCommand(ctx, node, "underline")) {
+            wrapNodeWithBoolStyleOverride(ctx, doc, node, "underline", style_with_css);
+        }
+    }
+    if (ov := getStyleOverride(ctx, st, "strikethrough")) {
+        if (ov && !isNodeStyledForCommand(ctx, node, "strikethrough")) {
+            wrapNodeWithBoolStyleOverride(ctx, doc, node, "strikethrough", style_with_css);
+        }
+    }
+    if (ov := getStyleOverride(ctx, st, "subscript")) {
+        if (ov && !isNodeStyledForCommand(ctx, node, "subscript")) {
+            wrapNodeWithBoolStyleOverride(ctx, doc, node, "subscript", style_with_css);
+        }
+    }
+    if (ov := getStyleOverride(ctx, st, "superscript")) {
+        if (ov && !isNodeStyledForCommand(ctx, node, "superscript")) {
+            wrapNodeWithBoolStyleOverride(ctx, doc, node, "superscript", style_with_css);
+        }
+    }
+}
+
 fn recordOverrideRange(ctx: *JSContext, st: JSValue, range: JSValue) {
     if (!jsIsObj(st) || !jsIsObj(range)) return;
     const sc = getPropCStr(ctx, range, "startContainer");
@@ -12641,11 +12743,16 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                             handled = true;
                             break;
                         }
-                        if (delIsVoidLeafTag(ctx, prev_sib, alloc)) {
-                            delRemoveChild(ctx, cparent, prev_sib);
-                            JS_FreeValue(ctx, prev_sib);
-                            handled = true;
-                            break;
+                        if (getPropInt(ctx, prev_sib, "nodeType", 0) == 1) {
+                            const ptag_hr = getNodeTagLower(ctx, prev_sib, alloc);
+                            const is_hr_sib = std.mem.eql(u8, ptag_hr, "hr");
+                            if (ptag_hr.len > 0) alloc.free(ptag_hr);
+                            if (is_hr_sib) {
+                                delRemoveChild(ctx, cparent, prev_sib);
+                                JS_FreeValue(ctx, prev_sib);
+                                handled = true;
+                                break;
+                            }
                         }
                         if (getPropInt(ctx, prev_sib, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, prev_sib) && isNodeEditable(ctx, prev_sib)) {
                             const dst_blk = delDeepestLastBlock(ctx, prev_sib, alloc);
@@ -14173,6 +14280,7 @@ fn itSplitParagraphAtRange(ctx: *JSContext, doc: JSValue, range: JSValue, defaul
 
 fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []const u8, st: JSValue, style_with_css: bool, default_sep: []const u8): bool {
     const alloc = std.heap.c_allocator;
+    syncOverridesWithRange(ctx, st, range);
     const sc0 = getPropCStr(ctx, range, "startContainer");
     const ec0 = getPropCStr(ctx, range, "endContainer");
     const so0 = getPropInt(ctx, range, "startOffset", 0);
@@ -14214,7 +14322,8 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
     defer if (ov_fs != null) alloc.free(ov_fs.?);
     defer if (ov_fg != null) alloc.free(ov_fg.?);
     defer if (ov_bg != null) alloc.free(ov_bg.?);
-    const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null;
+    const has_bool_overrides = hasAnyBoolStyleOverride(ctx, st);
+    const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null || has_bool_overrides;
 
     // If range is in an Element, remove empty-block placeholder <br> or step into adjacent Text node
     {
@@ -14326,10 +14435,12 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
                     if (ov_fg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
+                    if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
                     const end_off = utf16LenOfUtf8(text_val);
                     setRangeEndpoints(ctx, range, tn, end_off, tn, end_off);
                     JS_FreeValue(ctx, tn);
                     clearAllValueOverrides(ctx, st);
+                    clearAllStyleOverrides(ctx, st);
                     return true;
                 } else {
                     * = JS_GetException(ctx);
@@ -14372,7 +14483,9 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                     if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
                     if (ov_fg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
                     if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
+                    if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
                     clearAllValueOverrides(ctx, st);
+                    clearAllStyleOverrides(ctx, st);
                 }
                 setRangeEndpoints(ctx, range, tn, new_off, tn, new_off);
                 JS_FreeValue(ctx, tn);
@@ -14383,7 +14496,13 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
                 if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
                 if (ov_fg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
                 if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
+                if (has_bool_overrides) applyBoolStyleOverridesToNode(ctx, doc, tn, st, style_with_css);
                 clearAllValueOverrides(ctx, st);
+                clearAllStyleOverrides(ctx, st);
+                const end_off_el = utf16LenOfUtf8(text_val);
+                setRangeEndpoints(ctx, range, tn, end_off_el, tn, end_off_el);
+                JS_FreeValue(ctx, tn);
+                return true;
             }
             const col = getPropCStr(ctx, range, "collapse");
             if (JS_IsFunction(ctx, col)) {
@@ -17783,7 +17902,10 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         }
         defer JS_FreeValue(ctx, doc);
 
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_j = hasAnyActiveOverride(ctx, st);
         performJustify(ctx, doc, range, target_align);
+        if (had_ov_j) refreshOverrideRangeIfActive(ctx, this_val, st, range);
         return jsBool(true);
     }
 
@@ -17816,7 +17938,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (vs := valueToLowerSlice(ctx, value, alloc)) raw_s = vs;
         }
         defer if (raw_s.len > 0) alloc.free(raw_s);
-        return jsBool(performFormatBlock(ctx, doc, range, raw_s));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_fb = hasAnyActiveOverride(ctx, st);
+        const ok_fb = performFormatBlock(ctx, doc, range, raw_s);
+        if (ok_fb && had_ov_fb) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_fb);
     }
 
     if (std.mem.eql(u8, cmd, "removeformat")) {
@@ -17835,7 +17961,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (s := valueToLowerSlice(ctx, dps_v, alloc)) dps_s = s;
         }
         defer if (dps_s.len > 0) alloc.free(dps_s);
-        return jsBool(performOutdent(ctx, doc, range, dps_s));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_od = hasAnyActiveOverride(ctx, st);
+        const ok_od = performOutdent(ctx, doc, range, dps_s);
+        if (ok_od && had_ov_od) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_od);
     }
 
     if (std.mem.eql(u8, cmd, "indent")) {
@@ -17844,7 +17974,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const swc_i = getPropCStr(ctx, st, "styleWithCSS");
         const swc_ib = jsToBool(ctx, swc_i);
         JS_FreeValue(ctx, swc_i);
-        return jsBool(performIndent(ctx, doc, range, swc_ib));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_in = hasAnyActiveOverride(ctx, st);
+        const ok_in = performIndent(ctx, doc, range, swc_ib);
+        if (ok_in && had_ov_in) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_in);
     }
 
     if (isToggleListCommand(cmd)) {
@@ -17857,7 +17991,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (s := valueToLowerSlice(ctx, dps_v, alloc)) dps_s = s;
         }
         defer if (dps_s.len > 0) alloc.free(dps_s);
-        return jsBool(performToggleList(ctx, doc, range, listCmdTargetTag(cmd), dps_s));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_tl = hasAnyActiveOverride(ctx, st);
+        const ok_tl = performToggleList(ctx, doc, range, listCmdTargetTag(cmd), dps_s);
+        if (ok_tl && had_ov_tl) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_tl);
     }
 
     if (std.mem.eql(u8, cmd, "fontname") || std.mem.eql(u8, cmd, "fontsize") ||
@@ -17909,7 +18047,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             if (s := valueToLowerSlice(ctx, dps_v, alloc)) dps_s = s;
         }
         defer if (dps_s.len > 0) alloc.free(dps_s);
-        return jsBool(performDeleteOrForwardDelete(ctx, doc, range, std.mem.eql(u8, cmd, "forwarddelete"), dps_s));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_del = hasAnyActiveOverride(ctx, st);
+        const ok_del = performDeleteOrForwardDelete(ctx, doc, range, std.mem.eql(u8, cmd, "forwarddelete"), dps_s);
+        if (ok_del && had_ov_del) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_del);
     }
 
     if (std.mem.eql(u8, cmd, "inserttext")) {
@@ -17935,7 +18077,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
     if (std.mem.eql(u8, cmd, "insertlinebreak")) {
         const doc = getDocForEditing(ctx, this_val);
         defer JS_FreeValue(ctx, doc);
-        return jsBool(performInsertLineBreak(ctx, doc, range, st, alloc));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_lb = hasAnyActiveOverride(ctx, st);
+        const ok_lb = performInsertLineBreak(ctx, doc, range, st, alloc);
+        if (ok_lb && had_ov_lb) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_lb);
     }
 
     if (std.mem.eql(u8, cmd, "insertparagraph")) {
@@ -17947,7 +18093,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         JS_FreeValue(ctx, dps_ip_v);
         defer if (dps_ip.len > 0) alloc.free(dps_ip);
         const sep_ip: []const u8 = if (std.mem.eql(u8, dps_ip, "p")) "p" else "div";
-        return jsBool(performInsertParagraph(ctx, doc, range, sep_ip, alloc));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_ip = hasAnyActiveOverride(ctx, st);
+        const ok_ip = performInsertParagraph(ctx, doc, range, sep_ip, alloc);
+        if (ok_ip && had_ov_ip) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_ip);
     }
 
     if (std.mem.eql(u8, cmd, "inserthorizontalrule")) {
@@ -17956,7 +18106,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const ce_fn = getPropCStr(ctx, doc, "createElement");
         defer JS_FreeValue(ctx, ce_fn);
         if (JS_IsFunction(ctx, ce_fn)) {
-            return jsBool(performInsertHorizontalRule(ctx, doc, range, ce_fn, alloc));
+            syncOverridesWithRange(ctx, st, range);
+            const had_ov_hr = hasAnyActiveOverride(ctx, st);
+            const ok_hr = performInsertHorizontalRule(ctx, doc, range, ce_fn, alloc);
+            if (ok_hr && had_ov_hr) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+            return jsBool(ok_hr);
         }
         return jsBool(false);
     }
@@ -17973,7 +18127,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const swc_im_v = getPropCStr(ctx, st, "styleWithCSS");
         const swc_im = jsToBool(ctx, swc_im_v);
         JS_FreeValue(ctx, swc_im_v);
-        return jsBool(performInsertImage(ctx, doc, range, src_s, swc_im, alloc));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_im = hasAnyActiveOverride(ctx, st);
+        const ok_im = performInsertImage(ctx, doc, range, src_s, swc_im, alloc);
+        if (ok_im && had_ov_im) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_im);
     }
 
     if (std.mem.eql(u8, cmd, "inserthtml")) {
@@ -17993,7 +18151,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         JS_FreeValue(ctx, dps_ih_v);
         defer if (dps_ih.len > 0) alloc.free(dps_ih);
         const sep_ih: []const u8 = if (std.mem.eql(u8, dps_ih, "p")) "p" else "div";
-        return jsBool(performInsertHtml(ctx, doc, range, html_s, swc_ih, sep_ih));
+        syncOverridesWithRange(ctx, st, range);
+        const had_ov_ih = hasAnyActiveOverride(ctx, st);
+        const ok_ih = performInsertHtml(ctx, doc, range, html_s, swc_ih, sep_ih);
+        if (ok_ih && had_ov_ih) refreshOverrideRangeIfActive(ctx, this_val, st, range);
+        return jsBool(ok_ih);
     }
 
     return jsBool(false);

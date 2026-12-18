@@ -1767,6 +1767,93 @@ fn internResolvedCustomProp(src: []const u8): []const u8 {
     return g_resolved_cp_pool[start .. start + src.len];
 }
 
+fn sanitizeInlineStyle(raw: []const u8): []const u8 {
+    if (raw.len == 0) return raw;
+    if (std.mem.indexOf(u8, raw, "/*") == null &&
+        std.mem.indexOfScalar(u8, raw, '{') == null)
+    {
+        return raw;
+    }
+    if (raw.len > 4096) return raw;
+    let buf: [4096]u8 = undefined;
+    let out_len: usize = 0;
+    let in_q: u8 = 0;
+    let brace_depth: usize = 0;
+    let i: usize = 0;
+    while (i < raw.len) {
+        const c = raw[i];
+        if (in_q != 0) {
+            if (brace_depth == 0 && out_len < buf.len) {
+                buf[out_len] = c;
+                out_len += 1;
+            }
+            if (c == '\\' && i + 1 < raw.len) {
+                if (brace_depth == 0 && out_len < buf.len) {
+                    buf[out_len] = raw[i + 1];
+                    out_len += 1;
+                }
+                i += 2;
+                continue;
+            }
+            if (c == in_q) in_q = 0;
+            i += 1;
+            continue;
+        }
+        if (c == '/' && i + 1 < raw.len && raw[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < raw.len && !(raw[i] == '*' && raw[i + 1] == '/')) : (i += 1) {}
+            if (i + 1 < raw.len) {
+                i += 2;
+            } else {
+                i = raw.len;
+            }
+            if (brace_depth == 0 && out_len < buf.len) {
+                buf[out_len] = ' ';
+                out_len += 1;
+            }
+            continue;
+        }
+        if (c == '"' || c == '\'') {
+            in_q = c;
+            if (brace_depth == 0 && out_len < buf.len) {
+                buf[out_len] = c;
+                out_len += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if (c == '{') {
+            if (brace_depth == 0 && out_len < buf.len) {
+                buf[out_len] = '{';
+                out_len += 1;
+            }
+            brace_depth += 1;
+            i += 1;
+            continue;
+        }
+        if (c == '}') {
+            if (brace_depth > 0) {
+                brace_depth -= 1;
+                if (brace_depth == 0 && out_len < buf.len) {
+                    buf[out_len] = '}';
+                    out_len += 1;
+                }
+            } else if (out_len < buf.len) {
+                buf[out_len] = '}';
+                out_len += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if (brace_depth == 0 && out_len < buf.len) {
+            buf[out_len] = c;
+            out_len += 1;
+        }
+        i += 1;
+    }
+    return internResolvedCustomProp(buf[0..out_len]);
+}
+
 fn cssStripCollectorNewlineOnOpenString(css_text: []const u8): []const u8 {
     if (css_text.len == 0 || css_text[css_text.len - 1] != '\n') return css_text;
     const without_nl = css_text[0 .. css_text.len - 1];
@@ -17593,8 +17680,9 @@ pub struct Cascade {
                 }
             }
 
-            if (!has_revert_or_all && node.inline_style.len > 0) {
-                let it_chk = std.mem.splitScalar(u8, node.inline_style, ';');
+            const clean_inline_style = if (node.inline_style.len > 0) sanitizeInlineStyle(node.inline_style) else "";
+            if (!has_revert_or_all && clean_inline_style.len > 0) {
+                let it_chk = std.mem.splitScalar(u8, clean_inline_style, ';');
                 while (raw_decl := it_chk.next()) {
                     if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                         if (Cascade.isRevertOrAllDecl(&prop)) {
@@ -17642,8 +17730,8 @@ pub struct Cascade {
                     }
                     cp_order += @as(u32, @intCast(rule.decl_count + rule.important_count));
                 }
-                if (node.inline_style.len > 0) {
-                    let it_cp = std.mem.splitScalar(u8, node.inline_style, ';');
+                if (clean_inline_style.len > 0) {
+                    let it_cp = std.mem.splitScalar(u8, clean_inline_style, ';');
                     while (raw_decl := it_cp.next()) {
                         if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
@@ -17700,8 +17788,8 @@ pub struct Cascade {
                 }
 
                 // 2. Apply inline `style="..."` regular declarations (`is_inline = true`, bit 62 set)
-                if (node.inline_style.len > 0) {
-                    let it = std.mem.splitScalar(u8, node.inline_style, ';');
+                if (clean_inline_style.len > 0) {
+                    let it = std.mem.splitScalar(u8, clean_inline_style, ';');
                     while (raw_decl := it.next()) {
                         if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
@@ -17736,8 +17824,8 @@ pub struct Cascade {
                         Cascade.appendDeclForRevert(decls[0..], &decl_count, &rule.important_declarations[imp_i], w, rule.layer_order, rid, rule.scope_shadow_root, false, true, rule_vis_only);
                     }
                 }
-                if (node.inline_style.len > 0) {
-                    let it = std.mem.splitScalar(u8, node.inline_style, ';');
+                if (clean_inline_style.len > 0) {
+                    let it = std.mem.splitScalar(u8, clean_inline_style, ';');
                     while (raw_decl := it.next()) {
                         if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
@@ -18690,7 +18778,8 @@ pub struct Cascade {
                 }
                 const cnode = &doc.nodes.items[@as(usize, node_id)];
                 if (cnode.inline_style.len > 0) {
-                    let it = std.mem.splitScalar(u8, cnode.inline_style, ';');
+                    const clean_c_inline = sanitizeInlineStyle(cnode.inline_style);
+                    let it = std.mem.splitScalar(u8, clean_c_inline, ';');
                     while (raw_decl := it.next()) {
                         if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
@@ -20621,7 +20710,8 @@ pub struct Cascade {
             }
 
             if (matched_any && node.inline_style.len > 0) {
-                let it = std.mem.splitScalar(u8, node.inline_style, ';');
+                const clean_inline_m = sanitizeInlineStyle(node.inline_style);
+                let it = std.mem.splitScalar(u8, clean_inline_m, ';');
                 while (raw_decl := it.next()) {
                     if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
                         const w = Cascade.packWeight(prop.important, true, 0, source_order);

@@ -5106,7 +5106,7 @@ fn subtreeNeedsBidiReorder(doc: *const Document, styles: []const ComputedStyle, 
 
 fn isBlockOrOutOfFlowForBidi(node: *const NodeData, st: *const ComputedStyle): bool {
     if (st.display.isNone()) return true;
-    if (st.display.isContents()) return false;
+    if (st.display.isContents() || (node.hasTag("slot") && st.weights[PROP_DISPLAY] == 0)) return false;
     if (st.position == CssPosition.Absolute || st.position == CssPosition.Fixed) return true;
     if (st.float_mode != FloatMode.None) return true;
     if (!st.display.isInline()) return true;
@@ -5174,7 +5174,7 @@ fn needsBidiParagraphPaint(doc: *const Document, styles: []const ComputedStyle, 
     const node = &doc.nodes.items[@as(usize, block_id)];
     if (node.node_type != NodeType.Element) return false;
     const st = &styles[@as(usize, block_id)];
-    if (st.display.isNone() || st.display.isInline() || st.display.isContents()) return false;
+    if (st.display.isNone() || st.display.isInline() || st.display.isContents() || (node.hasTag("slot") && st.weights[PROP_DISPLAY] == 0)) return false;
     if (st.writing_mode.isVertical()) return false;
     if (node.hasTag("svg") || node.hasTag("input") || node.hasTag("textarea") || node.hasTag("script") || node.hasTag("style")) return false;
     if (!hasDirectInlineText(doc, styles, block_id, 0)) return false;
@@ -5322,17 +5322,18 @@ fn collectInlineBidiItems(
                 ch = cn.next_sibling;
                 continue;
             }
+            const is_contents_box = cst.display.isContents() || (cn.hasTag("slot") && cst.weights[PROP_DISPLAY] == 0);
             const cf = if (cst.font_size_px > 0.0) cst.font_size_px else 16.0;
-            const left_inset = cst.margin_left.resolvePx(block_w, cf, 16.0, vw, vh)
+            const left_inset = if (is_contents_box) 0.0 else (cst.margin_left.resolvePx(block_w, cf, 16.0, vw, vh)
                 + cst.border_left_width
-                + cst.padding_left.resolvePx(block_w, cf, 16.0, vw, vh);
-            const right_inset = cst.padding_right.resolvePx(block_w, cf, 16.0, vw, vh)
+                + cst.padding_left.resolvePx(block_w, cf, 16.0, vw, vh));
+            const right_inset = if (is_contents_box) 0.0 else (cst.padding_right.resolvePx(block_w, cf, 16.0, vw, vh)
                 + cst.border_right_width
-                + cst.margin_right.resolvePx(block_w, cf, 16.0, vw, vh);
+                + cst.margin_right.resolvePx(block_w, cf, 16.0, vw, vh));
             if (left_inset > 0.0) {
                 pushBidiItem(buf, count, BidiCharItem { cp: 0xE001, visible: false, spacer_w: left_inset });
             }
-            const ub = cst.unicode_bidi;
+            const ub = if (is_contents_box) UnicodeBidi.Normal else cst.unicode_bidi;
             const is_rtl = cst.direction.isRtl();
             // Open directional formatting codes per CSS Writing Modes / HTML rendering spec
             if (ub == UnicodeBidi.Isolate) {

@@ -557,3 +557,8 @@
 - `src/js/impl/dom_binding_tail_impl.cp`：修复 `ParsedDocument.getElementById` 数字 ID、纳入 `CDATASection` 扫描及非 ShadowRoot 的 `Element.matches(':lang(...)')` 非 HTML NS 校验 → **`cdata-dir_auto.html` (4/4 PASS)**、**`lang-attribute.window.html` (1/1 PASS)**，`lang-attribute-shadow.window.html` 保持 6/6 0 回归。
 - `GEMINI.md`：固化 3 小时定时审计 #21（重型切片轮询均衡、改签名必 `rg` 全文件调用点、列表释放幂等与 DOM 偏移硬钳制）。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,807 / 11,795 = 91.62%`**（`FAIL = 988`，`subtests PASS = 1,654,635`）。
+
+## Phase 1833 (2026-12-18) — 91.71%! `global-attributes` +9 PASS (`141/146 = 96.6%`) + `delete?1-1000` 1000/1000 + `multitest?1-1000` 996/1000 (+10 PASS, +124 subtests, 0 reg -> 10,817/11,795 = 91.71%, FAIL = 978)
+- `src/css/cascade.cp`、`src/render/painter.cp`：新增 `sanitizeInlineStyle` 剥离内联 `style` 的 `/**/` 注释并折叠 `{...}` 块；`painter.cp` Bidi 遍历将未覆写 display 的 `<slot>` 视为 `display: contents` 透传投射子节点 → **`style-01.html` (1/1)** + **`dir-shadow-26/27/28/30/31/34/35/37.html` 8 连 PASS**（+9 PASS，`global-attributes/` 跃升至 **141/146 = 96.6%**，0 回归）。
+- `src/js/impl/editing_modelcontext_impl.cp`：绝杀 `delete?1-1000` 最后 2 项（行内 `<img>` 后 `<p>[]bar` 合并，**1000/1000 PASS**）；补齐 6 项 boolean style overrides 在 `performInsertText` 与跨 13 类编辑命令中的保活 → `multitest?1-1000` (883→**996/1000**, +113 仅差 4 项)，0 回归。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,817 / 11,795 = 91.71%`**（`FAIL = 978`，`subtests PASS = 1,654,759`）。
