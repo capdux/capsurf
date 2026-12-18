@@ -1229,6 +1229,16 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
     if (idx != 0) {
         return webidlThrowDOMException(ctx, "Selection.getRangeAt: index out of range", "IndexSizeError");
     }
+    if (data.has_composed && jsIsObj(data.composed_start_node) && jsIsObj(data.composed_end_node)) {
+        const rs = getNodeRoot(ctx, data.composed_start_node);
+        const re = getNodeRoot(ctx, data.composed_end_node);
+        const same = jsSameObj(rs, re);
+        JS_FreeValue(ctx, rs);
+        JS_FreeValue(ctx, re);
+        if (!same) {
+            return webidlThrowDOMException(ctx, "Selection.getRangeAt: index out of range", "IndexSizeError");
+        }
+    }
     return JS_DupValue(ctx, data.range);
 }
 

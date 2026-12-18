@@ -1778,18 +1778,43 @@ fn fcOrbIsNeverAllowedMime(essence: []const u8): bool {
     return false;
 }
 
+fn fcOrbIsJsonMime(essence: []const u8): bool {
+    if (std.mem.eql(u8, essence, "application/json")) return true;
+    if (std.mem.eql(u8, essence, "text/json")) return true;
+    if (std.mem.endsWith(u8, essence, "+json")) return true;
+    return false;
+}
+
 fn fcOrbIsBlocklistedMime(essence: []const u8): bool {
     if (std.mem.eql(u8, essence, "text/html")) return true;
     if (std.mem.eql(u8, essence, "text/xml")) return true;
     if (std.mem.eql(u8, essence, "application/xml")) return true;
-    if (std.mem.eql(u8, essence, "application/json")) return true;
-    if (std.mem.eql(u8, essence, "text/json")) return true;
+    if (fcOrbIsJsonMime(essence)) return true;
     if (std.mem.eql(u8, essence, "text/plain")) return true;
     if (std.mem.eql(u8, essence, "text/csv")) return true;
     if (std.mem.eql(u8, essence, "text/vtt")) return true;
     if (std.mem.endsWith(u8, essence, "+xml") && !std.mem.eql(u8, essence, "image/svg+xml")) return true;
-    if (std.mem.endsWith(u8, essence, "+json")) return true;
     return false;
+}
+
+fn fcOrbIsValidJson(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8): bool {
+    let s = body;
+    if (s.len >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF) {
+        s = s[3..];
+    }
+    if (s.len == 0) return false;
+    if (!std.unicode.utf8ValidateSlice(s)) return false;
+    const c_buf = alloc.allocSentinel(u8, s.len, 0) catch return false;
+    defer alloc.free(c_buf);
+    @memcpy(c_buf[0..s.len], s);
+    const parsed = JS_ParseJSON(ctx, c_buf.ptr, s.len, "<orb-json>");
+    if (jsIsException(parsed)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    JS_FreeValue(ctx, parsed);
+    return true;
 }
 
 fn fcOrbAppendUtf8Codepoint(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, cp: u21): bool {
@@ -1889,6 +1914,7 @@ fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, re
     if (fcOrbIsNeverAllowedMime(essence)) return true;
     if (fcOrbIsBlocklistedMime(essence)) {
         if (status_i == 206) return true;
+        if (fcOrbIsJsonMime(essence) && fcOrbIsValidJson(ctx, alloc, body)) return true;
         if (fcOrbIsValidJs(ctx, alloc, body, fcOrbHasUtf16Charset(ct_raw))) return false;
         return true;
     }

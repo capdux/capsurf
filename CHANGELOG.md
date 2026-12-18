@@ -686,3 +686,13 @@
   - Added `Document.prototype.body` this-check + `fullscreenEnabled` lenient setter, `DOMParser` subclass/`new.target`, `allow-resizable` SAB/Response/`encodeInto`, `WindowProperties` Proxy, interface accessor dedup, and cross-realm `this` checks (`/webidl/ecmascript-binding/allow-resizable.html` **2/2 PASS**, `attributes-accessors-unique-function-objects.html` **1/1 PASS**, `window-named-properties-object` `5→7/13`).
 - `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/window_css_rawmap_impl.cp`:
   - Added `@media (not ...)` parens handling, relative `<link>` `baseURI` fallback, and cross-document `adoptNode` clearing of `adoptedStyleSheets`.
+
+## Phase 1856 (2026-12-18) — **93.02% (`10,969 / 11,795`, `FAIL = 826`, `+3 PASS`, `+10 subtests`)**
+- `src/js/impl/fetch_core_impl.cp`:
+  - Added `fcOrbIsJsonMime` & `fcOrbIsValidJson` (`JS_ParseJSON`) before `fcOrbIsValidJs` in `fcShouldOrbBlock` (`/fetch/orb/tentative/known-mime-type.sub.any.html` **31/39 → 39/39 PASS**).
+- `src/eval/wpt_native_runner.cp`:
+  - Added `.png`/image/font/media MIME mappings and HTTP 404 fallback for missing `/fetch/orb/` static resources (`/fetch/orb/tentative/content-range.sub.any.html` **1/2 → 2/2 PASS**).
+- `src/js/impl/selection_impl.cp`:
+  - Added cross-Shadow-root `IndexSizeError` check in `qjs_sel_get_range_at` (`/selection/shadow-dom/tentative/Selection-getComposedRanges-range-update.html` **8/9 → 9/9 PASS**).
+- `src/css/cascade.cp`:
+  - Added WHATWG Quirks Mode "The tables inherit color from body quirk" (`findQuirksBodyElement`, 0 regressions on `001/004/005`).

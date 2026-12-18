@@ -7946,16 +7946,23 @@ fn wptDispatchRawHttpRequest(
     if (rel.len == 0 || wptEndsWithIgnoreCase(rel, ".py")) return jsNull();
     const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel) catch return jsNull();
     defer alloc.free(full_path);
-    const content = wptReadFileAlloc(alloc, full_path) catch return jsNull();
-    defer alloc.free(content);
-    if (wptEndsWithIgnoreCase(rel, ".asis")) {
-        return wptParseAsisResponse(raw_ctx, alloc, raw_url, content);
+    const content_opt = wptReadFileAlloc(alloc, full_path) catch null;
+    if (content_opt == null && !std.mem.startsWith(u8, rel, "fetch/orb/")) {
+        return jsNull();
     }
-    let sub_buf = wptApplySubVarsAlloc(alloc, raw_url, content);
+    defer if (c := content_opt) alloc.free(c);
+    let sub_buf: ([]u8)? = null;
     defer if (sb := sub_buf) alloc.free(sb);
-    let body: []const u8 = content;
-    if (sb := sub_buf) {
-        body = sb;
+    let body: []const u8 = "";
+    if (content := content_opt) {
+        if (wptEndsWithIgnoreCase(rel, ".asis")) {
+            return wptParseAsisResponse(raw_ctx, alloc, raw_url, content);
+        }
+        sub_buf = wptApplySubVarsAlloc(alloc, raw_url, content);
+        body = content;
+        if (sb := sub_buf) {
+            body = sb;
+        }
     }
     let mime: []const u8 = wptXmlMimeFromPath(rel);
     if (mime.len == 0) {
@@ -7969,6 +7976,32 @@ fn wptDispatchRawHttpRequest(
             mime = "application/wasm";
         } else if (wptEndsWithIgnoreCase(rel, ".txt")) {
             mime = "text/plain";
+        } else if (wptEndsWithIgnoreCase(rel, ".png")) {
+            mime = "image/png";
+        } else if (wptEndsWithIgnoreCase(rel, ".jpg") || wptEndsWithIgnoreCase(rel, ".jpeg")) {
+            mime = "image/jpeg";
+        } else if (wptEndsWithIgnoreCase(rel, ".gif")) {
+            mime = "image/gif";
+        } else if (wptEndsWithIgnoreCase(rel, ".webp")) {
+            mime = "image/webp";
+        } else if (wptEndsWithIgnoreCase(rel, ".ico")) {
+            mime = "image/x-icon";
+        } else if (wptEndsWithIgnoreCase(rel, ".bmp")) {
+            mime = "image/bmp";
+        } else if (wptEndsWithIgnoreCase(rel, ".woff")) {
+            mime = "font/woff";
+        } else if (wptEndsWithIgnoreCase(rel, ".woff2")) {
+            mime = "font/woff2";
+        } else if (wptEndsWithIgnoreCase(rel, ".ttf")) {
+            mime = "font/ttf";
+        } else if (wptEndsWithIgnoreCase(rel, ".mp3")) {
+            mime = "audio/mpeg";
+        } else if (wptEndsWithIgnoreCase(rel, ".mp4")) {
+            mime = "video/mp4";
+        } else if (wptEndsWithIgnoreCase(rel, ".webm")) {
+            mime = "video/webm";
+        } else if (wptEndsWithIgnoreCase(rel, ".m3u8")) {
+            mime = "application/vnd.apple.mpegurl";
         } else {
             mime = "text/html";
         }
@@ -7978,6 +8011,9 @@ fn wptDispatchRawHttpRequest(
     let has_pipe_ct = false;
     let has_pipe_acao = false;
     let pipe_status: u16 = 200;
+    if (content_opt == null) {
+        pipe_status = 404;
+    }
     // Apply WPT `<file>.headers` sidecar file if present
     let hdr_path_buf = std.ArrayListUnmanaged(u8).empty;
     defer hdr_path_buf.deinit(alloc);
@@ -8003,7 +8039,9 @@ fn wptDispatchRawHttpRequest(
     wptApplyPipeHeaderQuery(alloc, query, *static_hdr_buf, *has_pipe_ct, *has_pipe_acao, *pipe_status);
     if (!has_pipe_ct) wptAppendJsonHdr(alloc, &static_hdr_buf, "content-type", mime);
     if (!has_pipe_acao) wptAppendJsonHdr(alloc, &static_hdr_buf, "access-control-allow-origin", "*");
-    return wptMakeHttpMetaJson(raw_ctx, alloc, pipe_status, "OK", raw_url, static_hdr_buf.items, body);
+    let status_text: []const u8 = "OK";
+    if (pipe_status == 404) status_text = "Not Found";
+    return wptMakeHttpMetaJson(raw_ctx, alloc, pipe_status, status_text, raw_url, static_hdr_buf.items, body);
 }
 
 fn wptApplyPipeHeaderQuery(

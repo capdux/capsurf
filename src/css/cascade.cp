@@ -17224,6 +17224,24 @@ pub struct Cascade {
         Cascade.computeStylesInternal(doc, sheet, out_styles, empty_bw[0..0], empty_bh[0..0], root_font_px);
     }
 
+    static fn findQuirksBodyElement(doc: *const Document): NodeId {
+        if (!doc.in_quirks_mode || doc.root_element == NULL_NODE) return NULL_NODE;
+        const total = doc.nodes.items.len;
+        if (@as(usize, doc.root_element) >= total) return NULL_NODE;
+        const root_node = &doc.nodes.items[@as(usize, doc.root_element)];
+        if (!root_node.hasTag("html")) return NULL_NODE;
+        let ch = root_node.first_child;
+        let guard: usize = 0;
+        while (ch != NULL_NODE && @as(usize, ch) < total && guard < 4096) : (guard += 1) {
+            const ch_node = &doc.nodes.items[@as(usize, ch)];
+            if (ch_node.node_type == NodeType.Element && (ch_node.hasTag("body") || ch_node.hasTag("frameset"))) {
+                return ch;
+            }
+            ch = ch_node.next_sibling;
+        }
+        return NULL_NODE;
+    }
+
     static fn computeStylesInternal(
         doc: *const Document,
         sheet: *const StyleSheet,
@@ -17248,6 +17266,7 @@ pub struct Cascade {
         g_resolved_cp_pos = 0;
         out_styles[0] = ComputedStyle{};
 
+        const quirks_body_id = Cascade.findQuirksBodyElement(doc);
         let effective_root_font_px: f32 = root_font_px;
         let nid: usize = 1;
         while (nid < total && nid < out_styles.len) : (nid += 1) {
@@ -18501,6 +18520,13 @@ pub struct Cascade {
                 style.color = if (style.color_scheme.isDarkUsed()) style.color_dark else style.color_light;
             } else if (node_id_u32 == doc.root_element && style.weights[PROP_COLOR] == 0 && style.color_scheme.isDarkUsed()) {
                 style.color = CssColor.rgb(255, 255, 255);
+            }
+            if (doc.in_quirks_mode && node.hasTag("table") && style.weights[PROP_COLOR] == 0) {
+                if (quirks_body_id != NULL_NODE && @as(usize, quirks_body_id) < nid && @as(usize, quirks_body_id) < out_styles.len) {
+                    style.color = out_styles[@as(usize, quirks_body_id)].color;
+                } else {
+                    style.color = if (style.color_scheme.isDarkUsed()) CssColor.rgb(255, 255, 255) else CssColor.rgb(0, 0, 0);
+                }
             }
             if (style.has_border_top_light_dark) {
                 style.border_top_color = if (style.color_scheme.isDarkUsed()) style.border_top_dark_color else style.border_top_light_color;
@@ -20654,6 +20680,7 @@ pub struct Cascade {
         if (sheet.container_rule_count == 0) return;
 
         const total = doc.nodes.items.len;
+        const quirks_body_id = Cascade.findQuirksBodyElement(doc);
         let effective_root_font_px: f32 = root_font_px;
         let effective_root_lh_px: f32 = root_font_px * 1.2;
         if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < out_styles.len) {
@@ -20672,8 +20699,16 @@ pub struct Cascade {
                 let st = &out_styles[nid];
                 const tag = HtmlTag.fromName(node.tag_name);
                 if (st.weights[PROP_COLOR] == 0) {
-                    st.color = p_st.color;
                     st.inherited_color = p_st.color;
+                    if (doc.in_quirks_mode && node.hasTag("table")) {
+                        if (quirks_body_id != NULL_NODE && @as(usize, quirks_body_id) < nid && @as(usize, quirks_body_id) < out_styles.len) {
+                            st.color = out_styles[@as(usize, quirks_body_id)].color;
+                        } else {
+                            st.color = if (st.color_scheme.isDarkUsed()) CssColor.rgb(255, 255, 255) else CssColor.rgb(0, 0, 0);
+                        }
+                    } else {
+                        st.color = p_st.color;
+                    }
                 }
                 if (st.weights[PROP_FONT_SIZE] == 0 && tag != .H1 && tag != .H2 && tag != .H3 && tag != .H4 && tag != .H5 && tag != .H6) {
                     st.font_size_px = p_st.font_size_px;

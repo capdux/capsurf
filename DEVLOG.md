@@ -557,3 +557,11 @@
   - `src/js/impl/window_tail_globals_impl.cp` + `index_doc_ext_impl.cp`：补齐 `Document.prototype.body` / `fullscreenEnabled`、`DOMParser` 子类、`allow-resizable`（**2/2 PASS**）、`WindowProperties` Proxy 及接口访问器去重（`attributes-accessors-unique-function-objects` **1/1 PASS**）。
   - `src/js/impl/cssom_rules_impl.cp` + `window_css_rawmap_impl.cp`：支持 `@media (not ...)`、相对 `<link>` `baseURI` 与跨文档 `adoptNode` 清理 `adoptedStyleSheets`。
 - **验证**：16/16 冒烟 + 17 目标实测 0 回归；总计 **`+4 PASS, +47 subtests -> 10,967 / 11,795 = 93.0%`（`FAIL = 828`，Subtests PASS `1,650,964`）**。
+
+### Phase 1856 (2026-12-18)
+- **目标**：3 路并行收割 `/fetch/orb/`、`/selection/` 与 `/quirks/` near-pass。
+- **关键修复**：
+  - `src/js/impl/fetch_core_impl.cp` + `src/eval/wpt_native_runner.cp`：ORB 补齐 JSON 嗅探（`fcOrbIsValidJson`）与 `.png` MIME 映射，`known-mime-type.sub.any.html` **39/39 PASS**、`content-range.sub.any.html` **2/2 PASS**。
+  - `src/js/impl/selection_impl.cp`：`qjs_sel_get_range_at` 增加跨 Shadow 边界检查，`Selection-getComposedRanges-range-update.html` **9/9 PASS**。
+  - `src/css/cascade.cp`：补齐 Quirks Mode `table` 颜色继承规则（`001/004/005` 0 回归）。
+- **验证**：11 冒烟 + 9 目标实测；总计 **`+3 net PASS`（`10,969 / 11,795 = 93.02%`，`FAIL = 826`，Subtests PASS `1,650,974`）**。
