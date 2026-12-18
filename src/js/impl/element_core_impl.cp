@@ -417,8 +417,57 @@ fn isHtmlDocumentJs(ctx: *JSContext, el: JSValue): bool {
             defer alloc.free(ct_s);
             return std.mem.eql(u8, ct_s, "text/html");
         }
+        const ct2 = JS_GetPropertyStr(ctx, od, "_contentType");
+        defer JS_FreeValue(ctx, ct2);
+        if (ct2_s := jsValToAllocSlice(ctx, ct2, alloc)) {
+            defer alloc.free(ct2_s);
+            return std.mem.eql(u8, ct2_s, "text/html");
+        }
     }
     return true;
+}
+
+fn lookupXmlnsAttrUpwards(ctx: *JSContext, el: JSValue, prefix: JSValue): JSValue {
+    if (prefix.tag != JS_TAG_STRING) return jsNull();
+    const alloc = std.heap.c_allocator;
+    const pfx_s = jsValToAllocSlice(ctx, prefix, alloc) orelse return jsNull();
+    defer alloc.free(pfx_s);
+    if (pfx_s.len == 0) return jsNull();
+    if (std.mem.eql(u8, pfx_s, "xml")) return jsNewString(ctx, "http://www.w3.org/XML/1998/namespace");
+    if (std.mem.eql(u8, pfx_s, "xmlns")) return jsNewString(ctx, "http://www.w3.org/2000/xmlns/");
+
+    const xmlns_name = std.fmt.allocPrint(alloc, "xmlns:{s}", .{ pfx_s }) catch return jsNull();
+    defer alloc.free(xmlns_name);
+    const xmlns_js = jsNewString(ctx, xmlns_name);
+    defer JS_FreeValue(ctx, xmlns_js);
+
+    let curr = JS_DupValue(ctx, el);
+    let guard: i32 = 0;
+    while (curr.tag == JS_TAG_OBJECT && guard < 4096) : (guard += 1) {
+        const attr_v = callMethod1(ctx, curr, "getAttribute", xmlns_js);
+        if (jsIsException(attr_v)) {
+            clearPendingException(ctx);
+        } else if (attr_v.tag == JS_TAG_STRING) {
+            if (val_s := jsValToAllocSlice(ctx, attr_v, alloc)) {
+                const is_non_empty = val_s.len > 0;
+                alloc.free(val_s);
+                if (is_non_empty) {
+                    JS_FreeValue(ctx, curr);
+                    return attr_v;
+                }
+            }
+            JS_FreeValue(ctx, attr_v);
+            JS_FreeValue(ctx, curr);
+            return jsNull();
+        } else {
+            JS_FreeValue(ctx, attr_v);
+        }
+        const next = JS_GetPropertyStr(ctx, curr, "parentNode");
+        JS_FreeValue(ctx, curr);
+        curr = next;
+    }
+    JS_FreeValue(ctx, curr);
+    return jsNull();
 }
 
 fn resolveAttrListNamespaces(ctx: *JSContext, el: JSValue) {
@@ -428,14 +477,20 @@ fn resolveAttrListNamespaces(ctx: *JSContext, el: JSValue) {
     JS_FreeValue(ctx, resolved_v);
     if (is_resolved) return;
 
-    * = JS_SetPropertyStr(ctx, el, "_attrNsResolved", jsBool(true));
-    if (isHtmlDocumentJs(ctx, el)) return;
+    if (isHtmlDocumentJs(ctx, el)) {
+        * = JS_SetPropertyStr(ctx, el, "_attrNsResolved", jsBool(true));
+        return;
+    }
 
     const attr_list = JS_GetPropertyStr(ctx, el, "_attrList");
     defer JS_FreeValue(ctx, attr_list);
     if (!JS_IsArray(attr_list)) return;
 
+    // Set before lookup to guard against re-entrant getAttribute -> ensureAttrsSynced on `el`.
+    * = JS_SetPropertyStr(ctx, el, "_attrNsResolved", jsBool(true));
+
     const len = getArrayLen(ctx, attr_list);
+    let all_resolved = true;
     let i: u32 = 0;
     while (i < len) : (i += 1) {
         const item = JS_GetPropertyUint32(ctx, attr_list, i);
@@ -444,13 +499,19 @@ fn resolveAttrListNamespaces(ctx: *JSContext, el: JSValue) {
             if (jsIsNull(item_ns) || jsIsUndefined(item_ns)) {
                 const item_pfx = JS_GetPropertyStr(ctx, item, "prefix");
                 if (item_pfx.tag == JS_TAG_STRING) {
-                    const ns_res = callMethod1(ctx, el, "lookupNamespaceURI", item_pfx);
+                    let ns_res = callMethod1(ctx, el, "lookupNamespaceURI", item_pfx);
                     if (jsIsException(ns_res)) {
                         clearPendingException(ctx);
-                    } else if (ns_res.tag == JS_TAG_STRING) {
+                        ns_res = lookupXmlnsAttrUpwards(ctx, el, item_pfx);
+                    } else if (ns_res.tag != JS_TAG_STRING) {
+                        JS_FreeValue(ctx, ns_res);
+                        ns_res = lookupXmlnsAttrUpwards(ctx, el, item_pfx);
+                    }
+                    if (ns_res.tag == JS_TAG_STRING) {
                         * = JS_SetPropertyStr(ctx, item, "namespaceURI", ns_res);
                     } else {
                         JS_FreeValue(ctx, ns_res);
+                        all_resolved = false;
                     }
                 }
                 JS_FreeValue(ctx, item_pfx);
@@ -458,6 +519,9 @@ fn resolveAttrListNamespaces(ctx: *JSContext, el: JSValue) {
             JS_FreeValue(ctx, item_ns);
         }
         JS_FreeValue(ctx, item);
+    }
+    if (!all_resolved) {
+        * = JS_SetPropertyStr(ctx, el, "_attrNsResolved", jsBool(false));
     }
 }
 

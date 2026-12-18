@@ -1659,6 +1659,7 @@ const WpSibInfo = struct {
 fn wpGetSiblingIndexCount(wctx: WpCtx, el: JSValue): WpSibInfo {
     let si: i32 = 1;
     let sc: i32 = 1;
+    if (!wpIsObj(el)) return WpSibInfo{ si: si, sc: sc };
     const pn = wpGetPropStr(wctx.ctx, el, "parentNode");
     defer JS_FreeValue(wctx.ctx, pn);
     if (!wpIsObj(pn)) return WpSibInfo{ si: si, sc: sc };

@@ -968,3 +968,11 @@
   - Added `wmGetSiblingIndexCount` with `ShadowRoot` DOM-tree child traversal and `wmApplySiblingFunctions` fallback.
 - `src/js/impl/window_css_gcs_impl.cp`:
   - Normalized `about:blank` in `gcsResolveUrlBaseHref` and added pure-CP `gcsResolveUrlsDirect` fallback in `gcsBuildLiveComputedMap`.
+
+## Phase 1893 (2026-12-19) — **93.7% (`11,055 / 11,795`, `FAIL = 740`, 0 reg)**
+- `src/js/impl/element_core_impl.cp`:
+  - Added `_contentType` fallback in `isHtmlDocumentJs`, added `lookupXmlnsAttrUpwards`, and deferred `_attrNsResolved = true` until `_attrList` is populated.
+- `src/js/impl/window_css_used_p1_impl.cp`:
+  - Added `wpIsObj(el)` guard at `wpGetSiblingIndexCount` entry.
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - Defined `Symbol.toStringTag = "Window"` on `rawContentWindow` (`eventhandler-cancellation.html` now reports `[object Window]`).

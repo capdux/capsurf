@@ -4938,6 +4938,16 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      return Reflect.get(target, prop, receiver);
             \\    }
             \\  }) : rawContentWindow;
+            \\  if (typeof Symbol === "function" && Symbol.toStringTag) {
+            \\    try {
+            \\      Object.defineProperty(rawContentWindow, Symbol.toStringTag, {
+            \\        value: "Window",
+            \\        writable: false,
+            \\        enumerable: false,
+            \\        configurable: true
+            \\      });
+            \\    } catch (e) {}
+            \\  }
             \\  Object.defineProperty(contentWindow, "event", {
             \\    get: function () { return frameCurrentEvent; },
             \\    set: function (v) { frameCurrentEvent = v; },

@@ -832,3 +832,7 @@
   - `src/js/impl/fragment_shadow_impl.cp`：绕开 `registerFragmentAndShadowClasses` 后置覆盖问题，在 `qjs_df_*` 插入前后补调 `notifyConnectedCustomElements`（`attr-pseudo-element-originating.html` **6/6 PASS**）。
   - `src/js/impl/window_css_used_mid_impl.cp` & `window_css_gcs_impl.cp`：补齐 `wmGetSiblingIndexCount` 与 `gcsResolveUrlsDirect`。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,055 / 11,795 = 93.7%`（`FAIL = 740`，Subtests PASS `1,652,814`）**。
+
+### Phase 1893 (2026-12-19)
+- **目标**：加固 XHTML `_contentType` 与向上 `xmlns:<prefix>` 解析、`wpGetSiblingIndexCount` 空值保护与 `contentWindow` `Symbol.toStringTag`。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,055 / 11,795 = 93.7%`（`FAIL = 740`，Subtests PASS `1,652,827`）**。
