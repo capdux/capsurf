@@ -227,6 +227,7 @@ import {
     fn JS_ToBigInt64(ctx: *JSContext, pres: *i64, val: JSValue): i32;
     fn JS_DetachArrayBuffer(ctx: *JSContext, obj: JSValue);
     fn JS_IsProxy(val: JSValue): bool;
+    fn JS_GetClassID(v: JSValue): u32;
     fn JS_NewArrayBufferCopy(ctx: *JSContext, buf: [*]const u8!, len: usize): JSValue;
     fn JS_NewArrayBuffer(
         ctx: *JSContext,
@@ -258,6 +259,17 @@ fn wtgGetArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
     * = ctx;
     * = this_val;
     if (argc > 0 && JS_IsProxy(unsafe { argv[0] })) return jsBool(true);
+    return jsBool(false);
+}
+
+@c fn wtgIsNativeObjFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    if (argc > 0 && wtgIsObj(unsafe { argv[0] })) {
+        const cid = JS_GetClassID(unsafe { argv[0] });
+        // JS_CLASS_INIT_COUNT in QuickJS-NG is 67; custom native classes have cid >= 67.
+        if (cid >= 67) return jsBool(true);
+    }
     return jsBool(false);
 }
 
@@ -8217,6 +8229,10 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
     wtgSetGlobalNonEnum(ctx, global, "__capsurf_isProxy", is_proxy_fn);
     JS_FreeValue(ctx, is_proxy_fn);
 
+    const is_native_obj_fn = JS_NewCFunction2(ctx, wtgIsNativeObjFn, "__capsurf_isNativeObj", 1, JS_CFUNC_generic, 0);
+    wtgSetGlobalNonEnum(ctx, global, "__capsurf_isNativeObj", is_native_obj_fn);
+    JS_FreeValue(ctx, is_native_obj_fn);
+
     // Install [Replaceable] accessors, global receiver checks for accessors/ops,
     // WebIDL WindowProperties, resizable/growable AB checks, cross-realm DOM geometry,
     // unique accessor function objects, and immutable global prototype chain enforcement.
@@ -9126,6 +9142,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\
         \\  // 6. Cross-realm TypeError normalization & invalid `this` checks on DOM prototypes
         \\  var isProxyFn = typeof g.__capsurf_isProxy === "function" ? g.__capsurf_isProxy : null;
+        \\  var isNativeObjFn = typeof g.__capsurf_isNativeObj === "function" ? g.__capsurf_isNativeObj : null;
         \\  function isInvalidDomThis(t, isEventTarget) {
         \\    if (!t || typeof t !== "object") return true;
         \\    if (isProxyFn && isProxyFn(t)) {
@@ -9134,6 +9151,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    }
         \\    var p = Object.getPrototypeOf(t);
         \\    if (!p || !Object.prototype.hasOwnProperty.call(p, "constructor")) return true;
+        \\    if (isNativeObjFn && isNativeObjFn(t)) return false;
         \\    if (Object.getOwnPropertyNames(t).length === 0) return true;
         \\    return false;
         \\  }

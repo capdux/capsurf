@@ -715,3 +715,11 @@
   - `src/js/impl/window_page_ops_impl.cp`：`poCheckWindowReceiver` 兼容 `self`/`window`/`JS_IsProxy` 解包。
   - `window_css_rawmap_impl.cp` 因触发 `local-if-substitution` 回归已干净回滚，严守 0 回归。
 - **验证**：4/4 冒烟 0 回归；维持 **`11,037 / 11,795 = 93.6%`（`FAIL = 758`，Subtests PASS `1,652,777`）**。
+
+### Phase 1876 (2026-12-18)
+- **目标**：打通 `Document.documentElement`/`append`/`removeChild` 原生同步、checkable 激活统一流水线与原生 `EventTarget` 实例放行。
+- **关键修复**：
+  - `src/js/dom_binding.cp`：`js_document_get_document_element`/`get_body` 直接读取 `doc.root_element` 并打通 `Document` `appendChild`/`removeChild`（`tables-inherit-color-from-body-quirk-007.html` **1/1 PASS**）。
+  - `src/js/impl/element_ext_impl.cp` & `window_tail_globals_impl.cp`：checkable 激活统一交由 `events_core_impl.cp`，`__capsurf_isNativeObj` 放行 `JS_GetClassID >= 67` 原生对象（`relatedTarget.window.html` `4→5/6`、`invalid-this-value-cross-realm` **3/3 PASS**）。
+  - `src/js/impl/events_core_impl.cp` & `html_image_iframe_impl.cp`：完善 `same_retarget` 与异步 `postMessage` `contentWindow` 栈。
+- **验证**：2/2 冒烟 0 回归；总计 **`+1 PASS, +2 subtests -> 11,038 / 11,795 = 93.6%`（`FAIL = 757`，Subtests PASS `1,652,779`）**。

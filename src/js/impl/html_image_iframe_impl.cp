@@ -4294,9 +4294,19 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        if (prop === "postMessage") {
             \\          return function (msg, targetOrigin, transfer) {
             \\            if (typeof t.postMessage === "function") {
-            \\              if (arguments.length >= 3) return t.postMessage(msg, targetOrigin, transfer);
-            \\              if (arguments.length >= 2) return t.postMessage(msg, targetOrigin);
-            \\              return t.postMessage(msg);
+            \\              var stk = g.__capsurf_active_window_stack;
+            \\              var pushed = false;
+            \\              if (Array.isArray(stk) && stk.length === 0) {
+            \\                stk.push(contentWindow);
+            \\                pushed = true;
+            \\              }
+            \\              try {
+            \\                if (arguments.length >= 3) return t.postMessage(msg, targetOrigin, transfer);
+            \\                if (arguments.length >= 2) return t.postMessage(msg, targetOrigin);
+            \\                return t.postMessage(msg);
+            \\              } finally {
+            \\                if (pushed) stk.pop();
+            \\              }
             \\            }
             \\          };
             \\        }

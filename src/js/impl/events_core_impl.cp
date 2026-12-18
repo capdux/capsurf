@@ -3946,13 +3946,8 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             JS_FreeValue(ctx, pnode);
             JS_FreeValue(ctx, r_rel);
             JS_FreeValue(ctx, r_tgt);
-            if (same_retarget) {
-                if (ri == 0) {
-                    if (!jsSameObj(orig_related, event_target)) {
-                        skip_all = true;
-                        break;
-                    }
-                } else if (!jsSameObj(orig_related, event_target) || !r_tgt_same_ev) {
+            if (same_retarget && ri > 0) {
+                if (!jsSameObj(orig_related, event_target) || !r_tgt_same_ev) {
                     path_idx = ri;
                     * = unsafe { JS_SetPropertyStr(ctx, path, "length", jsInt(@as(i32, @intCast(ri)))) };
                     break;

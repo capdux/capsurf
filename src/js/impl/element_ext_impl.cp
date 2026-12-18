@@ -7483,164 +7483,11 @@ fn extFindCheckedRadioPeer(ctx: *JSContext, el: JSValue): JSValue {
 }
 
 fn extRunCheckableClickActivation(ctx: *JSContext, st: *ElementExtState, el: JSValue, ev: JSValue, dispatch_fn: JSValue, dispatch_this: JSValue): JSValue {
+    * = st;
+    * = el;
+    * = ev;
     let dummy: [1]JSValue = [jsUndefined()];
-    if (el.tag != JS_TAG_OBJECT) {
-        return unsafe { JS_Call(ctx, dispatch_fn, dispatch_this, 0, @ptrCast(&dummy[0])) };
-    }
-    const nt_v = JS_GetPropertyStr(ctx, el, "nodeType");
-    const nt = extGetInt32(ctx, nt_v);
-    JS_FreeValue(ctx, nt_v);
-    if (nt != 1) {
-        return unsafe { JS_Call(ctx, dispatch_fn, dispatch_this, 0, @ptrCast(&dummy[0])) };
-    }
-
-    let tbuf: [32]u8 = [0; 32];
-    const tag_len = extGetElementLowerTagLen(ctx, el, tbuf[0..]);
-    const tag = tbuf[0..tag_len];
-    if (!std.mem.eql(u8, tag, "input")) {
-        return unsafe { JS_Call(ctx, dispatch_fn, dispatch_this, 0, @ptrCast(&dummy[0])) };
-    }
-
-    let type_buf: [32]u8 = [0; 32];
-    let type_str: []const u8 = "text";
-    const tk = jsNewString(ctx, "type");
-    const tv = extCallMethod1(ctx, el, "getAttribute", tk);
-    JS_FreeValue(ctx, tk);
-    if (extIsTruthy(ctx, tv)) {
-        let len: usize = 0;
-        const ptr = JS_ToCStringLen2(ctx, &len, tv, 0);
-        if (ptr != null) {
-            type_str = extAsciiLowerBuf(unsafe { ptr.?[0..len] }, type_buf[0..]);
-            JS_FreeCString(ctx, ptr);
-        }
-    } else {
-        let raw_tbuf: [32]u8 = [0; 32];
-        const tp_len = extGetPropStringLen(ctx, el, "type", raw_tbuf[0..]);
-        if (tp_len > 0) type_str = extAsciiLowerBuf(raw_tbuf[0..tp_len], type_buf[0..]);
-    }
-    JS_FreeValue(ctx, tv);
-
-    const is_checkbox = std.mem.eql(u8, type_str, "checkbox");
-    const is_radio = std.mem.eql(u8, type_str, "radio");
-    if (!is_checkbox && !is_radio) {
-        return unsafe { JS_Call(ctx, dispatch_fn, dispatch_this, 0, @ptrCast(&dummy[0])) };
-    }
-
-    let hargs: [1]JSValue = [el];
-    const already = unsafe { JS_Call(ctx, st.ws_has, st.active_checkable_clicks_ws, 1, @ptrCast(&hargs[0])) };
-    const is_active = extIsTruthy(ctx, already);
-    JS_FreeValue(ctx, already);
-    if (is_active) {
-        return unsafe { JS_Call(ctx, dispatch_fn, dispatch_this, 0, @ptrCast(&dummy[0])) };
-    }
-
-    const pc_v = JS_GetPropertyStr(ctx, el, "checked");
-    const pre_checked = extIsTruthy(ctx, pc_v);
-    JS_FreeValue(ctx, pc_v);
-    const pi_v = JS_GetPropertyStr(ctx, el, "indeterminate");
-    const pre_indet = extIsTruthy(ctx, pi_v);
-    JS_FreeValue(ctx, pi_v);
-
-    const prev_radio = if (is_radio && !pre_checked) extFindCheckedRadioPeer(ctx, el) else jsNull();
-    defer JS_FreeValue(ctx, prev_radio);
-
-    const ar = unsafe { JS_Call(ctx, st.ws_add, st.active_checkable_clicks_ws, 1, @ptrCast(&hargs[0])) };
-    JS_FreeValue(ctx, ar);
-    if (ev.tag == JS_TAG_OBJECT) {
-        * = JS_SetPropertyStr(ctx, ev, "_checkablePreClickHandled", jsBool(true));
-    }
-    extSetCheckedRawOn(ctx, st, el, if (is_checkbox) !pre_checked else true);
-    * = JS_SetPropertyStr(ctx, el, "indeterminate", jsBool(false));
-
-    const result = unsafe { JS_Call(ctx, dispatch_fn, dispatch_this, 0, @ptrCast(&dummy[0])) };
-    const dr = unsafe { JS_Call(ctx, st.ws_delete, st.active_checkable_clicks_ws, 1, @ptrCast(&hargs[0])) };
-    JS_FreeValue(ctx, dr);
-
-    if (jsIsException(result)) {
-        extSetCheckedRawOn(ctx, st, el, pre_checked);
-        * = JS_SetPropertyStr(ctx, el, "indeterminate", jsBool(pre_indet));
-        if (prev_radio.tag == JS_TAG_OBJECT) extSetCheckedRawOn(ctx, st, prev_radio, true);
-        return result;
-    }
-
-    if (ev.tag == JS_TAG_OBJECT) {
-        const dp_v = JS_GetPropertyStr(ctx, ev, "defaultPrevented");
-        const is_dp = extIsTruthy(ctx, dp_v);
-        JS_FreeValue(ctx, dp_v);
-        if (is_dp) {
-            extSetCheckedRawOn(ctx, st, el, pre_checked);
-            * = JS_SetPropertyStr(ctx, el, "indeterminate", jsBool(pre_indet));
-            if (prev_radio.tag == JS_TAG_OBJECT) extSetCheckedRawOn(ctx, st, prev_radio, true);
-            return result;
-        }
-    }
-
-    const ic = JS_GetPropertyStr(ctx, el, "isConnected");
-    const is_conn = extIsTruthy(ctx, ic);
-    JS_FreeValue(ctx, ic);
-    if (is_conn && (is_checkbox || !pre_checked)) {
-        const global = JS_GetGlobalObject(ctx);
-        const ev_ctor = JS_GetPropertyStr(ctx, global, "Event");
-        if (JS_IsFunction(ctx, ev_ctor)) {
-            let dte = JS_GetPropertyStr(ctx, global, "dispatchTrustedEvent");
-            if (!JS_IsFunction(ctx, dte)) {
-                JS_FreeValue(ctx, dte);
-                dte = JS_GetPropertyStr(ctx, global, "__capsurf_dispatchTrustedEvent");
-            }
-            const opts1 = JS_NewObject(ctx);
-            * = JS_SetPropertyStr(ctx, opts1, "bubbles", jsBool(true));
-            * = JS_SetPropertyStr(ctx, opts1, "cancelable", jsBool(false));
-            * = JS_SetPropertyStr(ctx, opts1, "composed", jsBool(true));
-            const nm1 = jsNewString(ctx, "input");
-            let c1: [2]JSValue = [nm1, opts1];
-            const ev1 = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&c1[0])) };
-            JS_FreeValue(ctx, nm1);
-            JS_FreeValue(ctx, opts1);
-            if (!jsIsException(ev1)) {
-                if (JS_IsFunction(ctx, dte)) {
-                    let a1: [2]JSValue = [el, ev1];
-                    const r1 = unsafe { JS_Call(ctx, dte, global, 2, @ptrCast(&a1[0])) };
-                    if (jsIsException(r1)) extClearExc(ctx);
-                    JS_FreeValue(ctx, r1);
-                } else {
-                    const r1 = extCallMethod1(ctx, el, "dispatchEvent", ev1);
-                    if (jsIsException(r1)) extClearExc(ctx);
-                    JS_FreeValue(ctx, r1);
-                }
-            } else {
-                extClearExc(ctx);
-            }
-            JS_FreeValue(ctx, ev1);
-
-            const opts2 = JS_NewObject(ctx);
-            * = JS_SetPropertyStr(ctx, opts2, "bubbles", jsBool(true));
-            * = JS_SetPropertyStr(ctx, opts2, "cancelable", jsBool(false));
-            const nm2 = jsNewString(ctx, "change");
-            let c2: [2]JSValue = [nm2, opts2];
-            const ev2 = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&c2[0])) };
-            JS_FreeValue(ctx, nm2);
-            JS_FreeValue(ctx, opts2);
-            if (!jsIsException(ev2)) {
-                if (JS_IsFunction(ctx, dte)) {
-                    let a2: [2]JSValue = [el, ev2];
-                    const r2 = unsafe { JS_Call(ctx, dte, global, 2, @ptrCast(&a2[0])) };
-                    if (jsIsException(r2)) extClearExc(ctx);
-                    JS_FreeValue(ctx, r2);
-                } else {
-                    const r2 = extCallMethod1(ctx, el, "dispatchEvent", ev2);
-                    if (jsIsException(r2)) extClearExc(ctx);
-                    JS_FreeValue(ctx, r2);
-                }
-            } else {
-                extClearExc(ctx);
-            }
-            JS_FreeValue(ctx, ev2);
-            JS_FreeValue(ctx, dte);
-        }
-        JS_FreeValue(ctx, ev_ctor);
-        JS_FreeValue(ctx, global);
-    }
-    return result;
+    return unsafe { JS_Call(ctx, dispatch_fn, dispatch_this, 0, @ptrCast(&dummy[0])) };
 }
 
 @c fn qjs_run_checkable_click_activation(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -7650,40 +7497,9 @@ fn extRunCheckableClickActivation(ctx: *JSContext, st: *ElementExtState, el: JSV
     return extRunCheckableClickActivation(ctx, st, unsafe { argv[0] }, unsafe { argv[1] }, unsafe { argv[2] }, jsUndefined());
 }
 
-@c fn qjs_dispatch_base_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val;
-    * = argc;
-    * = argv;
-    * = magic;
-    const st = getExtState(ctx) orelse return jsBool(true);
-    const target = unsafe { func_data[0] };
-    let args: [1]JSValue = [unsafe { func_data[1] }];
-    return unsafe { JS_Call(ctx, st.base_dispatch_event, target, 1, @ptrCast(&args[0])) };
-}
-
 @c fn qjs_element_dispatch_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const st = getExtState(ctx) orelse return jsBool(true);
     const ev = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    if (ev.tag == JS_TAG_OBJECT) {
-        let tbuf: [32]u8 = [0; 32];
-        const etype = extGetPropStringAlloc(ctx, ev, "type", tbuf[0..]);
-        if (std.mem.eql(u8, etype, "click")) {
-            const global = JS_GetGlobalObject(ctx);
-            const me_ctor = JS_GetPropertyStr(ctx, global, "MouseEvent");
-            JS_FreeValue(ctx, global);
-            let ok_ctor = true;
-            if (JS_IsFunction(ctx, me_ctor)) {
-                ok_ctor = extIsInstanceOf(ctx, ev, me_ctor);
-            }
-            JS_FreeValue(ctx, me_ctor);
-            if (ok_ctor) {
-                let fdata: [2]JSValue = [this_val, ev];
-                const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_dispatch_base_cb, "baseDispatch", 0, 0, 2, @ptrCast(&fdata[0])) };
-                defer JS_FreeValue(ctx, cb);
-                return extRunCheckableClickActivation(ctx, st, this_val, ev, cb, jsUndefined());
-            }
-        }
-    }
     let args: [1]JSValue = [ev];
     return unsafe { JS_Call(ctx, st.base_dispatch_event, this_val, 1, @ptrCast(&args[0])) };
 }

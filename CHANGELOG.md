@@ -844,3 +844,11 @@
 - `src/js/impl/window_page_ops_impl.cp`:
   - Updated `poCheckWindowReceiver` to accept `global.window`/`global.self` and `JS_IsProxy`-guarded `__capsurf_raw_win`.
 - Reverted `window_css_rawmap_impl.cp` after target gate caught `local-if-substitution.html` regression (`0/20`).
+
+## Phase 1876 (2026-12-18) — **93.6% (`11,038 / 11,795`, `FAIL = 757`, `+1 PASS`, `+2 subtests`, 0 reg)**
+- `src/js/dom_binding.cp`:
+  - Read `dom_ctx.doc.root_element` directly in `js_document_get_document_element` / `js_document_get_body`, restored `root_element = NULL_NODE` in `js_document_create_element`, and wired `Document` (`g_document_class_id`) `appendChild`/`insertBefore`/`removeChild`/`replaceChild`/`firstChild`/`lastChild` (`quirks/tables-inherit-color-from-body-quirk-007.html` **0/1 → 1/1 PASS**).
+- `src/js/impl/element_ext_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`:
+  - Delegated checkable activation in `extRunCheckableClickActivation` to `events_core_impl.cp`'s unified `pre_clear` pipeline and allowed native C opaque objects (`JS_GetClassID >= 67`) in `isInvalidDomThis` (`dom/events/relatedTarget.window.html` `4→5/6`, `invalid-this-value-cross-realm.html` **3/3 PASS**).
+- `src/js/impl/events_core_impl.cp` & `src/js/impl/html_image_iframe_impl.cp`:
+  - Updated `internalDispatch` `same_retarget` check and pushed `contentWindow` onto empty `__capsurf_active_window_stack` in `wrapCrossOriginWin` `postMessage`.

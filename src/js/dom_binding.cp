@@ -1382,10 +1382,50 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     return jsTrue();
 }
 
+fn attachChildToDocumentRoot(ctx: *JSContext, dom_ctx: *JsDomContext, child_nid: NodeId) {
+    if (child_nid == NULL_NODE || @as(usize, child_nid) >= dom_ctx.doc.nodes.items.len) return;
+    const old_parent = dom_ctx.doc.nodes.items[@as(usize, child_nid)].parent;
+    if (old_parent != NULL_NODE) {
+        dom_ctx.doc.removeChild(child_nid);
+        dom_ctx.recordChildRemoved(old_parent, child_nid);
+    } else if (dom_ctx.doc.root_element == child_nid) {
+        dom_ctx.doc.removeChild(child_nid);
+    }
+    const child_nt = dom_ctx.doc.nodes.items[@as(usize, child_nid)].node_type;
+    if (child_nt == NodeType.Element) {
+        dom_ctx.doc.root_element = child_nid;
+        dom_ctx.doc.mutation_seq += 1;
+        dom_ctx.doc.recordDamage(child_nid);
+        reviveSubtreeFromWeakCache(ctx, dom_ctx, child_nid);
+    } else if (child_nt == NodeType.DocumentFragment) {
+        let fc = dom_ctx.doc.nodes.items[@as(usize, child_nid)].first_child;
+        while (fc != NULL_NODE && @as(usize, fc) < dom_ctx.doc.nodes.items.len) {
+            const next_fc = dom_ctx.doc.nodes.items[@as(usize, fc)].next_sibling;
+            dom_ctx.doc.removeChild(fc);
+            if (dom_ctx.doc.nodes.items[@as(usize, fc)].node_type == NodeType.Element) {
+                dom_ctx.doc.root_element = fc;
+                dom_ctx.doc.mutation_seq += 1;
+                dom_ctx.doc.recordDamage(fc);
+                reviveSubtreeFromWeakCache(ctx, dom_ctx, fc);
+            }
+            fc = next_fc;
+        }
+    }
+    dom_ctx.layout_dirty = true;
+}
+
 @c fn js_element_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsUndefined();
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsUndefined();
+    if (ptr == null) {
+        const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
+        if (doc_ptr == null) return jsUndefined();
+        const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
+        const child_nid = resolveOrCreateNativeChild(ctx, dom_ctx, unsafe { argv[0] });
+        if (child_nid == NULL_NODE) return jsUndefined();
+        attachChildToDocumentRoot(ctx, dom_ctx, child_nid);
+        return JS_DupValue(ctx, unsafe { argv[0] });
+    }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const child_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx, unsafe { argv[0] });
     if (child_nid == NULL_NODE) return jsUndefined();
@@ -1411,7 +1451,15 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
 @c fn js_element_insert_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsUndefined();
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsUndefined();
+    if (ptr == null) {
+        const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
+        if (doc_ptr == null) return jsUndefined();
+        const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
+        const child_nid = resolveOrCreateNativeChild(ctx, dom_ctx, unsafe { argv[0] });
+        if (child_nid == NULL_NODE) return jsUndefined();
+        attachChildToDocumentRoot(ctx, dom_ctx, child_nid);
+        return JS_DupValue(ctx, unsafe { argv[0] });
+    }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const child_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx, unsafe { argv[0] });
     if (child_nid == NULL_NODE) return jsUndefined();
@@ -1448,7 +1496,25 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
 @c fn js_element_remove_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsUndefined();
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsUndefined();
+    if (ptr == null) {
+        const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
+        if (doc_ptr == null) return jsUndefined();
+        const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
+        const child_ptr = JS_GetOpaque(unsafe { argv[0] }, g_element_class_id);
+        if (child_ptr == null) return jsUndefined();
+        const child_el: *JsElement = unsafe { @ptrCast(@alignCast(child_ptr.?)) };
+        if (child_el.dom_ctx.doc != dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[0] });
+        let parent_id: NodeId = NULL_NODE;
+        if (@as(usize, child_el.node_id) < dom_ctx.doc.nodes.items.len) {
+            parent_id = dom_ctx.doc.nodes.items[@as(usize, child_el.node_id)].parent;
+        }
+        dom_ctx.doc.removeChild(child_el.node_id);
+        if (parent_id != NULL_NODE) {
+            dom_ctx.recordChildRemoved(parent_id, child_el.node_id);
+        }
+        dom_ctx.layout_dirty = true;
+        return JS_DupValue(ctx, unsafe { argv[0] });
+    }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const child_ptr = JS_GetOpaque(unsafe { argv[0] }, g_element_class_id);
     if (child_ptr == null) return jsUndefined();
@@ -1468,7 +1534,27 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
 @c fn js_element_replace_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 2) return jsUndefined();
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsUndefined();
+    if (ptr == null) {
+        const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
+        if (doc_ptr == null) return jsUndefined();
+        const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
+        const new_nid = resolveOrCreateNativeChild(ctx, dom_ctx, unsafe { argv[0] });
+        if (new_nid == NULL_NODE) return jsUndefined();
+        const old_ptr = JS_GetOpaque(unsafe { argv[1] }, g_element_class_id);
+        if (old_ptr == null) return jsUndefined();
+        const old_el: *JsElement = unsafe { @ptrCast(@alignCast(old_ptr.?)) };
+        if (old_el.dom_ctx.doc != dom_ctx.doc) return JS_DupValue(ctx, unsafe { argv[1] });
+        let old_parent: NodeId = NULL_NODE;
+        if (@as(usize, old_el.node_id) < dom_ctx.doc.nodes.items.len) {
+            old_parent = dom_ctx.doc.nodes.items[@as(usize, old_el.node_id)].parent;
+        }
+        dom_ctx.doc.removeChild(old_el.node_id);
+        if (old_parent != NULL_NODE) {
+            dom_ctx.recordChildRemoved(old_parent, old_el.node_id);
+        }
+        attachChildToDocumentRoot(ctx, dom_ctx, new_nid);
+        return JS_DupValue(ctx, unsafe { argv[1] });
+    }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const new_nid = resolveOrCreateNativeChild(ctx, el.dom_ctx, unsafe { argv[0] });
     if (new_nid == NULL_NODE) return jsUndefined();
@@ -5509,7 +5595,17 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) {
+        const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
+        if (doc_ptr == null) return jsNull();
+        const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
+        if (dom_ctx.doc.root_element != NULL_NODE && @as(usize, dom_ctx.doc.root_element) < dom_ctx.doc.nodes.items.len) {
+            const root_el = createJsElement(ctx, dom_ctx, dom_ctx.doc.root_element);
+            attachOwnerDocIfNonGlobal(ctx, this_val, root_el);
+            return root_el;
+        }
+        return jsNull();
+    }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const doc = el.dom_ctx.doc;
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
@@ -5541,7 +5637,17 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     * = argc;
     * = argv;
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
-    if (ptr == null) return jsNull();
+    if (ptr == null) {
+        const doc_ptr = JS_GetOpaque(this_val, g_document_class_id);
+        if (doc_ptr == null) return jsNull();
+        const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(doc_ptr.?)) };
+        if (dom_ctx.doc.root_element != NULL_NODE && @as(usize, dom_ctx.doc.root_element) < dom_ctx.doc.nodes.items.len) {
+            const root_el = createJsElement(ctx, dom_ctx, dom_ctx.doc.root_element);
+            attachOwnerDocIfNonGlobal(ctx, this_val, root_el);
+            return root_el;
+        }
+        return jsNull();
+    }
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     const doc = el.dom_ctx.doc;
     if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return jsNull();
@@ -5729,7 +5835,11 @@ fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValu
     const tag_str = jsToSlice(ctx, unsafe { argv[0] });
     defer std.heap.page_allocator.free(tag_str);
     const tag_dup = dom_ctx.doc.allocString(tag_str) catch tag_str;
+    const had_root = dom_ctx.doc.root_element != NULL_NODE;
     const new_id = dom_ctx.doc.createElement(tag_dup) catch return jsNull();
+    if (!had_root && dom_ctx.doc.root_element == new_id) {
+        dom_ctx.doc.root_element = NULL_NODE;
+    }
     const el = createJsElement(ctx, dom_ctx, new_id);
     attachOwnerDocIfNonGlobal(ctx, this_val, el);
     return el;
@@ -5761,23 +5871,19 @@ fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValu
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    let i: usize = 1;
-    while (i < dom_ctx.doc.nodes.items.len) : (i += 1) {
-        const node = &dom_ctx.doc.nodes.items[i];
-        if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "body")) {
-            const body_el = createJsElement(ctx, dom_ctx, @intCast(i));
+    const root = dom_ctx.doc.root_element;
+    if (root == NULL_NODE || @as(usize, root) >= dom_ctx.doc.nodes.items.len) return jsNull();
+    let cur = dom_ctx.doc.nodes.items[@as(usize, root)].first_child;
+    while (cur != NULL_NODE && @as(usize, cur) < dom_ctx.doc.nodes.items.len) {
+        const node = &dom_ctx.doc.nodes.items[@as(usize, cur)];
+        if (node.node_type == NodeType.Element &&
+            (std.ascii.eqlIgnoreCase(node.tag_name, "body") || std.ascii.eqlIgnoreCase(node.tag_name, "frameset")))
+        {
+            const body_el = createJsElement(ctx, dom_ctx, cur);
             attachOwnerDocIfNonGlobal(ctx, this_val, body_el);
             return body_el;
         }
-    }
-    i = 1;
-    while (i < dom_ctx.doc.nodes.items.len) : (i += 1) {
-        const node = &dom_ctx.doc.nodes.items[i];
-        if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "frameset")) {
-            const fs_el = createJsElement(ctx, dom_ctx, @intCast(i));
-            attachOwnerDocIfNonGlobal(ctx, this_val, fs_el);
-            return fs_el;
-        }
+        cur = node.next_sibling;
     }
     return jsNull();
 }
@@ -5914,11 +6020,10 @@ fn findFirstTitleInTree(doc: *Document, root: NodeId): NodeId {
     const ptr = JS_GetOpaque(this_val, g_document_class_id);
     if (ptr == null) return jsNull();
     const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(ptr.?)) };
-    let i: usize = 1;
-    while (i < dom_ctx.doc.nodes.items.len) : (i += 1) {
-        const node = &dom_ctx.doc.nodes.items[i];
-        if (node.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(node.tag_name, "html")) {
-            const html_el = createJsElement(ctx, dom_ctx, @intCast(i));
+    if (dom_ctx.doc.root_element != NULL_NODE && @as(usize, dom_ctx.doc.root_element) < dom_ctx.doc.nodes.items.len) {
+        const root_node = &dom_ctx.doc.nodes.items[@as(usize, dom_ctx.doc.root_element)];
+        if (root_node.node_type == NodeType.Element) {
+            const html_el = createJsElement(ctx, dom_ctx, dom_ctx.doc.root_element);
             attachOwnerDocIfNonGlobal(ctx, this_val, html_el);
             return html_el;
         }
@@ -7077,6 +7182,10 @@ pub fn mountDom(
     defineGetterSetter(raw_ctx, doc_proto, "compatMode", js_document_get_compat_mode, null);
     defineGetterSetter(raw_ctx, doc_proto, "firstChild", js_element_get_first_child, null);
     defineGetterSetter(raw_ctx, doc_proto, "lastChild", js_element_get_last_child, null);
+    defineMethod(raw_ctx, doc_proto, "appendChild", js_element_append_child, 1);
+    defineMethod(raw_ctx, doc_proto, "insertBefore", js_element_insert_before, 2);
+    defineMethod(raw_ctx, doc_proto, "removeChild", js_element_remove_child, 1);
+    defineMethod(raw_ctx, doc_proto, "replaceChild", js_element_replace_child, 2);
 
     JS_SetClassProto(raw_ctx, g_document_class_id, doc_proto);
 
