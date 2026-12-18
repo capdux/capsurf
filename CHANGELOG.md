@@ -1019,3 +1019,15 @@
   - Excluded `outside_list_marker` from `BoxNode.isInlineInFlow`, marked outside markers out-of-flow `.Absolute` in `buildDomNode`, and matched `.GeneratedContent` via `kind.isText()` in `normalizeFlexOrGridChildren` (`list-item-definition.html` diff reduced `3670 → 1704`).
 - `src/js/impl/editing_modelcontext_impl.cp`:
   - Supported `oblique`/`600`/`800`/`900` in `isPureConvertibleStyleElem`, merged semantic tags with pure style `<span>`s, deferred `next_sib` lookup after `splitOutOfPureInlineValueParent`, and added semantic color comparison in `mergeWithPrevInlineValueWrapper`.
+
+## Phase 1903–1904 (2026-12-19)
+- `src/js/impl/cssom_cascade_impl.cp`:
+  - Skipped `@container` rules inside `walkCascadeBlock` so unknown or unmatched container conditions are not unconditionally expanded into `data.rules` (`css/css-values/random-in-container-query.tentative.html` **7/9 → 9/9 PASS**).
+- `src/css/cascade.cp`:
+  - Passed `container_node: *const NodeData` through `evalContainerCondition`/`evalSingleContainerClause` and expanded `attr(...)` via `Cascade.expandCssAttrInValue` for `style(--prop: expected)` (`css/css-values/attr-container-style-query.html` **0/1 → 1/1 PASS**).
+- `src/css/attr_evaluator.cp`:
+  - Added `isKnownCssSyntaxName` and `isInvalidTypeSyntax` in `evaluateCssAttr` to reject invalid or unclosed `type(...)` descriptors.
+- `src/layout/taffy_driver.cp`:
+  - Defaulted `final_exact_descent = 0.0` in `td_applyInlineTableBaselineAlignment` so rowless/cell-less `inline-table` boxes align to their bottom margin edge per CSS 2.1 §17.5.3.
+- `src/render/painter.cp`:
+  - Fixed `is_vert_m && !is_inside` `marker_x` alignment and vertical `line_h` calculation for vertical writing-mode list markers.

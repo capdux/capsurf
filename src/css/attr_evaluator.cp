@@ -327,6 +327,49 @@ fn isValidCssInteger(raw: []const u8): bool {
     return true;
 }
 
+fn isKnownCssSyntaxName(s: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(s, "<length>") ||
+        std.ascii.eqlIgnoreCase(s, "<number>") ||
+        std.ascii.eqlIgnoreCase(s, "<percentage>") ||
+        std.ascii.eqlIgnoreCase(s, "<length-percentage>") ||
+        std.ascii.eqlIgnoreCase(s, "<color>") ||
+        std.ascii.eqlIgnoreCase(s, "<image>") ||
+        std.ascii.eqlIgnoreCase(s, "<url>") ||
+        std.ascii.eqlIgnoreCase(s, "<integer>") ||
+        std.ascii.eqlIgnoreCase(s, "<angle>") ||
+        std.ascii.eqlIgnoreCase(s, "<time>") ||
+        std.ascii.eqlIgnoreCase(s, "<frequency>") ||
+        std.ascii.eqlIgnoreCase(s, "<resolution>") ||
+        std.ascii.eqlIgnoreCase(s, "<transform-function>") ||
+        std.ascii.eqlIgnoreCase(s, "<custom-ident>") ||
+        std.ascii.eqlIgnoreCase(s, "<transform-list>") ||
+        std.ascii.eqlIgnoreCase(s, "<string>");
+}
+
+fn isInvalidTypeSyntax(type_str: []const u8): bool {
+    const t = std.mem.trim(u8, type_str, " \t\r\n");
+    if (t.len == 0) return false;
+    if (t.len >= 5 && std.ascii.eqlIgnoreCase(t[0..5], "type(")) {
+        if (t[t.len - 1] != ')') return true;
+        const inner = std.mem.trim(u8, t[5 .. t.len - 1], " \t\r\n");
+        if (inner.len == 0) return true;
+        if (std.mem.eql(u8, inner, "*")) return false;
+        let b_start: usize = 0;
+        let bi: usize = 0;
+        while (bi <= inner.len) : (bi += 1) {
+            if (bi == inner.len || inner[bi] == '|') {
+                const br = std.mem.trim(u8, inner[b_start..bi], " \t\r\n");
+                if (br.len == 0) return true;
+                if (br[0] == '<' && br[br.len - 1] == '>') {
+                    if (!isKnownCssSyntaxName(br)) return true;
+                }
+                b_start = bi + 1;
+            }
+        }
+    }
+    return false;
+}
+
 /// Evaluates a CSS attr() expression against an optional attribute value.
 /// Per W3C CSS Values and Units Module Level 5:
 /// - attr() output with type(<url>) is attr()-tainted and invalid at computed-value time:
@@ -415,6 +458,10 @@ pub fn evaluateCssAttr(expr: []const u8, attr_val: ([]const u8)?): []const u8 {
         if (fb := parsed.fallback) {
             return fb;
         }
+        return "";
+    }
+
+    if (isInvalidTypeSyntax(type_str)) {
         return "";
     }
 

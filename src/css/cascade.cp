@@ -20125,12 +20125,12 @@ pub struct Cascade {
         return false;
     }
 
-    static fn evalSingleContainerClause(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
+    static fn evalSingleContainerClause(clause_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         const trimmed = std.mem.trim(u8, clause_raw, " \t\r\n");
         const s = Cascade.stripOuterContainerParens(trimmed);
         if (s.len == 0) return false;
         if (s.len < trimmed.len && Cascade.hasTopLevelContainerCombinator(s)) {
-            return Cascade.evalContainerCondition(s, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            return Cascade.evalContainerCondition(s, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
         }
 
         if (s.len >= 7 && std.ascii.startsWithIgnoreCase(s, "style(") && s[s.len - 1] == ')') {
@@ -20150,6 +20150,15 @@ pub struct Cascade {
                     expected = container_style.resolveVarExprBuf(expected, &exp_buf, &syn_inv, &comp_inv);
                     if (syn_inv || comp_inv) return false;
                 }
+                let attr_buf: [1024]u8 = [0; 1024];
+                expected = Cascade.expandCssAttrInValue(expected, container_node, attr_buf[0..]);
+                if (ComputedStyle.hasVarCallIgnoreCase(expected)) {
+                    let syn_inv_post = false;
+                    let comp_inv_post = false;
+                    expected = container_style.resolveVarExprBuf(expected, &exp_buf, &syn_inv_post, &comp_inv_post);
+                    if (syn_inv_post || comp_inv_post) return false;
+                }
+                expected = std.mem.trim(u8, expected, " \t\r\n");
                 if (actual_raw := container_style.getCustomProp(prop)) {
                     let actual = std.mem.trim(u8, actual_raw, " \t\r\n");
                     let act_buf: [1024]u8 = undefined;
@@ -20299,11 +20308,11 @@ pub struct Cascade {
         }
     }
 
-    static fn evalContainerAndClause(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
+    static fn evalContainerAndClause(cond_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
         if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '(')) {
-            return !Cascade.evalContainerAndClause(s[3..], container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            return !Cascade.evalContainerAndClause(s[3..], container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
         }
         let pos: usize = 0;
         let seg_start: usize = 0;
@@ -20321,7 +20330,7 @@ pub struct Cascade {
                     const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
                     if (seg.len > 0) {
                         any_clause = true;
-                        if (!Cascade.evalSingleContainerClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
+                        if (!Cascade.evalSingleContainerClause(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
                     }
                     seg_start = pos + 4;
                     pos += 3;
@@ -20333,7 +20342,7 @@ pub struct Cascade {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0) {
                     any_clause = true;
-                    if (!Cascade.evalSingleContainerClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
+                    if (!Cascade.evalSingleContainerClause(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
                 }
                 seg_start = pos + 4;
                 pos += 3;
@@ -20342,12 +20351,12 @@ pub struct Cascade {
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
         if (tail.len > 0) {
             any_clause = true;
-            if (!Cascade.evalSingleContainerClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
+            if (!Cascade.evalSingleContainerClause(tail, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return false;
         }
         return any_clause;
     }
 
-    static fn evalContainerOrClause(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
+    static fn evalContainerOrClause(cond_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return false;
         let pos: usize = 0;
@@ -20363,7 +20372,7 @@ pub struct Cascade {
                     (pos + 3 == s.len || s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '('))
                 {
                     const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
-                    if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
+                    if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
                     seg_start = pos + 3;
                     pos += 2;
                 }
@@ -20372,13 +20381,13 @@ pub struct Cascade {
                 std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
                 (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '(')) {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
-                if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
+                if (seg.len > 0 && Cascade.evalContainerAndClause(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) return true;
                 seg_start = pos + 3;
                 pos += 2;
             }
         }
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
-        return tail.len > 0 && Cascade.evalContainerAndClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+        return tail.len > 0 && Cascade.evalContainerAndClause(tail, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
     }
 
     static fn evalAnchoredFeature3(clause_raw: []const u8): CqEval {
@@ -20525,12 +20534,12 @@ pub struct Cascade {
         return false;
     }
 
-    static fn evalSingleContainerClause3(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
+    static fn evalSingleContainerClause3(clause_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
         const trimmed = std.mem.trim(u8, clause_raw, " \t\r\n");
         const s = Cascade.stripOuterContainerParens(trimmed);
         if (s.len == 0) return CqEval.False;
         if (s.len < trimmed.len && Cascade.hasTopLevelContainerCombinator(s)) {
-            return Cascade.evalContainerCondition3(s, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            return Cascade.evalContainerCondition3(s, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
         }
         if (Cascade.hasRandomCallInCq(s)) {
             return CqEval.Unknown;
@@ -20544,14 +20553,14 @@ pub struct Cascade {
                 return CqEval.Unknown;
             }
         }
-        return if (Cascade.evalSingleContainerClause(clause_raw, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) CqEval.True else CqEval.False;
+        return if (Cascade.evalSingleContainerClause(clause_raw, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) CqEval.True else CqEval.False;
     }
 
-    static fn evalContainerAndClause3(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
+    static fn evalContainerAndClause3(cond_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return CqEval.False;
         if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '(')) {
-            const sub = Cascade.evalContainerAndClause3(s[3..], container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            const sub = Cascade.evalContainerAndClause3(s[3..], container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
             if (sub == CqEval.True) return CqEval.False;
             if (sub == CqEval.False) return CqEval.True;
             return CqEval.Unknown;
@@ -20573,7 +20582,7 @@ pub struct Cascade {
                     const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
                     if (seg.len > 0) {
                         any_clause = true;
-                        const r = Cascade.evalSingleContainerClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                        const r = Cascade.evalSingleContainerClause3(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
                         if (r == CqEval.False) return CqEval.False;
                         if (r == CqEval.Unknown) saw_unknown = true;
                     }
@@ -20587,7 +20596,7 @@ pub struct Cascade {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0) {
                     any_clause = true;
-                    const r = Cascade.evalSingleContainerClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                    const r = Cascade.evalSingleContainerClause3(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
                     if (r == CqEval.False) return CqEval.False;
                     if (r == CqEval.Unknown) saw_unknown = true;
                 }
@@ -20598,7 +20607,7 @@ pub struct Cascade {
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
         if (tail.len > 0) {
             any_clause = true;
-            const r = Cascade.evalSingleContainerClause3(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            const r = Cascade.evalSingleContainerClause3(tail, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
             if (r == CqEval.False) return CqEval.False;
             if (r == CqEval.Unknown) saw_unknown = true;
         }
@@ -20606,7 +20615,7 @@ pub struct Cascade {
         return if (saw_unknown) CqEval.Unknown else CqEval.True;
     }
 
-    static fn evalContainerOrClause3(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
+    static fn evalContainerOrClause3(cond_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return CqEval.False;
         let pos: usize = 0;
@@ -20624,7 +20633,7 @@ pub struct Cascade {
                 {
                     const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
                     if (seg.len > 0) {
-                        const r = Cascade.evalContainerAndClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                        const r = Cascade.evalContainerAndClause3(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
                         if (r == CqEval.True) return CqEval.True;
                         if (r == CqEval.Unknown) saw_unknown = true;
                     }
@@ -20637,7 +20646,7 @@ pub struct Cascade {
                 (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '(')) {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0) {
-                    const r = Cascade.evalContainerAndClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                    const r = Cascade.evalContainerAndClause3(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
                     if (r == CqEval.True) return CqEval.True;
                     if (r == CqEval.Unknown) saw_unknown = true;
                 }
@@ -20647,14 +20656,14 @@ pub struct Cascade {
         }
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
         if (tail.len > 0) {
-            const r = Cascade.evalContainerAndClause3(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            const r = Cascade.evalContainerAndClause3(tail, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
             if (r == CqEval.True) return CqEval.True;
             if (r == CqEval.Unknown) saw_unknown = true;
         }
         return if (saw_unknown) CqEval.Unknown else CqEval.False;
     }
 
-    static fn evalContainerCondition3(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
+    static fn evalContainerCondition3(cond_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
         const s = std.mem.trim(u8, cond_raw, " \t\r\n");
         if (s.len == 0) return CqEval.False;
         let pos: usize = 0;
@@ -20669,7 +20678,7 @@ pub struct Cascade {
             } else if (depth == 0 && s[pos] == ',') {
                 const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
                 if (seg.len > 0) {
-                    const r = Cascade.evalContainerOrClause3(seg, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+                    const r = Cascade.evalContainerOrClause3(seg, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
                     if (r == CqEval.True) return CqEval.True;
                     if (r == CqEval.Unknown) saw_unknown = true;
                 }
@@ -20678,15 +20687,15 @@ pub struct Cascade {
         }
         const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
         if (tail.len > 0) {
-            const r = Cascade.evalContainerOrClause3(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+            const r = Cascade.evalContainerOrClause3(tail, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
             if (r == CqEval.True) return CqEval.True;
             if (r == CqEval.Unknown) saw_unknown = true;
         }
         return if (saw_unknown) CqEval.Unknown else CqEval.False;
     }
 
-    static fn evalContainerCondition(cond_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
-        return Cascade.evalContainerCondition3(cond_raw, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px) == CqEval.True;
+    static fn evalContainerCondition(cond_raw: []const u8, container_node: *const NodeData, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): bool {
+        return Cascade.evalContainerCondition3(cond_raw, container_node, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px) == CqEval.True;
     }
 
     static fn applyPseudoRuleDecl(
@@ -21116,7 +21125,7 @@ pub struct Cascade {
                         Cascade.resolveSiblingFnsInValue(cr.condition, doc, found_anc, cq_sib_buf[0..])
                     else
                         cr.condition;
-                    normal_cond_ok = Cascade.evalContainerCondition(cond_eff, &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px, effective_root_lh_px);
+                    normal_cond_ok = Cascade.evalContainerCondition(cond_eff, &doc.nodes.items[anc_idx], &out_styles[anc_idx], cw, ch, has_block, container_font_px, effective_root_font_px, effective_root_lh_px);
                 }
 
                 // Pseudo-elements can query their originating element as a container.
@@ -21143,7 +21152,7 @@ pub struct Cascade {
                         Cascade.resolveSiblingFnsInValue(cr.condition, doc, pseudo_anc, pq_sib_buf[0..])
                     else
                         cr.condition;
-                    pseudo_cond_ok = Cascade.evalContainerCondition(p_cond_eff, &out_styles[p_anc_idx], pcw, pch, p_has_block, p_container_font_px, effective_root_font_px, effective_root_lh_px);
+                    pseudo_cond_ok = Cascade.evalContainerCondition(p_cond_eff, &doc.nodes.items[p_anc_idx], &out_styles[p_anc_idx], pcw, pch, p_has_block, p_container_font_px, effective_root_font_px, effective_root_lh_px);
                 }
 
                 if (!normal_cond_ok && !pseudo_cond_ok) continue;

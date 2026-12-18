@@ -1724,7 +1724,9 @@ fn walkCascadeBlock(
                 ccStartsWithIgnoreCase(raw_sel, "@keyframes") ||
                 ccStartsWithIgnoreCase(raw_sel, "@-webkit-keyframes") ||
                 ccStartsWithIgnoreCase(raw_sel, "@font-face") ||
-                ccStartsWithIgnoreCase(raw_sel, "@mixin")) {
+                ccStartsWithIgnoreCase(raw_sel, "@mixin") ||
+                (ccStartsWithIgnoreCase(raw_sel, "@container") &&
+                 (raw_sel.len == 10 || raw_sel[10] == ' ' || raw_sel[10] == '\t' || raw_sel[10] == '\n' || raw_sel[10] == '\r' || raw_sel[10] == '('))) {
                 continue;
             }
             walkCascadeBlock(cctx, data, ws, decl_text, layer_order, parent_sel, ns_map);

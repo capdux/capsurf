@@ -8742,10 +8742,11 @@ fn paintNodeCore(
                     }
                 }
                 if (is_vert_m) {
-                    line_h = if (style.has_line_height) style.line_height_px else (marker_fsz * 1.2);
+                    const li_line_h = if (style.has_line_height) style.line_height_px else (fsz * 1.2);
+                    line_h = @max(li_line_h, marker_fsz * 1.2);
                     marker_y = if (is_inside) (r.y + effective_paint_style.border_top_width + pad_t) else (r.y - marker_w_px);
                 }
-                const marker_x = if (is_vert_m)
+                const marker_x = if (is_vert_m && !is_inside)
                     (first_text_x ?? (r.x + effective_paint_style.border_left_width + pad_l))
                 else if (is_inside)
                     (if (is_rtl_m) (r.x + r.width - effective_paint_style.border_right_width - pad_r - marker_w_px) else (r.x + effective_paint_style.border_left_width + pad_l))

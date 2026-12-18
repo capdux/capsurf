@@ -18167,6 +18167,9 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                                     }
                                 }
 
+                                // CSS 2.1 §17.5.3: When an `inline-table` has no rows/cells, its baseline is its
+                                // bottom margin edge (`final_exact_descent = 0.0`), so reconcile any pre-Pass-1 strut shift.
+                                let final_exact_descent: f32 = 0.0;
                                 if (first_row != NULL_BOX_ID) {
                                     let row_bl: f32 = 0.0;
                                     let found_cell = false;
@@ -18195,24 +18198,23 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                                         cell_id = cn.next_sibling;
                                     }
                                     if (found_cell) {
-                                        const tbl_bl = first_row_y + row_bl;
-                                        const exact_descent = @max(0.0, c_lay.size.height - tbl_bl);
-                                        const old_va = if (c_idx < ctx.box_va_shift.items.len) ctx.box_va_shift.items[c_idx] else 0.0;
-                                        const old_descent = 0.0 - old_va;
-                                        const delta = exact_descent - old_descent;
-                                        if (@abs(delta) > 0.01 && std.math.isFinite(delta)) {
-                                            let mut_st = c_st;
-                                            const cur_mt = mut_st.margin.top.resolveOrZero(0.0);
-                                            const cur_mb = mut_st.margin.bottom.resolveOrZero(0.0);
-                                            mut_st.margin.top = taffy.LengthPercentageAuto.length(cur_mt - delta);
-                                            mut_st.margin.bottom = taffy.LengthPercentageAuto.length(cur_mb + delta);
-                                            td_setStylePreservingTracks(ctx, c_tid, mut_st)?;
-                                            if (c_idx < ctx.box_va_shift.items.len) {
-                                                ctx.box_va_shift.items[c_idx] = 0.0 - exact_descent;
-                                            }
-                                            changed = true;
-                                        }
+                                        final_exact_descent = @max(0.0, c_lay.size.height - (first_row_y + row_bl));
                                     }
+                                }
+                                const old_va = if (c_idx < ctx.box_va_shift.items.len) ctx.box_va_shift.items[c_idx] else 0.0;
+                                const old_descent = 0.0 - old_va;
+                                const delta = final_exact_descent - old_descent;
+                                if (@abs(delta) > 0.01 && std.math.isFinite(delta)) {
+                                    let mut_st = c_st;
+                                    const cur_mt = mut_st.margin.top.resolveOrZero(0.0);
+                                    const cur_mb = mut_st.margin.bottom.resolveOrZero(0.0);
+                                    mut_st.margin.top = taffy.LengthPercentageAuto.length(cur_mt - delta);
+                                    mut_st.margin.bottom = taffy.LengthPercentageAuto.length(cur_mb + delta);
+                                    td_setStylePreservingTracks(ctx, c_tid, mut_st)?;
+                                    if (c_idx < ctx.box_va_shift.items.len) {
+                                        ctx.box_va_shift.items[c_idx] = 0.0 - final_exact_descent;
+                                    }
+                                    changed = true;
                                 }
                             }
                         }

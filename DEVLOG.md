@@ -869,3 +869,11 @@
   - `src/render/painter.cp`：`::after` 遇前导空白结尾自动折叠多余前导空格（`marker-counter.html` **1/1 PASS**）。
   - `src/layout/box_builder.cp` & `editing_modelcontext_impl.cp`：消除 outside `ListMarker` 水平占位与完善编辑命令样式等价合并。
 - **验证**：8/8 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,068 / 11,795 = 93.8%`（`FAIL = 727`，Subtests PASS `1,652,839`）**。
+
+### Phase 1903–1904 (2026-12-19)
+- **目标**：修复 `@container` 未知条件误展开、`style(--prop: attr(...))` 求值、`attr(type(<invalid>))` 校验、空 `inline-table` 基线对齐与竖排列表项标记对齐。
+- **关键修复**：
+  - `src/js/impl/cssom_cascade_impl.cp`：`walkCascadeBlock` 跳过 `@container` 规则，避免未知条件（如 `(width: random(...))`）被无条件展开写入 `data.rules`（`random-in-container-query.tentative.html` **9/9 PASS**）。
+  - `src/css/cascade.cp`：`evalSingleContainerClause` 透传 `container_node` 并对 `style(--prop: expected)` 调用 `expandCssAttrInValue`（`attr-container-style-query.html` **1/1 PASS**）。
+  - `src/css/attr_evaluator.cp`、`src/layout/taffy_driver.cp`、`src/render/painter.cp`：补充 `type(<invalid>)` 语法拒绝、空 `inline-table` 下外边距边缘基线对齐及竖排 `::marker` 坐标对齐。
+- **验证**：核心冒烟 + 回归全部 PASS，0 回归；`stats.db` 跃升至 **`11,070 / 11,795 = 93.9%`（`FAIL = 725`，Subtests PASS `1,652,844`）**。
