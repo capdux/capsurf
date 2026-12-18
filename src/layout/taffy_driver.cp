@@ -996,6 +996,7 @@ fn td_gridAxisHasFixedZeroMax(
 
 struct TdFlexTrackSummary {
     all_flex: bool,
+    has_flex: bool = false,
     count: usize,
     sum_fr: f32,
 }
@@ -1055,7 +1056,362 @@ fn td_collectAllFlexTracksInfo(tracks: []const taffy.TrackSizingFunction): TdFle
             }
         }
     }
-    return TdFlexTrackSummary{ all_flex: count > 0, count: count, sum_fr: sum_fr };
+    return TdFlexTrackSummary{ all_flex: count > 0, has_flex: count > 0, count: count, sum_fr: sum_fr };
+}
+
+fn td_collectAnyFlexTracksInfo(tracks: []const taffy.TrackSizingFunction): TdFlexTrackSummary {
+    if (tracks.len == 0) return TdFlexTrackSummary{ all_flex: false, has_flex: false, count: 0, sum_fr: 0.0 };
+    let count: usize = 0;
+    let sum_fr: f32 = 0.0;
+    let all_flex = true;
+    let has_flex = false;
+    for (tf of tracks) {
+        if (tf.kind == .RepeatCount) {
+            const reps: usize = if (tf.repeat_count > 0) @as(usize, tf.repeat_count) else 1;
+            if (tf.repeat_tracks.len > 0) {
+                let unit_fr: f32 = 0.0;
+                for (rtf of tf.repeat_tracks) {
+                    if (fv := td_trackFlexFactor(rtf)) {
+                        has_flex = true;
+                        unit_fr += fv;
+                    } else {
+                        all_flex = false;
+                    }
+                }
+                count += reps * tf.repeat_tracks.len;
+                sum_fr += unit_fr * @as(f32, @floatFromInt(reps));
+            } else {
+                const itf = tf.inlineRepeatedTrack();
+                if (fv := td_trackFlexFactor(itf)) {
+                    has_flex = true;
+                    sum_fr += fv * @as(f32, @floatFromInt(reps));
+                } else {
+                    all_flex = false;
+                }
+                count += reps;
+            }
+        } else if (tf.kind == .RepeatAutoFill || tf.kind == .RepeatAutoFit) {
+            return TdFlexTrackSummary{ all_flex: false, has_flex: false, count: 0, sum_fr: 0.0 };
+        } else {
+            count += 1;
+            if (fv := td_trackFlexFactor(tf)) {
+                has_flex = true;
+                sum_fr += fv;
+            } else {
+                all_flex = false;
+            }
+        }
+    }
+    if (count == 0 || !has_flex) {
+        return TdFlexTrackSummary{ all_flex: false, has_flex: false, count: 0, sum_fr: 0.0 };
+    }
+    return TdFlexTrackSummary{ all_flex: all_flex, has_flex: true, count: count, sum_fr: sum_fr };
+}
+
+fn td_resolveIndefiniteFlexAxis(
+    ctx: *TaffyDriverCtx,
+    style: *taffy.Style,
+    child_tids: []const taffy.NodeId,
+    is_row: bool,
+    sum_fr: f32,
+    avail_w_for_row: taffy.AvailableSpace,
+    cur_avail_w: f32,
+    parent_avail_w: f32,
+): bool! {
+    const tracks = if (is_row) style.grid_template_rows else style.grid_template_columns;
+    if (tracks.len == 0) return false;
+
+    let flat_buf: [64]taffy.TrackSizingFunction = undefined;
+    let flat_len: usize = 0;
+    for (tf of tracks) {
+        if (tf.kind == .RepeatCount) {
+            const reps: usize = if (tf.repeat_count > 0) @as(usize, tf.repeat_count) else 1;
+            if (tf.repeat_tracks.len > 0) {
+                let r: usize = 0;
+                while (r < reps) : (r += 1) {
+                    for (rt of tf.repeat_tracks) {
+                        if (flat_len >= 64) return false;
+                        flat_buf[flat_len] = rt;
+                        flat_len += 1;
+                    }
+                }
+            } else {
+                const itf = tf.inlineRepeatedTrack();
+                let r: usize = 0;
+                while (r < reps) : (r += 1) {
+                    if (flat_len >= 64) return false;
+                    flat_buf[flat_len] = itf;
+                    flat_len += 1;
+                }
+            }
+        } else if (tf.kind == .RepeatAutoFill || tf.kind == .RepeatAutoFit) {
+            return false;
+        } else {
+            if (flat_len >= 64) return false;
+            flat_buf[flat_len] = tf;
+            flat_len += 1;
+        }
+    }
+    if (flat_len == 0) return false;
+    const flat = flat_buf[0..flat_len];
+
+    let base: [64]f32 = [0.0; 64];
+    let max_lim: [64]f32 = [std.math.inf(f32); 64];
+    let ti_init: usize = 0;
+    while (ti_init < flat_len) : (ti_init += 1) {
+        const tf = flat[ti_init];
+        if (tf.kind == .Length) {
+            const lv = @max(0.0, tf.value);
+            base[ti_init] = lv;
+            max_lim[ti_init] = lv;
+        } else if (tf.kind == .MinMax) {
+            if (tf.min_kind == .Length) {
+                base[ti_init] = @max(0.0, tf.min_value);
+            }
+            if (tf.max_kind == .Length) {
+                max_lim[ti_init] = @max(base[ti_init], tf.max_value);
+            }
+        }
+    }
+
+    const gap_px = if (is_row) style.gap.height.resolveOrZero(0.0) else style.gap.width.resolveOrZero(0.0);
+    const TSizeFl = taffy.Size;
+    const TAvailFl = taffy.AvailableSpace;
+
+    let item_s0: [64]usize = [0; 64];
+    let item_s1: [64]usize = [0; 64];
+    let item_contrib: [64]f32 = [0.0; 64];
+    let item_cnt: usize = 0;
+    let auto_cursor: usize = 0;
+    const single_cross_axis = if (is_row) (td_countStaticTrackList(style.grid_template_columns) <= 1) else (td_countStaticTrackList(style.grid_template_rows) <= 1);
+
+    for (c_tid of child_tids) {
+        const c_st = ctx.taffy_tree.style(c_tid) catch continue;
+        if (c_st.position.isOutOfFlow() || c_st.display == .None) continue;
+
+        const pl = if (is_row) c_st.grid_row else c_st.grid_column;
+        let s0: usize = 0;
+        let s1: usize = 1;
+        if (pl.start.kind == .Line && pl.start.value > 0) {
+            s0 = @intCast(pl.start.value - 1);
+            if (pl.end.kind == .Line && pl.end.value > pl.start.value) {
+                s1 = @intCast(pl.end.value - 1);
+            } else if (pl.end.kind == .Span && pl.end.value > 0) {
+                s1 = s0 + @as(usize, @intCast(pl.end.value));
+            } else {
+                s1 = s0 + 1;
+            }
+        } else if (pl.start.kind == .Span && pl.start.value > 0) {
+            s0 = 0;
+            s1 = @intCast(pl.start.value);
+        } else if (pl.end.kind == .Line && pl.end.value > 1) {
+            s1 = @intCast(pl.end.value - 1);
+            s0 = if (s1 > 0) s1 - 1 else 0;
+        } else if (single_cross_axis && flat_len > 1) {
+            s0 = @min(auto_cursor, flat_len - 1);
+            s1 = s0 + 1;
+            auto_cursor += 1;
+        }
+        if (s0 >= flat_len) continue;
+        if (s1 > flat_len) s1 = flat_len;
+        if (s1 <= s0) continue;
+
+        let eff_w_av = avail_w_for_row;
+        if (is_row) {
+            if (col_w := td_resolveDefiniteGridColAreaWidth(style, null, cur_avail_w)) {
+                eff_w_av = TAvailFl.definite(col_w);
+            }
+        }
+
+        const measure_w_av = if (is_row) eff_w_av else TAvailFl.maxContent();
+        ctx.taffy_tree.computeLayoutWithMeasure(c_tid, TSizeFl<TAvailFl>{ width: measure_w_av, height: TAvailFl.maxContent() }, td_measureTaffyNode, null) catch continue;
+        const c_lay = ctx.taffy_tree.layout(c_tid) catch continue;
+        const m_axis = if (is_row)
+            (c_st.margin.top.resolveOrZero(0.0) + c_st.margin.bottom.resolveOrZero(0.0))
+        else
+            (c_st.margin.left.resolveOrZero(0.0) + c_st.margin.right.resolveOrZero(0.0));
+        const max_c = @max(0.0, (if (is_row) c_lay.size.height else c_lay.size.width) + m_axis);
+
+        let min_c = max_c;
+        if (!is_row) {
+            ctx.taffy_tree.computeLayoutWithMeasure(c_tid, TSizeFl<TAvailFl>{ width: TAvailFl.minContent(), height: TAvailFl.maxContent() }, td_measureTaffyNode, null) catch continue;
+            if (c_min_lay := ctx.taffy_tree.layout(c_tid) catch null) {
+                min_c = @max(0.0, c_min_lay.size.width + m_axis);
+            }
+        }
+
+        if (s1 == s0 + 1) {
+            const tf = flat[s0];
+            if (td_trackFlexFactor(tf) != null) {
+                if (tf.kind == .MinMax) {
+                    if (tf.min_kind == .MinContent || tf.min_kind == .Auto) {
+                        if (min_c > base[s0]) base[s0] = min_c;
+                    } else if (tf.min_kind == .MaxContent) {
+                        if (max_c > base[s0]) base[s0] = max_c;
+                    }
+                }
+            } else {
+                if (tf.kind == .MinContent) {
+                    if (min_c > base[s0]) base[s0] = min_c;
+                } else if (tf.kind == .MaxContent || tf.kind == .Auto) {
+                    if (max_c > base[s0]) base[s0] = max_c;
+                } else if (tf.kind == .MinMax) {
+                    if (tf.min_kind == .MinContent || tf.min_kind == .Auto) {
+                        if (min_c > base[s0]) base[s0] = min_c;
+                    } else if (tf.min_kind == .MaxContent) {
+                        if (max_c > base[s0]) base[s0] = max_c;
+                    }
+                    if (tf.max_kind == .MaxContent || tf.max_kind == .Auto) {
+                        if (max_c > base[s0]) base[s0] = max_c;
+                    } else if (tf.max_kind == .Length) {
+                        base[s0] = @min(@max(base[s0], min_c), max_lim[s0]);
+                    }
+                }
+            }
+        }
+
+        if (item_cnt < 64) {
+            item_s0[item_cnt] = s0;
+            item_s1[item_cnt] = s1;
+            item_contrib[item_cnt] = max_c;
+            item_cnt += 1;
+        }
+    }
+
+    let used_fr: f32 = 0.0;
+    let ti_u: usize = 0;
+    while (ti_u < flat_len) : (ti_u += 1) {
+        if (fv := td_trackFlexFactor(flat[ti_u])) {
+            const cand = if (fv > 1.0) (base[ti_u] / fv) else base[ti_u];
+            if (cand > used_fr) used_fr = cand;
+        }
+    }
+
+    let ii: usize = 0;
+    while (ii < item_cnt) : (ii += 1) {
+        const s0 = item_s0[ii];
+        const s1 = item_s1[ii];
+        let fr_sum: f32 = 0.0;
+        let inflex_sum: f32 = if (s1 - s0 > 1) gap_px * @as(f32, @floatFromInt(s1 - s0 - 1)) else 0.0;
+        let t: usize = s0;
+        while (t < s1) : (t += 1) {
+            if (fv := td_trackFlexFactor(flat[t])) {
+                fr_sum += fv;
+            } else {
+                inflex_sum += base[t];
+            }
+        }
+        if (fr_sum > 0.0) {
+            const hyp_fr = @max(0.0, (item_contrib[ii] - inflex_sum) / @max(1.0, fr_sum));
+            if (hyp_fr > used_fr) used_fr = hyp_fr;
+        }
+    }
+
+    const total_gaps: f32 = if (flat_len > 1) gap_px * @as(f32, @floatFromInt(flat_len - 1)) else 0.0;
+    let pass1_sz: f32 = total_gaps;
+    let ti_p: usize = 0;
+    while (ti_p < flat_len) : (ti_p += 1) {
+        if (fv := td_trackFlexFactor(flat[ti_p])) {
+            pass1_sz += @max(base[ti_p], used_fr * fv);
+        } else {
+            pass1_sz += base[ti_p];
+        }
+    }
+
+    const pb = if (is_row)
+        (style.padding.top.resolveOrZero(parent_avail_w) + style.padding.bottom.resolveOrZero(parent_avail_w)
+            + style.border.top.resolveOrZero(parent_avail_w) + style.border.bottom.resolveOrZero(parent_avail_w))
+    else
+        (style.padding.left.resolveOrZero(parent_avail_w) + style.padding.right.resolveOrZero(parent_avail_w)
+            + style.border.left.resolveOrZero(parent_avail_w) + style.border.right.resolveOrZero(parent_avail_w));
+    const max_dim = if (is_row) style.max_size.height else style.max_size.width;
+    const min_dim = if (is_row) style.min_size.height else style.min_size.width;
+    if (max_dim.kind == .Length && std.math.isFinite(max_dim.value)) {
+        const mx_c = if (style.box_sizing == .BorderBox) @max(0.0, max_dim.value - pb) else max_dim.value;
+        if (pass1_sz > mx_c) pass1_sz = mx_c;
+    }
+    if (min_dim.kind == .Length && std.math.isFinite(min_dim.value)) {
+        const mn_c = if (style.box_sizing == .BorderBox) @max(0.0, min_dim.value - pb) else min_dim.value;
+        if (pass1_sz < mn_c) pass1_sz = mn_c;
+    }
+
+    if (sum_fr < 0.9999) {
+        let frozen: [64]bool = [false; 64];
+        let sz: [64]f32 = [0.0; 64];
+        let flex_cnt: usize = 0;
+        let ti_f: usize = 0;
+        while (ti_f < flat_len) : (ti_f += 1) {
+            sz[ti_f] = base[ti_f];
+            if (td_trackFlexFactor(flat[ti_f]) != null) {
+                frozen[ti_f] = false;
+                flex_cnt += 1;
+            } else {
+                frozen[ti_f] = true;
+            }
+        }
+        let iter: usize = 0;
+        while (iter < flex_cnt + 2) : (iter += 1) {
+            let rem_fr: f32 = 0.0;
+            let used_fixed: f32 = total_gaps;
+            let k: usize = 0;
+            while (k < flat_len) : (k += 1) {
+                if (!frozen[k]) {
+                    rem_fr += td_trackFlexFactor(flat[k]) ?? 0.0;
+                } else {
+                    used_fixed += sz[k];
+                }
+            }
+            if (rem_fr <= 0.0) break;
+            const free_space = @max(0.0, pass1_sz - used_fixed);
+            const fr_unit = free_space / @max(1.0, rem_fr);
+            let froze_any = false;
+            k = 0;
+            while (k < flat_len) : (k += 1) {
+                if (!frozen[k]) {
+                    const fv = td_trackFlexFactor(flat[k]) ?? 0.0;
+                    if (fr_unit * fv < sz[k] - 0.0001) {
+                        frozen[k] = true;
+                        froze_any = true;
+                    }
+                }
+            }
+            if (!froze_any) {
+                k = 0;
+                while (k < flat_len) : (k += 1) {
+                    if (!frozen[k]) {
+                        const fv = td_trackFlexFactor(flat[k]) ?? 0.0;
+                        const cand = fr_unit * fv;
+                        if (cand > sz[k]) sz[k] = cand;
+                    }
+                }
+                break;
+            }
+        }
+        let out_tracks: [64]taffy.TrackSizingFunction = undefined;
+        let ti_o: usize = 0;
+        while (ti_o < flat_len) : (ti_o += 1) {
+            if (td_trackFlexFactor(flat[ti_o]) != null) {
+                out_tracks[ti_o] = taffy.TrackSizingFunction.length(sz[ti_o]);
+            } else {
+                out_tracks[ti_o] = flat[ti_o];
+            }
+        }
+        const duped = ctx.owned_grid.dupeTracks(ctx.allocator, out_tracks[0..flat_len])?;
+        if (is_row) {
+            style.grid_template_rows = duped;
+        } else {
+            style.grid_template_columns = duped;
+        }
+        return true;
+    }
+
+    const final_dim = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (pass1_sz + pb) else pass1_sz);
+    if (is_row) {
+        style.size.height = final_dim;
+    } else {
+        style.size.width = final_dim;
+    }
+    return true;
 }
 
 fn td_tracksHaveFlexible(tracks: []const taffy.TrackSizingFunction): bool {
@@ -11377,89 +11733,44 @@ fn td_buildTaffySubtree(
             }
         }
 
-        // CSS Grid §11.7.1: Indefinite-size grid container with all-flexible tracks whose
-        // total flex factor is strictly < 1.0 (e.g. `minmax(0, 0.5fr)`, `repeat(2, minmax(0, 0.4fr))`).
-        // Pass 1 computes container size via `used_fr = max(item_max_content) / max(1, span_fr)` ->
-        // `track_i = max(min_i, used_fr * f_i)`, then sets definite container size so Pass 2
-        // resolves `fr_unit = container_pass1 / max(1, sum_fr)`.
+        // CSS Grid §11.7.1: Indefinite-size grid container with flexible (`fr`) tracks.
+        // Taffy's `resolveFrTracks` returns early when `container_inner == null`, so we compute
+        // the §11.7 used flex fraction and pass-1 container size (plus pass-2 rerun when sum_fr < 1).
         {
             const is_oof_both_x_fl = (style.position == .Absolute || style.position == .Fixed)
                 && !style.inset.left.isAuto() && !style.inset.right.isAuto();
             const is_oof_both_y_fl = (style.position == .Absolute || style.position == .Fixed)
                 && !style.inset.top.isAuto() && !style.inset.bottom.isAuto();
             const w_intr_fl: MoliIntrinsicKind = if (has_gp) gp_val.width_intrinsic else .None;
-            const col_fl_info = if (!is_subgrid_cols) td_collectAllFlexTracksInfo(style.grid_template_columns) else TdFlexTrackSummary{ all_flex: false, count: 0, sum_fr: 0.0 };
-            const row_fl_info = if (!is_subgrid_rows) td_collectAllFlexTracksInfo(style.grid_template_rows) else TdFlexTrackSummary{ all_flex: false, count: 0, sum_fr: 0.0 };
+            const col_fl_info = if (!is_subgrid_cols) td_collectAnyFlexTracksInfo(style.grid_template_columns) else TdFlexTrackSummary{ all_flex: false, has_flex: false, count: 0, sum_fr: 0.0 };
+            const row_fl_info = if (!is_subgrid_rows) td_collectAnyFlexTracksInfo(style.grid_template_rows) else TdFlexTrackSummary{ all_flex: false, has_flex: false, count: 0, sum_fr: 0.0 };
             const need_flex_cols = !pct_grid_resolved_w
-                && col_fl_info.all_flex
+                && col_fl_info.has_flex
                 && col_fl_info.sum_fr > 0.0
-                && col_fl_info.sum_fr < 0.9999
                 && style.size.width.isAuto()
                 && !is_oof_both_x_fl
+                && w_intr_fl != .MinContent
                 && (node.style.display == .InlineGrid
                     || style.float != .None
                     || w_intr_fl == .MaxContent
                     || w_intr_fl == .FitContent
                     || style.position == .Absolute
-                    || style.position == .Fixed);
-            let has_sub_unit_min_flex_rows = false;
-            if (!pct_grid_resolved_h && row_fl_info.all_flex && row_fl_info.sum_fr >= 0.9999 && style.size.height.isAuto() && cur_avail_h == null && !is_oof_both_y_fl) {
-                let ti_chk: usize = 0;
-                while (ti_chk < row_fl_info.count) : (ti_chk += 1) {
-                    if (tf_chk := td_expandedTrackAt(style.grid_template_rows, ti_chk)) {
-                        const fv_chk = td_trackFlexFactor(tf_chk) ?? 0.0;
-                        if (fv_chk > 0.0 && fv_chk < 0.9999 && tf_chk.kind == .MinMax && tf_chk.min_kind == .Length && tf_chk.min_value > 0.0) {
-                            has_sub_unit_min_flex_rows = true;
-                            break;
-                        }
-                    }
-                }
-            }
+                    || style.position == .Fixed
+                    || !std.math.isFinite(cur_avail_w));
+            const row_indef = style.size.height.isAuto()
+                && !is_oof_both_y_fl
+                && (cur_avail_h == null || (!parent_in_grid && !parent_is_flex));
             const need_flex_rows = !pct_grid_resolved_h
-                && row_fl_info.all_flex
+                && row_fl_info.has_flex
                 && row_fl_info.sum_fr > 0.0
-                && (row_fl_info.sum_fr < 0.9999 || has_sub_unit_min_flex_rows)
-                && style.size.height.isAuto()
-                && cur_avail_h == null
-                && !is_oof_both_y_fl;
+                && row_indef;
             if (need_flex_cols || need_flex_rows) {
-                const TSizeFl = taffy.Size;
                 const TAvailFl = taffy.AvailableSpace;
                 let fl_changed = false;
                 if (need_flex_cols) {
-                    let max_item_w: f32 = 0.0;
-                    for (c_tid of child_taffy_ids.items) {
-                        const c_st = ctx.taffy_tree.style(c_tid) catch continue;
-                        if (c_st.position.isOutOfFlow() || c_st.display == .None) continue;
-                        ctx.taffy_tree.computeLayoutWithMeasure(c_tid, TSizeFl<TAvailFl>{ width: TAvailFl.maxContent(), height: TAvailFl.maxContent() }, td_measureTaffyNode, null) catch continue;
-                        const c_lay = ctx.taffy_tree.layout(c_tid) catch continue;
-                        const c_w = c_lay.size.width + c_st.margin.left.resolveOrZero(0.0) + c_st.margin.right.resolveOrZero(0.0);
-                        if (c_w > max_item_w) max_item_w = c_w;
+                    if (td_resolveIndefiniteFlexAxis(ctx, &style, child_taffy_ids.items, false, col_fl_info.sum_fr, TAvailFl.maxContent(), cur_avail_w, parent_avail_w)?) {
+                        fl_changed = true;
                     }
-                    let pass1_w: f32 = 0.0;
-                    let ti_fl: usize = 0;
-                    while (ti_fl < col_fl_info.count) : (ti_fl += 1) {
-                        if (tf := td_expandedTrackAt(style.grid_template_columns, ti_fl)) {
-                            const fv = td_trackFlexFactor(tf) ?? 0.0;
-                            const min_base: f32 = if (tf.kind == .MinMax && tf.min_kind == .Length) tf.min_value else 0.0;
-                            pass1_w += @max(min_base, max_item_w * fv);
-                        }
-                    }
-                    if (col_fl_info.count > 1) {
-                        pass1_w += style.gap.width.resolveOrZero(0.0) * @as(f32, @floatFromInt(col_fl_info.count - 1));
-                    }
-                    const pb_w_fl = style.padding.left.resolveOrZero(parent_avail_w) + style.padding.right.resolveOrZero(parent_avail_w)
-                        + style.border.left.resolveOrZero(parent_avail_w) + style.border.right.resolveOrZero(parent_avail_w);
-                    if (style.max_size.width.kind == .Length && std.math.isFinite(style.max_size.width.value)) {
-                        const mx_cw = if (style.box_sizing == .BorderBox) @max(0.0, style.max_size.width.value - pb_w_fl) else style.max_size.width.value;
-                        if (pass1_w > mx_cw) pass1_w = mx_cw;
-                    }
-                    if (style.min_size.width.kind == .Length && std.math.isFinite(style.min_size.width.value)) {
-                        const mn_cw = if (style.box_sizing == .BorderBox) @max(0.0, style.min_size.width.value - pb_w_fl) else style.min_size.width.value;
-                        if (pass1_w < mn_cw) pass1_w = mn_cw;
-                    }
-                    style.size.width = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (pass1_w + pb_w_fl) else pass1_w);
-                    fl_changed = true;
                 }
                 if (need_flex_rows) {
                     const row_w_av = if (style.size.width.kind == .Length)
@@ -11468,54 +11779,12 @@ fn td_buildTaffySubtree(
                         TAvailFl.definite(cur_avail_w)
                     else
                         TAvailFl.maxContent();
-                    let max_item_h: f32 = 0.0;
-                    for (c_tid of child_taffy_ids.items) {
-                        const c_st = ctx.taffy_tree.style(c_tid) catch continue;
-                        if (c_st.position.isOutOfFlow() || c_st.display == .None) continue;
-                        ctx.taffy_tree.computeLayoutWithMeasure(c_tid, TSizeFl<TAvailFl>{ width: row_w_av, height: TAvailFl.maxContent() }, td_measureTaffyNode, null) catch continue;
-                        const c_lay = ctx.taffy_tree.layout(c_tid) catch continue;
-                        const c_h = c_lay.size.height + c_st.margin.top.resolveOrZero(0.0) + c_st.margin.bottom.resolveOrZero(0.0);
-                        if (c_h > max_item_h) max_item_h = c_h;
+                    if (td_resolveIndefiniteFlexAxis(ctx, &style, child_taffy_ids.items, true, row_fl_info.sum_fr, row_w_av, cur_avail_w, parent_avail_w)?) {
+                        fl_changed = true;
                     }
-                    let used_fr_r: f32 = if (row_fl_info.sum_fr < 0.9999) max_item_h else (max_item_h / row_fl_info.sum_fr);
-                    let ti_fr: usize = 0;
-                    while (ti_fr < row_fl_info.count) : (ti_fr += 1) {
-                        if (tf_fr := td_expandedTrackAt(style.grid_template_rows, ti_fr)) {
-                            const fv_fr = td_trackFlexFactor(tf_fr) ?? 0.0;
-                            const min_base_fr: f32 = if (tf_fr.kind == .MinMax && tf_fr.min_kind == .Length) tf_fr.min_value else 0.0;
-                            if (min_base_fr > 0.0) {
-                                const cand_fr = min_base_fr / @max(1.0, fv_fr);
-                                if (cand_fr > used_fr_r) used_fr_r = cand_fr;
-                            }
-                        }
-                    }
-                    let pass1_h: f32 = 0.0;
-                    let ti_fl: usize = 0;
-                    while (ti_fl < row_fl_info.count) : (ti_fl += 1) {
-                        if (tf := td_expandedTrackAt(style.grid_template_rows, ti_fl)) {
-                            const fv = td_trackFlexFactor(tf) ?? 0.0;
-                            const min_base: f32 = if (tf.kind == .MinMax && tf.min_kind == .Length) tf.min_value else 0.0;
-                            pass1_h += @max(min_base, used_fr_r * fv);
-                        }
-                    }
-                    if (row_fl_info.count > 1) {
-                        pass1_h += style.gap.height.resolveOrZero(0.0) * @as(f32, @floatFromInt(row_fl_info.count - 1));
-                    }
-                    const pb_h_fl = style.padding.top.resolveOrZero(parent_avail_w) + style.padding.bottom.resolveOrZero(parent_avail_w)
-                        + style.border.top.resolveOrZero(parent_avail_w) + style.border.bottom.resolveOrZero(parent_avail_w);
-                    if (style.max_size.height.kind == .Length && std.math.isFinite(style.max_size.height.value)) {
-                        const mx_ch = if (style.box_sizing == .BorderBox) @max(0.0, style.max_size.height.value - pb_h_fl) else style.max_size.height.value;
-                        if (pass1_h > mx_ch) pass1_h = mx_ch;
-                    }
-                    if (style.min_size.height.kind == .Length && std.math.isFinite(style.min_size.height.value)) {
-                        const mn_ch = if (style.box_sizing == .BorderBox) @max(0.0, style.min_size.height.value - pb_h_fl) else style.min_size.height.value;
-                        if (pass1_h < mn_ch) pass1_h = mn_ch;
-                    }
-                    style.size.height = taffy.Dimension.length(if (style.box_sizing == .BorderBox) (pass1_h + pb_h_fl) else pass1_h);
-                    fl_changed = true;
                 }
                 if (fl_changed) {
-                    td_setStylePreservingTracks(ctx, tid, style)?;
+                    td_setStyleWithNewTracks(ctx, tid, style)?;
                 }
             }
         }

@@ -814,3 +814,11 @@
   - Returned rejected Promises on `Request`/`Response` brand check failures, validated `Response.redirect()` `argc < 1`, added `Body.textStream()`, and redefined `Window.fetch` as a data property (`fetch/api/idlharness.https.any.html` `137→145/165`).
 - `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/history_location_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`:
   - Threw `SyntaxError` `DOMException` on invalid URLs in `wtgWindowOpen`, `hlHandleLocationNavigate`, and iframe `resolveAndNavigate`.
+
+## Phase 1872 (2026-12-18) — **93.5% (`11,032 / 11,795`, `FAIL = 763`, `+1 PASS`, `+1 subtest`, 0 reg)**
+- `src/eval/wpt_native_runner.cp`:
+  - Added `wptZstdHasOversizedWindow` (RFC 8878 `Window_Descriptor` & `Single_Segment_Flag=1` 8MiB window check) and `setTimeout(..., 1)` in `wptNativeDynamicImport` (`/fetch/content-encoding/zstd/big-window-zstd-body.tentative.https.any.html` **0/1 → 1/1 PASS**, achieving **10/10 SLAM** on `/fetch/content-encoding/`!).
+- `src/layout/taffy_driver.cp`:
+  - Added `td_collectAnyFlexTracksInfo` & `td_resolveIndefiniteFlexAxis` (CSS Grid §11.7 mixed `fr` indefinite track sizing & `sum_fr < 1.0` container shrink).
+- `src/js/impl/editing_modelcontext_impl.cp` & `src/js/impl/window_css_gcs_impl.cp`:
+  - Unified multi-value `text-decoration` attribute parsing/merging & `bold` numeric weight fallback, and ignored `"about:blank"` in `gcsResolveUrlBaseHref`.

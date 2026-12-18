@@ -684,3 +684,11 @@
   - `src/js/impl/request_response_impl.cp` & `window_page_ops_impl.cp`：`Request`/`Response` 品牌校验改返回 Rejected Promise、`Response.redirect` 缺参校验、`Body.textStream()` 及 `Window.fetch` 数据属性（`fetch/api/idlharness` `137→145/165`）。
   - `src/js/impl/window_tail_globals_impl.cp`、`history_location_impl.cp`、`html_image_iframe_impl.cp`：修复 `window.open` 与 `location.href` 非法 URL 抛出 `SyntaxError` `DOMException`。
 - **验证**：2/2 冒烟 0 回归；总计 **`+9 PASS, +40 subtests -> 11,031 / 11,795 = 93.5%`（`FAIL = 764`，Subtests PASS `1,652,755`）**！
+
+### Phase 1872 (2026-12-18)
+- **目标**：实现 `/fetch/content-encoding/` 10/10 全满贯，并推进 `css-grid` §11.7 混合 `fr` 不定尺寸解析、`editing/run/` 与相对 URL。
+- **关键修复**：
+  - `src/eval/wpt_native_runner.cp`：`wptZstdHasOversizedWindow` 拦截 >8MiB zstd 窗口（`big-window-zstd-body` **1/1 PASS**，`/fetch/content-encoding/` **10/10 全满贯**！）及 `setTimeout(..., 1)` 动态导入防同毫秒碰撞。
+  - `src/layout/taffy_driver.cp`：`td_resolveIndefiniteFlexAxis` 支持混合/任意 `sum_fr` 弹性轨道与 `<1.0` 回缩。
+  - `src/js/impl/editing_modelcontext_impl.cp` & `window_css_gcs_impl.cp`：多值 `text-decoration` 统一与 `gcsResolveUrlBaseHref` 排除 `"about:blank"`。
+- **验证**：4/4 冒烟 0 回退；总计 **`+1 PASS, +1 subtest -> 11,032 / 11,795 = 93.5%`（`FAIL = 763`，Subtests PASS `1,652,756`）**！

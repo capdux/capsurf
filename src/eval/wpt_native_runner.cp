@@ -5988,7 +5988,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     };
 
     let sched_buf: [128]u8 = undefined;
-    const sched_js = std.fmt.bufPrint(&sched_buf, "setTimeout(function(){{__capsurf_run_dynamic_import({d});}},0);", .{id}) catch {
+    const sched_js = std.fmt.bufPrint(&sched_buf, "setTimeout(function(){{__capsurf_run_dynamic_import({d});}},1);", .{id}) catch {
         const removed = g_wpt_pending_dyn_imports.orderedRemove(g_wpt_pending_dyn_imports.items.len - 1);
         alloc.free(removed.basename);
         alloc.free(removed.filename);
@@ -6445,6 +6445,52 @@ const WptDecodeResult = struct {
     }
 };
 
+fn wptZstdHasOversizedWindow(input: []const u8): bool {
+    const max_window: u64 = 8 * 1024 * 1024;
+    if (input.len < 5) return false;
+    if (input[0] != 0x28 || input[1] != 0xB5 || input[2] != 0x2F || input[3] != 0xFD) return false;
+    const fhd = input[4];
+    const fcs_flag = (fhd >> 6) & 0x03;
+    const single_segment = (fhd & 0x20) != 0;
+    const did_flag = fhd & 0x03;
+    const did_size: usize = switch (did_flag) {
+        0 => @as(usize, 0),
+        1 => @as(usize, 1),
+        2 => @as(usize, 2),
+        * => @as(usize, 4),
+    };
+    if (!single_segment) {
+        if (input.len < 6) return false;
+        const wd = input[5];
+        const exp: u6 = @as(u6, @intCast(wd >> 3));
+        const mantissa: u64 = @as(u64, wd & 0x07);
+        const win_base: u64 = @as(u64, 1) << (@as(u6, 10) + exp);
+        const win_step: u64 = @as(u64, 1) << (@as(u6, 7) + exp);
+        const window_size: u64 = win_base + (win_step * mantissa);
+        return window_size > max_window;
+    }
+    const fcs_off: usize = 5 + did_size;
+    if (fcs_flag == 2 && input.len >= fcs_off + 4) {
+        const fcs32: u64 = @as(u64, input[fcs_off]) |
+            (@as(u64, input[fcs_off + 1]) << 8) |
+            (@as(u64, input[fcs_off + 2]) << 16) |
+            (@as(u64, input[fcs_off + 3]) << 24);
+        return fcs32 > max_window;
+    }
+    if (fcs_flag == 3 && input.len >= fcs_off + 8) {
+        const fcs64: u64 = @as(u64, input[fcs_off]) |
+            (@as(u64, input[fcs_off + 1]) << 8) |
+            (@as(u64, input[fcs_off + 2]) << 16) |
+            (@as(u64, input[fcs_off + 3]) << 24) |
+            (@as(u64, input[fcs_off + 4]) << 32) |
+            (@as(u64, input[fcs_off + 5]) << 40) |
+            (@as(u64, input[fcs_off + 6]) << 48) |
+            (@as(u64, input[fcs_off + 7]) << 56);
+        return fcs64 > max_window;
+    }
+    return false;
+}
+
 fn wptDecodeSingleEncoding(alloc: std.mem.Allocator, input: []const u8, enc_raw: []const u8): WptDecodeResult {
     const enc = std.mem.trim(u8, enc_raw, " \t\r\n");
     if (enc.len == 0 || std.ascii.eqlIgnoreCase(enc, "identity")) {
@@ -6484,6 +6530,9 @@ fn wptDecodeSingleEncoding(alloc: std.mem.Allocator, input: []const u8, enc_raw:
     if (std.ascii.eqlIgnoreCase(enc, "zstd")) {
         if (input.len == 0) {
             return WptDecodeResult{ data_ro: input, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+        }
+        if (wptZstdHasOversizedWindow(input)) {
+            return WptDecodeResult{ data_ro: "", data_mut: "", allocated: false, from_pack_alloc: false, decode_error: true };
         }
         const dec_zst = zstdDecompress(alloc, input, max_out) catch {
             return WptDecodeResult{ data_ro: "", data_mut: "", allocated: false, from_pack_alloc: false, decode_error: true };

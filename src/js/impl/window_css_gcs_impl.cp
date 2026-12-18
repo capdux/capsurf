@@ -2431,16 +2431,19 @@ fn gcsResolveUrlBaseHref(
     let doc_base: []const u8 = "";
     if (gcsIsObj(live_doc)) {
         doc_base = gcsGetStrProp(ctx, alloc, live_doc, "baseURI");
+        if (gcsEqlCI(doc_base, "about:blank")) doc_base = "";
     }
     const od = if (doc_base.len == 0 && gcsIsObj(element)) JS_GetPropertyStr(ctx, element, "ownerDocument") else jsNull();
     defer JS_FreeValue(ctx, od);
     if (doc_base.len == 0 && gcsIsObj(od)) {
         doc_base = gcsGetStrProp(ctx, alloc, od, "baseURI");
+        if (gcsEqlCI(doc_base, "about:blank")) doc_base = "";
     }
     const loc = if (doc_base.len == 0) JS_GetPropertyStr(ctx, global_obj, "location") else jsNull();
     defer JS_FreeValue(ctx, loc);
     if (doc_base.len == 0 && gcsIsObj(loc)) {
         doc_base = gcsGetStrProp(ctx, alloc, loc, "href");
+        if (gcsEqlCI(doc_base, "about:blank")) doc_base = "";
     }
 
     let sheet_href = gcsGetStrProp(ctx, alloc, raw_map, "_linkVarSheetHref");
