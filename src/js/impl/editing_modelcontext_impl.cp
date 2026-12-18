@@ -2398,6 +2398,7 @@ fn isSupportedEditingCommand(cmd: []const u8): bool {
     if (std.mem.eql(u8, cmd, "forwarddelete")) return true;
     if (std.mem.eql(u8, cmd, "selectall")) return true;
     if (std.mem.eql(u8, cmd, "removeformat")) return true;
+    if (std.mem.eql(u8, cmd, "outdent")) return true;
     if (std.mem.eql(u8, cmd, "unlink")) return true;
     if (std.mem.eql(u8, cmd, "createlink")) return true;
     if (std.mem.eql(u8, cmd, "formatblock")) return true;
@@ -3087,6 +3088,7 @@ fn freeJSValueList(ctx: *JSContext, list: *std.ArrayListUnmanaged(JSValue)) {
         JS_FreeValue(ctx, list.items[i]);
     }
     list.deinit(alloc);
+    list.* = std.ArrayListUnmanaged(JSValue).empty;
 }
 
 fn collectAnchorAncestors(ctx: *JSContext, node: JSValue, anchors: *std.ArrayListUnmanaged(JSValue)) {
@@ -6503,6 +6505,106 @@ fn performCreateLink(ctx: *JSContext, doc: JSValue, range: JSValue, href_val: []
     return true;
 }
 
+fn fbIsTableStructTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "table") ||
+        std.mem.eql(u8, tag, "tbody") ||
+        std.mem.eql(u8, tag, "thead") ||
+        std.mem.eql(u8, tag, "tfoot") ||
+        std.mem.eql(u8, tag, "tr");
+}
+
+fn fbIsCellOrLiTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "td") ||
+        std.mem.eql(u8, tag, "th") ||
+        std.mem.eql(u8, tag, "li");
+}
+
+fn fbCollectCellsRecursive(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanaged(JSValue), alloc: std.mem.Allocator) {
+    if (!jsIsObj(node)) return;
+    if (getPropInt(ctx, node, "nodeType", 0) != 1) return;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    const is_cell = std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th");
+    const is_tbl = fbIsTableStructTag(tag);
+    if (tag.len > 0) alloc.free(tag);
+    if (is_cell) {
+        out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        return;
+    }
+    if (!is_tbl) return;
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, node, &kids);
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        fbCollectCellsRecursive(ctx, kids.items[i], out, alloc);
+    }
+}
+
+fn fbNodeHasVisibleContent(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node)) return false;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    if (nt == 3) {
+        const nv = getPropCStr(ctx, node, "nodeValue");
+        defer JS_FreeValue(ctx, nv);
+        if (s := valueToSlice(ctx, nv, alloc)) {
+            defer alloc.free(s);
+            return !isAllAsciiWhitespace(s);
+        }
+        return false;
+    }
+    if (nt != 1) return false;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    const is_void = std.mem.eql(u8, tag, "br") || std.mem.eql(u8, tag, "img") || std.mem.eql(u8, tag, "hr") || std.mem.eql(u8, tag, "input");
+    if (tag.len > 0) alloc.free(tag);
+    if (is_void) return true;
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, node, &kids);
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        if (fbNodeHasVisibleContent(ctx, kids.items[i], alloc)) return true;
+    }
+    return false;
+}
+
+fn fbCreateElem(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, tag_name: []const u8): JSValue {
+    const tj = jsNewString(ctx, tag_name);
+    let ca: [1]JSValue = [tj];
+    const el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ca[0])) };
+    JS_FreeValue(ctx, tj);
+    if (jsIsException(el)) {
+        * = JS_GetException(ctx);
+        return jsNull();
+    }
+    return el;
+}
+
+fn fbInsertBefore(ctx: *JSContext, parent: JSValue, child: JSValue, ref_node: JSValue) {
+    const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+    defer JS_FreeValue(ctx, ins_fn);
+    if (!JS_IsFunction(ctx, ins_fn)) return;
+    let ia: [2]JSValue = [child, ref_node];
+    const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia[0])) };
+    if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+}
+
+fn fbMoveAllChildren(ctx: *JSContext, src: JSValue, dst: JSValue) {
+    const app_fn = getPropCStr(ctx, dst, "appendChild");
+    defer JS_FreeValue(ctx, app_fn);
+    if (!JS_IsFunction(ctx, app_fn)) return;
+    while (true) {
+        const fc = getPropCStr(ctx, src, "firstChild");
+        if (!jsIsObj(fc)) {
+            JS_FreeValue(ctx, fc);
+            break;
+        }
+        let aa: [1]JSValue = [fc];
+        const ar = unsafe { JS_Call(ctx, app_fn, dst, 1, @ptrCast(&aa[0])) };
+        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+        JS_FreeValue(ctx, fc);
+    }
+}
+
 fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []const u8): bool {
     const alloc = std.heap.c_allocator;
     let target = raw_val;
@@ -6531,19 +6633,56 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
     defer JS_FreeValue(ctx, ce_fn);
     if (!JS_IsFunction(ctx, ce_fn)) return false;
 
-    // Look for an existing formattable block ancestor strictly inside editing host
+    // Special case: selection directly selects table / tbody / tr / td children
+    if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 1 && eo > so) {
+        let sc_kids = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &sc_kids);
+        collectNodeChildren(ctx, sc, &sc_kids);
+        const s_idx: usize = @intCast(if (so < 0) @as(i32, 0) else so);
+        const e_idx: usize = @min(@as(usize, @intCast(eo)), sc_kids.items.len);
+        if (s_idx < e_idx) {
+            let cells = std.ArrayListUnmanaged(JSValue).empty;
+            defer freeJSValueList(ctx, &cells);
+            let k: usize = s_idx;
+            while (k < e_idx) : (k += 1) {
+                fbCollectCellsRecursive(ctx, sc_kids.items[k], &cells, alloc);
+            }
+            if (cells.items.len > 0) {
+                let ci: usize = 0;
+                while (ci < cells.items.len) : (ci += 1) {
+                    const cell = cells.items[ci];
+                    const nb = fbCreateElem(ctx, doc, ce_fn, target);
+                    if (jsIsObj(nb)) {
+                        fbMoveAllChildren(ctx, cell, nb);
+                        delAppendChild(ctx, cell, nb);
+                        JS_FreeValue(ctx, nb);
+                    }
+                }
+                setRangeEndpoints(ctx, range, sc, so, ec, eo);
+                return true;
+            }
+        }
+    }
+
+    // Look for an existing formattable block ancestor or td/th/li container strictly inside editing host
     const nt = getPropInt(ctx, sc, "nodeType", 0);
     let cur = if (nt == 1) JS_DupValue(ctx, sc) else getPropCStr(ctx, sc, "parentNode");
     let existing_block = jsNull();
+    let local_container = jsNull();
     let direct_block_span = jsNull();
     while (jsIsObj(cur)) {
         if (jsStrictEq(cur, host)) break;
         if (getPropInt(ctx, cur, "nodeType", 0) != 1) break;
         const tag = getNodeTagLower(ctx, cur, alloc);
         const is_fb = isFormattableBlockTag(tag);
+        const is_cell_li = fbIsCellOrLiTag(tag);
         if (tag.len > 0) alloc.free(tag);
         if (is_fb) {
             existing_block = JS_DupValue(ctx, cur);
+            break;
+        }
+        if (is_cell_li) {
+            local_container = JS_DupValue(ctx, cur);
             break;
         }
         // Check if cur is a direct child of host with display:block
@@ -6572,116 +6711,887 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
     }
     JS_FreeValue(ctx, cur);
     defer JS_FreeValue(ctx, existing_block);
+    defer JS_FreeValue(ctx, local_container);
     defer JS_FreeValue(ctx, direct_block_span);
-
-    const tj = jsNewString(ctx, target);
-    let ca: [1]JSValue = [tj];
-    const new_blk = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ca[0])) };
-    JS_FreeValue(ctx, tj);
-    if (jsIsException(new_blk)) {
-        * = JS_GetException(ctx);
-        return false;
-    }
-    defer JS_FreeValue(ctx, new_blk);
 
     if (jsIsObj(existing_block)) {
         const parent = getPropCStr(ctx, existing_block, "parentNode");
         defer JS_FreeValue(ctx, parent);
         if (!jsIsObj(parent)) return false;
+
+        // Special case: converting <dt>/<dd> inside <dl> to a non-dt/dd block splits <dl>
+        const eb_tag = getNodeTagLower(ctx, existing_block, alloc);
+        const is_dt_dd = std.mem.eql(u8, eb_tag, "dt") || std.mem.eql(u8, eb_tag, "dd");
+        if (eb_tag.len > 0) alloc.free(eb_tag);
+        const target_is_dt_dd = std.mem.eql(u8, target, "dt") || std.mem.eql(u8, target, "dd");
+        if (is_dt_dd && !target_is_dt_dd) {
+            const p_tag = getNodeTagLower(ctx, parent, alloc);
+            const parent_is_dl = std.mem.eql(u8, p_tag, "dl");
+            if (p_tag.len > 0) alloc.free(p_tag);
+            if (parent_is_dl) {
+                const dl_parent = getPropCStr(ctx, parent, "parentNode");
+                defer JS_FreeValue(ctx, dl_parent);
+                if (jsIsObj(dl_parent)) {
+                    let dl_kids = std.ArrayListUnmanaged(JSValue).empty;
+                    defer freeJSValueList(ctx, &dl_kids);
+                    collectNodeChildren(ctx, parent, &dl_kids);
+                    const si_dl = findDirectChildIndexForJustify(ctx, parent, dl_kids.items, existing_block);
+                    let ei_dl = findDirectChildIndexForJustify(ctx, parent, dl_kids.items, ec);
+                    if (ei_dl < 0) ei_dl = si_dl;
+                    if (si_dl >= 0) {
+                        const lo_dl: usize = @intCast(if (ei_dl < si_dl) ei_dl else si_dl);
+                        const hi_dl: usize = @intCast(if (ei_dl > si_dl) ei_dl else si_dl);
+                        let new_sc = sc;
+                        let new_ec = ec;
+                        let converted = std.ArrayListUnmanaged(JSValue).empty;
+                        defer freeJSValueList(ctx, &converted);
+                        let k_dl: usize = lo_dl;
+                        while (k_dl <= hi_dl) : (k_dl += 1) {
+                            const item = dl_kids.items[k_dl];
+                            const nb = fbCreateElem(ctx, doc, ce_fn, target);
+                            if (jsIsObj(nb)) {
+                                if (st_attr := callGetAttributeLower(ctx, item, "style", alloc)) {
+                                    if (st_attr.len > 0) callSetAttribute(ctx, nb, "style", st_attr);
+                                    alloc.free(st_attr);
+                                }
+                                fbMoveAllChildren(ctx, item, nb);
+                                delRemoveChild(ctx, parent, item);
+                                if (jsStrictEq(sc, item)) new_sc = nb;
+                                if (jsStrictEq(ec, item)) new_ec = nb;
+                                converted.append(alloc, nb) catch JS_FreeValue(ctx, nb);
+                            }
+                        }
+                        if (lo_dl == 0) {
+                            let j_dl: usize = 0;
+                            while (j_dl < converted.items.len) : (j_dl += 1) {
+                                fbInsertBefore(ctx, dl_parent, converted.items[j_dl], parent);
+                            }
+                        } else {
+                            const dl_next = getPropCStr(ctx, parent, "nextSibling");
+                            defer JS_FreeValue(ctx, dl_next);
+                            let j_dl: usize = 0;
+                            while (j_dl < converted.items.len) : (j_dl += 1) {
+                                fbInsertBefore(ctx, dl_parent, converted.items[j_dl], dl_next);
+                            }
+                            if (hi_dl + 1 < dl_kids.items.len) {
+                                const tail_dl = fbCreateElem(ctx, doc, ce_fn, "dl");
+                                if (jsIsObj(tail_dl)) {
+                                    let t_dl: usize = hi_dl + 1;
+                                    while (t_dl < dl_kids.items.len) : (t_dl += 1) {
+                                        delAppendChild(ctx, tail_dl, dl_kids.items[t_dl]);
+                                    }
+                                    fbInsertBefore(ctx, dl_parent, tail_dl, dl_next);
+                                    JS_FreeValue(ctx, tail_dl);
+                                }
+                            }
+                        }
+                        const rem_fc = getPropCStr(ctx, parent, "firstChild");
+                        const dl_empty = !jsIsObj(rem_fc);
+                        JS_FreeValue(ctx, rem_fc);
+                        if (dl_empty) delRemoveChild(ctx, dl_parent, parent);
+                        setRangeEndpoints(ctx, range, new_sc, so, new_ec, eo);
+                        return true;
+                    }
+                }
+            }
+        }
+
+        const new_blk = fbCreateElem(ctx, doc, ce_fn, target);
+        if (!jsIsObj(new_blk)) return false;
+        defer JS_FreeValue(ctx, new_blk);
         // Preserve style attribute if present
         if (st_attr := callGetAttributeLower(ctx, existing_block, "style", alloc)) {
             if (st_attr.len > 0) callSetAttribute(ctx, new_blk, "style", st_attr);
             alloc.free(st_attr);
         }
-        const ins_fn = getPropCStr(ctx, parent, "insertBefore");
-        const rem_fn = getPropCStr(ctx, parent, "removeChild");
-        const app_fn = getPropCStr(ctx, new_blk, "appendChild");
-        defer JS_FreeValue(ctx, ins_fn);
-        defer JS_FreeValue(ctx, rem_fn);
-        defer JS_FreeValue(ctx, app_fn);
-        if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn)) {
-            let ia: [2]JSValue = [new_blk, existing_block];
-            const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia[0])) };
-            if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
-            while (true) {
-                const fc = getPropCStr(ctx, existing_block, "firstChild");
-                if (!jsIsObj(fc)) {
-                    JS_FreeValue(ctx, fc);
-                    break;
-                }
-                let aa: [1]JSValue = [fc];
-                const ar = unsafe { JS_Call(ctx, app_fn, new_blk, 1, @ptrCast(&aa[0])) };
-                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
-                JS_FreeValue(ctx, fc);
-            }
-            if (JS_IsFunction(ctx, rem_fn)) {
-                let ra: [1]JSValue = [existing_block];
-                const rr = unsafe { JS_Call(ctx, rem_fn, parent, 1, @ptrCast(&ra[0])) };
-                if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
-            }
-            const new_sc = if (jsStrictEq(sc, existing_block)) new_blk else sc;
-            const new_ec = if (jsStrictEq(ec, existing_block)) new_blk else ec;
-            setRangeEndpoints(ctx, range, new_sc, so, new_ec, eo);
-            return true;
-        }
-        return false;
+        fbInsertBefore(ctx, parent, new_blk, existing_block);
+        fbMoveAllChildren(ctx, existing_block, new_blk);
+        delRemoveChild(ctx, parent, existing_block);
+        const new_sc = if (jsStrictEq(sc, existing_block)) new_blk else sc;
+        const new_ec = if (jsStrictEq(ec, existing_block)) new_blk else ec;
+        setRangeEndpoints(ctx, range, new_sc, so, new_ec, eo);
+        return true;
     }
 
     if (jsIsObj(direct_block_span)) {
-        const ins_fn = getPropCStr(ctx, host, "insertBefore");
-        const app_fn = getPropCStr(ctx, new_blk, "appendChild");
-        defer JS_FreeValue(ctx, ins_fn);
-        defer JS_FreeValue(ctx, app_fn);
-        if (JS_IsFunction(ctx, ins_fn) && JS_IsFunction(ctx, app_fn)) {
-            let ia: [2]JSValue = [new_blk, direct_block_span];
-            const ir = unsafe { JS_Call(ctx, ins_fn, host, 2, @ptrCast(&ia[0])) };
-            if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
-            let aa: [1]JSValue = [direct_block_span];
-            const ar = unsafe { JS_Call(ctx, app_fn, new_blk, 1, @ptrCast(&aa[0])) };
-            if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
-            if (jsStrictEq(sc, host) && jsStrictEq(ec, host)) {
-                setRangeEndpoints(ctx, range, new_blk, 0, new_blk, 1);
-            } else {
-                setRangeEndpoints(ctx, range, sc, so, ec, eo);
-            }
-            return true;
+        const new_blk = fbCreateElem(ctx, doc, ce_fn, target);
+        if (!jsIsObj(new_blk)) return false;
+        defer JS_FreeValue(ctx, new_blk);
+        fbInsertBefore(ctx, host, new_blk, direct_block_span);
+        delAppendChild(ctx, new_blk, direct_block_span);
+        if (jsStrictEq(sc, host) && jsStrictEq(ec, host)) {
+            setRangeEndpoints(ctx, range, new_blk, 0, new_blk, 1);
+        } else {
+            setRangeEndpoints(ctx, range, sc, so, ec, eo);
         }
-        return false;
+        return true;
     }
 
-    // Wrap direct children of host
+    // Wrap direct children of container (local td/th/li or editing host)
+    const container = if (jsIsObj(local_container)) local_container else host;
     let kids = std.ArrayListUnmanaged(JSValue).empty;
     defer freeJSValueList(ctx, &kids);
-    collectNodeChildren(ctx, host, &kids);
+    collectNodeChildren(ctx, container, &kids);
     if (kids.items.len == 0) return false;
-
-    const ins_fn = getPropCStr(ctx, host, "insertBefore");
-    const app_fn = getPropCStr(ctx, new_blk, "appendChild");
-    defer JS_FreeValue(ctx, ins_fn);
-    defer JS_FreeValue(ctx, app_fn);
-    if (!JS_IsFunction(ctx, ins_fn) || !JS_IsFunction(ctx, app_fn)) return false;
 
     let start_idx: usize = 0;
     let end_idx: usize = kids.items.len;
-    if (jsStrictEq(sc, host) && jsStrictEq(ec, host) && eo > so) {
-        start_idx = @as(usize, @intCast(if (so < 0) @as(i32, 0) else so));
-        end_idx = @min(@as(usize, @intCast(eo)), kids.items.len);
+    if (jsStrictEq(sc, container) && jsStrictEq(ec, container)) {
+        if (eo > so) {
+            start_idx = @as(usize, @intCast(if (so < 0) @as(i32, 0) else so));
+            end_idx = @min(@as(usize, @intCast(eo)), kids.items.len);
+        } else {
+            // Collapsed cursor directly in container: wrap surrounding inline run only
+            let anchor: usize = @as(usize, @intCast(if (so < 0) @as(i32, 0) else so));
+            if (anchor >= kids.items.len) anchor = kids.items.len - 1;
+            start_idx = anchor;
+            end_idx = anchor + 1;
+            while (start_idx > 0 && !isBlockNodeForEditing(ctx, kids.items[start_idx - 1])) {
+                start_idx -= 1;
+            }
+            while (end_idx < kids.items.len && !isBlockNodeForEditing(ctx, kids.items[end_idx])) {
+                end_idx += 1;
+            }
+        }
+    } else {
+        const si = findDirectChildIndexForJustify(ctx, container, kids.items, sc);
+        const ei = findDirectChildIndexForJustify(ctx, container, kids.items, ec);
+        if (si >= 0) {
+            let lo_i = si;
+            let hi_i = si;
+            if (ei >= 0) {
+                if (ei < lo_i) lo_i = ei;
+                if (ei > hi_i) hi_i = ei;
+            }
+            start_idx = @as(usize, @intCast(lo_i));
+            end_idx = @as(usize, @intCast(hi_i + 1));
+            while (start_idx > 0 && !isBlockNodeForEditing(ctx, kids.items[start_idx - 1])) {
+                start_idx -= 1;
+            }
+            while (end_idx < kids.items.len && !isBlockNodeForEditing(ctx, kids.items[end_idx])) {
+                end_idx += 1;
+            }
+        }
     }
     if (start_idx >= end_idx) return false;
 
-    let ia: [2]JSValue = [new_blk, kids.items[start_idx]];
-    const ir = unsafe { JS_Call(ctx, ins_fn, host, 2, @ptrCast(&ia[0])) };
-    if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+    // Special case: all selected direct children are formattable blocks (e.g. {<p><p> <p>foo</p>})
+    if (jsStrictEq(sc, container) && jsStrictEq(ec, container) && eo > so) {
+        let all_fb = true;
+        let chk: usize = start_idx;
+        while (chk < end_idx) : (chk += 1) {
+            if (getPropInt(ctx, kids.items[chk], "nodeType", 0) != 1) {
+                all_fb = false;
+                break;
+            }
+            const kt = getNodeTagLower(ctx, kids.items[chk], alloc);
+            const is_fb_k = isFormattableBlockTag(kt);
+            if (kt.len > 0) alloc.free(kt);
+            if (!is_fb_k) {
+                all_fb = false;
+                break;
+            }
+        }
+        if (all_fb) {
+            let pending_ws = std.ArrayListUnmanaged(JSValue).empty;
+            defer freeJSValueList(ctx, &pending_ws);
+            let created_cnt: i32 = 0;
+            let bi: usize = start_idx;
+            while (bi < end_idx) : (bi += 1) {
+                const blk = kids.items[bi];
+                if (!fbNodeHasVisibleContent(ctx, blk, alloc)) {
+                    let bkids = std.ArrayListUnmanaged(JSValue).empty;
+                    defer freeJSValueList(ctx, &bkids);
+                    collectNodeChildren(ctx, blk, &bkids);
+                    let wk: usize = 0;
+                    while (wk < bkids.items.len) : (wk += 1) {
+                        pending_ws.append(alloc, JS_DupValue(ctx, bkids.items[wk])) catch {};
+                    }
+                    delRemoveChild(ctx, container, blk);
+                } else {
+                    const nb = fbCreateElem(ctx, doc, ce_fn, target);
+                    if (jsIsObj(nb)) {
+                        if (st_attr := callGetAttributeLower(ctx, blk, "style", alloc)) {
+                            if (st_attr.len > 0) callSetAttribute(ctx, nb, "style", st_attr);
+                            alloc.free(st_attr);
+                        }
+                        fbInsertBefore(ctx, container, nb, blk);
+                        let pw: usize = 0;
+                        while (pw < pending_ws.items.len) : (pw += 1) {
+                            delAppendChild(ctx, nb, pending_ws.items[pw]);
+                        }
+                        freeJSValueList(ctx, &pending_ws);
+                        fbMoveAllChildren(ctx, blk, nb);
+                        delRemoveChild(ctx, container, blk);
+                        JS_FreeValue(ctx, nb);
+                        created_cnt += 1;
+                    }
+                }
+            }
+            if (created_cnt > 0) {
+                const s_off: i32 = @intCast(start_idx);
+                setRangeEndpoints(ctx, range, container, s_off, container, s_off + created_cnt);
+                return true;
+            }
+        }
+    }
+
+    const new_blk = fbCreateElem(ctx, doc, ce_fn, target);
+    if (!jsIsObj(new_blk)) return false;
+    defer JS_FreeValue(ctx, new_blk);
+
+    fbInsertBefore(ctx, container, new_blk, kids.items[start_idx]);
     let m: usize = start_idx;
     while (m < end_idx) : (m += 1) {
-        let aa: [1]JSValue = [kids.items[m]];
-        const ar = unsafe { JS_Call(ctx, app_fn, new_blk, 1, @ptrCast(&aa[0])) };
-        if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+        delAppendChild(ctx, new_blk, kids.items[m]);
     }
-    if (jsStrictEq(sc, host) && jsStrictEq(ec, host)) {
-        setRangeEndpoints(ctx, range, new_blk, 0, new_blk, @as(i32, @intCast(end_idx - start_idx)));
+    if (jsStrictEq(sc, container) && jsStrictEq(ec, container)) {
+        if (eo > so) {
+            setRangeEndpoints(ctx, range, new_blk, 0, new_blk, @as(i32, @intCast(end_idx - start_idx)));
+        } else {
+            const rel_off: i32 = so - @as(i32, @intCast(start_idx));
+            setRangeEndpoints(ctx, range, new_blk, rel_off, new_blk, rel_off);
+        }
     } else {
         setRangeEndpoints(ctx, range, sc, so, ec, eo);
+    }
+    return true;
+}
+
+// ============================================================================
+// removeFormat (W3C ExecCommand spec)
+// ============================================================================
+
+fn isRemoveFormatCandidateTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "abbr") ||
+        std.mem.eql(u8, tag, "acronym") ||
+        std.mem.eql(u8, tag, "b") ||
+        std.mem.eql(u8, tag, "bdi") ||
+        std.mem.eql(u8, tag, "bdo") ||
+        std.mem.eql(u8, tag, "big") ||
+        std.mem.eql(u8, tag, "blink") ||
+        std.mem.eql(u8, tag, "cite") ||
+        std.mem.eql(u8, tag, "code") ||
+        std.mem.eql(u8, tag, "dfn") ||
+        std.mem.eql(u8, tag, "em") ||
+        std.mem.eql(u8, tag, "font") ||
+        std.mem.eql(u8, tag, "i") ||
+        std.mem.eql(u8, tag, "ins") ||
+        std.mem.eql(u8, tag, "kbd") ||
+        std.mem.eql(u8, tag, "mark") ||
+        std.mem.eql(u8, tag, "nobr") ||
+        std.mem.eql(u8, tag, "q") ||
+        std.mem.eql(u8, tag, "s") ||
+        std.mem.eql(u8, tag, "samp") ||
+        std.mem.eql(u8, tag, "small") ||
+        std.mem.eql(u8, tag, "span") ||
+        std.mem.eql(u8, tag, "strike") ||
+        std.mem.eql(u8, tag, "strong") ||
+        std.mem.eql(u8, tag, "sub") ||
+        std.mem.eql(u8, tag, "sup") ||
+        std.mem.eql(u8, tag, "tt") ||
+        std.mem.eql(u8, tag, "u") ||
+        std.mem.eql(u8, tag, "var");
+}
+
+fn isRemoveFormatCandidateNode(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || jsStrictEq(node, host)) return false;
+    if (getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    if (!isNodeEditable(ctx, node)) return false;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    const ok = isRemoveFormatCandidateTag(tag);
+    if (tag.len > 0) alloc.free(tag);
+    return ok;
+}
+
+fn rfCloneShallowWithoutId(ctx: *JSContext, elem: JSValue): JSValue {
+    const clone_fn = getPropCStr(ctx, elem, "cloneNode");
+    defer JS_FreeValue(ctx, clone_fn);
+    if (!JS_IsFunction(ctx, clone_fn)) return jsNull();
+    let ca: [1]JSValue = [jsBool(false)];
+    const cloned = unsafe { JS_Call(ctx, clone_fn, elem, 1, @ptrCast(&ca[0])) };
+    if (jsIsException(cloned)) {
+        * = JS_GetException(ctx);
+        return jsNull();
+    }
+    if (jsIsObj(cloned)) {
+        callRemoveAttribute(ctx, cloned, "id");
+    }
+    return cloned;
+}
+
+fn rfSplitParentAroundNode(ctx: *JSContext, node: JSValue) {
+    const parent = getPropCStr(ctx, node, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const gp = getPropCStr(ctx, parent, "parentNode");
+    defer JS_FreeValue(ctx, gp);
+    if (!jsIsObj(gp)) return;
+
+    let sibs = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &sibs);
+    collectNodeChildren(ctx, parent, &sibs);
+
+    let idx_opt: usize? = null;
+    let i: usize = 0;
+    while (i < sibs.items.len) : (i += 1) {
+        if (jsStrictEq(sibs.items[i], node)) {
+            idx_opt = i;
+            break;
+        }
+    }
+    let idx: usize = 0;
+    if (v := idx_opt) {
+        idx = v;
+    } else return;
+
+    if (idx == 0 && sibs.items.len == 1) {
+        fbInsertBefore(ctx, gp, node, parent);
+        delRemoveChild(ctx, gp, parent);
+        return;
+    }
+    if (idx == 0) {
+        fbInsertBefore(ctx, gp, node, parent);
+        return;
+    }
+    if (idx + 1 == sibs.items.len) {
+        const p_next = getPropCStr(ctx, parent, "nextSibling");
+        defer JS_FreeValue(ctx, p_next);
+        fbInsertBefore(ctx, gp, node, p_next);
+        return;
+    }
+
+    // Both left and right siblings exist: keep left in parent, move node out, clone parent (without id) for right
+    const p_next = getPropCStr(ctx, parent, "nextSibling");
+    defer JS_FreeValue(ctx, p_next);
+    fbInsertBefore(ctx, gp, node, p_next);
+    const right_clone = rfCloneShallowWithoutId(ctx, parent);
+    if (jsIsObj(right_clone)) {
+        let r: usize = idx + 1;
+        while (r < sibs.items.len) : (r += 1) {
+            delAppendChild(ctx, right_clone, sibs.items[r]);
+        }
+        fbInsertBefore(ctx, gp, right_clone, p_next);
+        JS_FreeValue(ctx, right_clone);
+    }
+}
+
+fn performRemoveFormat(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSValue): bool {
+    const alloc = std.heap.c_allocator;
+    clearAllStyleOverrides(ctx, st);
+    clearAllValueOverrides(ctx, st);
+
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    const eo = getPropInt(ctx, range, "endOffset", 0);
+
+    if (jsStrictEq(sc, ec) && so == eo) return true;
+
+    const host = getEditingHost(ctx, sc);
+    defer JS_FreeValue(ctx, host);
+    if (!jsIsObj(host)) return true;
+
+    let texts = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &texts);
+    collectRangeTextNodes(ctx, range, &texts);
+    if (texts.items.len == 0) return true;
+
+    let selected = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &selected);
+    let ti: usize = 0;
+    while (ti < texts.items.len) : (ti += 1) {
+        const t = texts.items[ti];
+        if (!isNodeEditable(ctx, t)) continue;
+        const part = splitTextNodeBoundary(ctx, doc, t, sc, so, ec, eo);
+        if (jsIsObj(part)) {
+            selected.append(alloc, part) catch JS_FreeValue(ctx, part);
+        }
+    }
+    if (selected.items.len == 0) return true;
+
+    let si: usize = 0;
+    while (si < selected.items.len) : (si += 1) {
+        const node = selected.items[si];
+        let guard: usize = 0;
+        while (guard < 64) : (guard += 1) {
+            const p = getPropCStr(ctx, node, "parentNode");
+            const is_cand = isRemoveFormatCandidateNode(ctx, p, host, alloc);
+            JS_FreeValue(ctx, p);
+            if (!is_cand) break;
+            rfSplitParentAroundNode(ctx, node);
+        }
+    }
+
+    setRangeAroundSelectedNodes(ctx, range, selected.items[0], selected.items[selected.items.len - 1]);
+    return true;
+}
+
+// ============================================================================
+// outdent (W3C ExecCommand spec)
+// ============================================================================
+
+fn outdentIsIndentCssProp(prop_raw: []const u8): bool {
+    const p = std.mem.trim(u8, prop_raw, " \t\r\n");
+    if (p.len == 0) return true;
+    let s = p;
+    if (s.len > 8 && std.ascii.eqlIgnoreCase(s[0..8], "-webkit-")) s = s[8..];
+    else if (s.len > 5 && std.ascii.eqlIgnoreCase(s[0..5], "-moz-")) s = s[5..];
+    if (s.len >= 6 && std.ascii.eqlIgnoreCase(s[0..6], "margin")) return true;
+    if (s.len >= 6 && std.ascii.eqlIgnoreCase(s[0..6], "border")) return true;
+    if (s.len >= 7 && std.ascii.eqlIgnoreCase(s[0..7], "padding")) return true;
+    return false;
+}
+
+fn outdentStyleHasMargin(style_str: []const u8): bool {
+    let it = std.mem.splitScalar(u8, style_str, ';');
+    while (decl := it.next()) {
+        if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+            const prop = std.mem.trim(u8, decl[0..colon], " \t\r\n");
+            let s = prop;
+            if (s.len > 8 && std.ascii.eqlIgnoreCase(s[0..8], "-webkit-")) s = s[8..];
+            if (s.len >= 6 && std.ascii.eqlIgnoreCase(s[0..6], "margin")) return true;
+        }
+    }
+    return false;
+}
+
+fn outdentIsIndentationElem(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    if (std.mem.eql(u8, tag, "blockquote")) return true;
+    if (!std.mem.eql(u8, tag, "div")) return false;
+    if (st := callGetAttributeLower(ctx, node, "style", alloc)) {
+        defer alloc.free(st);
+        return outdentStyleHasMargin(st);
+    }
+    return false;
+}
+
+fn outdentIsSimpleIndentationElem(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!outdentIsIndentationElem(ctx, node, alloc)) return false;
+    const attrs = getPropCStr(ctx, node, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    if (jsIsObj(attrs)) {
+        const alen = getPropInt(ctx, attrs, "length", 0);
+        let i: i32 = 0;
+        while (i < alen) : (i += 1) {
+            const attr = unsafe { JS_GetPropertyUint32(ctx, attrs, @intCast(i)) };
+            if (jsIsObj(attr)) {
+                const nm = getPropCStr(ctx, attr, "name");
+                let ok = false;
+                if (ns := valueToLowerSlice(ctx, nm, alloc)) {
+                    ok = std.mem.eql(u8, ns, "style") || std.mem.eql(u8, ns, "dir");
+                    alloc.free(ns);
+                }
+                JS_FreeValue(ctx, nm);
+                JS_FreeValue(ctx, attr);
+                if (!ok) return false;
+            } else {
+                JS_FreeValue(ctx, attr);
+            }
+        }
+    }
+    if (st := callGetAttributeLower(ctx, node, "style", alloc)) {
+        defer alloc.free(st);
+        let it = std.mem.splitScalar(u8, st, ';');
+        while (decl := it.next()) {
+            const trimmed = std.mem.trim(u8, decl, " \t\r\n");
+            if (trimmed.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, trimmed, ':')) {
+                if (!outdentIsIndentCssProp(trimmed[0..colon])) return false;
+            }
+        }
+    }
+    return true;
+}
+
+fn outdentStripIndentPropsAndMakeDiv(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, elem: JSValue, alloc: std.mem.Allocator) {
+    callRemoveAttribute(ctx, elem, "dir");
+    if (st_raw := callGetAttributeExact(ctx, elem, "style", alloc)) {
+        defer alloc.free(st_raw);
+        let kept = std.ArrayListUnmanaged(u8).empty;
+        defer kept.deinit(alloc);
+        let it = std.mem.splitScalar(u8, st_raw, ';');
+        while (decl := it.next()) {
+            const trimmed = std.mem.trim(u8, decl, " \t\r\n");
+            if (trimmed.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, trimmed, ':')) {
+                if (!outdentIsIndentCssProp(trimmed[0..colon])) {
+                    if (kept.items.len > 0) kept.appendSlice(alloc, "; ") catch {};
+                    kept.appendSlice(alloc, trimmed) catch {};
+                }
+            }
+        }
+        if (kept.items.len == 0) {
+            callRemoveAttribute(ctx, elem, "style");
+        } else {
+            callSetAttribute(ctx, elem, "style", kept.items);
+        }
+    }
+    const parent = getPropCStr(ctx, elem, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+    const div_el = fbCreateElem(ctx, doc, ce_fn, "div");
+    if (!jsIsObj(div_el)) return;
+    defer JS_FreeValue(ctx, div_el);
+    // Copy all remaining attributes from elem to div_el
+    const attrs = getPropCStr(ctx, elem, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    if (jsIsObj(attrs)) {
+        const alen = getPropInt(ctx, attrs, "length", 0);
+        let i: i32 = 0;
+        while (i < alen) : (i += 1) {
+            const attr = unsafe { JS_GetPropertyUint32(ctx, attrs, @intCast(i)) };
+            if (jsIsObj(attr)) {
+                const nm = getPropCStr(ctx, attr, "name");
+                const vl = getPropCStr(ctx, attr, "value");
+                if (ns := valueToSlice(ctx, nm, alloc)) {
+                    if (vs := valueToSlice(ctx, vl, alloc)) {
+                        callSetAttribute(ctx, div_el, ns, vs);
+                        alloc.free(vs);
+                    }
+                    alloc.free(ns);
+                }
+                JS_FreeValue(ctx, nm);
+                JS_FreeValue(ctx, vl);
+            }
+            JS_FreeValue(ctx, attr);
+        }
+    }
+    fbInsertBefore(ctx, parent, div_el, elem);
+    fbMoveAllChildren(ctx, elem, div_el);
+    delRemoveChild(ctx, parent, elem);
+}
+
+fn outdentWrapSiblingsInBlockquote(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, parent: JSValue, sibs: []const JSValue) {
+    if (sibs.len == 0) return;
+    const bq = fbCreateElem(ctx, doc, ce_fn, "blockquote");
+    if (!jsIsObj(bq)) return;
+    defer JS_FreeValue(ctx, bq);
+    fbInsertBefore(ctx, parent, bq, sibs[0]);
+    let i: usize = 0;
+    while (i < sibs.len) : (i += 1) {
+        delAppendChild(ctx, bq, sibs[i]);
+    }
+}
+
+fn outdentSingleBlockNode(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, node: JSValue, host: JSValue, alloc: std.mem.Allocator) {
+    if (!jsIsObj(node) || !isNodeEditable(ctx, node)) return;
+    if (outdentIsSimpleIndentationElem(ctx, node, alloc)) {
+        unwrapPreservingChildren(ctx, node);
+        return;
+    }
+    if (outdentIsIndentationElem(ctx, node, alloc)) {
+        outdentStripIndentPropsAndMakeDiv(ctx, doc, ce_fn, node, alloc);
+        return;
+    }
+
+    let anc_list = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &anc_list);
+
+    // First pass: look for simple indentation element
+    let cur = getPropCStr(ctx, node, "parentNode");
+    let found_simple = false;
+    while (jsIsObj(cur) && !jsStrictEq(cur, host) && getPropInt(ctx, cur, "nodeType", 0) == 1 && isNodeEditable(ctx, cur)) {
+        const tag = getNodeTagLower(ctx, cur, alloc);
+        const is_list = std.mem.eql(u8, tag, "ol") || std.mem.eql(u8, tag, "ul");
+        if (tag.len > 0) alloc.free(tag);
+        if (is_list) break;
+        if (outdentIsSimpleIndentationElem(ctx, cur, alloc)) {
+            found_simple = true;
+            break;
+        }
+        anc_list.append(alloc, JS_DupValue(ctx, cur)) catch {};
+        const next = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+
+    // Second pass: if no simple indentation element, look for any indentation element
+    if (!found_simple) {
+        JS_FreeValue(ctx, cur);
+        freeJSValueList(ctx, &anc_list);
+        cur = getPropCStr(ctx, node, "parentNode");
+        while (jsIsObj(cur) && !jsStrictEq(cur, host) && getPropInt(ctx, cur, "nodeType", 0) == 1 && isNodeEditable(ctx, cur)) {
+            const tag = getNodeTagLower(ctx, cur, alloc);
+            const is_list = std.mem.eql(u8, tag, "ol") || std.mem.eql(u8, tag, "ul");
+            if (tag.len > 0) alloc.free(tag);
+            if (is_list) break;
+            if (outdentIsIndentationElem(ctx, cur, alloc)) break;
+            anc_list.append(alloc, JS_DupValue(ctx, cur)) catch {};
+            const next = getPropCStr(ctx, cur, "parentNode");
+            JS_FreeValue(ctx, cur);
+            cur = next;
+        }
+    }
+    defer JS_FreeValue(ctx, cur);
+
+    if (!jsIsObj(cur) || jsStrictEq(cur, host) || !isNodeEditable(ctx, cur) || !outdentIsIndentationElem(ctx, cur, alloc)) {
+        return;
+    }
+
+    const orig_anc = JS_DupValue(ctx, cur);
+    defer JS_FreeValue(ctx, orig_anc);
+    anc_list.append(alloc, JS_DupValue(ctx, cur)) catch {};
+
+    while (anc_list.items.len > 0) {
+        const cur_anc = anc_list.pop().?;
+        defer JS_FreeValue(ctx, cur_anc);
+        const target_node = if (anc_list.items.len == 0) node else anc_list.items[anc_list.items.len - 1];
+
+        let kids = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &kids);
+        collectNodeChildren(ctx, cur_anc, &kids);
+        let t_idx_opt: usize? = null;
+        let ki: usize = 0;
+        while (ki < kids.items.len) : (ki += 1) {
+            if (jsStrictEq(kids.items[ki], target_node)) {
+                t_idx_opt = ki;
+                break;
+            }
+        }
+        if (t_idx := t_idx_opt) {
+            if (t_idx > 0) {
+                outdentWrapSiblingsInBlockquote(ctx, doc, ce_fn, cur_anc, kids.items[0..t_idx]);
+            }
+            if (t_idx + 1 < kids.items.len) {
+                outdentWrapSiblingsInBlockquote(ctx, doc, ce_fn, cur_anc, kids.items[t_idx + 1 ..]);
+            }
+        }
+    }
+
+    if (outdentIsSimpleIndentationElem(ctx, orig_anc, alloc)) {
+        unwrapPreservingChildren(ctx, orig_anc);
+    } else {
+        outdentStripIndentPropsAndMakeDiv(ctx, doc, ce_fn, orig_anc, alloc);
+    }
+}
+
+fn outdentFixDisallowedLi(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, li: JSValue, default_sep: []const u8) {
+    const sep = if (std.mem.eql(u8, default_sep, "p")) "p" else "div";
+    const parent = getPropCStr(ctx, li, "parentNode");
+    defer JS_FreeValue(ctx, parent);
+    if (!jsIsObj(parent)) return;
+
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, li, &kids);
+
+    let has_block = false;
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        if (isBlockNodeForEditing(ctx, kids.items[i])) {
+            has_block = true;
+            break;
+        }
+    }
+
+    if (!has_block) {
+        const nb = fbCreateElem(ctx, doc, ce_fn, sep);
+        if (!jsIsObj(nb)) return;
+        defer JS_FreeValue(ctx, nb);
+        fbInsertBefore(ctx, parent, nb, li);
+        fbMoveAllChildren(ctx, li, nb);
+        delRemoveChild(ctx, parent, li);
+        return;
+    }
+
+    // Has block children (e.g. <li><div>foo</div>bar</li>): unwrap li and wrap inline runs in sep
+    let k: usize = 0;
+    while (k < kids.items.len) {
+        if (isBlockNodeForEditing(ctx, kids.items[k])) {
+            fbInsertBefore(ctx, parent, kids.items[k], li);
+            k += 1;
+        } else {
+            const nb = fbCreateElem(ctx, doc, ce_fn, sep);
+            if (jsIsObj(nb)) {
+                fbInsertBefore(ctx, parent, nb, li);
+                while (k < kids.items.len && !isBlockNodeForEditing(ctx, kids.items[k])) : (k += 1) {
+                    delAppendChild(ctx, nb, kids.items[k]);
+                }
+                JS_FreeValue(ctx, nb);
+            } else {
+                k += 1;
+            }
+        }
+    }
+    delRemoveChild(ctx, parent, li);
+}
+
+fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el: JSValue, lo: usize, hi: usize, default_sep: []const u8) {
+    const lp = getPropCStr(ctx, list_el, "parentNode");
+    defer JS_FreeValue(ctx, lp);
+    if (!jsIsObj(lp)) return;
+
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, list_el, &kids);
+    if (lo > hi || hi >= kids.items.len) return;
+
+    if (lo == 0) {
+        let k: usize = lo;
+        while (k <= hi) : (k += 1) {
+            fbInsertBefore(ctx, lp, kids.items[k], list_el);
+            outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+        }
+    } else {
+        const l_next = getPropCStr(ctx, list_el, "nextSibling");
+        defer JS_FreeValue(ctx, l_next);
+        let k: usize = lo;
+        while (k <= hi) : (k += 1) {
+            fbInsertBefore(ctx, lp, kids.items[k], l_next);
+            outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+        }
+        if (hi + 1 < kids.items.len) {
+            const tail_list = rfCloneShallowWithoutId(ctx, list_el);
+            if (jsIsObj(tail_list)) {
+                let t: usize = hi + 1;
+                while (t < kids.items.len) : (t += 1) {
+                    delAppendChild(ctx, tail_list, kids.items[t]);
+                }
+                fbInsertBefore(ctx, lp, tail_list, l_next);
+                JS_FreeValue(ctx, tail_list);
+            }
+        }
+    }
+    const rem_fc = getPropCStr(ctx, list_el, "firstChild");
+    const empty_list = !jsIsObj(rem_fc);
+    JS_FreeValue(ctx, rem_fc);
+    if (empty_list) delRemoveChild(ctx, lp, list_el);
+}
+
+fn outdentFindBlockTarget(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): JSValue {
+    if (!jsIsObj(node)) return jsNull();
+    let cur = JS_DupValue(ctx, node);
+    while (jsIsObj(cur)) {
+        const p = getPropCStr(ctx, cur, "parentNode");
+        if (!jsIsObj(p) || jsStrictEq(p, host)) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        const is_blk = isBlockNodeForEditing(ctx, cur);
+        const p_is_indent = outdentIsIndentationElem(ctx, p, alloc);
+        if (is_blk || p_is_indent) {
+            JS_FreeValue(ctx, p);
+            return cur;
+        }
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    return cur;
+}
+
+fn performOutdent(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []const u8): bool {
+    const alloc = std.heap.c_allocator;
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    const eo = getPropInt(ctx, range, "endOffset", 0);
+
+    const host = getEditingHost(ctx, sc);
+    defer JS_FreeValue(ctx, host);
+    if (!jsIsObj(host)) return true;
+
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!JS_IsFunction(ctx, ce_fn)) return true;
+
+    // Case 1: selection directly on <ol>/<ul> element (e.g. <ol data-start=1 data-end=2>)
+    if (jsStrictEq(sc, ec) && getPropInt(ctx, sc, "nodeType", 0) == 1 && eo > so) {
+        const stag = getNodeTagLower(ctx, sc, alloc);
+        const is_list = std.mem.eql(u8, stag, "ol") || std.mem.eql(u8, stag, "ul");
+        if (stag.len > 0) alloc.free(stag);
+        if (is_list) {
+            const lo: usize = @intCast(if (so < 0) @as(i32, 0) else so);
+            const hi: usize = @intCast(eo - 1);
+            outdentListItemsRange(ctx, doc, ce_fn, sc, lo, hi, default_sep);
+            return true;
+        }
+    }
+
+    // Case 2: selection inside <li> of <ol>/<ul>
+    let li_cur = if (getPropInt(ctx, sc, "nodeType", 0) == 1) JS_DupValue(ctx, sc) else getPropCStr(ctx, sc, "parentNode");
+    let found_li = jsNull();
+    while (jsIsObj(li_cur) && !jsStrictEq(li_cur, host)) {
+        const lt = getNodeTagLower(ctx, li_cur, alloc);
+        const is_li = std.mem.eql(u8, lt, "li");
+        if (lt.len > 0) alloc.free(lt);
+        if (is_li) {
+            found_li = JS_DupValue(ctx, li_cur);
+            break;
+        }
+        const next = getPropCStr(ctx, li_cur, "parentNode");
+        JS_FreeValue(ctx, li_cur);
+        li_cur = next;
+    }
+    JS_FreeValue(ctx, li_cur);
+    defer JS_FreeValue(ctx, found_li);
+    if (jsIsObj(found_li)) {
+        const lp = getPropCStr(ctx, found_li, "parentNode");
+        defer JS_FreeValue(ctx, lp);
+        if (jsIsObj(lp) && !jsStrictEq(lp, host)) {
+            const lpt = getNodeTagLower(ctx, lp, alloc);
+            const p_is_list = std.mem.eql(u8, lpt, "ol") || std.mem.eql(u8, lpt, "ul");
+            if (lpt.len > 0) alloc.free(lpt);
+            if (p_is_list) {
+                let lkids = std.ArrayListUnmanaged(JSValue).empty;
+                defer freeJSValueList(ctx, &lkids);
+                collectNodeChildren(ctx, lp, &lkids);
+                const si_l = findDirectChildIndexForJustify(ctx, lp, lkids.items, found_li);
+                let ei_l = findDirectChildIndexForJustify(ctx, lp, lkids.items, ec);
+                if (ei_l < 0) ei_l = si_l;
+                if (si_l >= 0) {
+                    const lo_l: usize = @intCast(if (ei_l < si_l) ei_l else si_l);
+                    const hi_l: usize = @intCast(if (ei_l > si_l) ei_l else si_l);
+                    outdentListItemsRange(ctx, doc, ce_fn, lp, lo_l, hi_l, default_sep);
+                    return true;
+                }
+            }
+        }
+    }
+
+    // Case 3: outdent block targets inside blockquote / indentation elements
+    let targets = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &targets);
+
+    let texts = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &texts);
+    collectRangeTextNodes(ctx, range, &texts);
+    if (texts.items.len > 0) {
+        let ti: usize = 0;
+        while (ti < texts.items.len) : (ti += 1) {
+            if (!isNodeEditable(ctx, texts.items[ti])) continue;
+            const bt = outdentFindBlockTarget(ctx, texts.items[ti], host, alloc);
+            if (jsIsObj(bt)) {
+                let dup = false;
+                let di: usize = 0;
+                while (di < targets.items.len) : (di += 1) {
+                    if (jsStrictEq(targets.items[di], bt)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    targets.append(alloc, bt) catch JS_FreeValue(ctx, bt);
+                } else {
+                    JS_FreeValue(ctx, bt);
+                }
+            }
+        }
+    } else {
+        const bt = outdentFindBlockTarget(ctx, sc, host, alloc);
+        if (jsIsObj(bt)) targets.append(alloc, bt) catch JS_FreeValue(ctx, bt);
+    }
+
+    let ui: usize = 0;
+    while (ui < targets.items.len) : (ui += 1) {
+        outdentSingleBlockNode(ctx, doc, ce_fn, targets.items[ui], host, alloc);
     }
     return true;
 }
@@ -8896,6 +9806,19 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         const range = getActiveEditingRange(ctx, this_val);
         defer JS_FreeValue(ctx, range);
         if (!jsIsObj(range)) return jsNewString(ctx, "");
+        const cac = getPropCStr(ctx, range, "commonAncestorContainer");
+        defer JS_FreeValue(ctx, cac);
+        if (jsIsObj(cac) && getPropInt(ctx, cac, "nodeType", 0) == 1 && isNodeEditable(ctx, cac)) {
+            const cac_host = getEditingHost(ctx, cac);
+            const cac_is_host = jsIsObj(cac_host) && jsStrictEq(cac, cac_host);
+            JS_FreeValue(ctx, cac_host);
+            if (!cac_is_host) {
+                const cac_tag = getNodeTagLower(ctx, cac, alloc);
+                const is_dl = std.mem.eql(u8, cac_tag, "dl");
+                if (cac_tag.len > 0) alloc.free(cac_tag);
+                if (is_dl) return jsNewString(ctx, "dl");
+            }
+        }
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
@@ -9945,6 +10868,25 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         }
         defer if (raw_s.len > 0) alloc.free(raw_s);
         return jsBool(performFormatBlock(ctx, doc, range, raw_s));
+    }
+
+    if (std.mem.eql(u8, cmd, "removeformat")) {
+        const doc = getDocForEditing(ctx, this_val);
+        defer JS_FreeValue(ctx, doc);
+        return jsBool(performRemoveFormat(ctx, doc, range, st));
+    }
+
+    if (std.mem.eql(u8, cmd, "outdent")) {
+        const doc = getDocForEditing(ctx, this_val);
+        defer JS_FreeValue(ctx, doc);
+        const dps_v = getPropCStr(ctx, st, "defaultParagraphSeparator");
+        defer JS_FreeValue(ctx, dps_v);
+        let dps_s: []u8 = [];
+        if (jsToBool(ctx, dps_v)) {
+            if (s := valueToLowerSlice(ctx, dps_v, alloc)) dps_s = s;
+        }
+        defer if (dps_s.len > 0) alloc.free(dps_s);
+        return jsBool(performOutdent(ctx, doc, range, dps_s));
     }
 
     if (std.mem.eql(u8, cmd, "fontname") || std.mem.eql(u8, cmd, "fontsize") ||

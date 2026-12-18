@@ -285,6 +285,30 @@ fn gcsContainsAsciiCI(hay: []const u8, needle: []const u8): bool {
     return false;
 }
 
+fn gcsIsIdentChar(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+fn gcsContainsFuncAsciiCI(hay: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    let i: usize = 0;
+    const limit = hay.len - needle.len;
+    while (i <= limit) : (i += 1) {
+        if (i > 0 && gcsIsIdentChar(hay[i - 1])) continue;
+        let ok = true;
+        let j: usize = 0;
+        while (j < needle.len) : (j += 1) {
+            if (gcsToLowerAscii(hay[i + j]) != gcsToLowerAscii(needle[j])) {
+                ok = false;
+                break;
+            }
+        }
+        if (ok) return true;
+    }
+    return false;
+}
+
 fn gcsStartsWithCI(s: []const u8, prefix: []const u8): bool {
     if (s.len < prefix.len) return false;
     let i: usize = 0;
@@ -1458,6 +1482,8 @@ fn gcsTryNativeComputedProp(
                     std.mem.indexOf(u8, txt, "transition") != null ||
                     std.mem.indexOf(u8, txt, "keyframes") != null ||
                     gcsContainsAsciiCI(txt, "env(") ||
+                    gcsContainsFuncAsciiCI(txt, "attr(") ||
+                    gcsContainsFuncAsciiCI(txt, "if(") ||
                     gcsContainsAsciiCI(txt, "revert") ||
                     gcsContainsAsciiCI(txt, ":visited") ||
                     gcsContainsAsciiCI(txt, ":link"))) {
@@ -2382,6 +2408,7 @@ fn gcsBuildLiveComputedMap(
         const cq_nid = gcsGetNid(ctx, element);
         if (cq_nid > 0) {
             let has_cq_rule = false;
+            let has_cq_style_or_fn = false;
             let cq_sn_args: [1]JSValue = [element];
             const cq_sns = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_getStyleNodesForElement", "getStyleNodesForElement", 1, unsafe { @ptrCast(&cq_sn_args[0]) });
             defer JS_FreeValue(ctx, cq_sns);
@@ -2393,18 +2420,27 @@ fn gcsBuildLiveComputedMap(
                 const txt = gcsGetStrProp(ctx, alloc, sn, "textContent");
                 if (std.mem.indexOf(u8, txt, "@container") != null) {
                     has_cq_rule = true;
-                    break;
+                    if (gcsContainsAsciiCI(txt, "style(") ||
+                        gcsContainsFuncAsciiCI(txt, "attr(") ||
+                        gcsContainsFuncAsciiCI(txt, "if(")) {
+                        has_cq_style_or_fn = true;
+                        break;
+                    }
                 }
             }
             if (has_cq_rule) {
                 const get_prop_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_get_computed_prop");
                 defer JS_FreeValue(ctx, get_prop_fn);
                 if (JS_IsFunction(ctx, get_prop_fn)) {
-                    if (cv := gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, cq_nid, "color")) {
-                        if (cv.len > 0) gcsMapSetStr(ctx, map, "color", cv);
+                    if (!has_cq_style_or_fn || !gcsMapHas(ctx, map, "color")) {
+                        if (cv := gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, cq_nid, "color")) {
+                            if (cv.len > 0) gcsMapSetStr(ctx, map, "color", cv);
+                        }
                     }
-                    if (bgv := gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, cq_nid, "background-color")) {
-                        if (bgv.len > 0) gcsMapSetStr(ctx, map, "background-color", bgv);
+                    if (!has_cq_style_or_fn || !gcsMapHas(ctx, map, "background-color")) {
+                        if (bgv := gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, cq_nid, "background-color")) {
+                            if (bgv.len > 0) gcsMapSetStr(ctx, map, "background-color", bgv);
+                        }
                     }
                 }
             }

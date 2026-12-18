@@ -3734,34 +3734,241 @@ fn rwIsInsideUrlOrImageSetContext(val: []const u8, pos: usize): bool {
     return false;
 }
 
-fn rwParseStyleFeatureNum(s_raw: []const u8): struct { num: f64, unit: []const u8 }? {
+struct RwStyleDim {
+    kind: u8, // 1=number, 2=length(px), 3=pct, 4=angle(deg), 5=time(ms), 6=res(dpi)
+    val: f64,
+}
+
+fn rwTrimLeft(s: []const u8): []const u8 {
+    let i: usize = 0;
+    while (i < s.len && rwIsWs(s[i])) : (i += 1) {}
+    return s[i..];
+}
+
+fn rwIsValidCustomPropName(s: []const u8): bool {
+    if (!rwStartsWith(s, "--") || s.len <= 2) return false;
+    for (c of s) {
+        if (!rwIsIdentChar(c) && c < 0x80) return false;
+    }
+    return true;
+}
+
+fn rwHasTopLevelBang(s: []const u8): bool {
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(' || ch == '[' || ch == '{') { d += 1; continue; }
+        if (ch == ')' || ch == ']' || ch == '}') { if (d > 0) d -= 1; continue; }
+        if (d == 0 && ch == '!') return true;
+    }
+    return false;
+}
+
+fn rwGetElementFontSizePx(st: *VarResolverState): f64 {
+    if (fs_s := rwMapGetStr(st.ctx, st.alloc, st.computed_map, "font-size")) {
+        const t = rwTrim(fs_s);
+        if (nu := rwParseAttrNumAndUnit(t)) {
+            if (rwEqlIgnoreCase(nu.unit, "px")) {
+                if (fv := std.fmt.parseFloat(f64, nu.num) catch null) {
+                    if (std.math.isFinite(fv) && fv > 0.0) return fv;
+                }
+            }
+        }
+    }
+    return 16.0;
+}
+
+fn rwResolveStyleCustomPropVal(st: *VarResolverState, name: []const u8, depth: i32): ([]const u8)? {
+    let v_opt = rwResolveCustomProp(st, name, depth);
+    if (st.attr_tainted_custom.contains(name)) {
+        // caller also checks attr_tainted_custom
+    }
+    if (v := v_opt) {
+        const tv = rwTrim(v);
+        if (rwEqlIgnoreCase(tv, "initial")) {
+            return rwResolveRegisteredInitialValue(st, name);
+        }
+        if (rwEqlIgnoreCase(tv, "inherit")) {
+            const inh_snap = rwGetPropStr(st.ctx, st.computed_map, "_inheritedSnap");
+            defer JS_FreeValue(st.ctx, inh_snap);
+            if (rwIsValidObj(inh_snap) && rwMapHas(st.ctx, inh_snap, name)) {
+                return rwMapGetStr(st.ctx, st.alloc, inh_snap, name);
+            }
+            return rwResolveRegisteredInitialValue(st, name);
+        }
+        if (rwEqlIgnoreCase(tv, "unset")) {
+            let reg_inh = true;
+            const reg = rwGetRegisteredProp(st.ctx, st.global_obj, name);
+            defer JS_FreeValue(st.ctx, reg);
+            if (rwIsValidObj(reg)) {
+                const inh_v = rwGetPropStr(st.ctx, reg, "inherits");
+                if (inh_v.tag == JS_TAG_BOOL && JS_ToBool(st.ctx, inh_v) == 0) {
+                    reg_inh = false;
+                }
+                JS_FreeValue(st.ctx, inh_v);
+            }
+            if (!reg_inh) {
+                return rwResolveRegisteredInitialValue(st, name);
+            }
+            const inh_snap = rwGetPropStr(st.ctx, st.computed_map, "_inheritedSnap");
+            defer JS_FreeValue(st.ctx, inh_snap);
+            if (rwIsValidObj(inh_snap) && rwMapHas(st.ctx, inh_snap, name)) {
+                return rwMapGetStr(st.ctx, st.alloc, inh_snap, name);
+            }
+            return rwResolveRegisteredInitialValue(st, name);
+        }
+        return v;
+    }
+    return rwResolveRegisteredInitialValue(st, name);
+}
+
+fn rwParseStyleRangeDim(st: *VarResolverState, s_raw: []const u8, fs_px: f64): RwStyleDim? {
     const s = rwTrim(s_raw);
     if (s.len == 0) return null;
+    if (rwHasTopLevelBang(s)) return null;
+    if (rwIsCssWideKeyword(s)) return null;
+    if (rwIsAttrMathFn(s)) {
+        if (mres := rwEvalCssMathFull(st.alloc, s, fs_px, 1.0, 1.0)) {
+            if (mres.unit == .none && !mres.has_px && !mres.has_pct) {
+                return RwStyleDim{ kind: 1, val: mres.val };
+            }
+            if (mres.unit == .px && !mres.has_pct) {
+                return RwStyleDim{ kind: 2, val: mres.val };
+            }
+            if (mres.unit == .pct && !mres.has_px) {
+                return RwStyleDim{ kind: 3, val: mres.val };
+            }
+            if (mres.unit == .deg) {
+                return RwStyleDim{ kind: 4, val: mres.val };
+            }
+            if (mres.unit == .sec) {
+                return RwStyleDim{ kind: 5, val: mres.val * 1000.0 };
+            }
+        }
+        return null;
+    }
     if (nu := rwParseAttrNumAndUnit(s)) {
         if (fv := std.fmt.parseFloat(f64, nu.num) catch null) {
-            if (std.math.isFinite(fv)) {
-                return .{ num: fv, unit: nu.unit };
-            }
+            if (!std.math.isFinite(fv)) return null;
+            const u = rwToLowerAlloc(st.alloc, nu.unit);
+            if (std.mem.eql(u8, u, "px")) return RwStyleDim{ kind: 2, val: fv };
+            if (std.mem.eql(u8, u, "em")) return RwStyleDim{ kind: 2, val: fv * fs_px };
+            if (std.mem.eql(u8, u, "rem")) return RwStyleDim{ kind: 2, val: fv * 16.0 };
+            if (std.mem.eql(u8, u, "cm")) return RwStyleDim{ kind: 2, val: fv * (96.0 / 2.54) };
+            if (std.mem.eql(u8, u, "mm")) return RwStyleDim{ kind: 2, val: fv * (96.0 / 25.4) };
+            if (std.mem.eql(u8, u, "in")) return RwStyleDim{ kind: 2, val: fv * 96.0 };
+            if (std.mem.eql(u8, u, "pt")) return RwStyleDim{ kind: 2, val: fv * (96.0 / 72.0) };
+            if (std.mem.eql(u8, u, "pc")) return RwStyleDim{ kind: 2, val: fv * 16.0 };
+            if (std.mem.eql(u8, u, "q")) return RwStyleDim{ kind: 2, val: fv * (96.0 / 101.6) };
+            if (std.mem.eql(u8, u, "%")) return RwStyleDim{ kind: 3, val: fv };
+            if (std.mem.eql(u8, u, "deg")) return RwStyleDim{ kind: 4, val: fv };
+            if (std.mem.eql(u8, u, "rad")) return RwStyleDim{ kind: 4, val: fv * (180.0 / std.math.pi) };
+            if (std.mem.eql(u8, u, "grad")) return RwStyleDim{ kind: 4, val: fv * 0.9 };
+            if (std.mem.eql(u8, u, "turn")) return RwStyleDim{ kind: 4, val: fv * 360.0 };
+            if (std.mem.eql(u8, u, "ms")) return RwStyleDim{ kind: 5, val: fv };
+            if (std.mem.eql(u8, u, "s")) return RwStyleDim{ kind: 5, val: fv * 1000.0 };
+            if (std.mem.eql(u8, u, "dpi")) return RwStyleDim{ kind: 6, val: fv };
+            if (std.mem.eql(u8, u, "dpcm")) return RwStyleDim{ kind: 6, val: fv * 2.54 };
+            if (std.mem.eql(u8, u, "dppx") || std.mem.eql(u8, u, "x")) return RwStyleDim{ kind: 6, val: fv * 96.0 };
+            return null;
         }
     }
     if (rwIsAttrNumericStr(s)) {
         if (fv := std.fmt.parseFloat(f64, s) catch null) {
             if (std.math.isFinite(fv)) {
-                return .{ num: fv, unit: "" };
+                return RwStyleDim{ kind: 1, val: fv };
             }
         }
     }
     return null;
 }
 
+fn rwCompareStyleDims(a: RwStyleDim, b: RwStyleDim, op_kind: u8): bool {
+    const compat = (a.kind == b.kind) ||
+        (a.kind == 1 && a.val == 0.0 && b.kind == 2) ||
+        (b.kind == 1 && b.val == 0.0 && a.kind == 2);
+    if (!compat) return false;
+    const eps: f64 = 1.0e-6;
+    if (op_kind == 2) return a.val >= b.val - eps;
+    if (op_kind == 3) return a.val <= b.val + eps;
+    if (op_kind == 4) return a.val > b.val + eps;
+    if (op_kind == 5) return a.val < b.val - eps;
+    if (op_kind == 6) return @abs(a.val - b.val) <= eps;
+    return false;
+}
+
+fn rwResolveRangeOperand(st: *VarResolverState, raw_op: []const u8, depth: i32, out_tainted: *bool, fs_px: f64): RwStyleDim? {
+    const op = rwTrim(raw_op);
+    if (op.len == 0 || rwHasTopLevelBang(op)) return null;
+    if (rwIsValidCustomPropName(op)) {
+        const pv = rwResolveStyleCustomPropVal(st, op, depth + 1);
+        if (st.attr_tainted_custom.contains(op)) out_tainted.* = true;
+        if (s := pv) {
+            return rwParseStyleRangeDim(st, s, fs_px);
+        }
+        return null;
+    }
+    if (rwHasVarOrEnvCall(op)) {
+        let sub_tainted = false;
+        const sub_opt = rwSubstituteStrTainted(st, op, depth + 1, &sub_tainted);
+        if (sub_tainted) out_tainted.* = true;
+        if (s := sub_opt) {
+            return rwParseStyleRangeDim(st, s, fs_px);
+        }
+        return null;
+    }
+    return rwParseStyleRangeDim(st, op, fs_px);
+}
+
+fn rwCompareRegCustomVals(st: *VarResolverState, reg: JSValue, lhs_val: []const u8, rhs_val: []const u8, fs_px: f64): bool {
+    const syn_raw = rwGetStrProp(st.ctx, st.alloc, reg, "syntax") ?? "*";
+    const syn = rwTrim(syn_raw);
+    if (std.mem.eql(u8, syn, "*")) {
+        return std.mem.eql(u8, rwTrim(lhs_val), rwTrim(rhs_val));
+    }
+    if (rwEqlIgnoreCase(syn, "<number>") || rwEqlIgnoreCase(syn, "<integer>") ||
+        rwEqlIgnoreCase(syn, "<length>") || rwEqlIgnoreCase(syn, "<percentage>") ||
+        rwEqlIgnoreCase(syn, "<length-percentage>") || rwEqlIgnoreCase(syn, "<angle>") ||
+        rwEqlIgnoreCase(syn, "<time>") || rwEqlIgnoreCase(syn, "<resolution>")) {
+        const ld_opt = rwParseStyleRangeDim(st, lhs_val, fs_px);
+        const rd_opt = rwParseStyleRangeDim(st, rhs_val, fs_px);
+        if (ld_opt != null && rd_opt != null) {
+            const ld = ld_opt.?;
+            const rd = rd_opt.?;
+            if (ld.kind != rd.kind) {
+                const zero_len_ok = (rwEqlIgnoreCase(syn, "<length>") || rwEqlIgnoreCase(syn, "<length-percentage>")) &&
+                    ((ld.kind == 1 && ld.val == 0.0 && rd.kind == 2) || (rd.kind == 1 && rd.val == 0.0 && ld.kind == 2));
+                if (!zero_len_ok) return false;
+            }
+            return @abs(ld.val - rd.val) <= 1.0e-6;
+        }
+        return false;
+    }
+    if (rwEqlIgnoreCase(syn, "<color>")) {
+        const lc = canonicalizeRegisteredPropValImpl(st.ctx, st.global_obj, st.alloc, syn, lhs_val, fs_px, st.element, null, st.computed_map, st.element);
+        const rc = canonicalizeRegisteredPropValImpl(st.ctx, st.global_obj, st.alloc, syn, rhs_val, fs_px, st.element, null, st.computed_map, st.element);
+        return rwEqlIgnoreCase(rwTrim(lc), rwTrim(rc));
+    }
+    return std.mem.eql(u8, rwTrim(lhs_val), rwTrim(rhs_val));
+}
+
 fn rwEvalStyleFeature(st: *VarResolverState, feat_raw: []const u8, depth: i32, out_tainted: *bool): bool {
     const feat = rwTrim(feat_raw);
     if (feat.len == 0) return false;
 
-    // Check for range operators (>=, <=, >, <, =) or colon (:)
-    let op_idx: usize? = null;
-    let op_len: usize = 0;
-    let op_kind: u8 = 0; // 1=':', 2='>=', 3='<=', 4='>', 5='<', 6='='
+    // Scan for top-level ':' or up to 2 range operators (>=, <=, >, <, =)
+    let colon_idx: usize? = null;
+    let op_idxs: [3]usize = [0, 0, 0];
+    let op_lens: [3]usize = [0, 0, 0];
+    let op_kinds: [3]u8 = [0, 0, 0]; // 2='>=', 3='<=', 4='>', 5='<', 6='='
+    let op_cnt: usize = 0;
     let p_depth: i32 = 0;
     let in_q: u8 = 0;
     let i: usize = 0;
@@ -3776,101 +3983,158 @@ fn rwEvalStyleFeature(st: *VarResolverState, feat_raw: []const u8, depth: i32, o
         if (ch == ')') { if (p_depth > 0) p_depth -= 1; continue; }
         if (p_depth == 0) {
             if (ch == ':') {
-                op_idx = i;
-                op_len = 1;
-                op_kind = 1;
+                colon_idx = i;
                 break;
             } else if (i + 1 < feat.len && ch == '>' && feat[i + 1] == '=') {
-                op_idx = i;
-                op_len = 2;
-                op_kind = 2;
-                break;
+                if (op_cnt >= 2) return false;
+                op_idxs[op_cnt] = i;
+                op_lens[op_cnt] = 2;
+                op_kinds[op_cnt] = 2;
+                op_cnt += 1;
+                i += 1;
             } else if (i + 1 < feat.len && ch == '<' && feat[i + 1] == '=') {
-                op_idx = i;
-                op_len = 2;
-                op_kind = 3;
-                break;
+                if (op_cnt >= 2) return false;
+                op_idxs[op_cnt] = i;
+                op_lens[op_cnt] = 2;
+                op_kinds[op_cnt] = 3;
+                op_cnt += 1;
+                i += 1;
             } else if (ch == '>') {
-                op_idx = i;
-                op_len = 1;
-                op_kind = 4;
-                break;
+                if (op_cnt >= 2) return false;
+                op_idxs[op_cnt] = i;
+                op_lens[op_cnt] = 1;
+                op_kinds[op_cnt] = 4;
+                op_cnt += 1;
             } else if (ch == '<') {
-                op_idx = i;
-                op_len = 1;
-                op_kind = 5;
-                break;
+                if (op_cnt >= 2) return false;
+                op_idxs[op_cnt] = i;
+                op_lens[op_cnt] = 1;
+                op_kinds[op_cnt] = 5;
+                op_cnt += 1;
             } else if (ch == '=') {
-                op_idx = i;
-                op_len = 1;
-                op_kind = 6;
-                break;
+                if (op_cnt >= 2) return false;
+                op_idxs[op_cnt] = i;
+                op_lens[op_cnt] = 1;
+                op_kinds[op_cnt] = 6;
+                op_cnt += 1;
             }
         }
     }
 
-    if (op_idx == null) {
-        if (!rwStartsWith(feat, "--") || feat.len <= 2) return false;
-        const prop_val = rwResolveCustomProp(st, feat, depth + 1);
+    if (colon_idx == null && op_cnt == 0) {
+        if (!rwIsValidCustomPropName(feat)) return false;
+        const prop_val = rwResolveStyleCustomPropVal(st, feat, depth + 1);
         if (st.attr_tainted_custom.contains(feat)) {
             out_tainted.* = true;
         }
         return prop_val != null && rwTrim(prop_val.?).len > 0;
     }
 
-    const lhs = rwTrim(feat[0..op_idx.?]);
-    const rhs_raw = rwTrim(feat[op_idx.? + op_len ..]);
-    if (!rwStartsWith(lhs, "--") || lhs.len <= 2) return false;
+    const fs_px = rwGetElementFontSizePx(st);
 
-    const lhs_val_opt = rwResolveCustomProp(st, lhs, depth + 1);
-    if (st.attr_tainted_custom.contains(lhs)) {
-        out_tainted.* = true;
-    }
-    if (op_kind == 1 && rwEqlIgnoreCase(rhs_raw, "initial")) {
+    if (ci := colon_idx) {
+        const lhs = rwTrim(feat[0..ci]);
+        const rhs_raw = rwTrim(feat[ci + 1 ..]);
+        if (!rwIsValidCustomPropName(lhs)) return false;
+        if (rwEqlIgnoreCase(rhs_raw, "revert") || rwEqlIgnoreCase(rhs_raw, "revert-layer")) {
+            return false;
+        }
+
+        const lhs_val_opt = rwResolveStyleCustomPropVal(st, lhs, depth + 1);
+        if (st.attr_tainted_custom.contains(lhs)) {
+            out_tainted.* = true;
+        }
         const reg = rwGetRegisteredProp(st.ctx, st.global_obj, lhs);
         defer JS_FreeValue(st.ctx, reg);
-        if (rwIsValidObj(reg)) {
-            const iv_v = rwGetPropStr(st.ctx, reg, "initialValue");
-            defer JS_FreeValue(st.ctx, iv_v);
-            if (!rwIsNullOrUndef(iv_v)) {
-                const iv_s = rwTrim(rwToStringOrEmpty(st.ctx, st.alloc, iv_v));
-                return lhs_val_opt != null && std.mem.eql(u8, rwTrim(lhs_val_opt.?), iv_s);
+        const is_reg = rwIsValidObj(reg);
+
+        const is_initial = rwEqlIgnoreCase(rhs_raw, "initial");
+        const is_inherit = rwEqlIgnoreCase(rhs_raw, "inherit");
+        const is_unset = rwEqlIgnoreCase(rhs_raw, "unset");
+        if (is_initial || is_inherit || is_unset) {
+            let reg_inh = true;
+            if (is_reg) {
+                const inh_v = rwGetPropStr(st.ctx, reg, "inherits");
+                if (inh_v.tag == JS_TAG_BOOL && JS_ToBool(st.ctx, inh_v) == 0) {
+                    reg_inh = false;
+                }
+                JS_FreeValue(st.ctx, inh_v);
+            }
+            const treat_as_initial = is_initial || (is_unset && !reg_inh);
+            if (treat_as_initial) {
+                if (is_reg) {
+                    const iv_v = rwGetPropStr(st.ctx, reg, "initialValue");
+                    defer JS_FreeValue(st.ctx, iv_v);
+                    if (!rwIsNullOrUndef(iv_v)) {
+                        const iv_s = rwTrim(rwToStringOrEmpty(st.ctx, st.alloc, iv_v));
+                        if (lv := lhs_val_opt) {
+                            return rwCompareRegCustomVals(st, reg, lv, iv_s, fs_px);
+                        }
+                        return false;
+                    }
+                }
+                return lhs_val_opt == null;
+            } else {
+                const inh_snap = rwGetPropStr(st.ctx, st.computed_map, "_inheritedSnap");
+                defer JS_FreeValue(st.ctx, inh_snap);
+                let target_opt: ([]const u8)? = null;
+                if (rwIsValidObj(inh_snap) && rwMapHas(st.ctx, inh_snap, lhs)) {
+                    target_opt = rwMapGetStr(st.ctx, st.alloc, inh_snap, lhs);
+                } else if (is_reg) {
+                    target_opt = rwResolveRegisteredInitialValue(st, lhs);
+                }
+                if (tv := target_opt) {
+                    if (lv := lhs_val_opt) {
+                        if (is_reg) return rwCompareRegCustomVals(st, reg, lv, tv, fs_px);
+                        return std.mem.eql(u8, rwTrim(lv), rwTrim(tv));
+                    }
+                    return false;
+                }
+                return lhs_val_opt == null;
             }
         }
-        return lhs_val_opt == null;
-    }
-    if (op_kind == 1 && rwEqlIgnoreCase(rhs_raw, "inherit")) {
-        const inh_snap = rwGetPropStr(st.ctx, st.computed_map, "_inheritedSnap");
-        defer JS_FreeValue(st.ctx, inh_snap);
-        if (rwIsValidObj(inh_snap) && rwMapHas(st.ctx, inh_snap, lhs)) {
-            const inh_s = rwTrim(rwMapGetStr(st.ctx, st.alloc, inh_snap, lhs) ?? "");
-            return lhs_val_opt != null && std.mem.eql(u8, rwTrim(lhs_val_opt.?), inh_s);
-        }
-        return lhs_val_opt == null;
-    }
-    let rhs_tainted = false;
-    const rhs_val_opt: ([]const u8)? = if (rwHasVarOrEnvCall(rhs_raw))
-        rwSubstituteStrTainted(st, rhs_raw, depth + 1, &rhs_tainted)
-    else
-        rhs_raw;
-    if (rhs_tainted) {
-        out_tainted.* = true;
-    }
-    if (lhs_val_opt == null || rhs_val_opt == null) return false;
-    const lhs_val = rwTrim(lhs_val_opt.?);
-    const rhs_val = rwTrim(rhs_val_opt.?);
 
-    if (op_kind == 1 || op_kind == 6) {
+        let rhs_tainted = false;
+        const rhs_val_opt: ([]const u8)? = if (rwHasVarOrEnvCall(rhs_raw))
+            rwSubstituteStrTainted(st, rhs_raw, depth + 1, &rhs_tainted)
+        else
+            rhs_raw;
+        if (rhs_tainted) {
+            out_tainted.* = true;
+        }
+        if (lhs_val_opt == null || rhs_val_opt == null) return false;
+        const lhs_val = rwTrim(lhs_val_opt.?);
+        const rhs_val = rwTrim(rhs_val_opt.?);
+        if (is_reg) {
+            return rwCompareRegCustomVals(st, reg, lhs_val, rhs_val, fs_px);
+        }
         return std.mem.eql(u8, lhs_val, rhs_val);
     }
 
-    const ln = rwParseStyleFeatureNum(lhs_val) orelse return false;
-    const rn = rwParseStyleFeatureNum(rhs_val) orelse return false;
-    if (!rwEqlIgnoreCase(ln.unit, rn.unit)) return false;
-    if (op_kind == 2) return ln.num >= rn.num;
-    if (op_kind == 3) return ln.num <= rn.num;
-    if (op_kind == 4) return ln.num > rn.num;
-    if (op_kind == 5) return ln.num < rn.num;
+    // Range syntax: 1 operator (A op B) or 2 operators (A op1 B op2 C)
+    if (op_cnt == 1) {
+        const a_str = feat[0..op_idxs[0]];
+        const b_str = feat[op_idxs[0] + op_lens[0] ..];
+        const da_opt = rwResolveRangeOperand(st, a_str, depth, out_tainted, fs_px);
+        const db_opt = rwResolveRangeOperand(st, b_str, depth, out_tainted, fs_px);
+        if (da_opt == null || db_opt == null) return false;
+        return rwCompareStyleDims(da_opt.?, db_opt.?, op_kinds[0]);
+    }
+    if (op_cnt == 2) {
+        const k1 = op_kinds[0];
+        const k2 = op_kinds[1];
+        const both_lt = (k1 == 3 || k1 == 5) && (k2 == 3 || k2 == 5);
+        const both_gt = (k1 == 2 || k1 == 4) && (k2 == 2 || k2 == 4);
+        if (!both_lt && !both_gt) return false;
+        const a_str = feat[0..op_idxs[0]];
+        const b_str = feat[op_idxs[0] + op_lens[0] .. op_idxs[1]];
+        const c_str = feat[op_idxs[1] + op_lens[1] ..];
+        const da_opt = rwResolveRangeOperand(st, a_str, depth, out_tainted, fs_px);
+        const db_opt = rwResolveRangeOperand(st, b_str, depth, out_tainted, fs_px);
+        const dc_opt = rwResolveRangeOperand(st, c_str, depth, out_tainted, fs_px);
+        if (da_opt == null || db_opt == null || dc_opt == null) return false;
+        return rwCompareStyleDims(da_opt.?, db_opt.?, k1) && rwCompareStyleDims(db_opt.?, dc_opt.?, k2);
+    }
     return false;
 }
 
@@ -3906,9 +4170,8 @@ fn rwSplitStyleQueryByKw(alloc: std.mem.Allocator, q: []const u8, kw: []const u8
     return parts;
 }
 
-fn rwEvalStyleQuery(st: *VarResolverState, q_raw: []const u8, depth: i32, out_tainted: *bool): bool {
+fn rwStripOuterParens(q_raw: []const u8): []const u8 {
     let q = rwTrim(q_raw);
-    if (q.len == 0) return false;
     while (q.len >= 2 && q[0] == '(' && q[q.len - 1] == ')') {
         let d: i32 = 0;
         let in_q: u8 = 0;
@@ -3927,16 +4190,29 @@ fn rwEvalStyleQuery(st: *VarResolverState, q_raw: []const u8, depth: i32, out_ta
         if (!wraps_all) break;
         q = rwTrim(q[1 .. q.len - 1]);
     }
+    return q;
+}
+
+fn rwEvalStyleQuery(st: *VarResolverState, q_raw: []const u8, depth: i32, out_tainted: *bool): bool {
+    const q = rwStripOuterParens(q_raw);
+    if (q.len == 0) return false;
     const or_parts = rwSplitStyleQueryByKw(st.alloc, q, "or");
+    const and_parts = rwSplitStyleQueryByKw(st.alloc, q, "and");
+    if (or_parts.items.len > 1 && and_parts.items.len > 1) return false;
     if (or_parts.items.len > 1) {
+        for (op of or_parts.items) {
+            if (op.len == 0 || rwStartsWithIgnoreCase(op, "not ") || rwStartsWithIgnoreCase(op, "not(")) return false;
+        }
         let any_ok = false;
         for (op of or_parts.items) {
             if (rwEvalStyleQuery(st, op, depth, out_tainted)) any_ok = true;
         }
         return any_ok;
     }
-    const and_parts = rwSplitStyleQueryByKw(st.alloc, q, "and");
     if (and_parts.items.len > 1) {
+        for (ap of and_parts.items) {
+            if (ap.len == 0 || rwStartsWithIgnoreCase(ap, "not ") || rwStartsWithIgnoreCase(ap, "not(")) return false;
+        }
         let all_ok = true;
         for (ap of and_parts.items) {
             if (!rwEvalStyleQuery(st, ap, depth, out_tainted)) all_ok = false;
@@ -3949,20 +4225,93 @@ fn rwEvalStyleQuery(st: *VarResolverState, q_raw: []const u8, depth: i32, out_ta
     return rwEvalStyleFeature(st, q, depth, out_tainted);
 }
 
+fn rwIsValidIfAtom(atom_raw: []const u8): bool {
+    const a = rwTrim(atom_raw);
+    if (a.len == 0) return false;
+    if (a[0] == '(' && a[a.len - 1] == ')') return true;
+    if (rwStartsWithIgnoreCase(a, "style(") && a[a.len - 1] == ')') return true;
+    if (rwStartsWithIgnoreCase(a, "media(") && a[a.len - 1] == ')') return true;
+    if (rwStartsWithIgnoreCase(a, "supports(") && a[a.len - 1] == ')') return true;
+    return false;
+}
+
 fn rwEvalIfCondition(st: *VarResolverState, cond_raw: []const u8, depth: i32, out_tainted: *bool): bool {
-    const cond = rwTrim(cond_raw);
+    let cond = rwTrim(cond_raw);
+    if (cond.len == 0) return false;
+    if (rwStartsWithIgnoreCase(cond, "var(") || rwStartsWithIgnoreCase(cond, "attr(") || rwStartsWithIgnoreCase(cond, "if(")) {
+        let sub_tainted = false;
+        const sub_opt = rwSubstituteStrTainted(st, cond, depth + 1, &sub_tainted);
+        if (sub_tainted) out_tainted.* = true;
+        if (sub_opt == null) return false;
+        cond = rwTrim(sub_opt.?);
+        if (cond.len == 0) return false;
+    }
+    cond = rwStripOuterParens(cond);
+    if (cond.len == 0) return false;
     if (rwEqlIgnoreCase(cond, "else")) return true;
+
+    const or_parts = rwSplitStyleQueryByKw(st.alloc, cond, "or");
+    const and_parts = rwSplitStyleQueryByKw(st.alloc, cond, "and");
+    if (or_parts.items.len > 1 && and_parts.items.len > 1) return false;
+    if (or_parts.items.len > 1) {
+        for (op of or_parts.items) {
+            if (!rwIsValidIfAtom(op)) return false;
+        }
+        let any_ok = false;
+        for (op of or_parts.items) {
+            if (rwEvalIfCondition(st, op, depth, out_tainted)) any_ok = true;
+        }
+        return any_ok;
+    }
+    if (and_parts.items.len > 1) {
+        for (ap of and_parts.items) {
+            if (!rwIsValidIfAtom(ap)) return false;
+        }
+        let all_ok = true;
+        for (ap of and_parts.items) {
+            if (!rwEvalIfCondition(st, ap, depth, out_tainted)) all_ok = false;
+        }
+        return all_ok;
+    }
+    if (rwStartsWithIgnoreCase(cond, "not ") || rwStartsWithIgnoreCase(cond, "not(")) {
+        const rest = rwTrim(cond[3..]);
+        if (!rwIsValidIfAtom(rest)) return false;
+        return !rwEvalIfCondition(st, rest, depth, out_tainted);
+    }
     if (rwStartsWithIgnoreCase(cond, "style(") && cond[cond.len - 1] == ')') {
         return rwEvalStyleQuery(st, cond[6 .. cond.len - 1], depth, out_tainted);
     }
-    if (rwStartsWithIgnoreCase(cond, "not ") || rwStartsWithIgnoreCase(cond, "not(")) {
-        return !rwEvalIfCondition(st, rwTrim(cond[3..]), depth, out_tainted);
+    if (rwStartsWithIgnoreCase(cond, "media(") && cond[cond.len - 1] == ')') {
+        const inner_m = rwTrim(cond[6 .. cond.len - 1]);
+        if (inner_m.len == 0) return false;
+        let mq = inner_m;
+        if (inner_m[0] != '(' && !rwStartsWithIgnoreCase(inner_m, "not ") &&
+            !rwStartsWithIgnoreCase(inner_m, "all") && !rwStartsWithIgnoreCase(inner_m, "screen") &&
+            !rwStartsWithIgnoreCase(inner_m, "print")) {
+            mq = std.fmt.allocPrint(st.alloc, "({s})", .{inner_m}) catch inner_m;
+        }
+        return rwEvaluateMediaQuery(st.ctx, st.global_obj, mq);
+    }
+    if (rwStartsWithIgnoreCase(cond, "supports(") && cond[cond.len - 1] == ')') {
+        const inner_s = rwTrim(cond[9 .. cond.len - 1]);
+        if (inner_s.len == 0) return false;
+        let sq = inner_s;
+        if (inner_s[0] != '(' && !rwStartsWithIgnoreCase(inner_s, "not ") &&
+            !rwStartsWithIgnoreCase(inner_s, "selector(")) {
+            if (rwIndexOf(inner_s, ":") != null) {
+                sq = std.fmt.allocPrint(st.alloc, "({s})", .{inner_s}) catch inner_s;
+            } else {
+                return false;
+            }
+        }
+        return rwEvaluateSupportsCondition(st.ctx, st.global_obj, sq);
     }
     return false;
 }
 
 fn rwEvalIfFn(st: *VarResolverState, inside: []const u8, depth: i32, out_tainted: *bool): ([]const u8)? {
     if (depth > 32) return null;
+    if (rwTrim(inside).len == 0) return null;
     let branches: std.ArrayListUnmanaged([]const u8) = .empty;
     let b_start: usize = 0;
     let p_depth: i32 = 0;
@@ -3986,17 +4335,19 @@ fn rwEvalIfFn(st: *VarResolverState, inside: []const u8, depth: i32, out_tainted
         branches.append(st.alloc, inside[b_start..]) catch return null;
     }
 
+    // Pass 1: Syntax-validate all branches before evaluating
+    let non_empty_count: usize = 0;
     for (raw_b of branches.items) {
-        const b = rwTrim(raw_b);
-        if (b.len == 0) continue;
+        if (rwTrim(raw_b).len == 0) continue;
+        non_empty_count += 1;
         let colon_idx: usize? = null;
         let cp_depth: i32 = 0;
         let c_in_q: u8 = 0;
         let ci: usize = 0;
-        while (ci < b.len) : (ci += 1) {
-            const cch = b[ci];
+        while (ci < raw_b.len) : (ci += 1) {
+            const cch = raw_b[ci];
             if (c_in_q != 0) {
-                if (cch == '\\' && ci + 1 < b.len) { ci += 1; } else if (cch == c_in_q) { c_in_q = 0; }
+                if (cch == '\\' && ci + 1 < raw_b.len) { ci += 1; } else if (cch == c_in_q) { c_in_q = 0; }
                 continue;
             }
             if (cch == '"' || cch == '\'') { c_in_q = cch; continue; }
@@ -4008,8 +4359,37 @@ fn rwEvalIfFn(st: *VarResolverState, inside: []const u8, depth: i32, out_tainted
             }
         }
         if (colon_idx == null) return null;
-        const cond_str = rwTrim(b[0..colon_idx.?]);
-        const val_str = rwTrim(b[colon_idx.? + 1 ..]);
+        const cond_str = rwTrim(raw_b[0..colon_idx.?]);
+        const val_raw = raw_b[colon_idx.? + 1 ..];
+        if (cond_str.len == 0 || cond_str[0] == '!') return null;
+        if (rwHasTopLevelBang(val_raw)) return null;
+    }
+    if (non_empty_count == 0) return null;
+
+    // Pass 2: Evaluate branches in order
+    for (raw_b of branches.items) {
+        if (rwTrim(raw_b).len == 0) continue;
+        let colon_idx: usize? = null;
+        let cp_depth: i32 = 0;
+        let c_in_q: u8 = 0;
+        let ci: usize = 0;
+        while (ci < raw_b.len) : (ci += 1) {
+            const cch = raw_b[ci];
+            if (c_in_q != 0) {
+                if (cch == '\\' && ci + 1 < raw_b.len) { ci += 1; } else if (cch == c_in_q) { c_in_q = 0; }
+                continue;
+            }
+            if (cch == '"' || cch == '\'') { c_in_q = cch; continue; }
+            if (cch == '(') { cp_depth += 1; continue; }
+            if (cch == ')') { if (cp_depth > 0) cp_depth -= 1; continue; }
+            if (cch == ':' && cp_depth == 0) {
+                colon_idx = ci;
+                break;
+            }
+        }
+        if (colon_idx == null) return null;
+        const cond_str = rwTrim(raw_b[0..colon_idx.?]);
+        const val_str = rwTrimLeft(raw_b[colon_idx.? + 1 ..]);
         let cond_tainted = false;
         const matched = rwEvalIfCondition(st, cond_str, depth, &cond_tainted);
         if (cond_tainted) out_tainted.* = true;
@@ -4023,7 +4403,7 @@ fn rwEvalIfFn(st: *VarResolverState, inside: []const u8, depth: i32, out_tainted
             return res;
         }
     }
-    return "";
+    return null;
 }
 
 fn rwSubstituteStr(st: *VarResolverState, val: []const u8, depth: i32): ([]const u8)? {
@@ -4078,7 +4458,13 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
         }
         if ((is_ident || is_random_item || is_if) && d != 0) return null;
         if (is_attr && d != 0 && j < val.len) return null;
-        const inside = if (d == 0) val[idx + prefix_len .. j - 1] else val[idx + prefix_len .. j];
+        let inside = if (d == 0) val[idx + prefix_len .. j - 1] else val[idx + prefix_len .. j];
+        if (is_attr && d != 0 && j == val.len) {
+            const tr = rwTrim(inside);
+            if (tr.len > 0 && tr[tr.len - 1] == ';') {
+                inside = rwTrim(tr[0 .. tr.len - 1]);
+            }
+        }
 
         if (is_random_item) {
             const ri_res_opt = rwEvalRandomItemFn(st, inside, depth);
@@ -4120,7 +4506,12 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
             const if_res_opt = rwEvalIfFn(st, inside, depth, &if_tainted);
             if (if_res_opt == null) return null;
             if (if_tainted) out_tainted.* = true;
-            out.appendSlice(st.alloc, if_res_opt.?) catch return null;
+            const if_res = if_res_opt.?;
+            if (idx == i && out.items.len > 0 && if_res.len > 0 &&
+                rwIsIdentChar(out.items[out.items.len - 1]) && rwIsIdentChar(if_res[0])) {
+                out.appendSlice(st.alloc, "/**/") catch return null;
+            }
+            out.appendSlice(st.alloc, if_res) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
