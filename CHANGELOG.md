@@ -906,3 +906,12 @@
   - Added 3-valued `WcrCqEval` (`False`/`True`/`Unknown`) and `anchored(...)` container query evaluation (`wcrIsValidAnchoredFallbackValue`, `wcrEvalAnchoredOrClause3`, `wcrEvalContainerOrClause3`) in `wcrEvalContainerQuery`.
 - `src/net/http_cache.cp`:
   - Added `hcResolveRelativeUrl` and `hcSameOrigin`, fixing relative `Content-Location` (`""`) matching in `RichHttpCache.store` and RFC 9111 §4.4 `invalidateUnsafeResponse`.
+
+## Phase 1884–1885 (2026-12-19) — **93.6% (`11,044 / 11,795`, `FAIL = 751`, `+2 PASS`, `+4 subtests`, 0 reg)**
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - Rewrote bare `eval(...)` calls inside `iiRewriteIframeTopLevelVars` to `__capsurf_wrap_eval({ <locals> }, ...)` with lexical scope parameter injection (`webmessaging/event.ports.sub.htm` **1/2 → 2/2 PASS**).
+  - Set `doc._readyState = "complete"` and initialized `doc._children = [doc.documentElement]` in `iiCreateIframePlaceholderDoc` (`html/browsers/windows/browsing-context.html` **1/3 → 2/3**).
+- `src/js/impl/messaging_impl.cp`:
+  - Added `peer_port: JSValue` strong reference + `JS_MarkValue` GC cycle tracing on `MessagePortData`, froze `event.ports` arrays (`freezePortsArray`), and treated `null` options as `{}` in `MessagePort.postMessage` (`webmessaging/Transferred_objects_unusable.sub.htm` **1/2 → 2/2 PASS**).
+- `src/js/impl/element_ext_impl.cp` & `src/js/impl/ui_events_impl.cp`:
+  - Added `extApplyScaleAroundOrigin` per-ancestor `transform-origin` scaling in `extMakeScaledDomRect`, and fast-pathed inline `style.transform` in `isLayerEstablishingElement`.

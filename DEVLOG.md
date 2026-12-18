@@ -773,3 +773,11 @@
   - `src/js/impl/window_css_rules_impl.cp`：`wcrEvalContainerQuery` 接入 `anchored(...)` 及三值逻辑求值器。
   - `src/net/http_cache.cp`：新增 `hcResolveRelativeUrl`/`hcSameOrigin` 解析相对 `Content-Location` 与 `Location`。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,042 / 11,795 = 93.6%`（`FAIL = 753`，Subtests PASS `1,652,791`）**。
+
+### Phase 1884–1885 (2026-12-19)
+- **目标**：打通 iframe 沙箱 `eval` 词法作用域、`MessagePort` 对端环回收、`about:blank` 占位文档 `readyState`/`childNodes` 与嵌套 `transform-origin` 边框盒计算。
+- **关键修复**：
+  - `src/js/impl/html_image_iframe_impl.cp`：`iiRewriteIframeTopLevelVars` 追踪参数名并重写 `eval` 为 `__capsurf_wrap_eval({ <locals> }, ...)`（`webmessaging/event.ports.sub.htm` **2/2 PASS**）；`iiCreateIframePlaceholderDoc` 设置 `readyState = "complete"` 与 `_children`（`browsing-context.html` `1→2/3`）。
+  - `src/js/impl/messaging_impl.cp`：`MessagePortData` 新增 `peer_port` + `JS_MarkValue` 环回收，冻结 `event.ports`（`webmessaging/Transferred_objects_unusable.sub.htm` **2/2 PASS**）。
+  - `src/js/impl/element_ext_impl.cp` & `ui_events_impl.cp`：支持逐层 `transform-origin` 复合缩放并加速 `isLayerEstablishingElement`。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,044 / 11,795 = 93.6%`（`FAIL = 751`，Subtests PASS `1,652,794`）**。

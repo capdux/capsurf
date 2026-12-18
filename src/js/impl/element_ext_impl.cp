@@ -5224,58 +5224,122 @@ fn extGetAncestorTransformScale(ctx: *JSContext, el: JSValue, gcs: JSValue, win:
     JS_FreeValue(ctx, cur);
 }
 
-fn extMakeScaledDomRect(ctx: *JSContext, el: JSValue, gcs: JSValue, win: JSValue, x: f64, y: f64, w: f64, h: f64): JSValue {
-    let self_sx: f64 = 1.0;
-    let self_sy: f64 = 1.0;
-    let self_tx: f64 = 0.0;
-    let self_ty: f64 = 0.0;
-    let anc_sx: f64 = 1.0;
-    let anc_sy: f64 = 1.0;
-    let anc_tx: f64 = 0.0;
-    let anc_ty: f64 = 0.0;
-
-    if (el.tag == JS_TAG_OBJECT) {
-        let cur = JS_DupValue(ctx, el);
-        let depth: usize = 0;
-        while (cur.tag == JS_TAG_OBJECT && depth < 256) : (depth += 1) {
-            const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
-            const nt = extGetInt32(ctx, nt_v);
-            JS_FreeValue(ctx, nt_v);
-            if (nt != 1) break;
-
-            if (depth == 0) {
-                extGetElementTransformScale(ctx, cur, gcs, win, &self_sx, &self_sy, &self_tx, &self_ty);
-            } else {
-                extGetElementTransformScale(ctx, cur, gcs, win, &anc_sx, &anc_sy, &anc_tx, &anc_ty);
-            }
-
-            let next = JS_GetPropertyStr(ctx, cur, "parentElement");
-            if (next.tag != JS_TAG_OBJECT) {
-                JS_FreeValue(ctx, next);
-                next = JS_GetPropertyStr(ctx, cur, "parentNode");
-            }
-            JS_FreeValue(ctx, cur);
-            cur = next;
+fn extApplyScaleAroundOrigin(rx: *f64, ry: *f64, rw: *f64, rh: *f64, sx: f64, sy: f64, tx: f64, ty: f64, ox: f64, oy: f64, box_x: f64, box_y: f64) {
+    if (sx != 1.0 || sy != 1.0) {
+        const px = box_x + ox;
+        const py = box_y + oy;
+        if (sx >= 0.0) {
+            rx.* = px + (rx.* - px) * sx;
+            rw.* = rw.* * sx;
+        } else {
+            rx.* = px + (rx.* + rw.* - px) * sx;
+            rw.* = -rw.* * sx;
         }
-        JS_FreeValue(ctx, cur);
+        if (sy >= 0.0) {
+            ry.* = py + (ry.* - py) * sy;
+            rh.* = rh.* * sy;
+        } else {
+            ry.* = py + (ry.* + rh.* - py) * sy;
+            rh.* = -rh.* * sy;
+        }
     }
+    rx.* += tx;
+    ry.* += ty;
+}
 
+fn extMakeScaledDomRect(ctx: *JSContext, el: JSValue, gcs: JSValue, win: JSValue, x: f64, y: f64, w: f64, h: f64): JSValue {
     let rx = x;
     let ry = y;
     let rw = w;
     let rh = h;
-    if (self_sx != 1.0 || self_sy != 1.0) {
+    if (el.tag != JS_TAG_OBJECT) {
+        return extMakeDomRect(ctx, rx, ry, rw, rh);
+    }
+
+    let self_sx: f64 = 1.0;
+    let self_sy: f64 = 1.0;
+    let self_tx: f64 = 0.0;
+    let self_ty: f64 = 0.0;
+    extGetElementTransformScale(ctx, el, gcs, win, &self_sx, &self_sy, &self_tx, &self_ty);
+    if (self_sx != 1.0 || self_sy != 1.0 || self_tx != 0.0 || self_ty != 0.0) {
         let ox: f64 = w * 0.5;
         let oy: f64 = h * 0.5;
-        extGetTransformOriginPx(ctx, el, gcs, win, w, h, &ox, &oy);
-        rx = x + ox * (1.0 - self_sx);
-        ry = y + oy * (1.0 - self_sy);
-        rw = w * self_sx;
-        rh = h * self_sy;
+        if (self_sx != 1.0 || self_sy != 1.0) {
+            extGetTransformOriginPx(ctx, el, gcs, win, w, h, &ox, &oy);
+        }
+        extApplyScaleAroundOrigin(&rx, &ry, &rw, &rh, self_sx, self_sy, self_tx, self_ty, ox, oy, x, y);
     }
-    rx += self_tx;
-    ry += self_ty;
-    return extMakeDomRect(ctx, rx * anc_sx + anc_tx, ry * anc_sy + anc_ty, rw * anc_sx, rh * anc_sy);
+
+    const st_opt = getExtState(ctx);
+    let win_scroll_loaded = false;
+    let win_x: f64 = 0.0;
+    let win_y: f64 = 0.0;
+
+    let cur = JS_GetPropertyStr(ctx, el, "parentElement");
+    if (cur.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, cur);
+        cur = JS_GetPropertyStr(ctx, el, "parentNode");
+    }
+    let depth: usize = 1;
+    while (cur.tag == JS_TAG_OBJECT && depth < 256) : (depth += 1) {
+        const nt_v = JS_GetPropertyStr(ctx, cur, "nodeType");
+        const nt = extGetInt32(ctx, nt_v);
+        JS_FreeValue(ctx, nt_v);
+        if (nt != 1) break;
+
+        let anc_sx: f64 = 1.0;
+        let anc_sy: f64 = 1.0;
+        let anc_tx: f64 = 0.0;
+        let anc_ty: f64 = 0.0;
+        extGetElementTransformScale(ctx, cur, gcs, win, &anc_sx, &anc_sy, &anc_tx, &anc_ty);
+        if (anc_sx != 1.0 || anc_sy != 1.0 || anc_tx != 0.0 || anc_ty != 0.0) {
+            let ax: f64 = 0.0;
+            let ay: f64 = 0.0;
+            let aox: f64 = 0.0;
+            let aoy: f64 = 0.0;
+            if (anc_sx != 1.0 || anc_sy != 1.0) {
+                let aw: f64 = 0.0;
+                let ah: f64 = 0.0;
+                if (st := st_opt) {
+                    if (JS_IsFunction(ctx, st.orig_get_bounding_client_rect)) {
+                        const nid_v = JS_GetPropertyStr(ctx, cur, "_nid");
+                        const has_nid = (nid_v.tag == JS_TAG_INT || nid_v.tag == JS_TAG_FLOAT64) && extGetFloat64(ctx, nid_v) > 0.0;
+                        JS_FreeValue(ctx, nid_v);
+                        if (has_nid) {
+                            let dummy: [1]JSValue = [jsUndefined()];
+                            const raw_ar = unsafe { JS_Call(ctx, st.orig_get_bounding_client_rect, cur, 0, @ptrCast(&dummy[0])) };
+                            if (jsIsException(raw_ar)) {
+                                extClearExc(ctx);
+                            } else if (raw_ar.tag == JS_TAG_OBJECT) {
+                                if (!win_scroll_loaded) {
+                                    win_x = extGetWinScroll(ctx, win, "scrollX", "pageXOffset");
+                                    win_y = extGetWinScroll(ctx, win, "scrollY", "pageYOffset");
+                                    win_scroll_loaded = true;
+                                }
+                                ax = extGetCssPxProp(ctx, raw_ar, "x") - win_x;
+                                ay = extGetCssPxProp(ctx, raw_ar, "y") - win_y;
+                                aw = extGetCssPxProp(ctx, raw_ar, "width");
+                                ah = extGetCssPxProp(ctx, raw_ar, "height");
+                            }
+                            JS_FreeValue(ctx, raw_ar);
+                        }
+                    }
+                }
+                extGetTransformOriginPx(ctx, cur, gcs, win, aw, ah, &aox, &aoy);
+            }
+            extApplyScaleAroundOrigin(&rx, &ry, &rw, &rh, anc_sx, anc_sy, anc_tx, anc_ty, aox, aoy, ax, ay);
+        }
+
+        let next = JS_GetPropertyStr(ctx, cur, "parentElement");
+        if (next.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next);
+            next = JS_GetPropertyStr(ctx, cur, "parentNode");
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return extMakeDomRect(ctx, rx, ry, rw, rh);
 }
 
 fn extGetShadowEffectiveTextLen(ctx: *JSContext, el: JSValue): usize {

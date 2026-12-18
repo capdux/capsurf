@@ -240,6 +240,27 @@ fn dispatchEventOnTarget(ctx: *JSContext, target: JSValue, evt: JSValue) {
     }
 }
 
+fn freezePortsArray(ctx: *JSContext, arr: JSValue): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+    defer JS_FreeValue(ctx, obj_ctor);
+    if (!jsIsUndefined(obj_ctor) && !jsIsException(obj_ctor)) {
+        const freeze_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "freeze") };
+        defer JS_FreeValue(ctx, freeze_fn);
+        if (JS_IsFunction(ctx, freeze_fn)) {
+            let args: [1]JSValue = [arr];
+            const res = unsafe { JS_Call(ctx, freeze_fn, obj_ctor, 1, @ptrCast(&args)) };
+            if (!jsIsException(res)) {
+                JS_FreeValue(ctx, res);
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+    }
+    return arr;
+}
+
 fn createMessageEventObj(ctx: *JSContext, evt_type: []const u8, data: JSValue, ports: JSValue, origin: []const u8, include_ua: bool): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -287,6 +308,8 @@ fn createMessageEventObj(ctx: *JSContext, evt_type: []const u8, data: JSValue, p
     * = unsafe { JS_SetPropertyStr(ctx, evt2, "data", JS_DupValue(ctx, data)) };
     if (!jsIsUndefined(ports)) {
         * = unsafe { JS_SetPropertyStr(ctx, evt2, "ports", JS_DupValue(ctx, ports)) };
+    } else {
+        * = unsafe { JS_SetPropertyStr(ctx, evt2, "ports", freezePortsArray(ctx, JS_NewArray(ctx))) };
     }
     if (origin.len > 0) {
         * = unsafe { JS_SetPropertyStr(ctx, evt2, "origin", newJsStr(ctx, origin)) };
@@ -331,6 +354,7 @@ struct MessagePortData {
     pending_close: bool,
     onmessage: JSValue,
     onclose: JSValue,
+    peer_port: JSValue,
     queue: std.ArrayListUnmanaged(QueuedPortMessage),
 }
 
@@ -408,6 +432,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         pending_close: false,
         onmessage: jsNull(),
         onclose: jsNull(),
+        peer_port: jsNull(),
         queue: std.ArrayListUnmanaged(QueuedPortMessage).empty,
     };
     data.slot_id = allocPortSlot(ctx, obj, data);
@@ -425,6 +450,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         freePortSlot(data.slot_id);
         JS_FreeValueRT(rt, data.onmessage);
         JS_FreeValueRT(rt, data.onclose);
+        JS_FreeValueRT(rt, data.peer_port);
         for (item of data.queue.items) {
             JS_FreeValueRT(rt, item.data);
             JS_FreeValueRT(rt, item.ports);
@@ -439,6 +465,7 @@ fn createInternalMessagePort(ctx: *JSContext): JSValue {
         const data = unsafe { @as(*MessagePortData, @ptrCast(ptr)) };
         JS_MarkValue(rt, data.onmessage, mark_func);
         JS_MarkValue(rt, data.onclose, mark_func);
+        JS_MarkValue(rt, data.peer_port, mark_func);
         for (item of data.queue.items) {
             JS_MarkValue(rt, item.data, mark_func);
             JS_MarkValue(rt, item.ports, mark_func);
@@ -586,10 +613,14 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
 
     const peer_slot_id = data.entangled_slot;
     data.entangled_slot = 0;
+    JS_FreeValue(ctx, data.peer_port);
+    data.peer_port = jsNull();
     if (slot := getPortSlot(peer_slot_id)) {
         if (peer_data := slot.data_ptr) {
             if (!peer_data.closed) {
                 peer_data.entangled_slot = 0;
+                JS_FreeValue(ctx, peer_data.peer_port);
+                peer_data.peer_port = jsNull();
                 peer_data.pending_close = true;
                 if (peer_data.started) {
                     schedulePortFlush(ctx, slot.port_obj, peer_data);
@@ -613,7 +644,7 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
     let include_ua = false;
     if (argc >= 2) {
         const opt = unsafe { argv[1] };
-        if (!jsIsUndefined(opt)) {
+        if (!jsIsUndefined(opt) && !jsIsNull(opt)) {
             if (JS_IsArray(opt)) {
                 transfer_list = JS_DupValue(ctx, opt);
             } else if (opt.tag == JS_TAG_OBJECT && !jsIsNull(opt)) {
@@ -726,6 +757,8 @@ fn syncEventHandlerSlot(ctx: *JSContext, target: JSValue, evt_name: []const u8, 
         const d2 = unsafe { @as(*MessagePortData, @ptrCast(ptr2.?)) };
         d1.entangled_slot = d2.slot_id;
         d2.entangled_slot = d1.slot_id;
+        d1.peer_port = JS_DupValue(ctx, p2);
+        d2.peer_port = JS_DupValue(ctx, p1);
     }
 
     * = unsafe { JS_DefinePropertyValueStr(ctx, obj, "port1", p1, JS_PROP_C_W_E) };
@@ -1408,11 +1441,17 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                     if (!pdata.closed) {
                         pdata.entangled_slot = cdata.slot_id;
                         cdata.entangled_slot = pdata.slot_id;
+                        JS_FreeValue(ctx, pdata.peer_port);
+                        pdata.peer_port = JS_DupValue(ctx, pt.cloned);
+                        JS_FreeValue(ctx, cdata.peer_port);
+                        cdata.peer_port = JS_DupValue(ctx, pslot.port_obj);
                     }
                 }
             }
             odata.entangled_slot = 0;
             odata.closed = true;
+            JS_FreeValue(ctx, odata.peer_port);
+            odata.peer_port = jsNull();
         }
     }
 
@@ -1423,7 +1462,7 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
         idx += 1;
     }
 
-    return CloneResult{ ok: true, data: cloned_data, ports: ports_arr };
+    return CloneResult{ ok: true, data: cloned_data, ports: freezePortsArray(ctx, ports_arr) };
 }
 
 @c fn qjs_structured_clone(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

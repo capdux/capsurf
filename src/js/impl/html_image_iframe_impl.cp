@@ -2231,6 +2231,44 @@ struct TextEdit {
     insert: []const u8,
 }
 
+struct FnScope {
+    brace_depth: usize,
+    names: std.ArrayList([]const u8),
+}
+
+fn iiAppendUniqueName(list: *std.ArrayList([]const u8), name: []const u8, alloc: std.mem.Allocator): bool {
+    for (existing of list.items) {
+        if (std.mem.eql(u8, existing, name)) return true;
+    }
+    list.append(alloc, name) catch return false;
+    return true;
+}
+
+fn iiSkipWsAndComments(src: []const u8, start_idx: usize): usize {
+    let k = start_idx;
+    const n = src.len;
+    while (k < n) {
+        const c = src[k];
+        if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+            k += 1;
+            continue;
+        }
+        if (c == '/' && k + 1 < n && src[k + 1] == '/') {
+            k += 2;
+            while (k < n && src[k] != '\n') : (k += 1) {}
+            continue;
+        }
+        if (c == '/' && k + 1 < n && src[k + 1] == '*') {
+            k += 2;
+            while (k + 1 < n && !(src[k] == '*' && src[k + 1] == '/')) : (k += 1) {}
+            k = @min(k + 2, n);
+            continue;
+        }
+        break;
+    }
+    return k;
+}
+
 fn iiRewriteIframeTopLevelVars(
     src: []const u8,
     alloc: std.mem.Allocator,
@@ -2252,6 +2290,22 @@ fn iiRewriteIframeTopLevelVars(
 
     let edits = std.ArrayList(TextEdit).initCapacity(alloc, 8) catch return null;
     defer edits.deinit(alloc);
+
+    let owned_inserts = std.ArrayList([]u8).initCapacity(alloc, 4) catch return null;
+    defer {
+        for (ins of owned_inserts.items) alloc.free(ins);
+        owned_inserts.deinit(alloc);
+    }
+
+    let scopes = std.ArrayList(FnScope).initCapacity(alloc, 4) catch return null;
+    defer {
+        for (*sc of scopes.items) sc.names.deinit(alloc);
+        scopes.deinit(alloc);
+    }
+
+    let pending_names = std.ArrayList([]const u8).initCapacity(alloc, 4) catch return null;
+    defer pending_names.deinit(alloc);
+    let has_pending_scope = false;
 
     let brace: usize = 0;
     let paren: usize = 0;
@@ -2332,8 +2386,37 @@ fn iiRewriteIframeTopLevelVars(
             last_tok = src[r_start..(r_start + 1)];
             continue;
         }
-        if (ch == '{') { brace += 1; last_tok = src[i..(i + 1)]; i += 1; continue; }
-        if (ch == '}') { if (brace > 0) brace -= 1; last_tok = src[i..(i + 1)]; i += 1; continue; }
+        if (ch == '{') {
+            brace += 1;
+            if (has_pending_scope) {
+                let sc_names = std.ArrayList([]const u8).initCapacity(alloc, pending_names.items.len) catch return null;
+                for (pn of pending_names.items) {
+                    if (!iiAppendUniqueName(&sc_names, pn, alloc)) {
+                        sc_names.deinit(alloc);
+                        return null;
+                    }
+                }
+                scopes.append(alloc, FnScope{ brace_depth: brace, names: sc_names }) catch {
+                    sc_names.deinit(alloc);
+                    return null;
+                };
+                pending_names.clearRetainingCapacity();
+                has_pending_scope = false;
+            }
+            last_tok = src[i..(i + 1)];
+            i += 1;
+            continue;
+        }
+        if (ch == '}') {
+            while (scopes.items.len > 0 && scopes.items[scopes.items.len - 1].brace_depth == brace) {
+                let popped = scopes.pop() orelse break;
+                popped.names.deinit(alloc);
+            }
+            if (brace > 0) brace -= 1;
+            last_tok = src[i..(i + 1)];
+            i += 1;
+            continue;
+        }
         if (ch == '(') { paren += 1; last_tok = src[i..(i + 1)]; i += 1; continue; }
         if (ch == ')') { if (paren > 0) paren -= 1; last_tok = src[i..(i + 1)]; i += 1; continue; }
         if (ch == '[') { bracket += 1; last_tok = src[i..(i + 1)]; i += 1; continue; }
@@ -2344,6 +2427,91 @@ fn iiRewriteIframeTopLevelVars(
             i += 1;
             while (i < n && iiIsIdPart(src[i])) : (i += 1) {}
             const word = src[start..i];
+            if ((std.mem.eql(u8, word, "function") || std.mem.eql(u8, word, "catch")) && !std.mem.eql(u8, last_tok, ".")) {
+                pending_names.clearRetainingCapacity();
+                has_pending_scope = false;
+                let pk = iiSkipWsAndComments(src, i);
+                if (std.mem.eql(u8, word, "function") && pk < n && iiIsIdStart(src[pk])) {
+                    pk += 1;
+                    while (pk < n && iiIsIdPart(src[pk])) : (pk += 1) {}
+                    pk = iiSkipWsAndComments(src, pk);
+                }
+                if (pk < n && src[pk] == '(') {
+                    pk += 1;
+                    let pdepth: usize = 1;
+                    let bdepth: usize = 0;
+                    let expect_param = true;
+                    while (pk < n && pdepth > 0) {
+                        pk = iiSkipWsAndComments(src, pk);
+                        if (pk >= n) break;
+                        const pc = src[pk];
+                        if (pc == '(') { pdepth += 1; pk += 1; expect_param = false; continue; }
+                        if (pc == ')') { pdepth -= 1; pk += 1; continue; }
+                        if (pc == '{' || pc == '[') { bdepth += 1; pk += 1; expect_param = false; continue; }
+                        if (pc == '}' || pc == ']') { if (bdepth > 0) bdepth -= 1; pk += 1; expect_param = false; continue; }
+                        if (pdepth == 1 && bdepth == 0) {
+                            if (pc == ',') { expect_param = true; pk += 1; continue; }
+                            if (pc == '.' && pk + 2 < n && src[pk + 1] == '.' && src[pk + 2] == '.') { pk += 3; continue; }
+                            if (expect_param && iiIsIdStart(pc)) {
+                                const ps = pk;
+                                pk += 1;
+                                while (pk < n && iiIsIdPart(src[pk])) : (pk += 1) {}
+                                * = iiAppendUniqueName(&pending_names, src[ps..pk], alloc);
+                                expect_param = false;
+                                continue;
+                            }
+                            if (pc == '=') { expect_param = false; }
+                        }
+                        pk += 1;
+                    }
+                    const after_p = iiSkipWsAndComments(src, pk);
+                    if (after_p < n && src[after_p] == '{') {
+                        has_pending_scope = true;
+                    } else {
+                        pending_names.clearRetainingCapacity();
+                    }
+                }
+            }
+            if (std.mem.eql(u8, word, "eval") && !std.mem.eql(u8, last_tok, ".") && !std.mem.eql(u8, last_tok, "function")) {
+                const open_p = iiSkipWsAndComments(src, i);
+                if (open_p < n && src[open_p] == '(') {
+                    const after_open = iiSkipWsAndComments(src, open_p + 1);
+                    const empty_call = (after_open < n && src[after_open] == ')');
+                    let local_names = std.ArrayList([]const u8).initCapacity(alloc, 4) catch return null;
+                    defer local_names.deinit(alloc);
+                    for (sc of scopes.items) {
+                        for (nm of sc.names.items) {
+                            * = iiAppendUniqueName(&local_names, nm, alloc);
+                        }
+                    }
+                    let ins_buf = std.ArrayList(u8).initCapacity(alloc, 48) catch return null;
+                    errdefer ins_buf.deinit(alloc);
+                    ins_buf.appendSlice(alloc, "__capsurf_wrap_eval(") catch return null;
+                    if (local_names.items.len == 0) {
+                        ins_buf.appendSlice(alloc, "null") catch return null;
+                    } else {
+                        ins_buf.appendSlice(alloc, "{ ") catch return null;
+                        let li: usize = 0;
+                        for (ln of local_names.items) {
+                            if (li > 0) ins_buf.appendSlice(alloc, ", ") catch return null;
+                            ins_buf.appendSlice(alloc, ln) catch return null;
+                            ins_buf.appendSlice(alloc, ": ") catch return null;
+                            ins_buf.appendSlice(alloc, ln) catch return null;
+                            li += 1;
+                        }
+                        ins_buf.appendSlice(alloc, " }") catch return null;
+                    }
+                    if (!empty_call) {
+                        ins_buf.appendSlice(alloc, ", ") catch return null;
+                    }
+                    const ins_slice = ins_buf.toOwnedSlice(alloc) catch return null;
+                    owned_inserts.append(alloc, ins_slice) catch {
+                        alloc.free(ins_slice);
+                        return null;
+                    };
+                    edits.append(alloc, TextEdit{ start: start, end: open_p + 1, insert: ins_slice }) catch return null;
+                }
+            }
             if (std.mem.eql(u8, word, "var") && brace == 0 && paren == 0 && bracket == 0 && !std.mem.eql(u8, last_tok, ".")) {
                 let j = i;
                 while (j < n && (src[j] == ' ' || src[j] == '\t')) : (j += 1) {}
@@ -3074,9 +3242,27 @@ fn iiCreateIframePlaceholderDoc(ctx: *JSContext, doc_url: []const u8, iframe_el:
     iiEnsureParsedElementLayoutProps(ctx, doc);
     unsafe { * = JS_SetPropertyStr(ctx, doc, "_iframeElement", JS_DupValue(ctx, iframe_el)); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "_mutable", jsBool(true)); }
+    unsafe { * = JS_SetPropertyStr(ctx, doc, "_readyState", jsNewString(ctx, "complete")); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "compatMode", jsNewString(ctx, "BackCompat")); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "_doctypeInfo", jsNull()); }
     unsafe { * = JS_SetPropertyStr(ctx, doc, "_doctypeNode", jsNull()); }
+
+    const existing_kids = unsafe { JS_GetPropertyStr(ctx, doc, "_children") };
+    if (!JS_IsArray(existing_kids)) {
+        JS_FreeValue(ctx, existing_kids);
+        const doc_el = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
+        if (iiIsObjectOrFunction(doc_el)) {
+            const kids_arr = JS_NewArray(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, doc_el, "ownerDocument", JS_DupValue(ctx, doc)); }
+            unsafe { * = JS_SetPropertyStr(ctx, doc_el, "parentNode", JS_DupValue(ctx, doc)); }
+            unsafe { * = JS_SetPropertyUint32(ctx, kids_arr, 0, doc_el); }
+            unsafe { * = JS_SetPropertyStr(ctx, doc, "_children", kids_arr); }
+        } else {
+            JS_FreeValue(ctx, doc_el);
+        }
+    } else {
+        JS_FreeValue(ctx, existing_kids);
+    }
 
     const eff_url = if (doc_url.len > 0) doc_url else "about:blank";
     const ref_v = iiComputeIframeReferrer(ctx, eff_url, is_initial_about_blank);
@@ -3773,9 +3959,51 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\                }
             \\              })
             \\            : win;
-            \\          var wrapEval = function (s) {
-            \\            if (typeof s !== "string") return s;
-            \\            return "with(__capsurf_scope){\n" + s + "\n}";
+            \\          var wrapEval = function (locals, s) {
+            \\            if (arguments.length < 2 || typeof s !== "string") return s;
+            \\            var localKeys = [];
+            \\            var localVals = [];
+            \\            if (locals && typeof locals === "object") {
+            \\              for (var k in locals) {
+            \\                if (Object.prototype.hasOwnProperty.call(locals, k)) {
+            \\                  localKeys.push(k);
+            \\                  localVals.push(locals[k]);
+            \\                }
+            \\              }
+            \\            }
+            \\            var compileWithLocals = function (body) {
+            \\              var args = [
+            \\                "window", "document", "location", "fetch", "self", "globalThis",
+            \\                "addEventListener", "removeEventListener", "postMessage",
+            \\                "parent", "top", "frames", "frameElement", "origin",
+            \\                "localStorage", "sessionStorage", "__capsurf_export_fn",
+            \\                "__capsurf_scope", "__capsurf_wrap_eval"
+            \\              ].concat(localKeys).concat(["with(__capsurf_scope){\n" + body + "\n}"]);
+            \\              return Function.apply(null, args);
+            \\            };
+            \\            var trimmed = s.replace(/[\s;]+$/, "");
+            \\            var efn = null;
+            \\            if (trimmed) {
+            \\              try { efn = compileWithLocals("return (" + s + ");"); } catch (e0) {
+            \\                try { efn = compileWithLocals("return (" + trimmed + ");"); } catch (e1) {}
+            \\                if (!efn) {
+            \\                  var semi = trimmed.lastIndexOf(";");
+            \\                  if (semi !== -1) {
+            \\                    var prefix = trimmed.slice(0, semi + 1);
+            \\                    var last = trimmed.slice(semi + 1).trim();
+            \\                    if (last) { try { efn = compileWithLocals(prefix + "\nreturn (" + last + ");"); } catch (e2) {} }
+            \\                  }
+            \\                }
+            \\              }
+            \\            }
+            \\            if (!efn) efn = compileWithLocals(s);
+            \\            return efn.apply(win, [
+            \\              win, doc, win.location, win.fetch, win, win,
+            \\              win.addEventListener.bind(win), win.removeEventListener.bind(win),
+            \\              win.postMessage.bind(win), win.parent, win.top, win.frames,
+            \\              win.frameElement, win.origin, lsVal, ssVal,
+            \\              globalThis.__capsurf_export_iframe_fn, scopeWin, wrapEval
+            \\            ].concat(localVals));
             \\          };
             \\          var wrappedCode = "with(__capsurf_scope){\n" + rewritten.code + exportTail + "\n}";
             \\          var fn;

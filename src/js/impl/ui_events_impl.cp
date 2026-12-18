@@ -808,6 +808,32 @@ fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, i
 }
 
 fn isLayerEstablishingElement(ctx: *JSContext, global: JSValue, gcs: JSValue, el: JSValue): bool {
+    const st_obj = unsafe { JS_GetPropertyStr(ctx, el, "style") };
+    if (jsIsException(st_obj)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        defer JS_FreeValue(ctx, st_obj);
+        if (st_obj.tag == JS_TAG_OBJECT) {
+            const st_tr = unsafe { JS_GetPropertyStr(ctx, st_obj, "transform") };
+            if (jsIsException(st_tr)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                defer JS_FreeValue(ctx, st_tr);
+                if (st_tr.tag == JS_TAG_STRING) {
+                    let slen: usize = 0;
+                    const sptr = JS_ToCStringLen2(ctx, &slen, st_tr, 0);
+                    if (sptr != null) {
+                        defer JS_FreeCString(ctx, sptr);
+                        const ss = unsafe { sptr.?[0..slen] };
+                        if (ss.len > 0 && !std.mem.eql(u8, ss, "none")) return true;
+                    }
+                }
+            }
+        }
+    }
+
     if (!JS_IsFunction(ctx, gcs)) return false;
     let args: [1]JSValue = [el];
     const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&args[0])) };
@@ -849,32 +875,6 @@ fn isLayerEstablishingElement(ctx: *JSContext, global: JSValue, gcs: JSValue, el
                 defer JS_FreeCString(ctx, tptr);
                 const ts = unsafe { tptr.?[0..tlen] };
                 if (ts.len > 0 && !std.mem.eql(u8, ts, "none")) return true;
-            }
-        }
-    }
-
-    const st_obj = unsafe { JS_GetPropertyStr(ctx, el, "style") };
-    if (jsIsException(st_obj)) {
-        const exc = JS_GetException(ctx);
-        JS_FreeValue(ctx, exc);
-    } else {
-        defer JS_FreeValue(ctx, st_obj);
-        if (st_obj.tag == JS_TAG_OBJECT) {
-            const st_tr = unsafe { JS_GetPropertyStr(ctx, st_obj, "transform") };
-            if (jsIsException(st_tr)) {
-                const exc = JS_GetException(ctx);
-                JS_FreeValue(ctx, exc);
-            } else {
-                defer JS_FreeValue(ctx, st_tr);
-                if (st_tr.tag == JS_TAG_STRING) {
-                    let slen: usize = 0;
-                    const sptr = JS_ToCStringLen2(ctx, &slen, st_tr, 0);
-                    if (sptr != null) {
-                        defer JS_FreeCString(ctx, sptr);
-                        const ss = unsafe { sptr.?[0..slen] };
-                        if (ss.len > 0 && !std.mem.eql(u8, ss, "none")) return true;
-                    }
-                }
             }
         }
     }
