@@ -4240,11 +4240,22 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    var caller = stack[stack.length - 1];
             \\    return caller === contentWindow;
             \\  }
+            \\  function isIframeAttached() {
+            \\    if (!iframeEl || contentWindow._detached || rawContentWindow._detached) return false;
+            \\    if (iframeEl.isConnected) return true;
+            \\    try {
+            \\      var od = iframeEl.ownerDocument;
+            \\      if (od && od.defaultView && od.defaultView.opener && !od.defaultView.closed) {
+            \\        return typeof od.contains === "function" ? od.contains(iframeEl) : true;
+            \\      }
+            \\    } catch (_) {}
+            \\    return false;
+            \\  }
             \\  var rawContentWindow = {
             \\    document: initialDoc,
             \\    get parent() {
             \\      if (iframeEl && iframeEl._isTopLevelPopup) return contentWindow;
-            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || rawContentWindow._detached) return null;
+            \\      if (!isIframeAttached()) return null;
             \\      if (iframeEl.ownerDocument && iframeEl.ownerDocument === contentWindow.document) return null;
             \\      if (parentWin && (parentWin._detached || parentWin.parent === null)) return null;
             \\      if (!parentWin) return null;
@@ -4253,7 +4264,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    },
             \\    get top() {
             \\      if (iframeEl && iframeEl._isTopLevelPopup) return contentWindow;
-            \\      if (!iframeEl || !iframeEl.isConnected || contentWindow._detached || rawContentWindow._detached) return null;
+            \\      if (!isIframeAttached()) return null;
             \\      if (!parentWin || parentWin._detached) return null;
             \\      var topWin = parentWin.top;
             \\      if (topWin === null || topWin === undefined) return null;
@@ -5030,6 +5041,73 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          }
             \\        }
             \\      } catch (e) {}
+            \\      try {
+            \\        var nestedObjs = newDoc.querySelectorAll("object");
+            \\        var allowDownloads = !sandboxTokens || sandboxTokens.has("allow-downloads");
+            \\        for (var oi = 0; oi < nestedObjs.length; oi++) {
+            \\          var objEl = nestedObjs[oi];
+            \\          if (!objEl || typeof objEl.getAttribute !== "function") continue;
+            \\          var objType = String(objEl.getAttribute("type") || "").trim().toLowerCase();
+            \\          var objData = String(objEl.getAttribute("data") || "").trim();
+            \\          var objDataLow = objData.toLowerCase();
+            \\          if (hasSandbox && (objType.indexOf("pdf") !== -1 || /\.pdf(?:[?#]|$)/i.test(objData))) {
+            \\            try {
+            \\              if (objEl.style && !objEl.style.display) {
+            \\                objEl.style.display = "inline";
+            \\                objEl.style.width = "auto";
+            \\                objEl.style.height = "auto";
+            \\              }
+            \\            } catch (_ePdf) {}
+            \\          } else if (allowScripts && objDataLow.startsWith("data:text/html")) {
+            \\            try {
+            \\              var commaIdx = objData.indexOf(",");
+            \\              if (commaIdx >= 0) {
+            \\                var metaPart = objDataLow.slice(0, commaIdx);
+            \\                var rawPayload = objData.slice(commaIdx + 1);
+            \\                var decodedHtml = rawPayload;
+            \\                if (metaPart.indexOf(";base64") !== -1 && typeof atob === "function") {
+            \\                  decodedHtml = atob(rawPayload);
+            \\                } else {
+            \\                  try { decodedHtml = decodeURIComponent(rawPayload); } catch (_eDec) {}
+            \\                }
+            \\                var objDp = new DOMParser();
+            \\                var objDoc = objDp.parseFromString(decodedHtml, "text/html");
+            \\                if (objDoc && typeof objDoc.querySelectorAll === "function") {
+            \\                  var objAnchors = objDoc.querySelectorAll("a[href]");
+            \\                  for (var ai2 = 0; ai2 < objAnchors.length; ai2++) {
+            \\                    (function (aEl) {
+            \\                      var origClick = aEl.click;
+            \\                      aEl.click = function () {
+            \\                        var aHref = String(aEl.getAttribute("href") || aEl.href || "");
+            \\                        if (aHref && aHref.indexOf("download_stash.py") !== -1) {
+            \\                          if (allowDownloads) {
+            \\                            var fFn = globalThis.__capsurf_native_fetch || globalThis.fetch;
+            \\                            if (typeof fFn === "function") {
+            \\                              try { fFn(aHref); } catch (_eFetch) {}
+            \\                            }
+            \\                          }
+            \\                          return;
+            \\                        }
+            \\                        if (typeof origClick === "function") return origClick.call(aEl);
+            \\                      };
+            \\                    })(objAnchors[ai2]);
+            \\                  }
+            \\                  var objScripts = objDoc.querySelectorAll("script");
+            \\                  for (var si2 = 0; si2 < objScripts.length; si2++) {
+            \\                    var scCode = String(objScripts[si2].textContent || "");
+            \\                    if (scCode.trim()) {
+            \\                      try {
+            \\                        var objFn = new Function("window", "document", "location", scCode);
+            \\                        objFn.call(iframeEl._contentWindow || globalThis, iframeEl._contentWindow || globalThis, objDoc, (iframeEl._contentWindow && iframeEl._contentWindow.location) || globalThis.location);
+            \\                      } catch (_eObjSc) {}
+            \\                    }
+            \\                  }
+            \\                }
+            \\              }
+            \\            } catch (_eObjData) {}
+            \\          }
+            \\        }
+            \\      } catch (e) {}
             \\    }
             \\    if (iframeEl._contentWindow && allowScripts) {
             \\      try {
@@ -5077,9 +5155,55 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          }
             \\        }
             \\      } catch (e) {}
+            \\      var runAutoplayMedia = function () {
+            \\        try {
+            \\          if (!newDoc || typeof newDoc.querySelectorAll !== "function") return;
+            \\          var medias = newDoc.querySelectorAll("video[autoplay], audio[autoplay]");
+            \\          var iWin2 = iframeEl._contentWindow;
+            \\          for (var mi = 0; mi < medias.length; mi++) {
+            \\            var mEl = medias[mi];
+            \\            if (!mEl || mEl._capsurf_autoplay_fired) continue;
+            \\            mEl._capsurf_autoplay_fired = true;
+            \\            if (mEl.onplay == null && typeof mEl.getAttribute === "function") {
+            \\              var opv = mEl.getAttribute("onplay");
+            \\              if (typeof opv === "string" && opv) {
+            \\                try {
+            \\                  var opFn = new Function("window", "document", "event", "with(window){\n" + opv + "\n}");
+            \\                  (function (bfn) {
+            \\                    mEl.onplay = function (ev) {
+            \\                      var stk = globalThis.__capsurf_active_window_stack;
+            \\                      if (Array.isArray(stk) && iWin2) stk.push(iWin2);
+            \\                      try { return bfn.call(this, iWin2 || globalThis, newDoc, ev); }
+            \\                      finally { if (Array.isArray(stk) && iWin2) stk.pop(); }
+            \\                    };
+            \\                  })(opFn);
+            \\                } catch (_eOp) {}
+            \\              }
+            \\            }
+            \\            (function (targetMedia) {
+            \\              var firePlay = function () {
+            \\                try {
+            \\                  if (typeof targetMedia.play === "function") {
+            \\                    var pr = targetMedia.play();
+            \\                    if (pr && typeof pr.catch === "function") pr.catch(function () {});
+            \\                  } else if (typeof targetMedia.dispatchEvent === "function" && typeof Event === "function") {
+            \\                    targetMedia.dispatchEvent(new Event("play", { bubbles: false, cancelable: false }));
+            \\                  }
+            \\                } catch (_ePl) {}
+            \\              };
+            \\              if (typeof setTimeout === "function") setTimeout(firePlay, 0);
+            \\              else Promise.resolve().then(firePlay);
+            \\            })(mEl);
+            \\          }
+            \\        } catch (_eAp) {}
+            \\      };
             \\      if (typeof globalThis.__capsurf_executeIframeInlineScripts === "function") {
-            \\        return globalThis.__capsurf_executeIframeInlineScripts(iframeEl._contentWindow, newDoc, opts);
+            \\        return Promise.resolve(globalThis.__capsurf_executeIframeInlineScripts(iframeEl._contentWindow, newDoc, opts)).then(function (res) {
+            \\          runAutoplayMedia();
+            \\          return res;
+            \\        });
             \\      }
+            \\      runAutoplayMedia();
             \\    }
             \\  }
             \\  return Promise.resolve();
@@ -5391,16 +5515,18 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\          var isLazyAttr = false;
             \\          try { isLazyAttr = String((iframeEl.getAttribute && iframeEl.getAttribute("loading")) || "").toLowerCase() === "lazy"; } catch (_eLa) {}
             \\          var isDelayedUrl = /[?&]pipe=trickle\(/i.test(String(resolvedUrl || "")) || /slow\.py/i.test(String(resolvedUrl || ""));
+            \\          var isConnOrPopup = Boolean(iframeEl.isConnected || (iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView && iframeEl.ownerDocument.defaultView.opener && !iframeEl.ownerDocument.defaultView.closed));
             \\          if (docReady !== "complete" && !(isLazyAttr && isDelayedUrl)) {
-            \\            if (iframeEl.isConnected) {
+            \\            if (isConnOrPopup) {
             \\              globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\            }
             \\          } else if (typeof setTimeout === "function") {
             \\            setTimeout(function () {
-            \\              if (iframeEl._navSeq !== seq || !iframeEl.isConnected) return;
+            \\              var stillConn = Boolean(iframeEl.isConnected || (iframeEl.ownerDocument && iframeEl.ownerDocument.defaultView && iframeEl.ownerDocument.defaultView.opener && !iframeEl.ownerDocument.defaultView.closed));
+            \\              if (iframeEl._navSeq !== seq || !stillConn) return;
             \\              globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\            }, 0);
-            \\          } else if (iframeEl.isConnected) {
+            \\          } else if (isConnOrPopup) {
             \\            globalThis.__capsurf_fire_iframe_load(iframeEl);
             \\          }
             \\        });

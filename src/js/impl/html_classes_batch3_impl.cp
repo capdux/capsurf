@@ -3633,19 +3633,51 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
 
     const type_v = callGetAttribute(ctx, this_val, "type");
     defer JS_FreeValue(ctx, type_v);
-    if (type_v.tag != JS_TAG_STRING) return jsNull();
-    let type_len: usize = 0;
-    const type_c = JS_ToCStringLen2(ctx, &type_len, type_v, 0);
-    if (type_c == null) return jsNull();
-    defer JS_FreeCString(ctx, type_c);
-    const trimmed = std.mem.trim(u8, unsafe { type_c.?[0..type_len] }, " \t\r\n");
-    const semi = std.mem.indexOfScalar(u8, trimmed, ';') ?? trimmed.len;
-    const mime = std.mem.trim(u8, trimmed[0..semi], " \t\r\n");
-    const is_doc_mime = std.ascii.eqlIgnoreCase(mime, "text/html") ||
-        std.ascii.eqlIgnoreCase(mime, "application/xhtml+xml") ||
-        std.ascii.eqlIgnoreCase(mime, "image/svg+xml") ||
-        std.ascii.eqlIgnoreCase(mime, "application/xml") ||
-        std.ascii.eqlIgnoreCase(mime, "text/xml");
+    let is_doc_mime = false;
+    if (type_v.tag == JS_TAG_STRING) {
+        let type_len: usize = 0;
+        const type_c = JS_ToCStringLen2(ctx, &type_len, type_v, 0);
+        if (type_c != null) {
+            defer JS_FreeCString(ctx, type_c);
+            const trimmed = std.mem.trim(u8, unsafe { type_c.?[0..type_len] }, " \t\r\n");
+            const semi = std.mem.indexOfScalar(u8, trimmed, ';') ?? trimmed.len;
+            const mime = std.mem.trim(u8, trimmed[0..semi], " \t\r\n");
+            if (mime.len > 0) {
+                is_doc_mime = std.ascii.eqlIgnoreCase(mime, "text/html") ||
+                    std.ascii.eqlIgnoreCase(mime, "application/xhtml+xml") ||
+                    std.ascii.eqlIgnoreCase(mime, "image/svg+xml") ||
+                    std.ascii.eqlIgnoreCase(mime, "application/xml") ||
+                    std.ascii.eqlIgnoreCase(mime, "text/xml");
+                if (!is_doc_mime) return jsNull();
+            }
+        }
+    }
+    if (!is_doc_mime) {
+        const q_pos = std.mem.indexOfScalar(u8, src_s, '?') ?? src_s.len;
+        const h_pos = std.mem.indexOfScalar(u8, src_s[0..q_pos], '#') ?? q_pos;
+        const path_s = src_s[0..h_pos];
+        if (path_s.len >= 4 && std.ascii.eqlIgnoreCase(path_s[path_s.len - 4 ..], ".svg")) {
+            is_doc_mime = true;
+        } else if (path_s.len >= 5 && std.ascii.eqlIgnoreCase(path_s[path_s.len - 5 ..], ".html")) {
+            is_doc_mime = true;
+        } else if (path_s.len >= 4 && std.ascii.eqlIgnoreCase(path_s[path_s.len - 4 ..], ".htm")) {
+            is_doc_mime = true;
+        } else if (path_s.len >= 6 && std.ascii.eqlIgnoreCase(path_s[path_s.len - 6 ..], ".xhtml")) {
+            is_doc_mime = true;
+        } else if (path_s.len >= 4 && std.ascii.eqlIgnoreCase(path_s[path_s.len - 4 ..], ".xml")) {
+            is_doc_mime = true;
+        } else if (src_s.len >= 18 && std.ascii.eqlIgnoreCase(src_s[0..18], "data:image/svg+xml")) {
+            is_doc_mime = true;
+        } else if (src_s.len >= 14 && std.ascii.eqlIgnoreCase(src_s[0..14], "data:text/html")) {
+            is_doc_mime = true;
+        } else if (src_s.len >= 26 && std.ascii.eqlIgnoreCase(src_s[0..26], "data:application/xhtml+xml")) {
+            is_doc_mime = true;
+        } else if (src_s.len >= 20 && std.ascii.eqlIgnoreCase(src_s[0..20], "data:application/xml")) {
+            is_doc_mime = true;
+        } else if (src_s.len >= 13 && std.ascii.eqlIgnoreCase(src_s[0..13], "data:text/xml")) {
+            is_doc_mime = true;
+        }
+    }
     if (!is_doc_mime) return jsNull();
 
     const g = JS_GetGlobalObject(ctx);
@@ -3662,12 +3694,48 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     return cw;
 }
 
+fn b3IsCrossDomainDoc(ctx: *JSContext, elem: JSValue, target_doc: JSValue): bool {
+    const owner_doc = unsafe { JS_GetPropertyStr(ctx, elem, "ownerDocument") };
+    defer JS_FreeValue(ctx, owner_doc);
+    if (owner_doc.tag != JS_TAG_OBJECT) return false;
+    const od_set_v = unsafe { JS_GetPropertyStr(ctx, owner_doc, "_capsurf_domain_set") };
+    const wd_set_v = unsafe { JS_GetPropertyStr(ctx, target_doc, "_capsurf_domain_set") };
+    const od_set = JS_ToBool(ctx, od_set_v) > 0;
+    const wd_set = JS_ToBool(ctx, wd_set_v) > 0;
+    JS_FreeValue(ctx, od_set_v);
+    JS_FreeValue(ctx, wd_set_v);
+    if (od_set != wd_set) return true;
+    if (od_set && wd_set) {
+        const od_dv = unsafe { JS_GetPropertyStr(ctx, owner_doc, "_capsurf_domain") };
+        defer JS_FreeValue(ctx, od_dv);
+        const wd_dv = unsafe { JS_GetPropertyStr(ctx, target_doc, "_capsurf_domain") };
+        defer JS_FreeValue(ctx, wd_dv);
+        if (od_dv.tag != JS_TAG_STRING || wd_dv.tag != JS_TAG_STRING) return true;
+        let od_len: usize = 0;
+        let wd_len: usize = 0;
+        const od_c = JS_ToCStringLen2(ctx, &od_len, od_dv, 0);
+        if (od_c == null) return true;
+        defer JS_FreeCString(ctx, od_c);
+        const wd_c = JS_ToCStringLen2(ctx, &wd_len, wd_dv, 0);
+        if (wd_c == null) return true;
+        defer JS_FreeCString(ctx, wd_c);
+        if (!std.mem.eql(u8, unsafe { od_c.?[0..od_len] }, unsafe { wd_c.?[0..wd_len] })) return true;
+    }
+    return false;
+}
+
 @c fn qjs_embed_get_svg_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     if (this_val.tag != JS_TAG_OBJECT) return jsNull();
     const cached_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentDocument") };
-    if (cached_doc.tag == JS_TAG_OBJECT) return cached_doc;
+    if (cached_doc.tag == JS_TAG_OBJECT) {
+        if (b3IsCrossDomainDoc(ctx, this_val, cached_doc)) {
+            JS_FreeValue(ctx, cached_doc);
+            return jsNull();
+        }
+        return cached_doc;
+    }
     JS_FreeValue(ctx, cached_doc);
     const cw = qjs_embed_content_window_get(ctx, this_val, argc, argv);
     defer JS_FreeValue(ctx, cw);
@@ -3677,7 +3745,13 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
         JS_FreeValue(ctx, JS_GetException(ctx));
         return jsNull();
     }
-    if (doc.tag == JS_TAG_OBJECT) return doc;
+    if (doc.tag == JS_TAG_OBJECT) {
+        if (b3IsCrossDomainDoc(ctx, this_val, doc)) {
+            JS_FreeValue(ctx, doc);
+            return jsNull();
+        }
+        return doc;
+    }
     JS_FreeValue(ctx, doc);
     return jsNull();
 }

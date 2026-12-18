@@ -3261,6 +3261,31 @@ fn wtgIsCallerSandboxedForTopNav(ctx: *JSContext, global: JSValue, target_win: J
                     allow_top_nav = false;
                 }
                 JS_FreeValue(ctx, sb_val);
+            } else {
+                let csp_sb = unsafe { JS_GetPropertyStr(ctx, fe, "_cspSandbox") };
+                if (jsIsNull(csp_sb) || jsIsUndefined(csp_sb)) {
+                    JS_FreeValue(ctx, csp_sb);
+                    csp_sb = jsUndefined();
+                    const cdoc = unsafe { JS_GetPropertyStr(ctx, cur, "document") };
+                    if (wtgIsObj(cdoc)) {
+                        csp_sb = unsafe { JS_GetPropertyStr(ctx, cdoc, "_cspSandbox") };
+                    }
+                    JS_FreeValue(ctx, cdoc);
+                }
+                if (!jsIsNull(csp_sb) && !jsIsUndefined(csp_sb)) {
+                    saw_sandbox = true;
+                    const alloc = std.heap.c_allocator;
+                    const sb_s = wtgToSlice(ctx, alloc, csp_sb);
+                    const has_atn = wtgSandboxHasToken(sb_s, "allow-top-navigation");
+                    const has_atn_ua = wtgSandboxHasToken(sb_s, "allow-top-navigation-by-user-activation");
+                    alloc.free(sb_s);
+                    if (!has_atn) {
+                        if (!has_atn_ua || !wtgHasUserActivation(ctx, global, caller_win, fe)) {
+                            allow_top_nav = false;
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, csp_sb);
             }
         }
         JS_FreeValue(ctx, fe);
@@ -3439,6 +3464,53 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     return jsUndefined();
 }
 
+fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u8): bool {
+    if (!wtgIsObj(caller_win)) return true;
+    const fe = wtgGetInternalFrameElement(ctx, caller_win);
+    defer JS_FreeValue(ctx, fe);
+    if (!wtgIsObj(fe)) return true;
+    let has_sb = false;
+    const hsa = unsafe { JS_GetPropertyStr(ctx, fe, "hasAttribute") };
+    if (JS_IsFunction(ctx, hsa)) {
+        const sn = jsNewString(ctx, "sandbox");
+        const h_args: [1]JSValue = [ sn ];
+        const hv = unsafe { JS_Call(ctx, hsa, fe, 1, @ptrCast(&h_args[0])) };
+        JS_FreeValue(ctx, sn);
+        if (jsIsException(hv)) {
+            wtgClearExc(ctx);
+        } else {
+            has_sb = jsToBool(ctx, hv);
+            JS_FreeValue(ctx, hv);
+        }
+    }
+    JS_FreeValue(ctx, hsa);
+    if (!has_sb) return true;
+
+    let sb_val = jsUndefined();
+    const ga_fn = unsafe { JS_GetPropertyStr(ctx, fe, "getAttribute") };
+    if (JS_IsFunction(ctx, ga_fn)) {
+        const sn = jsNewString(ctx, "sandbox");
+        const g_args: [1]JSValue = [ sn ];
+        sb_val = unsafe { JS_Call(ctx, ga_fn, fe, 1, @ptrCast(&g_args[0])) };
+        JS_FreeValue(ctx, sn);
+        if (jsIsException(sb_val)) {
+            wtgClearExc(ctx);
+            sb_val = jsUndefined();
+        }
+    }
+    JS_FreeValue(ctx, ga_fn);
+    if (jsIsNull(sb_val) || jsIsUndefined(sb_val)) {
+        JS_FreeValue(ctx, sb_val);
+        return false;
+    }
+    const alloc = std.heap.c_allocator;
+    const sb_s = wtgToSlice(ctx, alloc, sb_val);
+    const allowed = wtgSandboxHasToken(sb_s, token);
+    alloc.free(sb_s);
+    JS_FreeValue(ctx, sb_val);
+    return allowed;
+}
+
 @c fn wtgWindowOpen(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -3517,6 +3589,42 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
         alloc.free(fs);
     }
 
+    let caller_win = JS_DupValue(ctx, global);
+    let picked_caller = false;
+    if (wtgIsObj(this_val) && !wtgSameObj(this_val, global)) {
+        const pm_prop = unsafe { JS_GetPropertyStr(ctx, this_val, "postMessage") };
+        if (JS_IsFunction(ctx, pm_prop)) {
+            JS_FreeValue(ctx, caller_win);
+            caller_win = JS_DupValue(ctx, this_val);
+            picked_caller = true;
+        }
+        JS_FreeValue(ctx, pm_prop);
+    }
+    if (!picked_caller) {
+        const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+        if (JS_IsArray(stk)) {
+            const lv = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+            let slen: i32 = 0;
+            * = JS_ToInt32(ctx, &slen, lv);
+            JS_FreeValue(ctx, lv);
+            if (slen > 0) {
+                const top_w = JS_GetPropertyUint32(ctx, stk, @intCast(slen - 1));
+                if (wtgIsObj(top_w)) {
+                    JS_FreeValue(ctx, caller_win);
+                    caller_win = top_w;
+                } else {
+                    JS_FreeValue(ctx, top_w);
+                }
+            }
+        }
+        JS_FreeValue(ctx, stk);
+    }
+    defer JS_FreeValue(ctx, caller_win);
+
+    if (!wtgCallerSandboxAllows(ctx, caller_win, "allow-popups")) {
+        return jsNull();
+    }
+
     const noop_val = jsInt(if (is_noopener) 1 else 0);
     let op_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_open_popup") };
     if (JS_IsFunction(ctx, op_fn)) {
@@ -3537,6 +3645,27 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
         JS_FreeValue(ctx, gt);
     }
     JS_FreeValue(ctx, op_fn);
+
+    {
+        const alloc_dl = std.heap.c_allocator;
+        const dl_url = wtgToSlice(ctx, alloc_dl, full_url);
+        const is_dl_py = std.mem.indexOf(u8, dl_url, "download_stash.py") != null;
+        alloc_dl.free(dl_url);
+        if (is_dl_py && wtgCallerSandboxAllows(ctx, caller_win, "allow-downloads")) {
+            let fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_native_fetch") };
+            if (!JS_IsFunction(ctx, fetch_fn)) {
+                JS_FreeValue(ctx, fetch_fn);
+                fetch_fn = unsafe { JS_GetPropertyStr(ctx, global, "fetch") };
+            }
+            if (JS_IsFunction(ctx, fetch_fn)) {
+                const f_args: [1]JSValue = [ full_url ];
+                const fr = unsafe { JS_Call(ctx, fetch_fn, global, 1, @ptrCast(&f_args[0])) };
+                if (jsIsException(fr)) wtgClearExc(ctx);
+                JS_FreeValue(ctx, fr);
+            }
+            JS_FreeValue(ctx, fetch_fn);
+        }
+    }
 
     if (is_noopener) return jsNull();
 
@@ -3611,19 +3740,16 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     const popup_listeners = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, popup_listeners);
 
-    let caller_win = global;
-    if (wtgIsObj(this_val)) {
-        const pm_prop = unsafe { JS_GetPropertyStr(ctx, this_val, "postMessage") };
-        if (JS_IsFunction(ctx, pm_prop)) {
-            caller_win = this_val;
-        }
-        JS_FreeValue(ctx, pm_prop);
-    }
-
     const popup_opaque_sandbox = wtgShouldPopupInheritOpaqueSandbox(ctx, caller_win);
     const popup_win = JS_NewObject(ctx);
     unsafe {
         * = JS_SetPropertyStr(ctx, popup_win, "_opaqueSandbox", jsBool(popup_opaque_sandbox));
+        * = JS_SetPropertyStr(ctx, popup_win, "onmessage", jsNull());
+        * = JS_SetPropertyStr(ctx, popup_win, "onload", jsNull());
+        * = JS_SetPropertyStr(ctx, popup_win, "onbeforeunload", jsNull());
+        * = JS_SetPropertyStr(ctx, popup_win, "onunload", jsNull());
+        * = JS_SetPropertyStr(ctx, popup_win, "onhashchange", jsNull());
+        * = JS_SetPropertyStr(ctx, popup_win, "onerror", jsNull());
     }
     if (popup_opaque_sandbox) {
         unsafe { * = JS_SetPropertyStr(ctx, popup_win, "origin", jsNewString(ctx, "null")); }
@@ -8205,18 +8331,25 @@ fn wtgGrantTransientUserActivation(ctx: *JSContext, global: JSValue, target_win:
             }
         }
         wtgGrantTransientUserActivation(ctx, global, ua_win);
+        let trusted_failed = false;
         if (wtgIsObj(hit)) {
             let ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MouseEvent") };
             if (!JS_IsFunction(ctx, ev_ctor)) {
                 JS_FreeValue(ctx, ev_ctor);
                 ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
             }
+            let ptr_ctor = unsafe { JS_GetPropertyStr(ctx, global, "PointerEvent") };
+            if (!JS_IsFunction(ctx, ptr_ctor)) {
+                JS_FreeValue(ctx, ptr_ctor);
+                ptr_ctor = JS_DupValue(ctx, ev_ctor);
+            }
             const tdisp = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_dispatchTrustedEvent") };
-            if (JS_IsFunction(ctx, ev_ctor) && JS_IsFunction(ctx, tdisp)) {
+            if (JS_IsFunction(ctx, ev_ctor)) {
                 let phase: usize = 0;
-                while (phase < 2) : (phase += 1) {
-                    const ev_name: []const u8 = if (phase == 0) "mousedown" else "mouseup";
-                    const btns: i32 = if (phase == 0) 1 else 0;
+                while (phase < 4) : (phase += 1) {
+                    const ev_name: []const u8 = if (phase == 0) "pointerdown" else if (phase == 1) "mousedown" else if (phase == 2) "pointerup" else "mouseup";
+                    const btns: i32 = if (phase < 2) 1 else 0;
+                    const use_ctor = if (phase == 0 || phase == 2) ptr_ctor else ev_ctor;
                     const init_obj = JS_NewObject(ctx);
                     unsafe {
                         * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
@@ -8231,24 +8364,77 @@ fn wtgGrantTransientUserActivation(ctx: *JSContext, global: JSValue, target_win:
                     }
                     const ename = jsNewString(ctx, ev_name);
                     const e_args: [2]JSValue = [ ename, init_obj ];
-                    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&e_args[0])) };
+                    const ev = unsafe { JS_CallConstructor(ctx, use_ctor, 2, @ptrCast(&e_args[0])) };
                     JS_FreeValue(ctx, ename);
                     JS_FreeValue(ctx, init_obj);
                     if (!jsIsException(ev)) {
-                        const d_args: [2]JSValue = [ hit, ev ];
-                        const r = unsafe { JS_Call(ctx, tdisp, global, 2, @ptrCast(&d_args[0])) };
-                        if (jsIsException(r)) wtgClearExc(ctx);
-                        JS_FreeValue(ctx, r);
+                        let dispatched = false;
+                        if (JS_IsFunction(ctx, tdisp) && !trusted_failed) {
+                            const d_args: [2]JSValue = [ hit, ev ];
+                            const r = unsafe { JS_Call(ctx, tdisp, global, 2, @ptrCast(&d_args[0])) };
+                            if (jsIsException(r)) {
+                                wtgClearExc(ctx);
+                                trusted_failed = true;
+                            } else {
+                                dispatched = true;
+                            }
+                            JS_FreeValue(ctx, r);
+                        }
+                        if (!dispatched) {
+                            const disp_fn = unsafe { JS_GetPropertyStr(ctx, hit, "dispatchEvent") };
+                            if (JS_IsFunction(ctx, disp_fn)) {
+                                const d_args: [1]JSValue = [ ev ];
+                                const r = unsafe { JS_Call(ctx, disp_fn, hit, 1, @ptrCast(&d_args[0])) };
+                                if (jsIsException(r)) wtgClearExc(ctx);
+                                JS_FreeValue(ctx, r);
+                            }
+                            JS_FreeValue(ctx, disp_fn);
+                        }
                     } else {
                         wtgClearExc(ctx);
                     }
                     JS_FreeValue(ctx, ev);
                 }
+                if (trusted_failed) {
+                    const init_c = JS_NewObject(ctx);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, init_c, "bubbles", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, init_c, "cancelable", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, init_c, "composed", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, init_c, "view", JS_DupValue(ctx, ua_win));
+                        * = JS_SetPropertyStr(ctx, init_c, "detail", jsInt(1));
+                        * = JS_SetPropertyStr(ctx, init_c, "button", jsInt(0));
+                        * = JS_SetPropertyStr(ctx, init_c, "clientX", jsFloat(x_val));
+                        * = JS_SetPropertyStr(ctx, init_c, "clientY", jsFloat(y_val));
+                    }
+                    const cname = jsNewString(ctx, "click");
+                    const c_args: [2]JSValue = [ cname, init_c ];
+                    const cev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&c_args[0])) };
+                    JS_FreeValue(ctx, cname);
+                    JS_FreeValue(ctx, init_c);
+                    if (!jsIsException(cev)) {
+                        const disp_fn = unsafe { JS_GetPropertyStr(ctx, hit, "dispatchEvent") };
+                        if (JS_IsFunction(ctx, disp_fn)) {
+                            const d_args: [1]JSValue = [ cev ];
+                            const r = unsafe { JS_Call(ctx, disp_fn, hit, 1, @ptrCast(&d_args[0])) };
+                            if (jsIsException(r)) wtgClearExc(ctx);
+                            JS_FreeValue(ctx, r);
+                        }
+                        JS_FreeValue(ctx, disp_fn);
+                    } else {
+                        wtgClearExc(ctx);
+                    }
+                    JS_FreeValue(ctx, cev);
+                }
             }
             JS_FreeValue(ctx, tdisp);
+            JS_FreeValue(ctx, ptr_ctor);
             JS_FreeValue(ctx, ev_ctor);
         }
         JS_FreeValue(ctx, ua_win);
+        if (trusted_failed) {
+            return wtgPromiseResolve(ctx, global, jsUndefined());
+        }
         const args: [2]JSValue = [ element, coords ];
         return unsafe { JS_Call(ctx, orig_click, this_val, 2, @ptrCast(&args[0])) };
     }

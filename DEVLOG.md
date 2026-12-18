@@ -395,3 +395,7 @@
 ### Phase 1826 (2026-12-18): Mega-Wave +12 PASS (`10,786/11,795 = 91.45%`, `FAIL = 1,009`)
 - **Editing (`editing_modelcontext_impl.cp`)**：`listNormalizeSublistsForRange` 仅规范化跨选区的 `<li>` 子列表，`insertorderedlist?1-1000` & `insertunorderedlist?1-1000` 双 1000/1000 PASS；全新实现 `performInsertHorizontalRule` 一举拿下 `inserthorizontalrule.html` 1348/1348 全绿；`insertlinebreak?1-1000` 飙升至 987/1000（差 13 项）。
 - **Iframe (`html_image_iframe_impl.cp`, `window_tail_globals_impl.cp`)**：Popup `location.href` accessor + Proxy `__capsurf_raw_win` 解包 + 主 `window.navigation` + `iframe.contentWindow.history` `popstate` + `docReady !== "complete" && !(isLazyAttr && isDelayedUrl)` 精准时序，一次斩获 `the-iframe-element/` +9 PASS 且 `iframe-loading-lazy-load-event.html` 保持 2/2 0 回归。
+
+### Phase 1827 (2026-12-18): Milestone `10,790` (`91.48%`, `FAIL = 1,005`) — `the-iframe-element` 141/152 + `inserthtml`/`insertlinebreak` 临门一脚
+- **Iframe (`html_classes_batch3_impl.cp`, `window_tail_globals_impl.cp`, `html_image_iframe_impl.cp`)**：斩获 `cross-origin-to-whom`、`iframe_sandbox_allow_top_navigation-2`、`iframe_sandbox_window_open_download_allow_downloads`、`move-node-local-root-events-still-fire` (+4 PASS)。初测出现 3 处回归（`wtgIsCallerSandboxedForTopNav` 尾返回误拦 popup 导航，及 `<object>` 锚点 `!allowDownloads` 回落 `origClick`），两处 1 行修复后全部恢复 0 回归。
+- **Editing (`editing_modelcontext_impl.cp`)**：`inserthtml.html` 飙升至 1559/1565（+253，差 6 项）、`insertlinebreak?1-1000` 997/1000（差 3 项）、`?1001-last` 686/691（差 5 项），留待 Phase 1828 一举收割 3 满分击穿 `FAIL < 1,000`！
