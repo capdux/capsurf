@@ -405,6 +405,62 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
     return true;
 }
 
+fn isHtmlDocumentJs(ctx: *JSContext, el: JSValue): bool {
+    if (el.tag != JS_TAG_OBJECT) return true;
+    const alloc = std.heap.c_allocator;
+    const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
+    defer JS_FreeValue(ctx, od);
+    if (od.tag == JS_TAG_OBJECT) {
+        const ct = JS_GetPropertyStr(ctx, od, "contentType");
+        defer JS_FreeValue(ctx, ct);
+        if (ct_s := jsValToAllocSlice(ctx, ct, alloc)) {
+            defer alloc.free(ct_s);
+            return std.mem.eql(u8, ct_s, "text/html");
+        }
+    }
+    return true;
+}
+
+fn resolveAttrListNamespaces(ctx: *JSContext, el: JSValue) {
+    if (el.tag != JS_TAG_OBJECT) return;
+    const resolved_v = JS_GetPropertyStr(ctx, el, "_attrNsResolved");
+    const is_resolved = JS_ToBool(ctx, resolved_v) > 0;
+    JS_FreeValue(ctx, resolved_v);
+    if (is_resolved) return;
+
+    * = JS_SetPropertyStr(ctx, el, "_attrNsResolved", jsBool(true));
+    if (isHtmlDocumentJs(ctx, el)) return;
+
+    const attr_list = JS_GetPropertyStr(ctx, el, "_attrList");
+    defer JS_FreeValue(ctx, attr_list);
+    if (!JS_IsArray(attr_list)) return;
+
+    const len = getArrayLen(ctx, attr_list);
+    let i: u32 = 0;
+    while (i < len) : (i += 1) {
+        const item = JS_GetPropertyUint32(ctx, attr_list, i);
+        if (item.tag == JS_TAG_OBJECT) {
+            const item_ns = JS_GetPropertyStr(ctx, item, "namespaceURI");
+            if (jsIsNull(item_ns) || jsIsUndefined(item_ns)) {
+                const item_pfx = JS_GetPropertyStr(ctx, item, "prefix");
+                if (item_pfx.tag == JS_TAG_STRING) {
+                    const ns_res = callMethod1(ctx, el, "lookupNamespaceURI", item_pfx);
+                    if (jsIsException(ns_res)) {
+                        clearPendingException(ctx);
+                    } else if (ns_res.tag == JS_TAG_STRING) {
+                        * = JS_SetPropertyStr(ctx, item, "namespaceURI", ns_res);
+                    } else {
+                        JS_FreeValue(ctx, ns_res);
+                    }
+                }
+                JS_FreeValue(ctx, item_pfx);
+            }
+            JS_FreeValue(ctx, item_ns);
+        }
+        JS_FreeValue(ctx, item);
+    }
+}
+
 fn ensureAttrsSynced(ctx: *JSContext, el: JSValue) {
     const attrs = JS_GetPropertyStr(ctx, el, "_attrs");
     const has_attrs = attrs.tag == JS_TAG_OBJECT;
@@ -414,6 +470,7 @@ fn ensureAttrsSynced(ctx: *JSContext, el: JSValue) {
         if (jsIsException(res)) clearPendingException(ctx);
         JS_FreeValue(ctx, res);
     }
+    resolveAttrListNamespaces(ctx, el);
 }
 
 fn ecGetOrCreateGlobalWeakMap(ctx: *JSContext, prop_name: [*c]const u8): JSValue {
@@ -1429,6 +1486,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
     JS_FreeValue(ctx, attrs);
 
+    bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+    bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
+    if (ns_str == null && std.ascii.eqlIgnoreCase(qname, "style")) {
+        bumpGlobalEpoch(ctx, "__capsurf_inlineStyleEpoch");
+        * = JS_SetPropertyStr(ctx, this_val, "_displayNone", jsBool(isDisplayNoneCss(val_str)));
+        * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
+    }
+
     if (std.ascii.eqlIgnoreCase(qname, "async") || std.ascii.eqlIgnoreCase(local_name, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);
     }
@@ -1452,6 +1517,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     syncAttributesMap(ctx, this_val);
     notifyAttrMutation(ctx, this_val, local_js, ns_js, old_val);
     notifyCeAttrChanged(ctx, this_val, local_js, old_val, val_js, ns_js);
+    if (ns_str == null && (std.mem.eql(u8, qname, "class") || std.mem.eql(u8, qname, "style"))) {
+        callGlobal1(ctx, "__capsurf_notifyCssStyleChange", this_val);
+    }
     JS_FreeValue(ctx, old_val);
     return jsUndefined();
 }
@@ -1543,6 +1611,14 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         JS_FreeValue(ctx, loc_js);
     }
     JS_FreeValue(ctx, attrs);
+
+    bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
+    bumpGlobalEpoch(ctx, "__capsurf_domMutationEpoch");
+    if (ns_str == null && std.ascii.eqlIgnoreCase(loc_raw, "style")) {
+        bumpGlobalEpoch(ctx, "__capsurf_inlineStyleEpoch");
+        * = JS_SetPropertyStr(ctx, this_val, "_displayNone", jsBool(false));
+        * = JS_SetPropertyStr(ctx, this_val, "_styleCascadeText", jsUndefined());
+    }
 
     if (std.mem.eql(u8, loc_raw, "async")) {
         callGlobal1(ctx, "__capsurf_clearScriptForceAsync", this_val);

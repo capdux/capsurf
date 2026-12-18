@@ -809,3 +809,11 @@
 - **目标**：加固 `whpSyncNamedGlobalsImpl` 规范索引与 `name` 属性注册顺序及双侧窗口同步。
 - **关键修复**：`src/js/impl/window_hit_pointer_impl.cp` 先注册全部索引键再注册 `name`，消除数字 `name` 抢占索引风险；`need_target` 与 `need_win` 独立判定安装。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,051 / 11,795 = 93.7%`（`FAIL = 744`，Subtests PASS `1,652,807`）**。
+
+### Phase 1890 (2026-12-19)
+- **目标**：补齐 XHTML/XML 命名空间属性读写与失效通知、ShadowRoot 动态插入自定义元素连接升级与 `augmentFrameWindow` 跨域防护。
+- **关键修复**：
+  - `src/js/dom_binding.cp` & `element_core_impl.cp`：新增 `hasAttributeNS`、祖先 `xmlns:<prefix>` 查找与 `resolveAttrListNamespaces`，打通 `setAttributeNS` 样式失效链路。
+  - `src/js/impl/node_dom_core_impl.cp`：在 `_ownerFragment` 误判之前记录连接状态并补调 `notifyConnectedCustomElementsHelper`。
+  - `src/eval/wpt_native_runner.cp`：加固 `augmentFrameWindow` 跨域 `Proxy` 访问与 `__capsurfSyncWptFrames`。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,051 / 11,795 = 93.7%`（`FAIL = 744`，Subtests PASS `1,652,806`）**。

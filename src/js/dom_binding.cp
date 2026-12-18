@@ -1036,6 +1036,8 @@ fn setNodeText(doc: *Document, node_id: NodeId, text: []const u8) {
         const item_obj = JS_NewObject(ctx);
         * = JS_SetPropertyStr(ctx, item_obj, "name", jsNewString(ctx, node.attrs[i].name));
         * = JS_SetPropertyStr(ctx, item_obj, "value", jsNewString(ctx, node.attrs[i].value));
+        const ns_js = if (node.attrs[i].namespace.len > 0) jsNewString(ctx, node.attrs[i].namespace) else jsNull();
+        * = JS_SetPropertyStr(ctx, item_obj, "namespace", ns_js);
         * = JS_SetPropertyUint32(ctx, arr, @intCast(i), item_obj);
     }
     return arr;
@@ -5434,6 +5436,55 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     return arr;
 }
 
+fn bumpDomMutationEpoch(ctx: *JSContext) {
+    const global_obj = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global_obj);
+    const ep_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_domMutationEpoch");
+    defer JS_FreeValue(ctx, ep_val);
+    let ep: i32 = 0;
+    * = JS_ToInt32(ctx, &ep, ep_val);
+    * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_domMutationEpoch", jsInt(ep + 1));
+}
+
+fn matchesXmlnsPrefixOnAncestors(doc: *Document, node_id: NodeId, prefix: []const u8, target_ns: []const u8): bool {
+    if (prefix.len == 0 || target_ns.len == 0) return false;
+    let cur_id = node_id;
+    let depth: usize = 0;
+    while (cur_id != NULL_NODE && @as(usize, cur_id) < doc.nodes.items.len && depth < 64) : (depth += 1) {
+        const n = &doc.nodes.items[@as(usize, cur_id)];
+        if (n.node_type == NodeType.Element) {
+            let ai: usize = 0;
+            while (ai < n.attr_count) : (ai += 1) {
+                const aname = n.attrs[ai].name;
+                if (aname.len == 6 + prefix.len && std.mem.startsWith(u8, aname, "xmlns:") && std.mem.eql(u8, aname[6..], prefix)) {
+                    return std.mem.eql(u8, n.attrs[ai].value, target_ns);
+                }
+            }
+        }
+        cur_id = n.parent;
+    }
+    return false;
+}
+
+fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8, local_name: []const u8): usize? {
+    if (ns.len == 0) return null;
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return null;
+    const node = &doc.nodes.items[@as(usize, node_id)];
+    let i: usize = 0;
+    while (i < node.attr_count) : (i += 1) {
+        if (node.attrs[i].namespace.len > 0) continue;
+        const aname = node.attrs[i].name;
+        if (colon := std.mem.indexOfScalar(u8, aname, ':')) {
+            const pfx = aname[0..colon];
+            const loc = aname[colon + 1 ..];
+            if (std.mem.eql(u8, loc, local_name) && matchesXmlnsPrefixOnAncestors(doc, node_id, pfx, ns)) {
+                return i;
+            }
+        }
+    }
+    return null;
+}
+
 @c fn js_element_get_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 2) return jsNull();
     const ptr = JS_GetOpaque(this_val, g_element_class_id);
@@ -5456,7 +5507,42 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     if (val := el.dom_ctx.doc.getAttributeNS(el.node_id, ns, local_name)) {
         return jsNewString(ctx, val);
     }
+    if (ns.len > 0) {
+        if (idx := findAttrIndexByAncestorXmlns(el.dom_ctx.doc, el.node_id, ns, local_name)) {
+            return jsNewString(ctx, el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].attrs[idx].value);
+        }
+    }
     return jsNull();
+}
+
+@c fn js_element_has_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (argc < 2) return jsFalse();
+    const ptr = JS_GetOpaque(this_val, g_element_class_id);
+    if (ptr == null) return jsFalse();
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+
+    let ns: []const u8 = "";
+    let free_ns = false;
+    if (unsafe { argv[0] }.tag != JS_TAG_NULL && unsafe { argv[0] }.tag != JS_TAG_UNDEFINED) {
+        ns = jsToSlice(ctx, unsafe { argv[0] });
+        free_ns = true;
+    }
+    defer {
+        if (free_ns) std.heap.page_allocator.free(ns);
+    }
+
+    const local_name = jsToSlice(ctx, unsafe { argv[1] });
+    defer std.heap.page_allocator.free(local_name);
+
+    if (el.dom_ctx.doc.getAttributeNS(el.node_id, ns, local_name) != null) {
+        return jsTrue();
+    }
+    if (ns.len > 0) {
+        if (findAttrIndexByAncestorXmlns(el.dom_ctx.doc, el.node_id, ns, local_name) != null) {
+            return jsTrue();
+        }
+    }
+    return jsFalse();
 }
 
 @c fn js_element_set_attribute_ns(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -5488,6 +5574,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     el.dom_ctx.doc.setAttributeNS(el.node_id, ns_dup, qname_dup, val_dup);
     el.dom_ctx.recordAttrModified(el.node_id, qname_dup, val_dup);
     el.dom_ctx.layout_dirty = true;
+    bumpDomMutationEpoch(ctx);
     return jsUndefined();
 }
 
@@ -5510,8 +5597,18 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const local_name = jsToSlice(ctx, unsafe { argv[1] });
     defer std.heap.page_allocator.free(local_name);
 
-    if (el.dom_ctx.doc.removeAttributeNS(el.node_id, ns, local_name)) {
+    let removed = el.dom_ctx.doc.removeAttributeNS(el.node_id, ns, local_name);
+    if (!removed && ns.len > 0) {
+        if (idx := findAttrIndexByAncestorXmlns(el.dom_ctx.doc, el.node_id, ns, local_name)) {
+            const qname = el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].attrs[idx].name;
+            const qname_dup = el.dom_ctx.doc.allocString(qname) catch qname;
+            removed = el.dom_ctx.doc.removeAttribute(el.node_id, qname_dup);
+        }
+    }
+    if (removed) {
         el.dom_ctx.recordAttrRemoved(el.node_id, local_name);
+        el.dom_ctx.layout_dirty = true;
+        bumpDomMutationEpoch(ctx);
     }
     return jsUndefined();
 }
@@ -7120,6 +7217,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, el_proto, "getAttributeNS", js_element_get_attribute_ns, 2);
     defineMethod(raw_ctx, el_proto, "setAttributeNS", js_element_set_attribute_ns, 3);
     defineMethod(raw_ctx, el_proto, "removeAttributeNS", js_element_remove_attribute_ns, 2);
+    defineMethod(raw_ctx, el_proto, "hasAttributeNS", js_element_has_attribute_ns, 2);
     defineMethod(raw_ctx, el_proto, "cloneNode", js_element_clone_node, 1);
     defineMethod(raw_ctx, el_proto, "_getRawAttrs", js_element_get_raw_attrs, 0);
     defineMethod(raw_ctx, el_proto, "appendChild", js_element_append_child, 1);

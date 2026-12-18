@@ -944,3 +944,11 @@
 ## Phase 1889 (2026-12-19) — **93.7% (`11,051 / 11,795`, `FAIL = 744`, 0 reg)**
 - `src/js/impl/window_hit_pointer_impl.cp`:
   - Split `whpSyncNamedGlobalsImpl` into two passes so canonical numeric frame indices (`0..len-1`) are registered before iframe `name` attributes, and decoupled `win_target` vs `win` property installation checks.
+
+## Phase 1890 (2026-12-19) — **93.7% (`11,051 / 11,795`, `FAIL = 744`, 0 reg)**
+- `src/js/dom_binding.cp` & `src/js/impl/element_core_impl.cp`:
+  - Added `hasAttributeNS`, ancestor `xmlns:<prefix>` resolution, `bumpDomMutationEpoch`, and `resolveAttrListNamespaces` for XHTML/XML prefixed attributes (`attr-null-namespace.xhtml` JS `setAttributeNS(null, ...)` invalidation now unblocked).
+- `src/js/impl/node_dom_core_impl.cp`:
+  - Wrapped `DocumentFragment.prototype.appendChild`/`insertBefore` (`qjs_ndc_df_append_child_wrap`/`insert_before_wrap`) to invoke `notifyConnectedCustomElementsHelper` when connecting elements into a `ShadowRoot`.
+- `src/eval/wpt_native_runner.cp`:
+  - Guarded `augmentFrameWindow` against cross-origin `Proxy` exceptions, set `win.frames = win`, and synced `root.window.frames` in `__capsurfSyncWptFrames`.

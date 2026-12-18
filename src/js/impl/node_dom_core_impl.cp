@@ -1943,6 +1943,44 @@ fn adoptSubtreeOnInsertHelper(ctx: *JSContext, node: JSValue, old_doc: JSValue, 
     return jsUndefined();
 }
 
+fn dfShadowInsertWrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, orig_fn: JSValue): JSValue {
+    if (!JS_IsFunction(ctx, orig_fn)) return jsUndefined();
+    const child = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const track_ce = this_val.tag == JS_TAG_OBJECT &&
+        child.tag == JS_TAG_OBJECT &&
+        getNodeType(ctx, this_val) == DOCUMENT_FRAGMENT_NODE &&
+        getNodeType(ctx, child) != DOCUMENT_FRAGMENT_NODE &&
+        getPropBool(ctx, this_val, "isConnected");
+    let was_connected = false;
+    let doc_changed = false;
+    if (track_ce) {
+        was_connected = getPropBool(ctx, child, "isConnected");
+        const old_doc = JS_GetPropertyStr(ctx, child, "ownerDocument");
+        const new_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        doc_changed = old_doc.tag == JS_TAG_OBJECT && new_doc.tag == JS_TAG_OBJECT && !jsSameObj(old_doc, new_doc);
+        JS_FreeValue(ctx, old_doc);
+        JS_FreeValue(ctx, new_doc);
+    }
+
+    const res = unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) };
+    if (jsIsException(res)) return res;
+
+    if (track_ce && !was_connected && !doc_changed && getPropBool(ctx, child, "isConnected")) {
+        notifyConnectedCustomElementsHelper(ctx, child);
+    }
+    return res;
+}
+
+@c fn qjs_ndc_df_append_child_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    return dfShadowInsertWrap(ctx, this_val, argc, argv, unsafe { func_data[0] });
+}
+
+@c fn qjs_ndc_df_insert_before_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    return dfShadowInsertWrap(ctx, this_val, argc, argv, unsafe { func_data[0] });
+}
+
 @c fn qjs_ndc_notify_disconnected_ce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc >= 1) notifyDisconnectedCustomElementsHelper(ctx, unsafe { argv[0] });
@@ -3956,6 +3994,30 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
         JS_FreeValue(ctx, cd_proto);
     }
     JS_FreeValue(ctx, patch_nc);
+
+    const df_ctor3 = JS_GetPropertyStr(ctx, global, "DocumentFragment");
+    if (df_ctor3.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, df_ctor3)) {
+        const dfp3 = JS_GetPropertyStr(ctx, df_ctor3, "prototype");
+        if (dfp3.tag == JS_TAG_OBJECT) {
+            const orig_df_ac = JS_GetPropertyStr(ctx, dfp3, "appendChild");
+            if (JS_IsFunction(ctx, orig_df_ac)) {
+                let ac_fd: [1]JSValue = [orig_df_ac];
+                const wrapped_ac = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_df_append_child_wrap, "appendChild", 1, 0, 1, @ptrCast(&ac_fd[0])) };
+                * = JS_DefinePropertyValueStr(ctx, dfp3, "appendChild", wrapped_ac, JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE);
+            }
+            JS_FreeValue(ctx, orig_df_ac);
+
+            const orig_df_ib = JS_GetPropertyStr(ctx, dfp3, "insertBefore");
+            if (JS_IsFunction(ctx, orig_df_ib)) {
+                let ib_fd: [1]JSValue = [orig_df_ib];
+                const wrapped_ib = unsafe { JS_NewCFunctionData2(ctx, qjs_ndc_df_insert_before_wrap, "insertBefore", 2, 0, 1, @ptrCast(&ib_fd[0])) };
+                * = JS_DefinePropertyValueStr(ctx, dfp3, "insertBefore", wrapped_ib, JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE);
+            }
+            JS_FreeValue(ctx, orig_df_ib);
+        }
+        JS_FreeValue(ctx, dfp3);
+    }
+    JS_FreeValue(ctx, df_ctor3);
 
     JS_FreeValue(ctx, node_ctor);
     JS_FreeValue(ctx, node_proto);

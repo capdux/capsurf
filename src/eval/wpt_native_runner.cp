@@ -2249,22 +2249,35 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    } catch (_eTd) { root.test_driver_internal = _tdInternal; }\n" ++
     "    function augmentFrameWindow(win, frameEl, fallbackDoc) {\n" ++
     "      if (!win || typeof win !== 'object') return win;\n" ++
-    "      var fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++
-    "      applyWptFrameContentType(frameEl, fdoc);\n" ++
-    "      if (!win.document && fdoc) {\n" ++
-    "        try { win.document = fdoc; } catch (_e) {\n" ++
-    "          try { Object.defineProperty(win, 'document', { value: fdoc, writable: true, configurable: true }); } catch (_e2) {}\n" ++
-    "        }\n" ++
+    "      try {\n" ++
+    "        if (win.__capsurfWptWinAugmented) return win;\n" ++
+    "      } catch (_eCo) {\n" ++
+    "        return win;\n" ++
     "      }\n" ++
-    "      if (win.__capsurfWptWinAugmented) return win;\n" ++
-    "      win.__capsurfWptWinAugmented = true;\n" ++
+    "      var fdoc = null;\n" ++
+    "      try {\n" ++
+    "        fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++
+    "      } catch (_eDoc) {\n" ++
+    "        return win;\n" ++
+    "      }\n" ++
+    "      applyWptFrameContentType(frameEl, fdoc);\n" ++
+    "      try {\n" ++
+    "        if (!win.document && fdoc) {\n" ++
+    "          try { win.document = fdoc; } catch (_e) {\n" ++
+    "            try { Object.defineProperty(win, 'document', { value: fdoc, writable: true, configurable: true }); } catch (_e2) {}\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        win.__capsurfWptWinAugmented = true;\n" ++
+    "      } catch (_eAug) {\n" ++
+    "        return win;\n" ++
+    "      }\n" ++
     "      try { if (win.window !== win) win.window = win; } catch (_e) {}\n" ++
     "      try { if (win.self !== win) win.self = win; } catch (_e) {}\n" ++
     "      try { if (win.globalThis !== win) win.globalThis = win; } catch (_e) {}\n" ++
     "      try { if (!win.parent) win.parent = root.window || root; } catch (_e) {}\n" ++
     "      try { if (!win.top) win.top = (win.parent && win.parent.top) || win.parent || win; } catch (_e) {}\n" ++
     "      try { if (!win.frameElement) win.frameElement = frameEl; } catch (_e) {}\n" ++
-    "      try { if (!win.frames) win.frames = []; } catch (_e) {}\n" ++
+    "      try { if (!win.frames) win.frames = win; } catch (_e) {}\n" ++
     "      if (fdoc && fdoc.defaultView !== win) {\n" ++
     "        try { Object.defineProperty(fdoc, 'defaultView', { value: win, writable: true, configurable: true }); } catch (_e) {}\n" ++
     "      }\n" ++
@@ -2604,12 +2617,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  })();\n" ++
     "  root.__capsurfSyncWptFrames = function() {\n" ++
     "    if (!root.frames) root.frames = root;\n" ++
+    "    if (root.window && !root.window.frames) {\n" ++
+    "      try { root.window.frames = root.window; } catch (_eWf) {}\n" ++
+    "    }\n" ++
     "    if (typeof root.__capsurf_syncNamedGlobals === 'function') {\n" ++
     "      root.__capsurf_syncNamedGlobals();\n" ++
     "      return;\n" ++
     "    }\n" ++
     "    if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
     "      var flist = document.querySelectorAll('iframe, frame');\n" ++
+    "      var prevCount = root.__capsurfWptFrameCount || 0;\n" ++
     "      for (var fi = 0; fi < flist.length; fi++) {\n" ++
     "        (function(idx, fr) {\n" ++
     "          try {\n" ++
@@ -2619,6 +2636,16 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            });\n" ++
     "          } catch (_e) {\n" ++
     "            root[idx] = fr.contentWindow;\n" ++
+    "          }\n" ++
+    "          if (root.window && root.window !== root) {\n" ++
+    "            try {\n" ++
+    "              Object.defineProperty(root.window, String(idx), {\n" ++
+    "                configurable: true,\n" ++
+    "                get: function() { return fr.contentWindow; }\n" ++
+    "              });\n" ++
+    "            } catch (_ew) {\n" ++
+    "              root.window[idx] = fr.contentWindow;\n" ++
+    "            }\n" ++
     "          }\n" ++
     "          var fname = '';\n" ++
     "          try {\n" ++
@@ -2636,6 +2663,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "        })(fi, flist[fi]);\n" ++
     "      }\n" ++
+    "      for (var si = flist.length; si < prevCount; si++) {\n" ++
+    "        try { delete root[String(si)]; } catch (_ed1) {}\n" ++
+    "        if (root.window && root.window !== root) {\n" ++
+    "          try { delete root.window[String(si)]; } catch (_ed2) {}\n" ++
+    "        }\n" ++
+    "      }\n" ++
+    "      root.__capsurfWptFrameCount = flist.length;\n" ++
     "      try { root.length = flist.length; } catch (_e) {}\n" ++
     "    }\n" ++
     "  };\n" ++
@@ -2733,6 +2767,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      }\n" ++
     "    } catch (_e0) {}\n" ++
     "    try {\n" ++
+    "      if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
     "      if (typeof root.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
     "        root.dispatchEvent(new root.Event('load', { bubbles: false, cancelable: false }));\n" ++
     "        if (typeof root.__capsurf_checkLazyIframes === 'function') { try { root.__capsurf_checkLazyIframes(); } catch (_li) {} }\n" ++
@@ -10904,11 +10939,11 @@ pub struct WptNativeRunner {
         // 1b. Mount HTML [id] named globals onto globalThis before scripts run
         const id_globals_js =
             "(function(root) {\n" ++
+            "  if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
             "  if (typeof root.__capsurf_syncNamedGlobals === 'function') {\n" ++
             "    root.__capsurf_syncNamedGlobals();\n" ++
             "    return;\n" ++
             "  }\n" ++
-            "  if (typeof root.__capsurfSyncWptFrames === 'function') root.__capsurfSyncWptFrames();\n" ++
             "  if (typeof document !== 'undefined' && document.querySelectorAll) {\n" ++
             "    var els = document.querySelectorAll('[id]');\n" ++
             "    for (var i = 0; i < els.length; i++) {\n" ++
@@ -11258,6 +11293,9 @@ pub struct WptNativeRunner {
             "    }\n" ++
             "    if (typeof __capsurf_checkLazyIframes === 'function') {\n" ++
             "      try { __capsurf_checkLazyIframes(); } catch (_e) {}\n" ++
+            "    }\n" ++
+            "    if (typeof __capsurfSyncWptFrames === 'function') {\n" ++
+            "      try { __capsurfSyncWptFrames(); } catch (_e) {}\n" ++
             "    }\n" ++
             "    document._readyState = 'interactive';\n" ++
             "    if (typeof document.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
