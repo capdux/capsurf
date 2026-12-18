@@ -19219,6 +19219,27 @@ const DECLARATIVE_WEBMCP_BOOTSTRAP_JS: []const u8 =
     \\  globalThis.__capsurf_syncDeclarativeForms = syncDocDeclarativeForms;
     \\  globalThis.__capsurf_ensureDeclObserved = observeDoc;
     \\
+    \\  function ensureDocModelContextEnumerable() {
+    \\    try {
+    \\      const dp = globalThis.Document && globalThis.Document.prototype;
+    \\      if (dp) {
+    \\        const desc = Object.getOwnPropertyDescriptor(dp, 'modelContext');
+    \\        if (desc && desc.get && !desc.enumerable) {
+    \\          Object.defineProperty(dp, 'modelContext', {
+    \\            get: desc.get,
+    \\            set: desc.set,
+    \\            enumerable: true,
+    \\            configurable: true,
+    \\          });
+    \\        }
+    \\      }
+    \\    } catch (_) {}
+    \\  }
+    \\  ensureDocModelContextEnumerable();
+    \\  if (typeof Promise === 'function') {
+    \\    Promise.resolve().then(ensureDocModelContextEnumerable);
+    \\  }
+    \\
     \\  if (globalThis.document) {
     \\    try { syncDocDeclarativeForms(globalThis.document); } catch (_) {}
     \\    if (typeof Promise === 'function') {
@@ -19228,6 +19249,7 @@ const DECLARATIVE_WEBMCP_BOOTSTRAP_JS: []const u8 =
     \\    }
     \\    if (typeof globalThis.document.addEventListener === 'function') {
     \\      globalThis.document.addEventListener('DOMContentLoaded', () => {
+    \\        ensureDocModelContextEnumerable();
     \\        try { syncDocDeclarativeForms(globalThis.document); } catch (_) {}
     \\      }, { once: true });
     \\    }

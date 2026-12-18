@@ -6813,6 +6813,24 @@ pub struct ComputedStyle {
         }
     }
 
+    fn clampPermissionElementBounds(*_, node: *const NodeData) {
+        if (!node.hasTag("permission") && !node.hasTag("usermedia") && !node.hasTag("geolocation") && !node.hasTag("install")) return;
+        if (_.font_weight < 200.0) {
+            _.font_weight = 200.0;
+            _.font_weight_needs_js = false;
+        }
+        const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
+        const max_ws = fs * 0.5;
+        if (_.word_spacing_px < 0.0) {
+            _.word_spacing_px = 0.0;
+        } else if (_.word_spacing_px > max_ws) {
+            _.word_spacing_px = max_ws;
+        }
+        if (_.box_shadow.has_shadow && _.box_shadow.inset) {
+            _.box_shadow = CssBoxShadow{};
+        }
+    }
+
     fn applyPhysicalBorderWidthParsed(*_, side: u8, bw: ParsedBorderWidth, weight: u64) {
         if (side == 0) {
             if (_.tryClaimSlot(PROP_BORDER_TOP, weight)) { _.border_top_width_raw = bw.value; _.border_top_width_unit = bw.unit; }
@@ -18611,6 +18629,7 @@ pub struct Cascade {
 
             Cascade.applyAnimationKeyframes(&style, sheet, effective_root_font_px, matched_rules[0..matched_rule_cnt], matched_specs[0..matched_rule_cnt], doc, node_id_u32, out_styles);
             style.finalizeBorders();
+            style.clampPermissionElementBounds(node);
 
             const eff_zoom = style.parent_zoom * style.zoom;
             if (eff_zoom != 1.0 && std.math.isFinite(eff_zoom) && eff_zoom > 0.0) {
@@ -21239,6 +21258,7 @@ pub struct Cascade {
                 out_styles[nid].finalizeTabSize(root_font_px);
             }
             out_styles[nid].finalizeBorders();
+            out_styles[nid].clampPermissionElementBounds(node);
         }
         Cascade.resolveCountersAndPseudo(doc, out_styles);
     }

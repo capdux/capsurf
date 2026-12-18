@@ -781,3 +781,11 @@
   - Installed iframe `DOMPoint`/`DOMRect`/`DOMQuad` `toJSON()`, cross-realm `head`/`nodeType`/`hidden` getters, and iframe `Window` `[Replaceable]`/`location` receiver checks (`default-toJSON-cross-realm.html` **0/2 → 2/2 PASS**, `global-object-implicit-this-value-cross-realm.html` `0→3/6`).
 - `src/layout/taffy_driver.cp` & `src/js/impl/index_doc_ext_impl.cp`:
   - Added anonymous `TableCell` baseline default, `TableCell` IFC flex-shrink/max-width constraints, multi-colspan `visibility: collapse`, and `Document.prototype.modelContext` prototype guard.
+
+## Phase 1868 (2026-12-18) — **93.4% (`11,016 / 11,795`, `FAIL = 779 (<780!)`, `+8 PASS`, `+16 subtests`, 0 reg)**
+- `src/js/impl/window_tail_globals_impl.cp`:
+  - Added `"use strict";` + `win.focus`/`win.blur` on iframe global accessors/operations, wrapped `head`/`nodeType` descriptors for cross-realm receivers, and saved `cw` before `Element.prototype.remove` cleanup (`global-object-implicit-this-value-cross-realm` **6/6 PASS**, `invalid-this-value-cross-realm` **3/3 PASS**, `window-named-properties-object` **13/13 PASS**).
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Added `ensureDocModelContextEnumerable()` in `DECLARATIVE_WEBMCP_BOOTSTRAP_JS` (`webmcp/idlharness.https.window.html` **20/20 PASS**, `webmcp/declarative/no-frame-documents.https.html` **4/4 PASS**).
+- `src/css/cascade.cp` & `src/js/impl/window_css_used_mid_impl.cp`:
+  - Clamped `font-weight`, `font-style`, `word-spacing`, `letter-spacing`, and `box-shadow` on `<permission>`/`<usermedia>`/`<geolocation>`/`<install>` (`bounded-css-properties.tentative.html` **3/3 files PASS**: permission `2/2`, geolocation `2/2`, install `3/3`).

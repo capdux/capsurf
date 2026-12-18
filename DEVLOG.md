@@ -652,3 +652,11 @@
   - `src/js/impl/window_tail_globals_impl.cp`：iframe `DOMPoint`/`DOMRect`/`DOMQuad` `toJSON()` 与跨 realm 全局接收者校验（`default-toJSON-cross-realm.html` **2/2 PASS**，`global-object-implicit-this-value-cross-realm.html` `0→3/6`）。
   - `src/layout/taffy_driver.cp` & `src/js/impl/index_doc_ext_impl.cp`：匿名单元格基线、`colspan` 列折叠与 `Document.prototype.modelContext` 原型校验。
 - **验证**：7/7 冒烟 0 回归；总计 **`+2 PASS, +52 subtests -> 11,008 / 11,795 = 93.3%`（`FAIL = 787`，Subtests PASS `1,652,682`）**！
+
+### Phase 1868 (2026-12-18)
+- **目标**：11/11 全满贯收割 `webidl` 跨 realm、`webmcp` 与 `permission-element`！
+- **关键修复**：
+  - `src/js/impl/window_tail_globals_impl.cp`：严格模式 `"use strict";`、`win.focus`/`blur`、跨 realm `head`/`nodeType` 与 `remove` 原型清理（`global-object-implicit-this-value-cross-realm` **6/6**、`invalid-this-value-cross-realm` **3/3**、`window-named-properties-object` **13/13**）。
+  - `src/js/impl/editing_modelcontext_impl.cp`：`ensureDocModelContextEnumerable()` 恢复 `Document.prototype.modelContext` 可枚举性（`webmcp/idlharness` **20/20**、`no-frame-documents` **4/4**）。
+  - `src/css/cascade.cp` + `src/js/impl/window_css_used_mid_impl.cp`：夹逼 `<permission>`/`<geolocation>`/`<install>` 受限 CSS 属性（3 个 `bounded-css-properties.tentative.html` **全 PASS**）。
+- **验证**：12/12 冒烟 + 11/11 目标全绿 0 回退；总计 **`+8 PASS, +16 subtests -> 11,016 / 11,795 = 93.4%`（`FAIL = 779 (<780!)`，Subtests PASS `1,652,698`）**！

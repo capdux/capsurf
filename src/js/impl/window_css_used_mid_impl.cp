@@ -1730,6 +1730,99 @@ fn wmLoadState(wctx: WmCtx): WmState {
     return st;
 }
 
+fn wmIsBoundedPermissionTag(wctx: WmCtx, st_tag: []const u8): bool {
+    if (wctx.normalized_pseudo.len > 0) return false;
+    let tag = st_tag;
+    if (tag.len == 0 && wmIsObj(wctx.element)) {
+        tag = wmGetStrProp(wctx, wctx.element, "tagName");
+    }
+    if (tag.len == 0) return false;
+    return wmEqlIgnoreCase(tag, "permission") ||
+        wmEqlIgnoreCase(tag, "usermedia") ||
+        wmEqlIgnoreCase(tag, "geolocation") ||
+        wmEqlIgnoreCase(tag, "install");
+}
+
+fn wmHasInsetToken(s: []const u8): bool {
+    let i: usize = 0;
+    let depth: i32 = 0;
+    while (i < s.len) {
+        const c = s[i];
+        if (c == '(') {
+            depth += 1;
+            i += 1;
+            continue;
+        }
+        if (c == ')') {
+            if (depth > 0) depth -= 1;
+            i += 1;
+            continue;
+        }
+        if (depth == 0 && !wmIsWs(c) && c != ',') {
+            const start = i;
+            while (i < s.len && !wmIsWs(s[i]) && s[i] != ',' && s[i] != '(' && s[i] != ')') : (i += 1) {}
+            if (wmEqlIgnoreCase(s[start..i], "inset")) return true;
+        } else {
+            i += 1;
+        }
+    }
+    return false;
+}
+
+fn wmClampPermissionElementUsedValues(wctx: WmCtx, st_tag: []const u8, font_size: f64) {
+    if (!wmIsBoundedPermissionTag(wctx, st_tag)) return;
+
+    const fw_cur = wmTrim(wmMapGet(wctx, wctx.computed_map, "font-weight"));
+    if (fw_cur.len > 0 && wmIsPlainNumber(fw_cur)) {
+        if (fw_val := std.fmt.parseFloat(f64, fw_cur) catch null) {
+            if (fw_val < 200.0) {
+                wmMapSet(wctx.ctx, wctx.computed_map, "font-weight", "200");
+            }
+        }
+    }
+
+    const fst_cur = wmTrim(wmMapGet(wctx, wctx.computed_map, "font-style"));
+    if (fst_cur.len > 0 && !wmEqlIgnoreCase(fst_cur, "normal") && !wmEqlIgnoreCase(fst_cur, "italic")) {
+        wmMapSet(wctx.ctx, wctx.computed_map, "font-style", "normal");
+    }
+
+    const ws_cur = wmToLowerAlloc(wctx.alloc, wmTrim(wmMapGet(wctx, wctx.computed_map, "word-spacing")));
+    if (ws_cur.len > 0 && !std.mem.eql(u8, ws_cur, "normal")) {
+        if (ws_px := wmEvalCssLengthExpr(wctx, ws_cur, 0.0, font_size, null)) {
+            const max_ws: f64 = 0.5 * font_size;
+            let clamped_ws: f64 = ws_px;
+            if (clamped_ws < 0.0) clamped_ws = 0.0;
+            if (clamped_ws > max_ws) clamped_ws = max_ws;
+            if (clamped_ws != ws_px) {
+                wmMapSet(wctx.ctx, wctx.computed_map, "word-spacing", wmFormatCssPx(wctx, clamped_ws));
+            }
+        }
+    }
+
+    const ls_cur = wmToLowerAlloc(wctx.alloc, wmTrim(wmMapGet(wctx, wctx.computed_map, "letter-spacing")));
+    if (ls_cur.len > 0 && !std.mem.eql(u8, ls_cur, "normal")) {
+        if (ls_px := wmEvalCssLengthExpr(wctx, ls_cur, 0.0, font_size, null)) {
+            const min_ls: f64 = -0.05 * font_size;
+            const max_ls: f64 = 0.2 * font_size;
+            let clamped_ls: f64 = ls_px;
+            if (clamped_ls < min_ls) clamped_ls = min_ls;
+            if (clamped_ls > max_ls) clamped_ls = max_ls;
+            if (clamped_ls != ls_px) {
+                if (clamped_ls == 0.0) {
+                    wmMapSet(wctx.ctx, wctx.computed_map, "letter-spacing", "normal");
+                } else {
+                    wmMapSet(wctx.ctx, wctx.computed_map, "letter-spacing", wmFormatCssPx(wctx, clamped_ls));
+                }
+            }
+        }
+    }
+
+    const bs_cur = wmTrim(wmMapGet(wctx, wctx.computed_map, "box-shadow"));
+    if (bs_cur.len > 0 && !wmEqlIgnoreCase(bs_cur, "none") && wmHasInsetToken(bs_cur)) {
+        wmMapSet(wctx.ctx, wctx.computed_map, "box-shadow", "none");
+    }
+}
+
 fn wmApplyUsedValuesMid(wctx: WmCtx) {
     let st = wmLoadState(wctx);
     defer JS_FreeValue(wctx.ctx, st.cb_el);
@@ -2004,6 +2097,8 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
             }
         }
     }
+
+    wmClampPermissionElementUsedValues(wctx, st.tag, font_size);
 
     // 8. tab-size (6632..6677)
     const ts_inh = wmMapHas(wctx.ctx, wctx.computed_map, "__tabSizeInherited");
@@ -2460,12 +2555,12 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
         let tr_toks: std.ArrayListUnmanaged([]const u8) = .empty;
         for (tk of raw_toks) {
             let cur_tk = tk;
-            if (std.mem.indexOfScalar(u8, cur_tk, '%') == null) {
-                if (px := wmEvalCssLengthExpr(wctx, cur_tk, 0.0, font_size, null)) {
+            if (std.mem.indexOfScalar(u8, tk, '%') == null) {
+                if (px := wmEvalCssLengthExpr(wctx, tk, 0.0, font_size, null)) {
                     cur_tk = wmFormatCssPx(wctx, px);
                 }
-            } else if (wmStartsWithIgnoreCase(cur_tk, "calc(")) {
-                let s = wmReplaceEmRemInCalc(wctx.alloc, cur_tk, font_size);
+            } else if (wmStartsWithIgnoreCase(tk, "calc(")) {
+                let s = wmReplaceEmRemInCalc(wctx.alloc, tk, font_size);
                 if (wmStartsWithIgnoreCase(s, "calc(") && std.mem.endsWith(u8, s, ")") && s.len > 6) {
                     const inn = s[5 .. s.len - 1];
                     if (plus_idx := std.mem.indexOfScalar(u8, inn, '+')) {

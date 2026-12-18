@@ -8521,17 +8521,24 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    if (win.document && typeof win.document === "object") {
         \\      try {
         \\        var hdDesc = Object.getOwnPropertyDescriptor(win.document, "head");
-        \\        if (hdDesc && hdDesc.configurable && "value" in hdDesc) {
+        \\        if (hdDesc && hdDesc.configurable && ("value" in hdDesc || typeof hdDesc.get === "function")) {
         \\          var hdVal = hdDesc.value;
+        \\          var hdOrigGet = hdDesc.get;
         \\          var targetDoc = win.document;
         \\          Object.defineProperty(win.document, "head", {
         \\            get: function head() {
         \\              if (this !== targetDoc) throw new FrameErr("Illegal invocation");
-        \\              return hdVal;
+        \\              return hdOrigGet ? hdOrigGet.call(this) : hdVal;
         \\            },
         \\            enumerable: hdDesc.enumerable,
         \\            configurable: true
         \\          });
+        \\        } else if (!hdDesc) {
+        \\          var docProto = Object.getPrototypeOf(win.document);
+        \\          if (docProto && !docProto.__capsurfHeadWrapped) {
+        \\            docProto.__capsurfHeadWrapped = true;
+        \\            wrapProtoRealmErrors(docProto, ["head"], false);
+        \\          }
         \\        }
         \\        if (typeof win.document.createElement === "function") {
         \\          var sampleDiv = win.document.createElement("div");
@@ -8561,17 +8568,24 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    if (win.text && typeof win.text === "object") {
         \\      try {
         \\        var ntDesc = Object.getOwnPropertyDescriptor(win.text, "nodeType");
-        \\        if (ntDesc && ntDesc.configurable && "value" in ntDesc) {
+        \\        if (ntDesc && ntDesc.configurable && ("value" in ntDesc || typeof ntDesc.get === "function")) {
         \\          var ntVal = ntDesc.value;
+        \\          var ntOrigGet = ntDesc.get;
         \\          var targetText = win.text;
         \\          Object.defineProperty(win.text, "nodeType", {
         \\            get: function nodeType() {
         \\              if (this !== targetText) throw new FrameErr("Illegal invocation");
-        \\              return ntVal;
+        \\              return ntOrigGet ? ntOrigGet.call(this) : ntVal;
         \\            },
         \\            enumerable: ntDesc.enumerable,
         \\            configurable: true
         \\          });
+        \\        } else if (!ntDesc) {
+        \\          var textProto = Object.getPrototypeOf(win.text);
+        \\          if (textProto && !textProto.__capsurfNtWrapped) {
+        \\            textProto.__capsurfNtWrapped = true;
+        \\            wrapProtoRealmErrors(textProto, ["nodeType"], false);
+        \\          }
         \\        }
         \\      } catch (e) {}
         \\    }
@@ -8742,10 +8756,12 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\          try {
         \\            Object.defineProperty(win, propName, {
         \\              get: function() {
+        \\                "use strict";
         \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
         \\                return origGet ? origGet.call(win) : initVal;
         \\              },
         \\              set: function(v) {
+        \\                "use strict";
         \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
         \\                Object.defineProperty(win, propName, { value: v, writable: true, enumerable: true, configurable: true });
         \\              },
@@ -8782,10 +8798,12 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\          try {
         \\            Object.defineProperty(win, propName, {
         \\              get: function() {
+        \\                "use strict";
         \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
         \\                return origGet ? origGet.call(win) : stored;
         \\              },
         \\              set: writable ? function(v) {
+        \\                "use strict";
         \\                if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
         \\                if (origSet) origSet.call(win, v);
         \\                else stored = v;
@@ -8795,6 +8813,24 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\            });
         \\          } catch (e) {}
         \\        })(winCheckedAccessors[wai]);
+        \\      }
+        \\      if (typeof win.focus !== "function") {
+        \\        win.focus = function focus() {
+        \\          var fe = win.frameElement;
+        \\          if (!fe && g.document && typeof g.document.querySelectorAll === "function") {
+        \\            var ifs = g.document.querySelectorAll("iframe");
+        \\            for (var ii = 0; ii < ifs.length; ii++) {
+        \\              if (ifs[ii]._contentWindow === win) { fe = ifs[ii]; break; }
+        \\            }
+        \\          }
+        \\          if (fe && g.document) {
+        \\            try { g.document.activeElement = fe; } catch (e) {}
+        \\            try { g.document._activeElement = fe; } catch (e) {}
+        \\          }
+        \\        };
+        \\      }
+        \\      if (typeof win.blur !== "function") {
+        \\        win.blur = function blur() {};
         \\      }
         \\      var winCheckedOps = [
         \\        "setInterval", "clearInterval", "setTimeout", "clearTimeout",
@@ -8809,6 +8845,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\          var origFn = win[opName];
         \\          if (typeof origFn !== "function") return;
         \\          var wrapped = function() {
+        \\            "use strict";
         \\            if (!isWinGlobalThis(this)) throw new FrameErr("Illegal invocation");
         \\            return origFn.apply(win, arguments);
         \\          };
@@ -8838,10 +8875,12 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\              enumerable: true,
         \\              configurable: false,
         \\              get: function() {
+        \\                "use strict";
         \\                if (!isCWThis(this)) throw new FrameErr("Illegal invocation");
         \\                return locMap.get(contentWindow);
         \\              },
         \\              set: function(value) {
+        \\                "use strict";
         \\                if (!isCWThis(this)) throw new FrameErr("Illegal invocation");
         \\                if (typeof value === "symbol") {
         \\                  throw new FrameErr("Cannot convert a Symbol value to a string");
@@ -8882,8 +8921,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    });
         \\  } catch (e) {}
         \\
-        \\  function cleanupIframeObjProto(iframeEl) {
-        \\    var cw = iframeEl && iframeEl._contentWindow;
+        \\  function cleanupIframeObjProto(cw) {
         \\    if (cw && cw.__capsurfObjProtoSnap) {
         \\      var snap = cw.__capsurfObjProtoSnap;
         \\      cw.__capsurfObjProtoSnap = null;
@@ -8903,8 +8941,9 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    var origElRemove = g.Element.prototype.remove;
         \\    Object.defineProperty(g.Element.prototype, "remove", {
         \\      value: function remove() {
+        \\        var cw = (this && this.tagName === "IFRAME") ? this._contentWindow : null;
         \\        var r = origElRemove.apply(this, arguments);
-        \\        if (this && this.tagName === "IFRAME") cleanupIframeObjProto(this);
+        \\        if (cw) cleanupIframeObjProto(cw);
         \\        return r;
         \\      },
         \\      writable: true, enumerable: true, configurable: true
