@@ -603,3 +603,8 @@
 - `src/eval/wpt_native_runner.cp`、`src/js/impl/node_dom_core_impl.cp`：reftest 采集 `document`/`shadowRoot` `adoptedStyleSheets`、同步 `_explicitlyEnabled` 回 `data-capsurf-alt-enabled`、`adoptSubtreeOnInsertHelper` 识别 `_inertTemplateDoc` → **`CSSStyleSheet-constructable-insertRule-base-uri`**、**`CSSStyleSheet-template-adoption`**、**`HTMLLinkElement-disabled-alternate`**（+3 PASS，`/css/cssom/` 升至 **118/122 = 96.7%**）。
 - `src/layout/taffy_driver.cp`：CSS Text 3 §4.1.3 满宽断行折叠空白消除、混合流匿名块首位 `<br style="clear:...">` 清除传递、abspos shrink-to-fit 边距保留与 `fit_w` 下界对齐 → **`css-break/flexbox/multi-line-row-flex-fragmentation-082a/b/c/d-print`** (+4) + **`css-break/block-001-wm-vlr/vrl-print`** (+2) + **`float-with-large-margin-bottom-cross-page-001-print`** (+1)，合计 **+7 PASS**。292/292 全量 74s 零新增回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,871 / 11,795 = 92.17%`**（`FAIL = 924`，`subtests PASS = 1,655,107`）。
+
+## Phase 1842 (2026-12-18) — **92.33% (`10,890 / 11,795`, `FAIL = 905`, `+19 PASS`, 0 reg)**
+- `src/js/impl/ui_events_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: Native `test_driver` pointer/click/mouse actions & boundary/dblclick/contextmenu/auxclick dispatch (`uievents/click/` **0/7 → 7/7 = 100% SLAM**, `uievents/mouse/` **+4 PASS** → `12/17`).
+- `src/render/painter.cp`: Block-child bidi paragraph splitting (`hasDirectBlockChildForBidi` / `collectSingleChildBidiItems` / `paintBidiItemsSlice`), pure-LTR RTL inline rect reordering (`painterFixPureLtrRtlInlineRects`), and `block_has_override`-guarded alignment parity (`css/CSS2/bidi-text/` **+8 PASS** → `46/48 = 95.8%`, `dir-shadow-37.html` verified 0 regressions).
+- `GEMINI.md`: Codified Audit #22 efficiency rules.

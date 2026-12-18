@@ -681,3 +681,7 @@
     - **重型切片轮询均衡防 `rc=124` 截断**：5 路并行验收集必须将重型 `editing/run/*.html?*-*`（Debug 单片 25–45s）按 `chunks[i % 5]` 轮询打散，单分片重型切片上限 `<= 2` 个（`timeout 150`），实现首遍 100% 完整扫完（31–95s），彻底消除二次补扫开销。
     - **改函数签名必先 `rg` 全文件调用点**：子智能体在 `>2,000` 行大文件中增删辅助函数参数时，收尾必须 `rg -n "<fn_name>\(" <file>` 核对所有调用点参数个数一致（防止 `cpc compile --lib` 放过而全量 `fast_build.sh` 报错，省掉 33s 返工编译）。
     - **列表释放幂等 + DOM 偏移硬钳制**：所有 `free*List` 必须在 `list.deinit(alloc)` 后立即重置 `list.* = .empty` 防止 `defer` 二次释放 GPF；所有 DOM `so`/`eo` 转 `usize` 索引前必须钳制 `<= kids.items.len` 防止 Debug 越界 panic。
+  - **定时审计 #22（2026-12-18，Phase 1832–1842，单 3 小时狂揽 `+86 PASS / 0 新增回退` → 历史突破 `92.3%`：`10,890/11,795 = 92.33%`，`FAIL=905`，连斩 `/uievents/click/` 7/7 满贯、`global-attributes/` 143/146、`cssom/` 118/122、`CSS2/bidi-text/` 46/48、`grid-items/` 165/173、`webmcp/imperative/` 41/44、`cssom-view/` 95/103、`intersection-observer/` 102/111！）**：
+    - **5–15 FAIL 目录轮动双轨提速 2 倍**：相比死磕已榨干的单一目录，将 2 路全新子智能体持续轮动投向 5–15 FAIL 的纯 JS / 同源 reftest 集群，单批均值跃升至 **+7.8 PASS/批**（Phase 1838 `+14`、Phase 1842 `+19`）。
+    - **Python 解析 WPT JSONL 强制 `errors="replace"`**：WPT 子测试名偶含孤立 UTF-16 代理对，汇总脚本一律使用 `open(fn, encoding="utf-8", errors="replace")`，杜绝跑完 372 文件后解析崩溃。
+    - **QuickJS-NG C-API 防编译返工**：① `JS_IsArray(val)` 为单参（严禁 `JS_IsArray(ctx, val)`）；② 给 `[]u8` 赋值严禁写 `x = opt ?? ""`（`""` 为 `[]const u8` 触发 const 丢弃），一律写 `if (v := opt) { x = v; }`。

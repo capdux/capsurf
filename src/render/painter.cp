@@ -5507,6 +5507,270 @@ fn drawBidiParagraphLine(
     }
 }
 
+fn hasDirectInlineElementForBidi(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId): bool {
+    const slot_host = hasSlotAssignedNodesForBidi(doc, block_id);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, block_id);
+    let ch = doc.nodes.items[@as(usize, container_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (slot_host != NULL_NODE) {
+            if (!((cn.node_type == NodeType.Element || cn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(ch) == block_id)) {
+                ch = cn.next_sibling;
+                continue;
+            }
+        }
+        if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
+            const cst = &styles[@as(usize, ch)];
+            const is_contents_box = cst.display.isContents() || (cn.hasTag("slot") && cst.weights[PROP_DISPLAY] == 0);
+            if (!is_contents_box && !isBlockOrOutOfFlowForBidi(cn, cst)) {
+                return true;
+            }
+        }
+        ch = cn.next_sibling;
+    }
+    return false;
+}
+
+fn hasDirectBlockChildForBidi(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId): bool {
+    const slot_host = hasSlotAssignedNodesForBidi(doc, block_id);
+    if (slot_host != NULL_NODE) return false;
+    const container_id = firstFlatChildContainerForBidi(doc, block_id);
+    let ch = doc.nodes.items[@as(usize, container_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
+            const cst = &styles[@as(usize, ch)];
+            if (isBlockOrOutOfFlowForBidi(cn, cst) && !cst.display.isNone()
+                && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed
+                && cst.float_mode == FloatMode.None)
+            {
+                return true;
+            }
+        }
+        ch = cn.next_sibling;
+    }
+    return false;
+}
+
+fn collectSingleChildBidiItems(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    ch: NodeId,
+    parent_style_id: NodeId,
+    group_opacity: f32,
+    block_w: f32,
+    vw: f32,
+    vh: f32,
+    buf: []BidiCharItem,
+    count: *usize,
+    depth: usize,
+) {
+    if (ch == NULL_NODE || @as(usize, ch) >= doc.nodes.items.len || depth > 48) return;
+    const cn = &doc.nodes.items[@as(usize, ch)];
+    if (cn.node_type == NodeType.Text) {
+        const ps = &styles[@as(usize, parent_style_id)];
+        const raw_fill = if (ps.has_text_fill_color) ps.text_fill_color else ps.color;
+        const col = if (group_opacity < 1.0) scaleColorAlpha(raw_fill, group_opacity) else raw_fill;
+        const vis = (ps.visibility == Visibility.Visible);
+        const fsz = if (ps.font_size_px > 0.0) ps.font_size_px else 16.0;
+        const is_ahem = (ps.hasFontFamily("ahem") || ps.webfont.is_ahem);
+        let ti: usize = 0;
+        while (ti < cn.text_content.len) {
+            const cp = decodeUtf8Next(cn.text_content, &ti);
+            pushBidiItem(buf, count, BidiCharItem {
+                cp: cp,
+                color: col,
+                font_size: fsz,
+                visible: vis,
+                is_ahem: is_ahem,
+            });
+        }
+    } else if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
+        const cst = &styles[@as(usize, ch)];
+        if (isBlockOrOutOfFlowForBidi(cn, cst)) return;
+        const is_contents_box = cst.display.isContents() || (cn.hasTag("slot") && cst.weights[PROP_DISPLAY] == 0);
+        const cf = if (cst.font_size_px > 0.0) cst.font_size_px else 16.0;
+        const left_inset = if (is_contents_box) 0.0 else (cst.margin_left.resolvePx(block_w, cf, 16.0, vw, vh)
+            + cst.border_left_width
+            + cst.padding_left.resolvePx(block_w, cf, 16.0, vw, vh));
+        const right_inset = if (is_contents_box) 0.0 else (cst.padding_right.resolvePx(block_w, cf, 16.0, vw, vh)
+            + cst.border_right_width
+            + cst.margin_right.resolvePx(block_w, cf, 16.0, vw, vh));
+        if (left_inset > 0.0) {
+            pushBidiItem(buf, count, BidiCharItem { cp: 0xE001, visible: false, spacer_w: left_inset });
+        }
+        const ub = if (is_contents_box) UnicodeBidi.Normal else cst.unicode_bidi;
+        const is_rtl = cst.direction.isRtl();
+        if (ub == UnicodeBidi.Isolate) {
+            const open_cp = if (is_rtl) CP_RLI else CP_LRI;
+            pushBidiItem(buf, count, BidiCharItem { cp: open_cp, visible: false });
+        } else if (ub == UnicodeBidi.IsolateOverride) {
+            const iso_cp = if (is_rtl) CP_RLI else CP_LRI;
+            const ov_cp = if (is_rtl) CP_RLO else CP_LRO;
+            pushBidiItem(buf, count, BidiCharItem { cp: iso_cp, visible: false });
+            pushBidiItem(buf, count, BidiCharItem { cp: ov_cp, visible: false });
+        } else if (ub == UnicodeBidi.BidiOverride) {
+            const ov_cp = if (is_rtl) CP_RLO else CP_LRO;
+            pushBidiItem(buf, count, BidiCharItem { cp: ov_cp, visible: false });
+        } else if (ub == UnicodeBidi.Embed) {
+            const emb_cp = if (is_rtl) CP_RLE else CP_LRE;
+            pushBidiItem(buf, count, BidiCharItem { cp: emb_cp, visible: false });
+        }
+        collectInlineBidiItems(doc, styles, ch, ch, group_opacity, block_w, vw, vh, buf, count, depth + 1);
+        if (ub == UnicodeBidi.Isolate) {
+            pushBidiItem(buf, count, BidiCharItem { cp: CP_PDI, visible: false });
+        } else if (ub == UnicodeBidi.IsolateOverride) {
+            pushBidiItem(buf, count, BidiCharItem { cp: CP_PDF, visible: false });
+            pushBidiItem(buf, count, BidiCharItem { cp: CP_PDI, visible: false });
+        } else if (ub == UnicodeBidi.BidiOverride || ub == UnicodeBidi.Embed) {
+            pushBidiItem(buf, count, BidiCharItem { cp: CP_PDF, visible: false });
+        }
+        if (right_inset > 0.0) {
+            pushBidiItem(buf, count, BidiCharItem { cp: 0xE001, visible: false, spacer_w: right_inset });
+        }
+    }
+}
+
+fn findFirstVisibleTextRectInRun(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    run_start: NodeId,
+    run_end: NodeId,
+): Rect? {
+    let best: Rect? = null;
+    let ch = run_start;
+    while (ch != NULL_NODE && ch != run_end && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Text) {
+            if (@as(usize, ch) < rects.len && rects[@as(usize, ch)].visible && rects[@as(usize, ch)].width > 0.0) {
+                const rc = rects[@as(usize, ch)];
+                if (b := best) {
+                    if (rc.x < b.x) best = rc;
+                } else {
+                    best = rc;
+                }
+            }
+        } else if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
+            const cst = &styles[@as(usize, ch)];
+            if (!isBlockOrOutOfFlowForBidi(cn, cst)) {
+                if (found := findFirstVisibleTextRect(doc, styles, rects, ch, 1)) {
+                    if (b := best) {
+                        if (found.x < b.x) best = found;
+                    } else {
+                        best = found;
+                    }
+                }
+            }
+        }
+        ch = cn.next_sibling;
+    }
+    return best;
+}
+
+fn paintBidiItemsSlice(
+    canvas: *Canvas,
+    st: *const ComputedStyle,
+    items: []const BidiCharItem,
+    fsz: f32,
+    block_is_ahem: bool,
+    scaled_h: f32,
+    content_x: f32,
+    content_w: f32,
+    content_y: f32,
+    nat_h: f32,
+    is_align_right: bool,
+    is_align_center: bool,
+    first_text_rect: Rect?,
+    eff_scroll_dy: f32,
+    clip: ClipRect?,
+) {
+    const count = items.len;
+    if (count == 0) return;
+    let trim_s: usize = 0;
+    while (trim_s < count) : (trim_s += 1) {
+        const cp = items[trim_s].cp;
+        if (isBidiFormatControl(cp)) continue;
+        if (cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n') break;
+    }
+    let trim_e: usize = count;
+    while (trim_e > trim_s) {
+        const cp = items[trim_e - 1].cp;
+        if (isBidiFormatControl(cp)) {
+            trim_e -= 1;
+            continue;
+        }
+        if (cp != ' ' && cp != '\t' && cp != '\r' && cp != '\n') break;
+        trim_e -= 1;
+    }
+    if (trim_s >= trim_e) return;
+
+    let collapsed: [1024]BidiCharItem = [BidiCharItem{}; 1024];
+    let col_n: usize = 0;
+    if (!st.white_space.preservesSpaces()) {
+        let in_ws = false;
+        let wi: usize = 0;
+        while (wi < count) : (wi += 1) {
+            const it = items[wi];
+            const cp = it.cp;
+            if (isBidiFormatControl(cp)) {
+                pushBidiItem(collapsed[0..], &col_n, it);
+                continue;
+            }
+            if (wi < trim_s || wi >= trim_e) continue;
+            if (cp == ' ' || cp == '\t' || cp == '\r' || cp == '\n') {
+                if (!in_ws) {
+                    pushBidiItem(collapsed[0..], &col_n, BidiCharItem {
+                        cp: ' ',
+                        color: it.color,
+                        font_size: it.font_size,
+                        visible: it.visible,
+                        is_ahem: it.is_ahem,
+                    });
+                    in_ws = true;
+                }
+            } else {
+                pushBidiItem(collapsed[0..], &col_n, it);
+                in_ws = false;
+            }
+        }
+    } else {
+        let wi: usize = trim_s;
+        while (wi < trim_e) : (wi += 1) {
+            pushBidiItem(collapsed[0..], &col_n, items[wi]);
+        }
+    }
+    if (col_n == 0) return;
+
+    const seg = collapsed[0..col_n];
+    let base_rtl = st.direction.isRtl();
+    if (st.unicode_bidi == UnicodeBidi.Plaintext) {
+        let line_cps: [1024]u32 = [0; 1024];
+        let ci: usize = 0;
+        while (ci < seg.len) : (ci += 1) {
+            line_cps[ci] = seg[ci].cp;
+        }
+        base_rtl = resolveParagraphFirstStrong(line_cps[0..seg.len]).isRtl();
+    }
+
+    const line_w = measureBidiLineWidth(seg, fsz);
+    const start_x = if (is_align_right)
+        (content_x + @max(0.0, content_w - line_w))
+    else if (is_align_center)
+        (content_x + @max(0.0, (content_w - line_w) * 0.5))
+    else
+        content_x;
+    let start_y = content_y;
+    let text_h = nat_h;
+    if (tr := first_text_rect) {
+        start_y = tr.y - eff_scroll_dy;
+        text_h = tr.height;
+    }
+    const draw_y = if (block_is_ahem || fsz >= 14.0) (start_y + @max(0.0, (text_h - scaled_h) * 0.5)) else (start_y + 2.0);
+    const draw_x = if (block_is_ahem || fsz >= 14.0) start_x else (start_x + 1.0);
+    drawBidiParagraphLine(canvas, seg, base_rtl, draw_x, draw_y, fsz, clip);
+}
+
 fn paintBlockBidiParagraphs(
     canvas: *Canvas,
     doc: *const Document,
@@ -5592,6 +5856,89 @@ fn paintBlockBidiParagraphs(
     }
 
     const block_has_override = (st.unicode_bidi == UnicodeBidi.BidiOverride || st.unicode_bidi == UnicodeBidi.IsolateOverride);
+
+    // CSS 2.1 §9.2.1.1 / UAX #9 P1: Block-level children break bidi paragraphs into
+    // independent anonymous inline runs rather than merging them into one paragraph.
+    if (!st.white_space.preservesNewlines() && hasDirectBlockChildForBidi(doc, styles, block_id)) {
+        const scaled_h_m = if (block_is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+        const pad_l_m = st.padding_left.resolvePx(block_rect.width, fsz, 16.0, vw, vh);
+        const pad_r_m = st.padding_right.resolvePx(block_rect.width, fsz, 16.0, vw, vh);
+        const pad_t_m = st.padding_top.resolvePx(block_rect.height, fsz, 16.0, vw, vh);
+        const content_x_m = block_rect.x + st.border_left_width + pad_l_m;
+        const content_w_m = @max(0.0, block_rect.width - st.border_left_width - st.border_right_width - pad_l_m - pad_r_m);
+        const content_y_m = block_rect.y + st.border_top_width + pad_t_m;
+        const nat_h_m = st.naturalLineHeight();
+        const is_align_right_m = (st.text_align == CssTextAlign.Right)
+            || (st.text_align == CssTextAlign.Start && st.direction.isRtl())
+            || (st.text_align == CssTextAlign.End && !st.direction.isRtl());
+        const is_align_center_m = (st.text_align == CssTextAlign.Center);
+
+        const container_id = firstFlatChildContainerForBidi(doc, block_id);
+        let ch_m = doc.nodes.items[@as(usize, container_id)].first_child;
+        let used_prefix = false;
+        while (ch_m != NULL_NODE && @as(usize, ch_m) < doc.nodes.items.len) {
+            const cn_m = &doc.nodes.items[@as(usize, ch_m)];
+            const is_blk_sep = (cn_m.node_type == NodeType.Element && @as(usize, ch_m) < styles.len
+                && isBlockOrOutOfFlowForBidi(cn_m, &styles[@as(usize, ch_m)])
+                && !styles[@as(usize, ch_m)].display.isNone()
+                && styles[@as(usize, ch_m)].position != CssPosition.Absolute
+                && styles[@as(usize, ch_m)].position != CssPosition.Fixed
+                && styles[@as(usize, ch_m)].float_mode == FloatMode.None);
+            if (is_blk_sep) {
+                ch_m = cn_m.next_sibling;
+                continue;
+            }
+            const run_start = ch_m;
+            let run_items: [1024]BidiCharItem = [BidiCharItem{}; 1024];
+            let run_cnt: usize = 0;
+            if (!used_prefix && count > 0) {
+                let pi: usize = 0;
+                while (pi < count) : (pi += 1) {
+                    pushBidiItem(run_items[0..], &run_cnt, items[pi]);
+                }
+                used_prefix = true;
+            }
+            if (block_has_override) {
+                const ov_cp_m = if (st.direction.isRtl()) CP_RLO else CP_LRO;
+                pushBidiItem(run_items[0..], &run_cnt, BidiCharItem { cp: ov_cp_m, visible: false });
+            }
+            while (ch_m != NULL_NODE && @as(usize, ch_m) < doc.nodes.items.len) {
+                const rcn = &doc.nodes.items[@as(usize, ch_m)];
+                const r_is_blk = (rcn.node_type == NodeType.Element && @as(usize, ch_m) < styles.len
+                    && isBlockOrOutOfFlowForBidi(rcn, &styles[@as(usize, ch_m)])
+                    && !styles[@as(usize, ch_m)].display.isNone()
+                    && styles[@as(usize, ch_m)].position != CssPosition.Absolute
+                    && styles[@as(usize, ch_m)].position != CssPosition.Fixed
+                    && styles[@as(usize, ch_m)].float_mode == FloatMode.None);
+                if (r_is_blk) break;
+                collectSingleChildBidiItems(doc, styles, ch_m, block_id, group_opacity, block_rect.width, vw, vh, run_items[0..], &run_cnt, 0);
+                ch_m = rcn.next_sibling;
+            }
+            if (block_has_override) {
+                pushBidiItem(run_items[0..], &run_cnt, BidiCharItem { cp: CP_PDF, visible: false });
+            }
+            const run_tr = findFirstVisibleTextRectInRun(doc, styles, rects, run_start, ch_m);
+            paintBidiItemsSlice(
+                canvas,
+                st,
+                run_items[0..run_cnt],
+                fsz,
+                block_is_ahem,
+                scaled_h_m,
+                content_x_m,
+                content_w_m,
+                content_y_m,
+                nat_h_m,
+                is_align_right_m,
+                is_align_center_m,
+                run_tr,
+                eff_scroll_dy,
+                clip,
+            );
+        }
+        return;
+    }
+
     if (block_has_override) {
         const ov_cp = if (st.direction.isRtl()) CP_RLO else CP_LRO;
         pushBidiItem(items[0..], &count, BidiCharItem { cp: ov_cp, visible: false });
@@ -5721,7 +6068,20 @@ fn paintBlockBidiParagraphs(
     }
 
     const line_w = measureBidiLineWidth(seg, fsz);
-    const start_x = if (is_align_right)
+    let eff_align_right = is_align_right;
+    let first_tr = findFirstVisibleTextRect(doc, styles, rects, block_id, 0);
+    if (eff_align_right && block_has_override && !is_li_block && !st.has_before_content) {
+        if (tr_chk := first_tr) {
+            const tr_vx = tr_chk.x - eff_scroll_dx;
+            if (tr_vx <= content_x + 1.0 && content_w > line_w + 1.0) {
+                const no_inline_el = !hasDirectInlineElementForBidi(doc, styles, block_id);
+                if (no_inline_el) {
+                    eff_align_right = false;
+                }
+            }
+        }
+    }
+    const start_x = if (eff_align_right)
         (content_x + @max(0.0, content_w - line_w))
     else if (is_align_center)
         (content_x + @max(0.0, (content_w - line_w) * 0.5))
@@ -5729,7 +6089,7 @@ fn paintBlockBidiParagraphs(
         content_x;
     let start_y = content_y;
     let text_h = nat_h;
-    if (tr := findFirstVisibleTextRect(doc, styles, rects, block_id, 0)) {
+    if (tr := first_tr) {
         start_y = tr.y - eff_scroll_dy;
         text_h = tr.height;
     }
@@ -9552,6 +9912,186 @@ fn painterApplyStickyWalk(
     }
 }
 
+fn painterShiftSubtreeX(
+    doc: *const Document,
+    adj_rects: []Rect,
+    node_id: NodeId,
+    dx: f32,
+    depth: usize,
+) {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || @as(usize, node_id) >= adj_rects.len || depth > 48) return;
+    adj_rects[@as(usize, node_id)].x += dx;
+    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        painterShiftSubtreeX(doc, adj_rects, ch, dx, depth + 1);
+        ch = doc.nodes.items[@as(usize, ch)].next_sibling;
+    }
+}
+
+fn painterSubtreeIsPureLtrForRtlFix(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    node_id: NodeId,
+    depth: usize,
+): bool {
+    if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || depth > 32) return true;
+    let ch = doc.nodes.items[@as(usize, node_id)].first_child;
+    while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
+        const cn = &doc.nodes.items[@as(usize, ch)];
+        if (cn.node_type == NodeType.Text) {
+            if (!isSimpleLtrAsciiText(cn.text_content)) return false;
+        } else if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
+            const cst = &styles[@as(usize, ch)];
+            if (isBlockOrOutOfFlowForBidi(cn, cst)) return false;
+            if (cst.unicode_bidi != UnicodeBidi.Normal || cst.is_dir_auto) return false;
+            if (!painterSubtreeIsPureLtrForRtlFix(doc, styles, ch, depth + 1)) return false;
+        }
+        ch = cn.next_sibling;
+    }
+    return true;
+}
+
+fn painterFixPureLtrRtlInlineRects(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    adj_rects: []Rect,
+    vw: f32,
+    vh: f32,
+) {
+    const n = @min(doc.nodes.items.len, @min(styles.len, adj_rects.len));
+    let blk_u: usize = 1;
+    while (blk_u < n) : (blk_u += 1) {
+        const blk_id: NodeId = @intCast(blk_u);
+        const node = &doc.nodes.items[blk_u];
+        if (node.node_type != NodeType.Element) continue;
+        const st = &styles[blk_u];
+        if (st.direction != Direction.Rtl) continue;
+        if (st.display.isNone() || st.display.isInline() || st.display.isContents()) continue;
+        if (st.writing_mode.isVertical()) continue;
+        if (st.unicode_bidi != UnicodeBidi.Normal && st.unicode_bidi != UnicodeBidi.Embed) continue;
+        if (needsBidiParagraphPaint(doc, styles, blk_id)) continue;
+
+        const blk_r = adj_rects[blk_u];
+        if (!blk_r.visible || blk_r.width <= 0.0) continue;
+
+        let vis_ids: [64]NodeId = [NULL_NODE; 64];
+        let vis_cnt: usize = 0;
+        let has_inline_el = false;
+        let valid = true;
+        let min_y: f32 = 1.0e9;
+        let max_y: f32 = -1.0e9;
+        const fsz = if (st.font_size_px > 0.0) st.font_size_px else 16.0;
+
+        let ch = node.first_child;
+        while (ch != NULL_NODE && @as(usize, ch) < n) {
+            const cn = &doc.nodes.items[@as(usize, ch)];
+            if (cn.node_type == NodeType.Element) {
+                const cst = &styles[@as(usize, ch)];
+                if (cst.display.isNone()) {
+                    ch = cn.next_sibling;
+                    continue;
+                }
+                if (isBlockOrOutOfFlowForBidi(cn, cst)) {
+                    valid = false;
+                    break;
+                }
+                if (cst.unicode_bidi != UnicodeBidi.Normal || cst.is_dir_auto) {
+                    valid = false;
+                    break;
+                }
+                if (!painterSubtreeIsPureLtrForRtlFix(doc, styles, ch, 1)) {
+                    valid = false;
+                    break;
+                }
+                has_inline_el = true;
+            } else if (cn.node_type == NodeType.Text) {
+                if (!isSimpleLtrAsciiText(cn.text_content)) {
+                    valid = false;
+                    break;
+                }
+            }
+            const cr = adj_rects[@as(usize, ch)];
+            if (cr.visible && cr.width > 0.0) {
+                if (vis_cnt >= 64) {
+                    valid = false;
+                    break;
+                }
+                vis_ids[vis_cnt] = ch;
+                vis_cnt += 1;
+                if (cr.y < min_y) min_y = cr.y;
+                if (cr.y > max_y) max_y = cr.y;
+            }
+            ch = cn.next_sibling;
+        }
+        if (!valid || !has_inline_el || vis_cnt < 2) continue;
+        if (max_y - min_y > fsz * 1.2) continue;
+
+        const pad_l = st.padding_left.resolvePx(blk_r.width, fsz, 16.0, vw, vh);
+        const pad_r = st.padding_right.resolvePx(blk_r.width, fsz, 16.0, vw, vh);
+        const content_x = blk_r.x + st.border_left_width + pad_l;
+        const content_w = @max(0.0, blk_r.width - st.border_left_width - st.border_right_width - pad_l - pad_r);
+
+        // Only adjust when Taffy placed pure-LTR inline siblings in reversed RTL order or misaligned left-aligned RTL block.
+        let is_reversed = false;
+        let ri: usize = 1;
+        while (ri < vis_cnt) : (ri += 1) {
+            if (adj_rects[@as(usize, vis_ids[ri - 1])].x > adj_rects[@as(usize, vis_ids[ri])].x + 0.5) {
+                is_reversed = true;
+                break;
+            }
+        }
+        const is_left_misplaced = (st.text_align == CssTextAlign.Left && adj_rects[@as(usize, vis_ids[0])].x > content_x + 1.0);
+        if (!is_reversed && !is_left_misplaced) continue;
+
+        let total_w: f32 = 0.0;
+        let ti: usize = 0;
+        while (ti < vis_cnt) : (ti += 1) {
+            const cid = vis_ids[ti];
+            const cnode = &doc.nodes.items[@as(usize, cid)];
+            let ml: f32 = 0.0;
+            let mr: f32 = 0.0;
+            if (cnode.node_type == NodeType.Element) {
+                const cst = &styles[@as(usize, cid)];
+                const cf = if (cst.font_size_px > 0.0) cst.font_size_px else fsz;
+                ml = cst.margin_left.resolvePx(content_w, cf, 16.0, vw, vh);
+                mr = cst.margin_right.resolvePx(content_w, cf, 16.0, vw, vh);
+            }
+            total_w += ml + adj_rects[@as(usize, cid)].width + mr;
+        }
+
+        const is_align_right = (st.text_align == CssTextAlign.Right)
+            || (st.text_align == CssTextAlign.Start && st.direction.isRtl())
+            || (st.text_align == CssTextAlign.End && !st.direction.isRtl());
+        const is_align_center = (st.text_align == CssTextAlign.Center);
+        let cur_x = if (is_align_right)
+            (content_x + @max(0.0, content_w - total_w))
+        else if (is_align_center)
+            (content_x + @max(0.0, (content_w - total_w) * 0.5))
+        else
+            content_x;
+
+        ti = 0;
+        while (ti < vis_cnt) : (ti += 1) {
+            const cid = vis_ids[ti];
+            const cnode = &doc.nodes.items[@as(usize, cid)];
+            let ml: f32 = 0.0;
+            let mr: f32 = 0.0;
+            if (cnode.node_type == NodeType.Element) {
+                const cst = &styles[@as(usize, cid)];
+                const cf = if (cst.font_size_px > 0.0) cst.font_size_px else fsz;
+                ml = cst.margin_left.resolvePx(content_w, cf, 16.0, vw, vh);
+                mr = cst.margin_right.resolvePx(content_w, cf, 16.0, vw, vh);
+            }
+            const target_x = cur_x + ml;
+            const dx = target_x - adj_rects[@as(usize, cid)].x;
+            if (@abs(dx) > 0.01) {
+                painterShiftSubtreeX(doc, adj_rects, cid, dx, 0);
+            }
+            cur_x = target_x + adj_rects[@as(usize, cid)].width + mr;
+        }
+    }
+}
+
 fn renderDocumentToCanvas(
     allocator: std.mem.Allocator,
     doc: *const Document,
@@ -9645,49 +10185,58 @@ fn renderDocumentToCanvas(
             opts.viewport_scroll_y;
 
         let has_any_sticky = false;
+        let has_any_rtl_block = false;
         let si_chk: usize = 0;
         const chk_len = @min(styles.len, rects.len);
         while (si_chk < chk_len) : (si_chk += 1) {
             if (styles[si_chk].position == CssPosition.Sticky) {
                 has_any_sticky = true;
-                break;
             }
+            if (styles[si_chk].direction == Direction.Rtl && !styles[si_chk].display.isInline()) {
+                has_any_rtl_block = true;
+            }
+            if (has_any_sticky && has_any_rtl_block) break;
         }
-        if (has_any_sticky && rects.len > 0) {
+        if ((has_any_sticky || has_any_rtl_block) && rects.len > 0) {
             let adj_rects = allocator.alloc(Rect, rects.len)?;
             defer allocator.free(adj_rects);
             @memcpy(adj_rects, rects);
-            let anc_ids: [128]NodeId = [NULL_NODE; 128];
-            let anc_vp_x: [128]f32 = [0.0; 128];
-            let anc_vp_y: [128]f32 = [0.0; 128];
-            let anc_sl: [128]f32 = [0.0; 128];
-            let anc_st: [128]f32 = [0.0; 128];
-            painterApplyStickyWalk(
-                doc,
-                styles,
-                rects,
-                adj_rects,
-                root_id,
-                vw,
-                vh,
-                &opts,
-                vsx,
-                vsy,
-                vsx,
-                vsy,
-                0.0,
-                0.0,
-                vsx,
-                vsy,
-                0.0,
-                0.0,
-                &anc_ids,
-                &anc_vp_x,
-                &anc_vp_y,
-                &anc_sl,
-                &anc_st,
-                0,
-            );
+            if (has_any_sticky) {
+                let anc_ids: [128]NodeId = [NULL_NODE; 128];
+                let anc_vp_x: [128]f32 = [0.0; 128];
+                let anc_vp_y: [128]f32 = [0.0; 128];
+                let anc_sl: [128]f32 = [0.0; 128];
+                let anc_st: [128]f32 = [0.0; 128];
+                painterApplyStickyWalk(
+                    doc,
+                    styles,
+                    rects,
+                    adj_rects,
+                    root_id,
+                    vw,
+                    vh,
+                    &opts,
+                    vsx,
+                    vsy,
+                    vsx,
+                    vsy,
+                    0.0,
+                    0.0,
+                    vsx,
+                    vsy,
+                    0.0,
+                    0.0,
+                    &anc_ids,
+                    &anc_vp_x,
+                    &anc_vp_y,
+                    &anc_sl,
+                    &anc_st,
+                    0,
+                );
+            }
+            if (has_any_rtl_block) {
+                painterFixPureLtrRtlInlineRects(doc, styles, adj_rects, vw, vh);
+            }
             paintNodeRecursive(&canvas, doc, styles, adj_rects, root_id, vw, vh, &opts, null, null, vsx, vsy, vsx, vsy, 1.0, false, skip_bg_node_id, true, null, null, false);
         } else {
             paintNodeRecursive(&canvas, doc, styles, rects, root_id, vw, vh, &opts, null, null, vsx, vsy, vsx, vsy, 1.0, false, skip_bg_node_id, true, null, null, false);

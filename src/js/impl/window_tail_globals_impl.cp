@@ -8741,6 +8741,369 @@ fn wtgTdHitTest(ctx: *JSContext, doc: JSValue, x: f64, y: f64): JSValue {
     return jsNull();
 }
 
+fn wtgTdTagIs(ctx: *JSContext, el: JSValue, tag: []const u8): bool {
+    if (!wtgIsObj(el)) return false;
+    const tv = unsafe { JS_GetPropertyStr(ctx, el, "tagName") };
+    defer JS_FreeValue(ctx, tv);
+    if (tv.tag != JS_TAG_STRING) return false;
+    let tlen: usize = 0;
+    const tptr = JS_ToCStringLen2(ctx, &tlen, tv, 0);
+    if (tptr == null) return false;
+    defer JS_FreeCString(ctx, tptr);
+    return std.ascii.eqlIgnoreCase(unsafe { tptr.?[0..tlen] }, tag);
+}
+
+fn wtgTdGetAttrSlice(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, attr: []const u8): []u8 {
+    const empty = alloc.alloc(u8, 0) catch unreachable;
+    if (!wtgIsObj(el)) return empty;
+    const ga = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+    defer JS_FreeValue(ctx, ga);
+    if (!JS_IsFunction(ctx, ga)) return empty;
+    const name_js = jsNewString(ctx, attr);
+    defer JS_FreeValue(ctx, name_js);
+    const args: [1]JSValue = [name_js];
+    const r = unsafe { JS_Call(ctx, ga, el, 1, @ptrCast(&args[0])) };
+    if (jsIsException(r)) {
+        wtgClearExc(ctx);
+        return empty;
+    }
+    defer JS_FreeValue(ctx, r);
+    if (r.tag != JS_TAG_STRING) return empty;
+    alloc.free(empty);
+    return wtgToSlice(ctx, alloc, r);
+}
+
+fn wtgTdParseCoordList(alloc: std.mem.Allocator, s: []const u8): std.ArrayList(f64) {
+    let nums: std.ArrayList(f64) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        while (i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r' || s[i] == ',')) : (i += 1) {}
+        if (i >= s.len) break;
+        const start = i;
+        while (i < s.len && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r' && s[i] != ',') : (i += 1) {}
+        const tok = s[start..i];
+        const v = std.fmt.parseFloat(f64, tok) catch 0.0;
+        nums.append(alloc, v) catch break;
+    }
+    return nums;
+}
+
+fn wtgTdPointInArea(alloc: std.mem.Allocator, shape: []const u8, coords_s: []const u8, ix: f64, iy: f64): bool {
+    if (std.ascii.eqlIgnoreCase(shape, "default")) return true;
+    let coords = wtgTdParseCoordList(alloc, coords_s);
+    defer coords.deinit(alloc);
+    if (shape.len == 0 || std.ascii.eqlIgnoreCase(shape, "rect") || std.ascii.eqlIgnoreCase(shape, "rectangle")) {
+        if (coords.items.len < 4) return false;
+        const x1 = @min(coords.items[0], coords.items[2]);
+        const x2 = @max(coords.items[0], coords.items[2]);
+        const y1 = @min(coords.items[1], coords.items[3]);
+        const y2 = @max(coords.items[1], coords.items[3]);
+        return ix >= x1 && ix <= x2 && iy >= y1 && iy <= y2;
+    }
+    if (std.ascii.eqlIgnoreCase(shape, "circle") || std.ascii.eqlIgnoreCase(shape, "circ")) {
+        if (coords.items.len < 3) return false;
+        const dx = ix - coords.items[0];
+        const dy = iy - coords.items[1];
+        const r = coords.items[2];
+        return r >= 0.0 && (dx * dx + dy * dy <= r * r);
+    }
+    if (std.ascii.eqlIgnoreCase(shape, "poly") || std.ascii.eqlIgnoreCase(shape, "polygon")) {
+        const n = coords.items.len / 2;
+        if (n < 3) return false;
+        let inside = false;
+        let j: usize = n - 1;
+        let i: usize = 0;
+        while (i < n) : (i += 1) {
+            const xi = coords.items[i * 2];
+            const yi = coords.items[i * 2 + 1];
+            const xj = coords.items[j * 2];
+            const yj = coords.items[j * 2 + 1];
+            const intersect = ((yi > iy) != (yj > iy)) && (ix < (xj - xi) * (iy - yi) / (yj - yi) + xi);
+            if (intersect) inside = !inside;
+            j = i;
+        }
+        return inside;
+    }
+    return false;
+}
+
+fn wtgTdResolveImageMapArea(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, img_el: JSValue, client_x: f64, client_y: f64): JSValue {
+    if (!wtgTdTagIs(ctx, img_el, "IMG")) return jsNull();
+    const usemap = wtgTdGetAttrSlice(ctx, alloc, img_el, "usemap");
+    defer alloc.free(usemap);
+    if (usemap.len < 2 || usemap[0] != '#') return jsNull();
+    const map_name = usemap[1..];
+
+    let rl: f64 = 0.0;
+    let rt: f64 = 0.0;
+    const gbcr = unsafe { JS_GetPropertyStr(ctx, img_el, "getBoundingClientRect") };
+    if (JS_IsFunction(ctx, gbcr)) {
+        let no_args: [1]JSValue = [jsUndefined()];
+        const rect = unsafe { JS_Call(ctx, gbcr, img_el, 0, @ptrCast(&no_args[0])) };
+        if (!jsIsException(rect) && wtgIsObj(rect)) {
+            rl = wtgTdGetNumProp(ctx, rect, "left", 0.0);
+            rt = wtgTdGetNumProp(ctx, rect, "top", 0.0);
+        } else {
+            wtgClearExc(ctx);
+        }
+        JS_FreeValue(ctx, rect);
+    }
+    JS_FreeValue(ctx, gbcr);
+    const ix = client_x - rl;
+    const iy = client_y - rt;
+
+    let map_el = jsNull();
+    const get_by_tag = unsafe { JS_GetPropertyStr(ctx, doc, "getElementsByTagName") };
+    if (JS_IsFunction(ctx, get_by_tag)) {
+        const tag_js = jsNewString(ctx, "map");
+        const margs: [1]JSValue = [tag_js];
+        const maps = unsafe { JS_Call(ctx, get_by_tag, doc, 1, @ptrCast(&margs[0])) };
+        JS_FreeValue(ctx, tag_js);
+        if (!jsIsException(maps) && wtgIsObj(maps)) {
+            const mlen = wtgTdArrLen(ctx, maps);
+            let mi: u32 = 0;
+            while (mi < mlen) : (mi += 1) {
+                const m = JS_GetPropertyUint32(ctx, maps, mi);
+                if (wtgIsObj(m)) {
+                    const nm = wtgTdGetAttrSlice(ctx, alloc, m, "name");
+                    const id = wtgTdGetAttrSlice(ctx, alloc, m, "id");
+                    const matched = (nm.len > 0 && std.mem.eql(u8, nm, map_name)) || (id.len > 0 && std.mem.eql(u8, id, map_name));
+                    alloc.free(nm);
+                    alloc.free(id);
+                    if (matched) {
+                        map_el = m;
+                        break;
+                    }
+                }
+                JS_FreeValue(ctx, m);
+            }
+        } else {
+            wtgClearExc(ctx);
+        }
+        JS_FreeValue(ctx, maps);
+    }
+    JS_FreeValue(ctx, get_by_tag);
+    if (!wtgIsObj(map_el)) {
+        JS_FreeValue(ctx, map_el);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, map_el);
+
+    const a_fn = unsafe { JS_GetPropertyStr(ctx, map_el, "getElementsByTagName") };
+    defer JS_FreeValue(ctx, a_fn);
+    if (!JS_IsFunction(ctx, a_fn)) return jsNull();
+    const atag_js = jsNewString(ctx, "area");
+    defer JS_FreeValue(ctx, atag_js);
+    const aargs: [1]JSValue = [atag_js];
+    const areas = unsafe { JS_Call(ctx, a_fn, map_el, 1, @ptrCast(&aargs[0])) };
+    if (jsIsException(areas)) {
+        wtgClearExc(ctx);
+        return jsNull();
+    }
+    defer JS_FreeValue(ctx, areas);
+    if (!wtgIsObj(areas)) return jsNull();
+
+    const alen = wtgTdArrLen(ctx, areas);
+    let ai: u32 = 0;
+    while (ai < alen) : (ai += 1) {
+        const area = JS_GetPropertyUint32(ctx, areas, ai);
+        if (wtgIsObj(area)) {
+            const shape = wtgTdGetAttrSlice(ctx, alloc, area, "shape");
+            const coords = wtgTdGetAttrSlice(ctx, alloc, area, "coords");
+            const hit_ok = wtgTdPointInArea(alloc, shape, coords, ix, iy);
+            alloc.free(shape);
+            alloc.free(coords);
+            if (hit_ok) return area;
+        }
+        JS_FreeValue(ctx, area);
+    }
+    return jsNull();
+}
+
+fn wtgTdHitTestDeep(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, x: f64, y: f64): JSValue {
+    let hit = wtgTdHitTest(ctx, doc, x, y);
+    if (!wtgIsObj(hit)) return hit;
+
+    // Pierce open shadow roots
+    let depth: usize = 0;
+    while (wtgIsObj(hit) && depth < 8) : (depth += 1) {
+        const sr = unsafe { JS_GetPropertyStr(ctx, hit, "shadowRoot") };
+        if (!wtgIsObj(sr)) {
+            JS_FreeValue(ctx, sr);
+            break;
+        }
+        const efp = unsafe { JS_GetPropertyStr(ctx, sr, "elementFromPoint") };
+        let next_hit = jsNull();
+        if (JS_IsFunction(ctx, efp)) {
+            const p_args: [2]JSValue = [jsFloat(x), jsFloat(y)];
+            const sh = unsafe { JS_Call(ctx, efp, sr, 2, @ptrCast(&p_args[0])) };
+            if (!jsIsException(sh) && wtgIsObj(sh) && !wtgSameObj(sh, hit)) {
+                next_hit = sh;
+            } else {
+                if (jsIsException(sh)) wtgClearExc(ctx) else JS_FreeValue(ctx, sh);
+            }
+        }
+        JS_FreeValue(ctx, efp);
+        JS_FreeValue(ctx, sr);
+        if (wtgIsObj(next_hit)) {
+            JS_FreeValue(ctx, hit);
+            hit = next_hit;
+        } else {
+            JS_FreeValue(ctx, next_hit);
+            break;
+        }
+    }
+
+    // Resolve <img usemap="#..."> to matching <area>
+    if (wtgIsObj(hit)) {
+        const area = wtgTdResolveImageMapArea(ctx, alloc, doc, hit, x, y);
+        if (wtgIsObj(area)) {
+            JS_FreeValue(ctx, hit);
+            hit = area;
+        } else {
+            JS_FreeValue(ctx, area);
+        }
+    }
+    return hit;
+}
+
+fn wtgTdHasShadowRoot(ctx: *JSContext, el: JSValue): bool {
+    if (!wtgIsObj(el)) return false;
+    const sr = unsafe { JS_GetPropertyStr(ctx, el, "shadowRoot") };
+    const ok = wtgIsObj(sr);
+    JS_FreeValue(ctx, sr);
+    return ok;
+}
+
+fn wtgTdIsIframeWithDoc(ctx: *JSContext, el: JSValue): bool {
+    if (!wtgIsObj(el)) return false;
+    const cd = unsafe { JS_GetPropertyStr(ctx, el, "contentDocument") };
+    const ok = wtgIsObj(cd);
+    JS_FreeValue(ctx, cd);
+    return ok;
+}
+
+fn wtgTdFindDraggableAncestor(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): JSValue {
+    let cur = JS_DupValue(ctx, el);
+    let depth: usize = 0;
+    while (wtgIsObj(cur) && depth < 64) : (depth += 1) {
+        if (wtgTdGetBoolProp(ctx, cur, "draggable")) return cur;
+        const da = wtgTdGetAttrSlice(ctx, alloc, cur, "draggable");
+        const is_d = std.ascii.eqlIgnoreCase(da, "true");
+        alloc.free(da);
+        if (is_d) return cur;
+        const p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn wtgTdDispatchDragStart(ctx: *JSContext, win: JSValue, target: JSValue, client_x: f64, client_y: f64, buttons: u32, td_state: JSValue) {
+    if (!wtgIsObj(target)) return;
+    const disp = unsafe { JS_GetPropertyStr(ctx, target, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp);
+    if (!JS_IsFunction(ctx, disp)) return;
+
+    let ev_ctor = unsafe { JS_GetPropertyStr(ctx, win, "DragEvent") };
+    if (!JS_IsFunction(ctx, ev_ctor)) {
+        JS_FreeValue(ctx, ev_ctor);
+        ev_ctor = unsafe { JS_GetPropertyStr(ctx, win, "MouseEvent") };
+    }
+    if (!JS_IsFunction(ctx, ev_ctor)) {
+        JS_FreeValue(ctx, ev_ctor);
+        ev_ctor = unsafe { JS_GetPropertyStr(ctx, win, "Event") };
+    }
+    defer JS_FreeValue(ctx, ev_ctor);
+    if (!JS_IsFunction(ctx, ev_ctor)) return;
+
+    const init_obj = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, init_obj);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "view", JS_DupValue(ctx, win));
+        * = JS_SetPropertyStr(ctx, init_obj, "clientX", jsFloat(client_x));
+        * = JS_SetPropertyStr(ctx, init_obj, "clientY", jsFloat(client_y));
+        * = JS_SetPropertyStr(ctx, init_obj, "button", jsInt(0));
+        * = JS_SetPropertyStr(ctx, init_obj, "buttons", jsInt(@as(i32, @intCast(buttons))));
+        * = JS_SetPropertyStr(ctx, init_obj, "ctrlKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "ctrlKey")));
+        * = JS_SetPropertyStr(ctx, init_obj, "shiftKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "shiftKey")));
+        * = JS_SetPropertyStr(ctx, init_obj, "altKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "altKey")));
+        * = JS_SetPropertyStr(ctx, init_obj, "metaKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "metaKey")));
+    }
+    const type_js = jsNewString(ctx, "dragstart");
+    defer JS_FreeValue(ctx, type_js);
+    const e_args: [2]JSValue = [type_js, init_obj];
+    const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&e_args[0])) };
+    if (jsIsException(ev)) {
+        wtgClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, ev);
+    const d_args: [1]JSValue = [ev];
+    const r = unsafe { JS_Call(ctx, disp, target, 1, @ptrCast(&d_args[0])) };
+    if (jsIsException(r)) wtgClearExc(ctx) else JS_FreeValue(ctx, r);
+}
+
+fn wtgTdSyncHoverAtCurPos(ctx: *JSContext, alloc: std.mem.Allocator, win: JSValue, doc: JSValue, td_state: JSValue) {
+    if (!wtgTdGetBoolProp(ctx, td_state, "hasPointer")) return;
+    const cx = wtgTdGetNumProp(ctx, td_state, "curX", 0.0);
+    const cy = wtgTdGetNumProp(ctx, td_state, "curY", 0.0);
+    const btns = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
+    const hit = wtgTdHitTestDeep(ctx, alloc, doc, cx, cy);
+    defer JS_FreeValue(ctx, hit);
+    wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, btns);
+}
+
+@c fn wtgTdRafCbTrampoline(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_cb = unsafe { func_data[0] };
+    const win = unsafe { func_data[1] };
+    const doc = unsafe { func_data[2] };
+    const td_state = unsafe { func_data[3] };
+    wtgTdSyncHoverAtCurPos(ctx, std.heap.c_allocator, win, doc, td_state);
+    if (JS_IsFunction(ctx, orig_cb)) {
+        const ts = wtgGetArg(argc, argv, 0);
+        const args: [1]JSValue = [ts];
+        return unsafe { JS_Call(ctx, orig_cb, this_val, 1, @ptrCast(&args[0])) };
+    }
+    return jsUndefined();
+}
+
+@c fn wtgTdRafWrapper(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_raf = unsafe { func_data[0] };
+    const win = unsafe { func_data[1] };
+    const doc = unsafe { func_data[2] };
+    const td_state = unsafe { func_data[3] };
+    const cb = wtgGetArg(argc, argv, 0);
+    if (!JS_IsFunction(ctx, orig_raf)) return jsInt(0);
+    if (!JS_IsFunction(ctx, cb)) {
+        const args: [1]JSValue = [cb];
+        return unsafe { JS_Call(ctx, orig_raf, this_val, 1, @ptrCast(&args[0])) };
+    }
+    let fd: [4]JSValue = [cb, win, doc, td_state];
+    const tramp = unsafe { JS_NewCFunctionData2(ctx, wtgTdRafCbTrampoline, "raf_td_cb", 1, 0, 4, @ptrCast(&fd[0])) };
+    defer JS_FreeValue(ctx, tramp);
+    const args: [1]JSValue = [tramp];
+    return unsafe { JS_Call(ctx, orig_raf, this_val, 1, @ptrCast(&args[0])) };
+}
+
+fn wtgTdInstallRafHoverHook(ctx: *JSContext, win: JSValue, doc: JSValue, td_state: JSValue) {
+    if (!wtgIsObj(win) || !wtgIsObj(doc)) return;
+    if (wtgTdGetBoolProp(ctx, win, "__capsurf_td_raf_wrapped")) return;
+    const orig_raf = unsafe { JS_GetPropertyStr(ctx, win, "requestAnimationFrame") };
+    defer JS_FreeValue(ctx, orig_raf);
+    if (!JS_IsFunction(ctx, orig_raf)) return;
+    unsafe { * = JS_SetPropertyStr(ctx, win, "__capsurf_td_raf_wrapped", jsBool(true)); }
+    let fd: [4]JSValue = [orig_raf, win, doc, td_state];
+    const wrapped = unsafe { JS_NewCFunctionData2(ctx, wtgTdRafWrapper, "requestAnimationFrame", 1, 0, 4, @ptrCast(&fd[0])) };
+    unsafe { * = JS_SetPropertyStr(ctx, win, "requestAnimationFrame", wrapped); }
+}
+
 fn wtgTdUpdateHover(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -8852,6 +9215,10 @@ fn wtgTdGetOrCreateState(ctx: *JSContext, global: JSValue): JSValue {
         * = JS_SetPropertyStr(ctx, st, "lastOverChain", JS_NewArray(ctx));
         * = JS_SetPropertyStr(ctx, st, "lastDownTarget", jsNull());
         * = JS_SetPropertyStr(ctx, st, "lastDownButton", jsInt(-1));
+        * = JS_SetPropertyStr(ctx, st, "hasPointer", jsBool(false));
+        * = JS_SetPropertyStr(ctx, st, "clickCount", jsInt(0));
+        * = JS_SetPropertyStr(ctx, st, "lastClickTarget", jsNull());
+        * = JS_SetPropertyStr(ctx, st, "lastClickButton", jsInt(-1));
         * = JS_SetPropertyStr(ctx, global, "__capsurf_td_state", JS_DupValue(ctx, st));
     }
     return st;
@@ -9453,9 +9820,27 @@ fn wtgTdScrollForKey(
     wtgTdPerformWheelScroll(ctx, alloc, win, doc, global, target, dx, dy, empty_f[0..0], empty_f[0..0], empty_f[0..0]);
 }
 
-fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, actions_arr: JSValue): bool {
+fn wtgTdIsModifierKeyVal(val_s: []const u8): bool {
+    return std.mem.eql(u8, val_s, "\xee\x80\x88") ||
+        std.mem.eql(u8, val_s, "\xee\x81\x90") ||
+        std.mem.eql(u8, val_s, "Shift") ||
+        std.mem.eql(u8, val_s, "\xee\x80\x89") ||
+        std.mem.eql(u8, val_s, "\xee\x81\x91") ||
+        std.mem.eql(u8, val_s, "Control") ||
+        std.mem.eql(u8, val_s, "\xee\x80\x8a") ||
+        std.mem.eql(u8, val_s, "\xee\x81\x92") ||
+        std.mem.eql(u8, val_s, "Alt") ||
+        std.mem.eql(u8, val_s, "\xee\x80\xbd") ||
+        std.mem.eql(u8, val_s, "\xee\x81\x93") ||
+        std.mem.eql(u8, val_s, "Meta");
+}
+
+fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, global: JSValue, actions_arr: JSValue): bool {
     if (!wtgIsObj(actions_arr)) return false;
     const num_sources = wtgTdArrLen(ctx, actions_arr);
+    let has_pointer_src = false;
+    let has_pointer_down = false;
+    let has_mod_key = false;
     let si: u32 = 0;
     while (si < num_sources) : (si += 1) {
         const src = JS_GetPropertyUint32(ctx, actions_arr, si);
@@ -9468,6 +9853,7 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
 
         if (std.mem.eql(u8, stype, "wheel")) return true;
         if (std.mem.eql(u8, stype, "pointer")) {
+            has_pointer_src = true;
             const params = unsafe { JS_GetPropertyStr(ctx, src, "parameters") };
             if (wtgIsObj(params)) {
                 const pt_v = unsafe { JS_GetPropertyStr(ctx, params, "pointerType") };
@@ -9492,19 +9878,38 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 const at = wtgToSlice(ctx, alloc, at_v);
                 JS_FreeValue(ctx, at_v);
                 const is_pm = std.mem.eql(u8, at, "pointerMove");
+                const is_pd = std.mem.eql(u8, at, "pointerDown");
+                const is_pu = std.mem.eql(u8, at, "pointerUp");
                 alloc.free(at);
+                if (is_pd) has_pointer_down = true;
+                if (is_pd || is_pu) {
+                    const btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, act, "button", 0.0)));
+                    if (btn != 0) return true;
+                }
                 if (is_pm) {
                     const orig = unsafe { JS_GetPropertyStr(ctx, act, "origin") };
                     defer JS_FreeValue(ctx, orig);
-                    if (!wtgIsObj(orig)) {
+                    if (wtgIsObj(orig)) {
+                        if (wtgTdIsIframeWithDoc(ctx, orig) || wtgTdHasShadowRoot(ctx, orig)) return true;
+                        if (wtgTdTagIs(ctx, orig, "IMG") && wtgTdHasAttr(ctx, orig, "usemap")) return true;
+                        const drg = wtgTdFindDraggableAncestor(ctx, alloc, orig);
+                        const is_drg = wtgIsObj(drg);
+                        JS_FreeValue(ctx, drg);
+                        if (is_drg) return true;
+                    } else {
                         const mx = wtgTdGetNumProp(ctx, act, "x", 0.0);
                         const my = wtgTdGetNumProp(ctx, act, "y", 0.0);
                         const sb = wtgTdFindScrollbarTarget(ctx, doc, mx, my);
                         const has_sb = wtgIsObj(sb);
                         JS_FreeValue(ctx, sb);
                         if (has_sb) return true;
+                        const hit = wtgTdHitTest(ctx, doc, mx, my);
+                        defer JS_FreeValue(ctx, hit);
+                        if (wtgIsObj(hit)) {
+                            if (wtgTdHasShadowRoot(ctx, hit) || wtgTdIsIframeWithDoc(ctx, hit)) return true;
+                            if (wtgTdTagIs(ctx, hit, "IMG") && wtgTdHasAttr(ctx, hit, "usemap")) return true;
+                        }
                     }
-                    break;
                 }
             }
         } else if (std.mem.eql(u8, stype, "key")) {
@@ -9521,14 +9926,15 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 const at = wtgToSlice(ctx, alloc, at_v);
                 JS_FreeValue(ctx, at_v);
                 const is_kd = std.mem.eql(u8, at, "keyDown");
+                const is_ku = std.mem.eql(u8, at, "keyUp");
                 alloc.free(at);
-                if (is_kd) {
+                if (is_kd || is_ku) {
                     const kv = unsafe { JS_GetPropertyStr(ctx, act, "value") };
                     const ks = wtgToSlice(ctx, alloc, kv);
                     JS_FreeValue(ctx, kv);
-                    if (wtgTdIsScrollKey(ks)) has_scroll_key = true;
+                    if (is_kd && wtgTdIsScrollKey(ks)) has_scroll_key = true;
+                    if (wtgTdIsModifierKeyVal(ks)) has_mod_key = true;
                     alloc.free(ks);
-                    if (has_scroll_key) break;
                 }
             }
             if (has_scroll_key) {
@@ -9539,6 +9945,12 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                 }
             }
         }
+    }
+    if (has_mod_key && !has_pointer_down) {
+        if (has_pointer_src) return true;
+        const st = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_td_state") };
+        defer JS_FreeValue(ctx, st);
+        if (wtgIsObj(st) && wtgTdGetBoolProp(ctx, st, "hasPointer")) return true;
     }
     return false;
 }
@@ -9763,7 +10175,7 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
     const in_auto = unsafe { JS_GetPropertyStr(ctx, v, "in_automation") };
     const is_auto = jsToBool(ctx, in_auto);
     JS_FreeValue(ctx, in_auto);
-    if (is_auto && JS_IsFunction(ctx, orig_as) && !wtgTdShouldHandleLocally(ctx, alloc, doc, actions_arr)) {
+    if (is_auto && JS_IsFunction(ctx, orig_as) && !wtgTdShouldHandleLocally(ctx, alloc, doc, global, actions_arr)) {
         const args: [2]JSValue = [actions_arr, context_win];
         return unsafe { JS_Call(ctx, orig_as, this_val, 2, @ptrCast(&args[0])) };
     }
@@ -9771,6 +10183,42 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
     if (!wtgIsObj(actions_arr)) {
         return wtgPromiseResolve(ctx, global, jsUndefined());
     }
+
+    // Run asynchronously via Promise.resolve().then(...) so callers like
+    // `actions_promise = actions.send()` have assigned `actions_promise` before events fire.
+    let fd: [3]JSValue = [win, doc, actions_arr];
+    const run_fn = unsafe { JS_NewCFunctionData2(ctx, wtgTdActionSequenceRun, "td_action_run", 0, 0, 3, @ptrCast(&fd[0])) };
+    defer JS_FreeValue(ctx, run_fn);
+    const resolved = wtgPromiseResolve(ctx, global, jsUndefined());
+    const then_fn = unsafe { JS_GetPropertyStr(ctx, resolved, "then") };
+    if (JS_IsFunction(ctx, then_fn)) {
+        const targs: [1]JSValue = [run_fn];
+        const chained = unsafe { JS_Call(ctx, then_fn, resolved, 1, @ptrCast(&targs[0])) };
+        JS_FreeValue(ctx, then_fn);
+        JS_FreeValue(ctx, resolved);
+        if (!jsIsException(chained)) return chained;
+        wtgClearExc(ctx);
+        return wtgPromiseResolve(ctx, global, jsUndefined());
+    }
+    JS_FreeValue(ctx, then_fn);
+    JS_FreeValue(ctx, resolved);
+    let no_args: [0]JSValue = [];
+    const sr = unsafe { JS_Call(ctx, run_fn, global, 0, &no_args) };
+    if (jsIsException(sr)) wtgClearExc(ctx) else JS_FreeValue(ctx, sr);
+    return wtgPromiseResolve(ctx, global, jsUndefined());
+}
+
+@c fn wtgTdActionSequenceRun(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const win = unsafe { func_data[0] };
+    const doc = unsafe { func_data[1] };
+    const actions_arr = unsafe { func_data[2] };
+    const alloc = std.heap.c_allocator;
 
     const td_state = wtgTdGetOrCreateState(ctx, global);
     defer JS_FreeValue(ctx, td_state);
@@ -9828,6 +10276,23 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
     let sb_down_y: f64 = 0.0;
     let sb_dragged = false;
     defer JS_FreeValue(ctx, sb_target);
+
+    let cap_frame_win = jsNull();
+    let cap_frame_doc = jsNull();
+    let cap_down_target = jsNull();
+    let cap_frame_left: f64 = 0.0;
+    let cap_frame_top: f64 = 0.0;
+    defer {
+        JS_FreeValue(ctx, cap_frame_win);
+        JS_FreeValue(ctx, cap_frame_doc);
+        JS_FreeValue(ctx, cap_down_target);
+    }
+
+    let drag_source = jsNull();
+    let drag_started = false;
+    let drag_down_x: f64 = 0.0;
+    let drag_down_y: f64 = 0.0;
+    defer JS_FreeValue(ctx, drag_source);
 
     let tick: u32 = 0;
     while (tick < max_ticks) : (tick += 1) {
@@ -9986,6 +10451,8 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                             steps = if (raw_steps < 2) 2 else if (raw_steps > 40) 40 else raw_steps;
                         }
                         const cur_buttons = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
+                        unsafe { * = JS_SetPropertyStr(ctx, td_state, "hasPointer", jsBool(true)); }
+                        wtgTdInstallRafHoverHook(ctx, move_win, move_doc, td_state);
                         let st_i: u32 = 1;
                         while (st_i <= steps) : (st_i += 1) {
                             const frac = @as(f64, @floatFromInt(st_i)) / @as(f64, @floatFromInt(steps));
@@ -9995,16 +10462,67 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                                 * = JS_SetPropertyStr(ctx, td_state, "curX", jsFloat(cx));
                                 * = JS_SetPropertyStr(ctx, td_state, "curY", jsFloat(cy));
                             }
-                            let hit = wtgTdHitTest(ctx, move_doc, cx, cy);
+                            if (wtgIsObj(cap_frame_doc)) {
+                                const scx = cx - cap_frame_left;
+                                const scy = cy - cap_frame_top;
+                                const sub_hit = wtgTdHitTestDeep(ctx, alloc, cap_frame_doc, scx, scy);
+                                defer JS_FreeValue(ctx, sub_hit);
+                                const disp_t = if (wtgIsObj(sub_hit)) sub_hit else cap_down_target;
+                                if (wtgIsObj(disp_t)) {
+                                    * = wtgTdDispatchMouse(ctx, cap_frame_win, disp_t, "pointermove", true, true, scx, scy, 0, cur_buttons, 0, jsNull(), td_state);
+                                    * = wtgTdDispatchMouse(ctx, cap_frame_win, disp_t, "mousemove", true, true, scx, scy, 0, cur_buttons, 0, jsNull(), td_state);
+                                }
+                                continue;
+                            }
+                            let hit = wtgTdHitTestDeep(ctx, alloc, move_doc, cx, cy);
+                            if (wtgIsObj(hit) && wtgTdIsIframeWithDoc(ctx, hit)) {
+                                const cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+                                let cwin = unsafe { JS_GetPropertyStr(ctx, hit, "contentWindow") };
+                                if (!wtgIsObj(cwin)) {
+                                    JS_FreeValue(ctx, cwin);
+                                    cwin = unsafe { JS_GetPropertyStr(ctx, cdoc, "defaultView") };
+                                }
+                                let fl: f64 = 0.0;
+                                let ft: f64 = 0.0;
+                                const fgbcr = unsafe { JS_GetPropertyStr(ctx, hit, "getBoundingClientRect") };
+                                if (JS_IsFunction(ctx, fgbcr)) {
+                                    let no_args: [1]JSValue = [jsUndefined()];
+                                    const frect = unsafe { JS_Call(ctx, fgbcr, hit, 0, @ptrCast(&no_args[0])) };
+                                    if (!jsIsException(frect) && wtgIsObj(frect)) {
+                                        fl = wtgTdGetNumProp(ctx, frect, "left", 0.0);
+                                        ft = wtgTdGetNumProp(ctx, frect, "top", 0.0);
+                                    } else {
+                                        wtgClearExc(ctx);
+                                    }
+                                    JS_FreeValue(ctx, frect);
+                                }
+                                JS_FreeValue(ctx, fgbcr);
+                                const scx = cx - fl;
+                                const scy = cy - ft;
+                                const sub_hit = wtgTdHitTestDeep(ctx, alloc, cdoc, scx, scy);
+                                if (wtgIsObj(sub_hit) && wtgIsObj(cwin)) {
+                                    * = wtgTdDispatchMouse(ctx, cwin, sub_hit, "pointermove", true, true, scx, scy, 0, cur_buttons, 0, jsNull(), td_state);
+                                    * = wtgTdDispatchMouse(ctx, cwin, sub_hit, "mousemove", true, true, scx, scy, 0, cur_buttons, 0, jsNull(), td_state);
+                                }
+                                JS_FreeValue(ctx, sub_hit);
+                                JS_FreeValue(ctx, cwin);
+                                JS_FreeValue(ctx, cdoc);
+                                JS_FreeValue(ctx, hit);
+                                continue;
+                            }
                             wtgTdUpdateHover(ctx, alloc, move_win, td_state, hit, cx, cy, cur_buttons);
                             // Re-hit-test if mouseover/mouseenter disconnected the target
                             if (!wtgTdIsConnected(ctx, hit)) {
                                 JS_FreeValue(ctx, hit);
-                                hit = wtgTdHitTest(ctx, move_doc, cx, cy);
+                                hit = wtgTdHitTestDeep(ctx, alloc, move_doc, cx, cy);
                             }
                             if (wtgIsObj(hit)) {
                                 * = wtgTdDispatchMouse(ctx, move_win, hit, "pointermove", true, true, cx, cy, 0, cur_buttons, 0, jsNull(), td_state);
                                 * = wtgTdDispatchMouse(ctx, move_win, hit, "mousemove", true, true, cx, cy, 0, cur_buttons, 0, jsNull(), td_state);
+                            }
+                            if (wtgIsObj(drag_source) && !drag_started && (cx != drag_down_x || cy != drag_down_y)) {
+                                drag_started = true;
+                                wtgTdDispatchDragStart(ctx, move_win, drag_source, cx, cy, cur_buttons, td_state);
                             }
                             JS_FreeValue(ctx, hit);
                         }
@@ -10042,12 +10560,66 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                         sb_dragged = false;
                     } else {
                         JS_FreeValue(ctx, sb_hit);
-                        const hit = wtgTdHitTest(ctx, doc, cx, cy);
+                        const hit = wtgTdHitTestDeep(ctx, alloc, doc, cx, cy);
                         defer JS_FreeValue(ctx, hit);
+                        if (wtgIsObj(hit) && wtgTdIsIframeWithDoc(ctx, hit)) {
+                            const cdoc = unsafe { JS_GetPropertyStr(ctx, hit, "contentDocument") };
+                            let cwin = unsafe { JS_GetPropertyStr(ctx, hit, "contentWindow") };
+                            if (!wtgIsObj(cwin)) {
+                                JS_FreeValue(ctx, cwin);
+                                cwin = unsafe { JS_GetPropertyStr(ctx, cdoc, "defaultView") };
+                            }
+                            let fl: f64 = 0.0;
+                            let ft: f64 = 0.0;
+                            const fgbcr = unsafe { JS_GetPropertyStr(ctx, hit, "getBoundingClientRect") };
+                            if (JS_IsFunction(ctx, fgbcr)) {
+                                let no_args: [1]JSValue = [jsUndefined()];
+                                const frect = unsafe { JS_Call(ctx, fgbcr, hit, 0, @ptrCast(&no_args[0])) };
+                                if (!jsIsException(frect) && wtgIsObj(frect)) {
+                                    fl = wtgTdGetNumProp(ctx, frect, "left", 0.0);
+                                    ft = wtgTdGetNumProp(ctx, frect, "top", 0.0);
+                                } else {
+                                    wtgClearExc(ctx);
+                                }
+                                JS_FreeValue(ctx, frect);
+                            }
+                            JS_FreeValue(ctx, fgbcr);
+                            const scx = cx - fl;
+                            const scy = cy - ft;
+                            const sub_hit = wtgTdHitTestDeep(ctx, alloc, cdoc, scx, scy);
+                            JS_FreeValue(ctx, cap_frame_win);
+                            JS_FreeValue(ctx, cap_frame_doc);
+                            JS_FreeValue(ctx, cap_down_target);
+                            cap_frame_win = cwin;
+                            cap_frame_doc = cdoc;
+                            cap_down_target = sub_hit;
+                            cap_frame_left = fl;
+                            cap_frame_top = ft;
+                            if (wtgIsObj(cap_down_target) && wtgIsObj(cap_frame_win)) {
+                                * = wtgTdDispatchMouse(ctx, cap_frame_win, cap_down_target, "pointerdown", true, true, scx, scy, btn, new_btns, 1, jsNull(), td_state);
+                                * = wtgTdDispatchMouse(ctx, cap_frame_win, cap_down_target, "mousedown", true, true, scx, scy, btn, new_btns, 1, jsNull(), td_state);
+                            }
+                        } else {
                         wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, new_btns);
                         if (wtgIsObj(hit)) {
-                            const pd_ok = wtgTdDispatchMouse(ctx, win, hit, "pointerdown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                            const md_ok = wtgTdDispatchMouse(ctx, win, hit, "mousedown", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                            const last_click_t = unsafe { JS_GetPropertyStr(ctx, td_state, "lastClickTarget") };
+                            const last_click_b = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "lastClickButton", -1.0)));
+                            let cur_cc = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "clickCount", 0.0)));
+                            if (!wtgSameObj(last_click_t, hit) || last_click_b != btn) {
+                                cur_cc = 0;
+                                unsafe { * = JS_SetPropertyStr(ctx, td_state, "clickCount", jsInt(0)); }
+                            }
+                            JS_FreeValue(ctx, last_click_t);
+                            const next_detail = cur_cc + 1;
+                            const pd_ok = wtgTdDispatchMouse(ctx, win, hit, "pointerdown", true, true, cx, cy, btn, new_btns, next_detail, jsNull(), td_state);
+                            const md_ok = wtgTdDispatchMouse(ctx, win, hit, "mousedown", true, true, cx, cy, btn, new_btns, next_detail, jsNull(), td_state);
+                            if (pd_ok && md_ok && btn == 0) {
+                                JS_FreeValue(ctx, drag_source);
+                                drag_source = wtgTdFindDraggableAncestor(ctx, alloc, hit);
+                                drag_started = false;
+                                drag_down_x = cx;
+                                drag_down_y = cy;
+                            }
                             if (pd_ok && md_ok && wtgIsObj(doc)) {
                                 const focusable = wtgTdFindFocusableAncestor(ctx, hit);
                                 defer JS_FreeValue(ctx, focusable);
@@ -10099,6 +10671,10 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                                 * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", JS_DupValue(ctx, hit));
                                 * = JS_SetPropertyStr(ctx, td_state, "lastDownButton", jsInt(btn));
                             }
+                            if (!wtgTdIsConnected(ctx, hit)) {
+                                wtgTdSyncHoverAtCurPos(ctx, alloc, win, doc, td_state);
+                            }
+                        }
                         }
                     }
                 }
@@ -10132,38 +10708,94 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                     const old_btns = @as(u32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "buttons", 0.0)));
                     const new_btns = old_btns & ~wtgTdButtonBit(btn);
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "buttons", jsInt(@as(i32, @intCast(new_btns)))); }
-                    const hit = wtgTdHitTest(ctx, doc, cx, cy);
+                    JS_FreeValue(ctx, drag_source);
+                    drag_source = jsNull();
+                    drag_started = false;
+                    if (wtgIsObj(cap_frame_doc)) {
+                        const scx = cx - cap_frame_left;
+                        const scy = cy - cap_frame_top;
+                        const sub_hit = wtgTdHitTestDeep(ctx, alloc, cap_frame_doc, scx, scy);
+                        defer JS_FreeValue(ctx, sub_hit);
+                        const disp_t = if (wtgIsObj(sub_hit)) sub_hit else cap_down_target;
+                        if (wtgIsObj(disp_t) && wtgIsObj(cap_frame_win)) {
+                            * = wtgTdDispatchMouse(ctx, cap_frame_win, disp_t, "pointerup", true, true, scx, scy, btn, new_btns, 1, jsNull(), td_state);
+                            * = wtgTdDispatchMouse(ctx, cap_frame_win, disp_t, "mouseup", true, true, scx, scy, btn, new_btns, 1, jsNull(), td_state);
+                        }
+                        JS_FreeValue(ctx, cap_frame_win);
+                        JS_FreeValue(ctx, cap_frame_doc);
+                        JS_FreeValue(ctx, cap_down_target);
+                        cap_frame_win = jsNull();
+                        cap_frame_doc = jsNull();
+                        cap_down_target = jsNull();
+                    } else {
+                    const hit = wtgTdHitTestDeep(ctx, alloc, doc, cx, cy);
                     defer JS_FreeValue(ctx, hit);
                     wtgTdUpdateHover(ctx, alloc, win, td_state, hit, cx, cy, new_btns);
                     if (wtgIsObj(hit)) {
-                        * = wtgTdDispatchMouse(ctx, win, hit, "pointerup", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
-                        * = wtgTdDispatchMouse(ctx, win, hit, "mouseup", true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
                         const last_down = unsafe { JS_GetPropertyStr(ctx, td_state, "lastDownTarget") };
                         const last_btn = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "lastDownButton", -1.0)));
+                        let click_target = jsNull();
                         if (last_btn == btn && wtgIsObj(last_down)) {
-                            const click_type = if (btn == 0) "click" else "auxclick";
                             if (wtgSameObj(last_down, hit)) {
-                                * = wtgTdDispatchMouse(ctx, win, hit, click_type, true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                                click_target = JS_DupValue(ctx, hit);
                             } else if (wtgTdIsConnected(ctx, last_down)) {
-                                // Find lowest common ancestor
                                 let c1 = wtgTdCollectAncestors(ctx, alloc, last_down);
                                 defer wtgTdFreeChain(ctx, alloc, &c1);
                                 let c2 = wtgTdCollectAncestors(ctx, alloc, hit);
                                 defer wtgTdFreeChain(ctx, alloc, &c2);
                                 for (anc of c1.items) {
                                     if (wtgTdChainContains(c2.items, anc)) {
-                                        * = wtgTdDispatchMouse(ctx, win, anc, click_type, true, true, cx, cy, btn, new_btns, 1, jsNull(), td_state);
+                                        click_target = JS_DupValue(ctx, anc);
                                         break;
                                     }
                                 }
                             }
                         }
+                        defer JS_FreeValue(ctx, click_target);
+                        const last_click_t = unsafe { JS_GetPropertyStr(ctx, td_state, "lastClickTarget") };
+                        const last_click_b = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "lastClickButton", -1.0)));
+                        const prev_cc = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, td_state, "clickCount", 0.0)));
+                        const up_detail: i32 = if (wtgIsObj(click_target) && wtgSameObj(click_target, last_click_t) && last_click_b == btn) (prev_cc + 1) else 1;
+                        JS_FreeValue(ctx, last_click_t);
+
+                        * = wtgTdDispatchMouse(ctx, win, hit, "pointerup", true, true, cx, cy, btn, new_btns, up_detail, jsNull(), td_state);
+                        * = wtgTdDispatchMouse(ctx, win, hit, "mouseup", true, true, cx, cy, btn, new_btns, up_detail, jsNull(), td_state);
+                        if (wtgIsObj(click_target)) {
+                            unsafe {
+                                * = JS_SetPropertyStr(ctx, td_state, "clickCount", jsInt(up_detail));
+                                * = JS_SetPropertyStr(ctx, td_state, "lastClickTarget", JS_DupValue(ctx, click_target));
+                                * = JS_SetPropertyStr(ctx, td_state, "lastClickButton", jsInt(btn));
+                            }
+                            if (btn == 0) {
+                                * = wtgTdDispatchMouse(ctx, win, click_target, "click", true, true, cx, cy, btn, new_btns, up_detail, jsNull(), td_state);
+                                if (up_detail == 2) {
+                                    * = wtgTdDispatchMouse(ctx, win, click_target, "dblclick", true, true, cx, cy, btn, new_btns, 2, jsNull(), td_state);
+                                }
+                            } else {
+                                if (btn == 2) {
+                                    * = wtgTdDispatchMouse(ctx, win, click_target, "contextmenu", true, true, cx, cy, btn, new_btns, up_detail, jsNull(), td_state);
+                                }
+                                * = wtgTdDispatchMouse(ctx, win, click_target, "auxclick", true, true, cx, cy, btn, new_btns, up_detail, jsNull(), td_state);
+                            }
+                        }
                         JS_FreeValue(ctx, last_down);
+                        // Sync hover if click/mouseup handler removed the target under cursor
+                        const cur_lo = unsafe { JS_GetPropertyStr(ctx, td_state, "lastOver") };
+                        const lo_conn = !wtgIsObj(cur_lo) || wtgTdIsConnected(ctx, cur_lo);
+                        JS_FreeValue(ctx, cur_lo);
+                        if (!lo_conn) {
+                            wtgTdSyncHoverAtCurPos(ctx, alloc, win, doc, td_state);
+                        }
                     }
                     unsafe {
                         * = JS_SetPropertyStr(ctx, td_state, "lastDownTarget", jsNull());
                         * = JS_SetPropertyStr(ctx, td_state, "lastDownButton", jsInt(-1));
                     }
+                    }
+                }
+            } else if (std.mem.eql(u8, type_s, "pause")) {
+                if (!touch_active && !wtgIsObj(sb_target) && !wtgIsObj(cap_frame_doc)) {
+                    wtgTdSyncHoverAtCurPos(ctx, alloc, win, doc, td_state);
                 }
             } else if (std.mem.eql(u8, type_s, "keyDown") || std.mem.eql(u8, type_s, "keyUp")) {
                 const is_down = std.mem.eql(u8, type_s, "keyDown");
@@ -10172,16 +10804,16 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                 JS_FreeValue(ctx, val_v);
                 defer alloc.free(val_s);
                 let key_name: []const u8 = val_s;
-                if (std.mem.eql(u8, val_s, "\xee\x80\x88") || std.mem.eql(u8, val_s, "Shift")) {
+                if (std.mem.eql(u8, val_s, "\xee\x80\x88") || std.mem.eql(u8, val_s, "\xee\x81\x90") || std.mem.eql(u8, val_s, "Shift")) {
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "shiftKey", jsBool(is_down)); }
                     key_name = "Shift";
-                } else if (std.mem.eql(u8, val_s, "\xee\x80\x89") || std.mem.eql(u8, val_s, "Control")) {
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x89") || std.mem.eql(u8, val_s, "\xee\x81\x91") || std.mem.eql(u8, val_s, "Control")) {
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "ctrlKey", jsBool(is_down)); }
                     key_name = "Control";
-                } else if (std.mem.eql(u8, val_s, "\xee\x80\x8a") || std.mem.eql(u8, val_s, "Alt")) {
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\x8a") || std.mem.eql(u8, val_s, "\xee\x81\x92") || std.mem.eql(u8, val_s, "Alt")) {
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "altKey", jsBool(is_down)); }
                     key_name = "Alt";
-                } else if (std.mem.eql(u8, val_s, "\xee\x80\xbd") || std.mem.eql(u8, val_s, "Meta")) {
+                } else if (std.mem.eql(u8, val_s, "\xee\x80\xbd") || std.mem.eql(u8, val_s, "\xee\x81\x93") || std.mem.eql(u8, val_s, "Meta")) {
                     unsafe { * = JS_SetPropertyStr(ctx, td_state, "metaKey", jsBool(is_down)); }
                     key_name = "Meta";
                 } else if (std.mem.eql(u8, val_s, "\xee\x80\x83")) {
@@ -10469,7 +11101,7 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
         }
     }
 
-    return wtgPromiseResolve(ctx, global, jsUndefined());
+    return jsUndefined();
 }
 
 @c fn wtgTdInternalGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

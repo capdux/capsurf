@@ -800,6 +800,163 @@ fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, i
     return client_coord - (rect_edge + cl);
 }
 
+fn isLayerEstablishingElement(ctx: *JSContext, global: JSValue, gcs: JSValue, el: JSValue): bool {
+    if (!JS_IsFunction(ctx, gcs)) return false;
+    let args: [1]JSValue = [el];
+    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cs)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (cs.tag != JS_TAG_OBJECT) return false;
+
+    const pos_val = unsafe { JS_GetPropertyStr(ctx, cs, "position") };
+    if (jsIsException(pos_val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        defer JS_FreeValue(ctx, pos_val);
+        if (pos_val.tag == JS_TAG_STRING) {
+            let plen: usize = 0;
+            const pptr = JS_ToCStringLen2(ctx, &plen, pos_val, 0);
+            if (pptr != null) {
+                defer JS_FreeCString(ctx, pptr);
+                const ps = unsafe { pptr.?[0..plen] };
+                if (ps.len > 0 && !std.mem.eql(u8, ps, "static")) return true;
+            }
+        }
+    }
+
+    const tr_val = unsafe { JS_GetPropertyStr(ctx, cs, "transform") };
+    if (jsIsException(tr_val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        defer JS_FreeValue(ctx, tr_val);
+        if (tr_val.tag == JS_TAG_STRING) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tr_val, 0);
+            if (tptr != null) {
+                defer JS_FreeCString(ctx, tptr);
+                const ts = unsafe { tptr.?[0..tlen] };
+                if (ts.len > 0 && !std.mem.eql(u8, ts, "none")) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn computeDynamicLayer(ctx: *JSContext, this_val: JSValue, client_coord: f64, is_x: bool): (f64)? {
+    const target = unsafe { JS_GetPropertyStr(ctx, this_val, "target") };
+    if (jsIsException(target)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return null;
+    }
+    defer JS_FreeValue(ctx, target);
+    if (target.tag != JS_TAG_OBJECT) return null;
+
+    const nt_val = unsafe { JS_GetPropertyStr(ctx, target, "nodeType") };
+    defer JS_FreeValue(ctx, nt_val);
+    let nt: i32 = 0;
+    if (JS_ToInt32(ctx, &nt, nt_val) < 0 || nt != 1) return null;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const gcs = unsafe { JS_GetPropertyStr(ctx, global, "getComputedStyle") };
+    defer JS_FreeValue(ctx, gcs);
+    if (!JS_IsFunction(ctx, gcs)) return null;
+
+    let cur = JS_DupValue(ctx, target);
+    defer JS_FreeValue(ctx, cur);
+    let steps: i32 = 0;
+    while (cur.tag == JS_TAG_OBJECT && steps < 128) : (steps += 1) {
+        if (isLayerEstablishingElement(ctx, global, gcs, cur)) {
+            const gbcr = unsafe { JS_GetPropertyStr(ctx, cur, "getBoundingClientRect") };
+            defer JS_FreeValue(ctx, gbcr);
+            if (!JS_IsFunction(ctx, gbcr)) return null;
+            let empty_args: [0]JSValue = [];
+            const rect = JS_Call(ctx, gbcr, cur, 0, &empty_args);
+            if (jsIsException(rect)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                return null;
+            }
+            defer JS_FreeValue(ctx, rect);
+            if (rect.tag != JS_TAG_OBJECT) return null;
+            const edge_val = unsafe { JS_GetPropertyStr(ctx, rect, if (is_x) "left" else "top") };
+            defer JS_FreeValue(ctx, edge_val);
+            let rect_edge: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &rect_edge, edge_val) < 0 || std.math.isNan(rect_edge)) return null;
+            return client_coord - rect_edge;
+        }
+        let next = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        if (jsIsException(next)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            next = jsNull();
+        }
+        if (next.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next);
+            const pn = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+            if (jsIsException(pn)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+                next = jsNull();
+            } else if (pn.tag == JS_TAG_OBJECT) {
+                let pnt: i32 = 0;
+                const pnt_v = unsafe { JS_GetPropertyStr(ctx, pn, "nodeType") };
+                const ok_pnt = JS_ToInt32(ctx, &pnt, pnt_v) == 0;
+                JS_FreeValue(ctx, pnt_v);
+                if (ok_pnt && pnt == 11) {
+                    const host = unsafe { JS_GetPropertyStr(ctx, pn, "host") };
+                    JS_FreeValue(ctx, pn);
+                    if (jsIsException(host)) {
+                        const exc = JS_GetException(ctx);
+                        JS_FreeValue(ctx, exc);
+                        next = jsNull();
+                    } else {
+                        next = host;
+                    }
+                } else {
+                    JS_FreeValue(ctx, pn);
+                    next = jsNull();
+                }
+            } else {
+                JS_FreeValue(ctx, pn);
+                next = jsNull();
+            }
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    return null;
+}
+
+@c fn qjs_mouseevent_get_layerx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_mouseevent_class_id);
+    if (ptr == null) return jsException();
+    const d = unsafe { @as(*MouseEventData, @ptrCast(ptr.?)) };
+    if (lv := computeDynamicLayer(ctx, this_val, d.client_x, true)) {
+        return mouseMaybeFloor(this_val, lv);
+    }
+    return mouseMaybeFloor(this_val, d.page_x);
+}
+
+@c fn qjs_mouseevent_get_layery(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_mouseevent_class_id);
+    if (ptr == null) return jsException();
+    const d = unsafe { @as(*MouseEventData, @ptrCast(ptr.?)) };
+    if (lv := computeDynamicLayer(ctx, this_val, d.client_y, false)) {
+        return mouseMaybeFloor(this_val, lv);
+    }
+    return mouseMaybeFloor(this_val, d.page_y);
+}
+
 @c fn qjs_mouseevent_get_offsetx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_mouseevent_class_id);
@@ -2798,8 +2955,8 @@ pub fn registerUiEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, mouse_proto, "relatedTarget", qjs_mouseevent_get_relatedtarget, null);
     webidlDefineGetterSetter(ctx, mouse_proto, "x", qjs_mouseevent_get_clientx, null);
     webidlDefineGetterSetter(ctx, mouse_proto, "y", qjs_mouseevent_get_clienty, null);
-    webidlDefineGetterSetter(ctx, mouse_proto, "layerX", qjs_mouseevent_get_clientx, null);
-    webidlDefineGetterSetter(ctx, mouse_proto, "layerY", qjs_mouseevent_get_clienty, null);
+    webidlDefineGetterSetter(ctx, mouse_proto, "layerX", qjs_mouseevent_get_layerx, null);
+    webidlDefineGetterSetter(ctx, mouse_proto, "layerY", qjs_mouseevent_get_layery, null);
     webidlDefineMethod(ctx, mouse_proto, "getModifierState", qjs_mouseevent_get_modifier_state, 1);
     webidlDefineMethod(ctx, mouse_proto, "initMouseEvent", qjs_mouseevent_init, 15);
 

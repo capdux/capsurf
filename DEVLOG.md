@@ -455,3 +455,10 @@
 ### Phase 1841 (2026-12-18): Mega-Wave +10 PASS (`10,871/11,795 = 92.17%`, `FAIL = 924`)
 - **CSSOM (`wpt_native_runner.cp`, `node_dom_core_impl.cp`)**：reftest 采集 `adoptedStyleSheets` + alternate link 启用同步 + `_inertTemplateDoc` 识别拿下 +3 PASS（`/css/cssom/` 达 `118/122 = 96.7%`）。
 - **CSS Break (`taffy_driver.cp`)**：满宽行断点折叠空白消除 + `<br style="clear:...">` 清除传递 + abspos shrink-to-fit `fit_w` 下界对齐，一举斩获 +7 PASS（`082a/b/c/d` 4 连 PASS + `block-001-wm-vlr/vrl` + `float-with-large-margin-bottom-cross-page-001`），292/292 全量 0 新增回归。
+
+### Phase 1842 (2026-12-18)
+- **目标**：并行攻坚 `/uievents/click/` + `/uievents/mouse/` 与 `/css/CSS2/bidi-text/`，并固化第 22 轮 3 小时 Token 审计。
+- **关键修复**：
+  - `src/js/impl/ui_events_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`：补齐原生 `test_driver` 指针点击/双击/右键/边界移除/image-map/modifier 事件派发，`/uievents/click/` 7/7 全清，`/uievents/mouse/` +4。
+  - `src/render/painter.cp`：实现块级子元素拆分独立匿名 bidi 段落、RTL 块内纯 LTR 内联矩形修正，以及 `block_has_override` 限定的右对齐回退守卫（排除 `<slot>` / `display: contents` 并确保 `dir-shadow-37.html` 0 回归），`/css/CSS2/bidi-text/` 38→46/48（+8）。
+- **验证**：159/159 回归门禁 + `dir-shadow-37.html` + `bidi-box-model-*` 全量复核 0 回归；总计 **`+19 PASS -> 10,890 / 11,795 = 92.33%`（`FAIL = 905`）**。
