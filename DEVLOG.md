@@ -582,3 +582,11 @@
   - `src/js/impl/events_core_impl.cp`：修复 `internalDispatch` 早退 `skip_all` 死代码。
   - `src/js/impl/editing_modelcontext_impl.cp`：保留多值 `text-decoration` 组合并修复 `align` 标签白名单与 RTL 默认对齐方向。
 - **验证**：5/5 冒烟 0 回归；总计 **`+1 PASS, +1 subtest -> 10,974 / 11,795 = 93.04%`（`FAIL = 821`，Subtests PASS `1,650,984`）**。
+
+### Phase 1859 (2026-12-18)
+- **目标**：3 路批量收割 `rem=1` Near-Pass（`css-values/`、`domparsing/`、`uievents/`）。
+- **关键修复**：
+  - `src/js/impl/cssom_computed_impl.cp`：补齐 `view-transition-name` `<custom-ident>` 首字符数字 CSSOM 转义（`ident-function-computed.html` **14/14 PASS**）。
+  - `src/js/impl/index_doc_ext_impl.cp`：包装 `Document.prototype.title` setter 同步更新 `<title>.textContent`（`domparsing/innerhtml-01.xhtml` **2/2 PASS**）。
+  - `src/js/impl/ui_events_impl.cp`：注册 `UIEvent.prototype.pseudoTarget` 访问器（`ui_event_pseudo_target.html` **2/2 PASS**）。
+- **验证**：3/3 目标全过 + 冒烟 0 回归；总计 **`+3 PASS, +3 subtests -> 10,977 / 11,795 = 93.1%`（`FAIL = 818`，Subtests PASS `1,650,987`）**。

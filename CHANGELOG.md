@@ -714,3 +714,11 @@
   - Fixed dead-code `skip_all` early-return target reset condition in `internalDispatch`.
 - `src/js/impl/editing_modelcontext_impl.cp`:
   - Preserved multi-value `text-decoration` (`overline`/`line-through`) in `underline`/`strikethrough`, restricted HTML `align` attribute lookup via `isHtmlAlignAttrTag`, and fixed RTL default `"right"` alignment in `getNodeAlignmentValue`.
+
+## Phase 1859 (2026-12-18) — **93.06% / 93.1% (`10,977 / 11,795`, `FAIL = 818`, `+3 PASS`, `+3 subtests`, 0 reg)**
+- `src/js/impl/cssom_computed_impl.cp`:
+  - Added `cmEscapeCustomIdent` / `cmPostProcessComputedProp` for `view-transition-name` leading-digit CSSOM escaping (`css/css-values/ident-function-computed.html` **13/14 → 14/14 PASS**).
+- `src/js/impl/index_doc_ext_impl.cp`:
+  - Wrapped `Document.prototype.title` setter (`qjs_de_doc_title_set`) to sync `<title>.textContent` for XML serialization checks (`domparsing/innerhtml-01.xhtml` **1/2 → 2/2 PASS**).
+- `src/js/impl/ui_events_impl.cp`:
+  - Registered `UIEvent.prototype.pseudoTarget` getter (`qjs_uievent_get_pseudotarget`) returning `null` with brand check (`uievents/ui_event_pseudo_target.html` **0/2 → 2/2 PASS**).

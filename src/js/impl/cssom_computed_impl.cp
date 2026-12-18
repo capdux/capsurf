@@ -2852,6 +2852,25 @@ fn cmNormalizeAlignKeywords(alloc: std.mem.Allocator, k: []const u8, v: []const 
     return ov;
 }
 
+fn cmEscapeCustomIdent(alloc: std.mem.Allocator, val: []const u8): []const u8 {
+    const s = cmTrim(val);
+    if (s.len == 0) return val;
+    if (s[0] >= '0' && s[0] <= '9') {
+        return std.fmt.allocPrint(alloc, "\\3{c} {s}", .{ s[0], s[1..] }) catch val;
+    }
+    if (s.len >= 2 && s[0] == '-' && s[1] >= '0' && s[1] <= '9') {
+        return std.fmt.allocPrint(alloc, "-\\3{c} {s}", .{ s[1], s[2..] }) catch val;
+    }
+    return val;
+}
+
+fn cmPostProcessComputedProp(alloc: std.mem.Allocator, kebab: []const u8, val: []const u8): []const u8 {
+    if (std.mem.eql(u8, kebab, "view-transition-name")) {
+        return cmEscapeCustomIdent(alloc, val);
+    }
+    return val;
+}
+
 fn cmConvertRelLenToPx(unit: []const u8, v: f64, font_px: f64, root_px: f64, vw: f64, vh: f64): f64? {
     if (cmEqlIgnoreCase(unit, "em")) return v * font_px;
     if (cmEqlIgnoreCase(unit, "rem")) return v * root_px;
@@ -3706,6 +3725,7 @@ fn cmResolveContainerPseudoProp(
                 ov = normalizePropColors(cctx, alloc, k, ov, cur_col);
             }
             ov = cmNormalizeAlignKeywords(alloc, k, ov);
+            ov = cmPostProcessComputedProp(alloc, k, ov);
             return jsNewString(ctx, ov);
         }
     }
@@ -3793,9 +3813,10 @@ fn cmResolveContainerPseudoProp(
         {
             const needs_cc = is_color_prop || std.mem.endsWith(u8, k, "-color") || cmNeedsCurColorNorm(vs);
             const cc = if (needs_cc) (if (is_color_prop) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver)) else "";
-            return jsNewString(ctx, normalizePropColors(cctx, alloc, k, vs, cc));
+            const norm = normalizePropColors(cctx, alloc, k, vs, cc);
+            return jsNewString(ctx, cmPostProcessComputedProp(alloc, k, norm));
         }
-        return jsNewString(ctx, vs);
+        return jsNewString(ctx, cmPostProcessComputedProp(alloc, k, vs));
     }
 
     if (cmIsNullOrUndef(val_js) || JS_ToBool(ctx, val_js) == 0) {
@@ -3926,7 +3947,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
                 normalizePropColors(cctx, alloc, kebab, ov0, cur_col)
             else
                 ov0;
-            return jsNewString(ctx, ov1);
+            return jsNewString(ctx, cmPostProcessComputedProp(alloc, kebab, ov1));
         }
     }
 
@@ -4216,9 +4237,10 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
             vs1;
         if (!std.mem.startsWith(u8, prop_s, "--") && !cmIsColorSkipProp(kebab)) {
             const rc = cmGetReceiverColor(cctx, receiver);
-            return jsNewString(ctx, normalizePropColors(cctx, alloc, kebab, vs2, rc));
+            const norm = normalizePropColors(cctx, alloc, kebab, vs2, rc);
+            return jsNewString(ctx, cmPostProcessComputedProp(alloc, kebab, norm));
         }
-        return jsNewString(ctx, vs2);
+        return jsNewString(ctx, cmPostProcessComputedProp(alloc, kebab, vs2));
     }
     return tval;
 }

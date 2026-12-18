@@ -453,6 +453,13 @@ fn initUIEventData(ctx: *JSContext, ui: *UIEventData, opts: JSValue, ok: *bool):
     return jsFloat(d.which);
 }
 
+@c fn qjs_uievent_get_pseudotarget(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_uievent_class_id);
+    if (ptr == null) return jsException();
+    return jsNull();
+}
+
 fn isEventDispatching(ctx: *JSContext, this_val: JSValue): bool {
     const ep = unsafe { JS_GetPropertyStr(ctx, this_val, "eventPhase") };
     if (jsIsException(ep)) return false;
@@ -2965,6 +2972,7 @@ pub fn registerUiEventSubclasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, ui_proto, "view", qjs_uievent_get_view, null);
     webidlDefineGetterSetter(ctx, ui_proto, "detail", qjs_uievent_get_detail, null);
     webidlDefineGetterSetter(ctx, ui_proto, "which", qjs_uievent_get_which, null);
+    webidlDefineGetterSetter(ctx, ui_proto, "pseudoTarget", qjs_uievent_get_pseudotarget, null);
     webidlDefineMethod(ctx, ui_proto, "initUIEvent", qjs_uievent_init, 5);
 
     // 2. MouseEvent

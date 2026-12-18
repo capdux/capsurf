@@ -3508,6 +3508,13 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
     * = argv;
     * = magic;
     const state = unsafe { func_data[0] };
+    const orig_get = unsafe { func_data[1] };
+    if (JS_IsFunction(ctx, orig_get)) {
+        let empty: [0]JSValue = [];
+        const res = JS_Call(ctx, orig_get, this_val, 0, &empty);
+        if (!jsIsException(res)) return res;
+        JS_FreeValue(ctx, deClearException(ctx, res));
+    }
     const qs = JS_GetPropertyStr(ctx, this_val, "querySelector");
     defer JS_FreeValue(ctx, qs);
     if (JS_IsFunction(ctx, qs)) {
@@ -3530,11 +3537,21 @@ fn deCollectLiveElements(ctx: *JSContext, global: JSValue, parent: JSValue, magi
 @c fn qjs_de_doc_title_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const state = unsafe { func_data[0] };
+    const orig_set = unsafe { func_data[2] };
     const arena = std.heap.page_allocator;
     const s = deToOwnedSlice(ctx, arena, deGetArg(argc, argv, 0)) catch return jsException();
     const s_js = jsNewString(ctx, s);
     arena.free(s);
     * = JS_SetPropertyStr(ctx, state, "title", JS_DupValue(ctx, s_js));
+    if (JS_IsFunction(ctx, orig_set)) {
+        let sargs: [1]JSValue = [s_js];
+        const r = JS_Call(ctx, orig_set, this_val, 1, &sargs);
+        if (jsIsException(r)) {
+            JS_FreeValue(ctx, s_js);
+            return r;
+        }
+        JS_FreeValue(ctx, r);
+    }
     const qs = JS_GetPropertyStr(ctx, this_val, "querySelector");
     if (JS_IsFunction(ctx, qs)) {
         const t_js = jsNewString(ctx, "title");
@@ -5539,14 +5556,30 @@ fn deInstallDocProtoExtensions(ctx: *JSContext, global: JSValue, doc_proto: JSVa
     }
 
     // title
-    if (!deHasOwnProp(ctx, global, doc_proto, "title")) {
-        const tstate = JS_NewObject(ctx);
-        * = JS_SetPropertyStr(ctx, tstate, "title", jsNewString(ctx, ""));
-        let tdata: [1]JSValue = [tstate];
-        const tg = JS_NewCFunctionData2(ctx, qjs_de_doc_title_get, "get title", 0, 0, 1, &tdata);
-        const ts = JS_NewCFunctionData2(ctx, qjs_de_doc_title_set, "set title", 1, 0, 1, &tdata);
-        deDefineGetSet(ctx, doc_proto, "title", tg, ts, JS_PROP_CONFIGURABLE);
-        JS_FreeValue(ctx, tstate);
+    {
+        const tdesc = deGetOwnPropDesc(ctx, global, doc_proto, "title");
+        let should_def = !deIsObj(tdesc);
+        let orig_get = jsUndefined();
+        let orig_set = jsUndefined();
+        if (deIsObj(tdesc)) {
+            const cfg = JS_GetPropertyStr(ctx, tdesc, "configurable");
+            if (jsToBool(ctx, cfg)) should_def = true;
+            JS_FreeValue(ctx, cfg);
+            orig_get = JS_GetPropertyStr(ctx, tdesc, "get");
+            orig_set = JS_GetPropertyStr(ctx, tdesc, "set");
+        }
+        if (should_def) {
+            const tstate = JS_NewObject(ctx);
+            * = JS_SetPropertyStr(ctx, tstate, "title", jsNewString(ctx, ""));
+            let tdata: [3]JSValue = [tstate, orig_get, orig_set];
+            const tg = JS_NewCFunctionData2(ctx, qjs_de_doc_title_get, "get title", 0, 0, 3, &tdata);
+            const ts = JS_NewCFunctionData2(ctx, qjs_de_doc_title_set, "set title", 1, 0, 3, &tdata);
+            deDefineGetSet(ctx, doc_proto, "title", tg, ts, JS_PROP_CONFIGURABLE);
+            JS_FreeValue(ctx, tstate);
+        }
+        JS_FreeValue(ctx, orig_get);
+        JS_FreeValue(ctx, orig_set);
+        JS_FreeValue(ctx, tdesc);
     }
 
     // timeline
