@@ -964,6 +964,30 @@ pub fn registerWindowPageOps(ctx: *JSContext, global: JSValue) {
     }
     JS_FreeValue(ctx, obj_proto);
 
+    // 2b. Ensure global/window.fetch is a data property (not an accessor) for WebIDL compliance
+    const cur_fetch = unsafe { JS_GetPropertyStr(ctx, g, "fetch") };
+    if (JS_IsFunction(ctx, cur_fetch)) {
+        const wdesc = JS_NewObject(ctx);
+        * = unsafe { JS_SetPropertyStr(ctx, wdesc, "value", JS_DupValue(ctx, cur_fetch)) };
+        * = unsafe { JS_SetPropertyStr(ctx, wdesc, "writable", jsBool(true)) };
+        * = unsafe { JS_SetPropertyStr(ctx, wdesc, "enumerable", jsBool(true)) };
+        * = unsafe { JS_SetPropertyStr(ctx, wdesc, "configurable", jsBool(true)) };
+        let wargs: [3]JSValue = [g, jsNewString(ctx, "fetch"), wdesc];
+        const wr = unsafe { JS_Call(ctx, dp, obj_ctor, 3, @ptrCast(&wargs[0])) };
+        if (jsIsException(wr)) poClearExc(ctx) else JS_FreeValue(ctx, wr);
+        JS_FreeValue(ctx, wargs[1]);
+        const win_obj = unsafe { JS_GetPropertyStr(ctx, g, "window") };
+        if (poIsObj(win_obj) && !poSameObj(win_obj, g)) {
+            let wargs2: [3]JSValue = [win_obj, jsNewString(ctx, "fetch"), wdesc];
+            const wr2 = unsafe { JS_Call(ctx, dp, obj_ctor, 3, @ptrCast(&wargs2[0])) };
+            if (jsIsException(wr2)) poClearExc(ctx) else JS_FreeValue(ctx, wr2);
+            JS_FreeValue(ctx, wargs2[1]);
+        }
+        JS_FreeValue(ctx, win_obj);
+        JS_FreeValue(ctx, wdesc);
+    }
+    JS_FreeValue(ctx, cur_fetch);
+
     // 3. Wrap global.eval
     const orig_eval = unsafe { JS_GetPropertyStr(ctx, g, "eval") };
     if (JS_IsFunction(ctx, orig_eval) && !poGetPropBool(ctx, orig_eval, "__capsurf_wrapped")) {

@@ -569,7 +569,7 @@ fn hlSchedulePopState(ctx: *JSContext, global: JSValue, state_val: JSValue, old_
     hlDispatchPopStateNow(ctx, global, state_val, old_url, new_url);
 }
 
-fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSValue, is_replace: bool) {
+fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSValue, is_replace: bool): JSValue {
     const alloc = std.heap.c_allocator;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -577,16 +577,27 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
     let tlen: usize = 0;
     const tcstr = JS_ToCStringLen2(ctx, &tlen, target_input, 0);
     if (tcstr == null) {
-        * = hlClearException(ctx, jsException());
-        return;
+        return jsException();
     }
     defer JS_FreeCString(ctx, tcstr);
     const target_str = unsafe { tcstr.?[0..tlen] };
-    const trimmed = std.mem.trim(u8, target_str, " \t\r\n");
 
-    if (hlAsciiStartsWithIgnoreCase(trimmed, "javascript:")) {
-        const code = trimmed[11..];
-        let code_z = alloc.allocSentinel(u8, code.len, 0) catch return;
+    let target_url_buf = std.ArrayListUnmanaged(u8).empty;
+    defer target_url_buf.deinit(alloc);
+    const resolved_obj = hlNewUrlObject(ctx, global, target_str, nav.current_href);
+    if (jsIsException(resolved_obj)) {
+        * = hlClearException(ctx, resolved_obj);
+        return webidlThrowDOMException(ctx, "Invalid URL", "SyntaxError");
+    }
+    defer JS_FreeValue(ctx, resolved_obj);
+    if (!hlGetUrlPropSlice(ctx, resolved_obj, "href", &target_url_buf)) {
+        return webidlThrowDOMException(ctx, "Invalid URL", "SyntaxError");
+    }
+    const target_url = target_url_buf.items;
+
+    if (hlAsciiStartsWithIgnoreCase(target_url, "javascript:")) {
+        const code = target_url[11..];
+        let code_z = alloc.allocSentinel(u8, code.len, 0) catch return jsUndefined();
         defer alloc.free(code_z);
         if (code.len > 0) @memcpy(code_z[0..code.len], code);
         const ev_res = JS_Eval(ctx, code_z.ptr, code.len, "<javascript-url>", 0);
@@ -612,22 +623,8 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
         } else {
             JS_FreeValue(ctx, ev_res);
         }
-        return;
+        return jsUndefined();
     }
-
-    let target_url_buf = std.ArrayListUnmanaged(u8).empty;
-    defer target_url_buf.deinit(alloc);
-    const resolved_obj = hlNewUrlObject(ctx, global, target_str, nav.current_href);
-    if (jsIsException(resolved_obj)) {
-        * = hlClearException(ctx, resolved_obj);
-        target_url_buf.appendSlice(alloc, target_str) catch return;
-    } else {
-        defer JS_FreeValue(ctx, resolved_obj);
-        if (!hlGetUrlPropSlice(ctx, resolved_obj, "href", &target_url_buf)) {
-            target_url_buf.appendSlice(alloc, target_str) catch return;
-        }
-    }
-    const target_url = target_url_buf.items;
 
     const same_doc = std.mem.eql(u8, hlSplitBeforeHash(target_url), hlSplitBeforeHash(nav.current_href));
 
@@ -727,7 +724,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                 const def_prev = hlGetPropStr(ctx, nav_ev, "defaultPrevented");
                 const is_prev = jsToBool(ctx, def_prev);
                 JS_FreeValue(ctx, def_prev);
-                if (is_prev) return;
+                if (is_prev) return jsUndefined();
 
                 const intr_val = hlGetPropStr(ctx, nav_ev, "_intercepted");
                 const is_intr = jsToBool(ctx, intr_val);
@@ -760,7 +757,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
                             }
                         }
                     }
-                    return;
+                    return jsUndefined();
                 }
             }
         }
@@ -778,7 +775,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
         }
         hlPushSameDocNav(ctx, global, nav.current_href, if (is_replace) "replaceState" else "fragment");
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
-        return;
+        return jsUndefined();
     }
 
     if (parsed_both) {
@@ -789,7 +786,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
             !hlIsLoopbackHostname(cur_hostname_buf.items) &&
             hlIsLoopbackHostname(tgt_hostname_buf.items)) {
             hlSetGlobalPropBoth(ctx, global, "__capsurf_blocked_navigation", jsNewString(ctx, target_url));
-            return;
+            return jsUndefined();
         }
     }
 
@@ -803,6 +800,7 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
         }
     }
     hlTriggerOnLocationNavigate(ctx, global, target_url);
+    return jsUndefined();
 }
 
 // ============================================================================
@@ -898,8 +896,7 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
     let nav_opt = hlLocationGetNav(ctx, this_val);
     if (nav_opt == null) return jsException();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    hlHandleLocationNavigate(ctx, nav_opt.?, val, false);
-    return jsUndefined();
+    return hlHandleLocationNavigate(ctx, nav_opt.?, val, false);
 }
 
 @c fn qjs_location_get_origin(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1019,16 +1016,14 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
     let nav_opt = hlLocationGetNav(ctx, this_val);
     if (nav_opt == null) return jsException();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    hlHandleLocationNavigate(ctx, nav_opt.?, val, false);
-    return jsUndefined();
+    return hlHandleLocationNavigate(ctx, nav_opt.?, val, false);
 }
 
 @c fn qjs_location_replace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let nav_opt = hlLocationGetNav(ctx, this_val);
     if (nav_opt == null) return jsException();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    hlHandleLocationNavigate(ctx, nav_opt.?, val, true);
-    return jsUndefined();
+    return hlHandleLocationNavigate(ctx, nav_opt.?, val, true);
 }
 
 @c fn qjs_location_reload(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1399,7 +1394,7 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
     if (p := ptr) {
         const nav = unsafe { @as(*NavState, @ptrCast(p)) };
         const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-        hlHandleLocationNavigate(ctx, nav, val, false);
+        return hlHandleLocationNavigate(ctx, nav, val, false);
     }
     return jsUndefined();
 }

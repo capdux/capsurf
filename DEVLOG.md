@@ -676,3 +676,11 @@
   - `src/eval/wpt_native_runner.cp`：包装 `Response` 解包 `ArrayBuffer` 消除 `ArrayBuffer object expected` 残留异常（`json-module/repeated-imports.any.html` **8/8 PASS**）。
   - `src/js/impl/observer_impl.cp` & `src/js/impl/window_css_rawmap_impl.cp`：`_frameElement` 兜底与 `width: attr(type(<invalid>))` 兜底；实测入库 `xhr/xmlhttprequest-sync-not-hang-scriptloader.html` **1/1 PASS**。
 - **验证**：9/9 冒烟 0 回退；总计 **`+4 PASS, +10 subtests -> 11,022 / 11,795 = 93.45%`（`FAIL = 773`，Subtests PASS `1,652,715`）**！
+
+### Phase 1871 (2026-12-18)
+- **目标**：批量攻克 `/fetch/content-encoding/` (10 FAIL)、`fetch/api/idlharness` 与 `url/failure.html` (`window.open` + `Location.href`)。
+- **关键修复**：
+  - `src/eval/wpt_native_runner.cp`：接入 `cap:pack` (`gzip`/`deflate`/`br`/`zstd`) 解码、`bad-*-body.py` 桩端点及 Fetch body 解码失败延迟 Reject，单轮轰下 `/fetch/content-encoding/` **9/10 PASS**！
+  - `src/js/impl/request_response_impl.cp` & `window_page_ops_impl.cp`：`Request`/`Response` 品牌校验改返回 Rejected Promise、`Response.redirect` 缺参校验、`Body.textStream()` 及 `Window.fetch` 数据属性（`fetch/api/idlharness` `137→145/165`）。
+  - `src/js/impl/window_tail_globals_impl.cp`、`history_location_impl.cp`、`html_image_iframe_impl.cp`：修复 `window.open` 与 `location.href` 非法 URL 抛出 `SyntaxError` `DOMException`。
+- **验证**：2/2 冒烟 0 回归；总计 **`+9 PASS, +40 subtests -> 11,031 / 11,795 = 93.5%`（`FAIL = 764`，Subtests PASS `1,652,755`）**！

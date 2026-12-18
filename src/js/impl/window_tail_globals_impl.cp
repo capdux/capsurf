@@ -3578,14 +3578,28 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
 
             const u_obj = wtgCallNewURL(ctx, global, url_s, ctx_loc);
             JS_FreeValue(ctx, ctx_loc);
-            if (!jsIsException(u_obj)) {
+            if (!jsIsException(u_obj) && wtgIsObj(u_obj)) {
                 JS_FreeValue(ctx, full_url);
                 full_url = unsafe { JS_GetPropertyStr(ctx, u_obj, "href") };
                 JS_FreeValue(ctx, u_obj);
             } else {
                 wtgClearExc(ctx);
+                JS_FreeValue(ctx, u_obj);
+                alloc.free(us);
+                JS_FreeValue(ctx, url_s);
                 JS_FreeValue(ctx, full_url);
-                full_url = JS_DupValue(ctx, url_s);
+                const de_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
+                defer JS_FreeValue(ctx, de_ctor);
+                if (JS_IsFunction(ctx, de_ctor)) {
+                    const msg = jsNewString(ctx, "Failed to execute 'open' on 'Window': Unable to parse URL.");
+                    const name = jsNewString(ctx, "SyntaxError");
+                    const e_args: [2]JSValue = [ msg, name ];
+                    const exc = unsafe { JS_CallConstructor(ctx, de_ctor, 2, @ptrCast(&e_args[0])) };
+                    JS_FreeValue(ctx, msg);
+                    JS_FreeValue(ctx, name);
+                    return JS_Throw(ctx, exc);
+                }
+                return webidlThrowTypeError(ctx, "Failed to execute 'open' on 'Window': Unable to parse URL.");
             }
         }
         alloc.free(us);

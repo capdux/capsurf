@@ -2598,14 +2598,6 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\        DOMException;
             \\      throw new SecErrCtor("The frame attempting navigation is sandboxed, and is therefore disallowed from navigating its ancestors.", "SecurityError");
             \\    }
-            \\    if (inputStr.trim().toLowerCase().startsWith("javascript:")) {
-            \\      try {
-            \\        if (typeof globalThis.__capsurf_navigate_iframe === "function") {
-            \\          globalThis.__capsurf_navigate_iframe(iframeEl, inputStr);
-            \\        }
-            \\      } catch (e) {}
-            \\      return;
-            \\    }
             \\    var resolved = "";
             \\    try {
             \\      var base = (current && String(current).startsWith("about:srcdoc"))
@@ -2625,6 +2617,14 @@ fn iiMakeIframeLocationFacade(ctx: *JSContext, iframe_el: JSValue, initial_url: 
             \\        try { Object.defineProperty(error, "constructor", { value: FrameDOMException }); } catch (_) {}
             \\      }
             \\      throw error;
+            \\    }
+            \\    if (resolved.startsWith("javascript:")) {
+            \\      try {
+            \\        if (typeof globalThis.__capsurf_navigate_iframe === "function") {
+            \\          globalThis.__capsurf_navigate_iframe(iframeEl, resolved);
+            \\        }
+            \\      } catch (e) {}
+            \\      return;
             \\    }
             \\    var curNoHash = String(current || "").split("#")[0];
             \\    var resNoHash = String(resolved || "").split("#")[0];

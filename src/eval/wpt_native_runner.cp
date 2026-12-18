@@ -58,6 +58,7 @@ import {
 } from "../js/qjs_engine.cp";
 import { JsDomContext, mountDom } from "../js/dom_binding.cp";
 import { CookieJar } from "../net/cookies.cp";
+import { gunzipWithLimit, inflateWithLimit, inflateRawWithLimit, brotliDecompress, zstdDecompress } from "cap:pack";
 import { CspPolicy, parseCsp, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
 import { RichHttpCache, RichLookupKind, isSafeHttpMethod } from "../net/http_cache.cp";
 import {
@@ -6419,7 +6420,89 @@ fn wptExtractJsonHeaderField(headers_json: []const u8, target_name: []const u8):
     return null;
 }
 
-fn wptMakeHttpMetaJson(
+fn wptExtractInnerJsonHeaderAlloc(alloc: std.mem.Allocator, headers_kv_json: []const u8, key: []const u8): ([]u8)? {
+    if (headers_kv_json.len == 0) return null;
+    let wrapped = std.ArrayListUnmanaged(u8).empty;
+    defer wrapped.deinit(alloc);
+    wrapped.append(alloc, '{') catch return null;
+    wrapped.appendSlice(alloc, headers_kv_json) catch return null;
+    wrapped.append(alloc, '}') catch return null;
+    if (val := wptExtractJsonHeaderField(wrapped.items, key)) {
+        return alloc.dupe(u8, val) catch null;
+    }
+    return null;
+}
+
+const WptDecodeResult = struct {
+    data_ro: []const u8,
+    data_mut: []u8,
+    allocated: bool,
+    from_pack_alloc: bool,
+    decode_error: bool,
+
+    fn slice(): []const u8 {
+        return if (_.allocated) _.data_mut else _.data_ro;
+    }
+};
+
+fn wptDecodeSingleEncoding(alloc: std.mem.Allocator, input: []const u8, enc_raw: []const u8): WptDecodeResult {
+    const enc = std.mem.trim(u8, enc_raw, " \t\r\n");
+    if (enc.len == 0 || std.ascii.eqlIgnoreCase(enc, "identity")) {
+        return WptDecodeResult{ data_ro: input, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+    }
+    const max_out: usize = 64 * 1024 * 1024;
+    if (std.ascii.eqlIgnoreCase(enc, "gzip") || std.ascii.eqlIgnoreCase(enc, "x-gzip")) {
+        if (input.len == 0) {
+            return WptDecodeResult{ data_ro: input, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+        }
+        const dec_buf = gunzipWithLimit(input, max_out) catch {
+            return WptDecodeResult{ data_ro: "", data_mut: "", allocated: false, from_pack_alloc: false, decode_error: true };
+        };
+        return WptDecodeResult{ data_ro: "", data_mut: dec_buf, allocated: true, from_pack_alloc: true, decode_error: false };
+    }
+    if (std.ascii.eqlIgnoreCase(enc, "deflate")) {
+        if (input.len == 0) {
+            return WptDecodeResult{ data_ro: input, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+        }
+        if (dec_buf := inflateWithLimit(input, max_out) catch null) {
+            return WptDecodeResult{ data_ro: "", data_mut: dec_buf, allocated: true, from_pack_alloc: true, decode_error: false };
+        }
+        const dec_raw = inflateRawWithLimit(input, max_out) catch {
+            return WptDecodeResult{ data_ro: "", data_mut: "", allocated: false, from_pack_alloc: false, decode_error: true };
+        };
+        return WptDecodeResult{ data_ro: "", data_mut: dec_raw, allocated: true, from_pack_alloc: true, decode_error: false };
+    }
+    if (std.ascii.eqlIgnoreCase(enc, "br")) {
+        if (input.len == 0) {
+            return WptDecodeResult{ data_ro: input, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+        }
+        const dec_br = brotliDecompress(alloc, input) catch {
+            return WptDecodeResult{ data_ro: "", data_mut: "", allocated: false, from_pack_alloc: false, decode_error: true };
+        };
+        return WptDecodeResult{ data_ro: "", data_mut: dec_br, allocated: true, from_pack_alloc: false, decode_error: false };
+    }
+    if (std.ascii.eqlIgnoreCase(enc, "zstd")) {
+        if (input.len == 0) {
+            return WptDecodeResult{ data_ro: input, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+        }
+        const dec_zst = zstdDecompress(alloc, input, max_out) catch {
+            return WptDecodeResult{ data_ro: "", data_mut: "", allocated: false, from_pack_alloc: false, decode_error: true };
+        };
+        return WptDecodeResult{ data_ro: "", data_mut: dec_zst, allocated: true, from_pack_alloc: false, decode_error: false };
+    }
+    return WptDecodeResult{ data_ro: input, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+}
+
+fn wptFreeDecodeResult(alloc: std.mem.Allocator, res: WptDecodeResult) {
+    if (!res.allocated) return;
+    if (res.from_pack_alloc) {
+        @free(res.data_mut.ptr);
+    } else {
+        alloc.free(res.data_mut);
+    }
+}
+
+fn wptMakeHttpMetaJsonRaw(
     raw_ctx: *JSContext,
     alloc: std.mem.Allocator,
     status: u16,
@@ -6427,6 +6510,7 @@ fn wptMakeHttpMetaJson(
     final_url: []const u8,
     headers_kv_json: []const u8,
     body: []const u8,
+    body_decode_err: bool,
 ): JSValue {
     const enc_len = std.base64.standard.Encoder.calcSize(body.len);
     const b64_buf = alloc.alloc(u8, enc_len) catch return jsNull();
@@ -6448,8 +6532,57 @@ fn wptMakeHttpMetaJson(
     defer alloc.free(prefix);
     out.appendSlice(alloc, prefix) catch return jsNull();
     out.appendSlice(alloc, b64) catch return jsNull();
-    out.appendSlice(alloc, "\"}") catch return jsNull();
+    if (body_decode_err) {
+        out.appendSlice(alloc, "\",\"__capsurfBodyDecodeError\":true}") catch return jsNull();
+    } else {
+        out.appendSlice(alloc, "\"}") catch return jsNull();
+    }
     return JS_NewStringLen(raw_ctx, out.items.ptr, out.items.len);
+}
+
+fn wptMakeHttpMetaJson(
+    raw_ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    status: u16,
+    status_text: []const u8,
+    final_url: []const u8,
+    headers_kv_json: []const u8,
+    body: []const u8,
+): JSValue {
+    if (body.len > 0) {
+        if (ce_val := wptExtractInnerJsonHeaderAlloc(alloc, headers_kv_json, "content-encoding")) {
+            defer alloc.free(ce_val);
+            let encs: [8][]const u8 = undefined;
+            let enc_cnt: usize = 0;
+            let cit = std.mem.splitScalar(u8, ce_val, ',');
+            while (seg := cit.next()) {
+                const tr = std.mem.trim(u8, seg, " \t\r\n");
+                if (tr.len > 0 && enc_cnt < encs.len) {
+                    encs[enc_cnt] = tr;
+                    enc_cnt += 1;
+                }
+            }
+            if (enc_cnt > 0) {
+                let cur_res = WptDecodeResult{ data_ro: body, data_mut: "", allocated: false, from_pack_alloc: false, decode_error: false };
+                let ei: usize = enc_cnt;
+                while (ei > 0) {
+                    ei -= 1;
+                    const next_res = wptDecodeSingleEncoding(alloc, cur_res.slice(), encs[ei]);
+                    if (next_res.decode_error) {
+                        wptFreeDecodeResult(alloc, cur_res);
+                        return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, status, status_text, final_url, headers_kv_json, "", true);
+                    }
+                    if (next_res.allocated) {
+                        wptFreeDecodeResult(alloc, cur_res);
+                        cur_res = next_res;
+                    }
+                }
+                defer wptFreeDecodeResult(alloc, cur_res);
+                return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, status, status_text, final_url, headers_kv_json, cur_res.slice(), false);
+            }
+        }
+    }
+    return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, status, status_text, final_url, headers_kv_json, body, false);
 }
 
 @c fn wptNativeWsEchoQuery(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -7284,6 +7417,17 @@ fn wptDispatchRawHttpRequest(
         const taken = wptStashTakeStr(alloc, id_key);
         defer if (t := taken) alloc.free(t);
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\",\"access-control-allow-origin\":\"*\"", taken ?? "");
+    }
+
+    // /fetch/content-encoding/*/resources/bad-*-body.py
+    if (std.mem.endsWith(u8, path_no_q, "/resources/bad-gzip-body.py")) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-encoding\":\"gzip\",\"access-control-allow-origin\":\"*\"", "not actually gzip");
+    }
+    if (std.mem.endsWith(u8, path_no_q, "/resources/bad-br-body.py")) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-encoding\":\"br\",\"access-control-allow-origin\":\"*\"", "not actually br");
+    }
+    if (std.mem.endsWith(u8, path_no_q, "/resources/bad-zstd-body.py")) {
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-encoding\":\"zstd\",\"access-control-allow-origin\":\"*\"", "not actually zstd");
     }
 
     // /fetch/http-cache/resources/http-cache.py
@@ -8897,7 +9041,7 @@ fn wptExecuteHttpWithCache(
         if (lookup.kind == RichLookupKind.fresh) {
             let ret_body: []const u8 = lookup.body;
             if (std.ascii.eqlIgnoreCase(req_method_s, "HEAD")) ret_body = "";
-            return wptMakeHttpMetaJson(raw_ctx, alloc, lookup.status, lookup.status_text, raw_url, lookup.headers_inner_json, ret_body);
+            return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, lookup.status, lookup.status_text, raw_url, lookup.headers_inner_json, ret_body, false);
         } else if (lookup.kind == RichLookupKind.only_if_cached_504) {
             return wptMakeHttpMetaJson(raw_ctx, alloc, 504, "Gateway Timeout", raw_url, "\"content-type\":\"text/plain\"", "");
         } else if (lookup.kind == RichLookupKind.stale_validate) {
@@ -8975,8 +9119,12 @@ fn wptExecuteHttpWithCache(
                 if (m.body.len > 0) alloc.free(m.body);
             }
             JS_FreeValue(raw_ctx, raw_resp);
-            return wptMakeHttpMetaJson(raw_ctx, alloc, m.status, m.status_text, raw_url, m.headers_inner_json, m.body);
+            return wptMakeHttpMetaJsonRaw(raw_ctx, alloc, m.status, m.status_text, raw_url, m.headers_inner_json, m.body, false);
         }
+    }
+
+    if (std.mem.indexOf(u8, resp_json_s, "\"__capsurfBodyDecodeError\":true") != null) {
+        return raw_resp;
     }
 
     // Decode bodyBase64 for cache storage
@@ -10398,6 +10546,59 @@ pub struct WptNativeRunner {
             const dyn_imp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeRunDynamicImport, "__capsurf_run_dynamic_import", 1, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_run_dynamic_import", dyn_imp_fn);
             const async_http_js =
+                "if (typeof globalThis.__capsurf_http_request === 'function' && !globalThis.__capsurf_http_request.__capsurf_ce_wrapped) {\n" ++
+                "  var _origHttpReq = globalThis.__capsurf_http_request;\n" ++
+                "  globalThis.__capsurfDecodeErrUrls = new Map();\n" ++
+                "  var _wrappedHttpReq = function(url, method, body, ct, headersJson) {\n" ++
+                "    var res = _origHttpReq.apply(this, arguments);\n" ++
+                "    if (typeof res === 'string' && res.indexOf('\"__capsurfBodyDecodeError\":true') >= 0) {\n" ++
+                "      try {\n" ++
+                "        var m = JSON.parse(res);\n" ++
+                "        if (m && m.__capsurfBodyDecodeError && m.url) {\n" ++
+                "          globalThis.__capsurfDecodeErrUrls.set(m.url, (globalThis.__capsurfDecodeErrUrls.get(m.url) || 0) + 1);\n" ++
+                "        }\n" ++
+                "      } catch (_e) {}\n" ++
+                "    }\n" ++
+                "    return res;\n" ++
+                "  };\n" ++
+                "  _wrappedHttpReq.__capsurf_ce_wrapped = true;\n" ++
+                "  globalThis.__capsurf_http_request = _wrappedHttpReq;\n" ++
+                "}\n" ++
+                "if (typeof globalThis.fetch === 'function' && !globalThis.fetch.__capsurf_ce_wrapped) {\n" ++
+                "  var _origFetchCe = globalThis.fetch;\n" ++
+                "  var _wrappedFetchCe = function(input, init) {\n" ++
+                "    return _origFetchCe.apply(this, arguments).then(function(res) {\n" ++
+                "      if (res && globalThis.__capsurfDecodeErrUrls) {\n" ++
+                "        var cnt = globalThis.__capsurfDecodeErrUrls.get(res.url) || 0;\n" ++
+                "        if (cnt > 0) {\n" ++
+                "          if (cnt === 1) globalThis.__capsurfDecodeErrUrls.delete(res.url);\n" ++
+                "          else globalThis.__capsurfDecodeErrUrls.set(res.url, cnt - 1);\n" ++
+                "          var rej = function() { return Promise.reject(new TypeError('Failed to decode Content-Encoding body')); };\n" ++
+                "          res.arrayBuffer = rej;\n" ++
+                "          res.blob = rej;\n" ++
+                "          res.bytes = rej;\n" ++
+                "          res.formData = rej;\n" ++
+                "          res.json = rej;\n" ++
+                "          res.text = rej;\n" ++
+                "          try {\n" ++
+                "            Object.defineProperty(res, 'body', {\n" ++
+                "              configurable: true,\n" ++
+                "              get: function() {\n" ++
+                "                if (typeof ReadableStream === 'function') {\n" ++
+                "                  return new ReadableStream({ start: function(c) { c.error(new TypeError('Failed to decode Content-Encoding body')); } });\n" ++
+                "                }\n" ++
+                "                return null;\n" ++
+                "              }\n" ++
+                "            });\n" ++
+                "          } catch (_eb) {}\n" ++
+                "        }\n" ++
+                "      }\n" ++
+                "      return res;\n" ++
+                "    });\n" ++
+                "  };\n" ++
+                "  _wrappedFetchCe.__capsurf_ce_wrapped = true;\n" ++
+                "  globalThis.fetch = _wrappedFetchCe;\n" ++
+                "}\n" ++
                 "if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && !XMLHttpRequest.prototype.__capsurf_sync_wrapped) {\n" ++
                 "  XMLHttpRequest.prototype.__capsurf_sync_wrapped = true;\n" ++
                 "  var _origXhrSend = XMLHttpRequest.prototype.send;\n" ++

@@ -806,3 +806,11 @@
 - `src/js/impl/observer_impl.cp` & `src/js/impl/window_css_rawmap_impl.cp`:
   - Added `_frameElement` fallback in `getIframeElementForDoc` and `width: auto` fallback for invalid `attr(type(<invalid>))`.
 - Verified `xhr/xmlhttprequest-sync-not-hang-scriptloader.html` **1/1 PASS**.
+
+## Phase 1871 (2026-12-18) — **93.5% (`11,031 / 11,795`, `FAIL = 764`, `+9 PASS`, `+40 subtests`, 0 reg)**
+- `src/eval/wpt_native_runner.cp`:
+  - Added multi-stage `Content-Encoding` decoding (`gzip`/`deflate`/`br`/`zstd`) via `cap:pack`, `/resources/bad-{gzip,br,zstd}-body.py` mock endpoints, and deferred Fetch body decode error rejection (`/fetch/content-encoding/` **0/10 → 9/10 PASS**: `br/*` 3/3, `gzip/*` 3/3, `zstd/*` 3/4).
+- `src/js/impl/request_response_impl.cp` & `src/js/impl/window_page_ops_impl.cp`:
+  - Returned rejected Promises on `Request`/`Response` brand check failures, validated `Response.redirect()` `argc < 1`, added `Body.textStream()`, and redefined `Window.fetch` as a data property (`fetch/api/idlharness.https.any.html` `137→145/165`).
+- `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/history_location_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`:
+  - Threw `SyntaxError` `DOMException` on invalid URLs in `wtgWindowOpen`, `hlHandleLocationNavigate`, and iframe `resolveAndNavigate`.

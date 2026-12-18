@@ -2653,9 +2653,58 @@ fn requestConsumeBytes(ctx: *JSContext, data: *RequestData): JSValue {
     return obj;
 }
 
+fn rrBodyTextStream(ctx: *JSContext, body_val: JSValue, existing_stream: JSValue, body_used: bool): JSValue {
+    if (body_used) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'textStream': body stream already read");
+    }
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let stream = jsNull();
+    if (jsIsNull(body_val) || jsIsUndefined(body_val)) {
+        const empty_u8 = unsafe { JS_NewUint8ArrayCopy(ctx, @ptrCast(""), 0) };
+        stream = rrCreateBodyStream(ctx, empty_u8);
+        JS_FreeValue(ctx, empty_u8);
+        if (jsIsException(stream)) return stream;
+        if (jsIsNull(stream)) return webidlThrowTypeError(ctx, "ReadableStream is not defined");
+    } else {
+        if (!jsIsNull(existing_stream) && !jsIsUndefined(existing_stream)) {
+            if (rrIsStreamLockedOrDisturbed(ctx, existing_stream, true)) {
+                return webidlThrowTypeError(ctx, "Failed to execute 'textStream': body stream is locked or disturbed");
+            }
+            stream = JS_DupValue(ctx, existing_stream);
+        } else {
+            stream = rrCreateBodyStream(ctx, body_val);
+            if (jsIsException(stream)) return stream;
+            if (jsIsNull(stream)) return webidlThrowTypeError(ctx, "ReadableStream is not defined");
+        }
+    }
+
+    const tds_ctor = unsafe { JS_GetPropertyStr(ctx, global, "TextDecoderStream") };
+    defer JS_FreeValue(ctx, tds_ctor);
+    if (!JS_IsFunction(ctx, tds_ctor)) {
+        JS_FreeValue(ctx, stream);
+        return webidlThrowTypeError(ctx, "TextDecoderStream is not defined");
+    }
+    let empty_args: [0]JSValue = [];
+    const tds = JS_CallConstructor(ctx, tds_ctor, 0, unsafe { @ptrCast(&empty_args) });
+    if (jsIsException(tds)) {
+        JS_FreeValue(ctx, stream);
+        return tds;
+    }
+    defer JS_FreeValue(ctx, tds);
+
+    const pipe_fn = unsafe { JS_GetPropertyStr(ctx, stream, "pipeThrough") };
+    defer JS_FreeValue(ctx, pipe_fn);
+    let pipe_args: [1]JSValue = [tds];
+    const out = JS_Call(ctx, pipe_fn, stream, 1, unsafe { @ptrCast(&pipe_args[0]) });
+    JS_FreeValue(ctx, stream);
+    return out;
+}
+
 @c fn qjs_request_blob(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*RequestData, @ptrCast(ptr)) };
     const prom = requestConsumeBytes(ctx, data);
     const mime_val = jsNewString(ctx, data.raw_mime_type);
@@ -2667,7 +2716,7 @@ fn requestConsumeBytes(ctx: *JSContext, data: *RequestData): JSValue {
 
 @c fn qjs_request_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*RequestData, @ptrCast(ptr)) };
     const prom = requestConsumeBytes(ctx, data);
     let empty_data: [0]JSValue = [];
@@ -2684,7 +2733,7 @@ fn requestConsumeBytes(ctx: *JSContext, data: *RequestData): JSValue {
 
 @c fn qjs_request_array_buffer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*RequestData, @ptrCast(ptr)) };
     const prom = requestConsumeBytes(ctx, data);
     const cb = unsafe { JS_NewCFunction2(ctx, rr_u8_to_ab_cb, "toAB", 1, 0, 0) };
@@ -2693,14 +2742,14 @@ fn requestConsumeBytes(ctx: *JSContext, data: *RequestData): JSValue {
 
 @c fn qjs_request_bytes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*RequestData, @ptrCast(ptr)) };
     return requestConsumeBytes(ctx, data);
 }
 
 @c fn qjs_request_form_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*RequestData, @ptrCast(ptr)) };
     const global = JS_GetGlobalObject(ctx);
     const fd_ctor = unsafe { JS_GetPropertyStr(ctx, global, "FormData") };
@@ -2716,6 +2765,13 @@ fn requestConsumeBytes(ctx: *JSContext, data: *RequestData): JSValue {
     const cb = unsafe { JS_NewCFunctionData2(ctx, rr_u8_to_form_data_cb, "toFormData", 1, 0, 2, @ptrCast(&cb_data[0])) };
     JS_FreeValue(ctx, mime_val);
     return rrChainThen(ctx, prom, cb);
+}
+
+@c fn qjs_request_text_stream(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_request_class_id) ?? return jsException();
+    let data = unsafe { @as(*RequestData, @ptrCast(ptr)) };
+    return rrBodyTextStream(ctx, data.body_val, data.body_stream, data.body_used);
 }
 
 // ---------------------------------------------------------------------------
@@ -3019,7 +3075,10 @@ fn rrValidateStatusText(ctx: *JSContext, st_val: JSValue, alloc: std.mem.Allocat
 
 @c fn qjs_response_redirect(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    const url_arg = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'redirect' on 'Response': 1 argument required, but only 0 present.");
+    }
+    const url_arg = unsafe { argv[0] };
     let st: i32 = 302;
     if (argc >= 2 && !jsIsUndefined(unsafe { argv[1] })) {
         let sf: f64 = 0;
@@ -3270,7 +3329,7 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
 
 @c fn qjs_response_blob(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*ResponseData, @ptrCast(ptr)) };
     const prom = responseConsumeBytes(ctx, data);
     const mime_val = jsNewString(ctx, data.raw_mime_type);
@@ -3282,14 +3341,14 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
 
 @c fn qjs_response_bytes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*ResponseData, @ptrCast(ptr)) };
     return responseConsumeBytes(ctx, data);
 }
 
 @c fn qjs_response_text(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*ResponseData, @ptrCast(ptr)) };
     const prom = responseConsumeBytes(ctx, data);
     let empty_data: [0]JSValue = [];
@@ -3306,7 +3365,7 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
 
 @c fn qjs_response_array_buffer(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*ResponseData, @ptrCast(ptr)) };
     const prom = responseConsumeBytes(ctx, data);
     const cb = unsafe { JS_NewCFunction2(ctx, rr_u8_to_ab_cb, "toAB", 1, 0, 0) };
@@ -3315,7 +3374,7 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
 
 @c fn qjs_response_form_data(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return jsException();
+    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return rrMakeRejectedPromise(ctx, JS_GetException(ctx));
     let data = unsafe { @as(*ResponseData, @ptrCast(ptr)) };
     if (rrIsSignalAborted(ctx, data.signal_obj)) {
         return rrMakeRejectedPromise(ctx, rrMakeAbortReason(ctx, data.signal_obj));
@@ -3334,6 +3393,13 @@ fn responseConsumeBytes(ctx: *JSContext, data: *ResponseData): JSValue {
     const cb = unsafe { JS_NewCFunctionData2(ctx, rr_u8_to_form_data_cb, "toFormData", 1, 0, 2, @ptrCast(&cb_data[0])) };
     JS_FreeValue(ctx, mime_val);
     return rrChainThen(ctx, prom, cb);
+}
+
+@c fn qjs_response_text_stream(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_response_class_id) ?? return jsException();
+    let data = unsafe { @as(*ResponseData, @ptrCast(ptr)) };
+    return rrBodyTextStream(ctx, data.body_val, data.body_stream, data.body_used);
 }
 
 // ---------------------------------------------------------------------------
@@ -3400,6 +3466,7 @@ pub fn registerRequestResponseClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlDefineMethod(ctx, req_proto, "arrayBuffer", qjs_request_array_buffer, 0);
     webidlDefineMethod(ctx, req_proto, "bytes", qjs_request_bytes, 0);
     webidlDefineMethod(ctx, req_proto, "formData", qjs_request_form_data, 0);
+    webidlDefineMethod(ctx, req_proto, "textStream", qjs_request_text_stream, 0);
     webidlDefineToStringTag(ctx, req_proto, "Request");
     JS_SetClassProto(ctx, g_request_class_id, JS_DupValue(ctx, req_proto));
     const req_ctor = unsafe { JS_NewCFunction2(ctx, qjs_request_ctor, "Request", 1, JS_CFUNC_constructor, 0) };
@@ -3435,6 +3502,7 @@ pub fn registerRequestResponseClasses(ctx: *JSContext, rt: *JSRuntime, global_ob
     webidlDefineMethod(ctx, res_proto, "json", qjs_response_json, 0);
     webidlDefineMethod(ctx, res_proto, "arrayBuffer", qjs_response_array_buffer, 0);
     webidlDefineMethod(ctx, res_proto, "formData", qjs_response_form_data, 0);
+    webidlDefineMethod(ctx, res_proto, "textStream", qjs_response_text_stream, 0);
     webidlDefineToStringTag(ctx, res_proto, "Response");
     JS_SetClassProto(ctx, g_response_class_id, JS_DupValue(ctx, res_proto));
     const res_ctor = unsafe { JS_NewCFunction2(ctx, qjs_response_ctor, "Response", 0, JS_CFUNC_constructor, 0) };
