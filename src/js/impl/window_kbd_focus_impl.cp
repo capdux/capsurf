@@ -5097,6 +5097,92 @@ fn wkfHitTestSvgGeometryChild(
     return jsNull();
 }
 
+fn wkfHitTestTransformTree(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global: JSValue,
+    el: JSValue,
+    x: f64,
+    y: f64,
+    in_transform: bool,
+    stop_el: JSValue,
+    stop_hit: *bool,
+    depth: u32,
+): JSValue {
+    if (depth > 64 || !wkfIsObj(el) || wkfGetNodeType(ctx, el) != 1 || stop_hit.*) return jsNull();
+    if (wkfGetPropBool(ctx, el, "hidden") || wkfHasAttribute(ctx, el, "hidden")) return jsNull();
+
+    let has_tf = false;
+    const st = wkfGetStrProp(ctx, el, "style");
+    if (wkfIsObj(st)) {
+        const disp = wkfGetPropSlice(ctx, alloc, st, "display");
+        const is_none = wkfEql(disp, "none");
+        alloc.free(disp);
+        if (is_none) {
+            JS_FreeValue(ctx, st);
+            return jsNull();
+        }
+        const tf = wkfGetPropSlice(ctx, alloc, st, "transform");
+        const tf_t = wkfTrimAscii(tf);
+        has_tf = tf_t.len > 0 && !wkfEql(tf_t, "none");
+        alloc.free(tf);
+    }
+    JS_FreeValue(ctx, st);
+
+    const sub_tf = in_transform || has_tf;
+    const kids = wkfGetStrProp(ctx, el, "children");
+    if (wkfIsObj(kids)) {
+        const klen = wkfGetArrayLen(ctx, kids);
+        let ki: i32 = @as(i32, @intCast(klen)) - 1;
+        while (ki >= 0) : (ki -= 1) {
+            const kd = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(ki)));
+            const khit = wkfHitTestTransformTree(ctx, alloc, global, kd, x, y, sub_tf, stop_el, stop_hit, depth + 1);
+            JS_FreeValue(ctx, kd);
+            if (wkfIsObj(khit)) {
+                JS_FreeValue(ctx, kids);
+                return khit;
+            }
+            JS_FreeValue(ctx, khit);
+            if (stop_hit.*) break;
+        }
+    }
+    JS_FreeValue(ctx, kids);
+    if (stop_hit.*) return jsNull();
+
+    if (wkfIsObj(stop_el) && wkfSameObj(el, stop_el)) {
+        stop_hit.* = true;
+        return jsNull();
+    }
+
+    if (sub_tf) {
+        const r = wkfCallMethod0(ctx, el, "getBoundingClientRect");
+        const inside = wkfRectContains(ctx, r, x, y);
+        JS_FreeValue(ctx, r);
+        if (inside) {
+            let vis_ok = true;
+            const cs = wkfGetComputedStyle(ctx, global, el, null);
+            if (wkfIsObj(cs)) {
+                const cdisp = wkfGetPropSlice(ctx, alloc, cs, "display");
+                if (wkfEql(cdisp, "none")) vis_ok = false;
+                alloc.free(cdisp);
+                if (vis_ok) {
+                    const cvis = wkfGetPropSlice(ctx, alloc, cs, "visibility");
+                    if (wkfEql(cvis, "hidden") || wkfEql(cvis, "collapse")) vis_ok = false;
+                    alloc.free(cvis);
+                }
+                if (vis_ok) {
+                    const cpe = wkfGetPropSlice(ctx, alloc, cs, "pointerEvents");
+                    if (wkfEql(cpe, "none")) vis_ok = false;
+                    alloc.free(cpe);
+                }
+            }
+            JS_FreeValue(ctx, cs);
+            if (vis_ok) return JS_DupValue(ctx, el);
+        }
+    }
+    return jsNull();
+}
+
 @c fn wkfElementFromPointWrapperFn(
     ctx: *JSContext,
     this_val: JSValue,
@@ -5120,6 +5206,21 @@ fn wkfHitTestSvgGeometryChild(
     const body = wkfGetStrProp(ctx, this_val, "body");
     defer JS_FreeValue(ctx, doc_el);
     defer JS_FreeValue(ctx, body);
+
+    const hit_is_root = !wkfIsObj(hit) || wkfSameObj(hit, doc_el) || wkfSameObj(hit, body);
+    const tf_root = if (wkfIsObj(body)) body else doc_el;
+    if (wkfIsObj(tf_root)) {
+        const stop_el = if (hit_is_root) jsNull() else hit;
+        let stop_hit = false;
+        const tf_alloc = std.heap.page_allocator;
+        const tf_hit = wkfHitTestTransformTree(ctx, tf_alloc, global, tf_root, x, y, false, stop_el, &stop_hit, 0);
+        if (wkfIsObj(tf_hit)) {
+            JS_FreeValue(ctx, hit);
+            hit = tf_hit;
+        } else {
+            JS_FreeValue(ctx, tf_hit);
+        }
+    }
 
     if (!wkfIsObj(hit) || wkfSameObj(hit, doc_el) || wkfSameObj(hit, body)) {
         if (wkfIsObj(body)) {

@@ -4352,18 +4352,37 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  FrameFunction.prototype = Function.prototype;
             \\  try { Object.setPrototypeOf(FrameFunction, Function); } catch (e) {}
             \\  function getWinDomainInfo(w) {
-            \\    var cur = w;
+            \\    var cur = (w && w.__capsurf_raw_win) || w;
             \\    var orig = "null";
+            \\    var opaque = false;
+            \\    var visited = [];
             \\    for (var depth = 0; cur && depth < 16; depth++) {
+            \\      if (visited.indexOf(cur) !== -1) break;
+            \\      visited.push(cur);
+            \\      if (cur._opaqueSandbox) { opaque = true; orig = "null"; break; }
+            \\      try {
+            \\        var fe = cur._frameElement || (cur.document && cur.document._iframeElement) || null;
+            \\        if (fe) {
+            \\          if (fe._opaqueSandbox) { opaque = true; orig = "null"; break; }
+            \\          if (fe.hasAttribute && fe.hasAttribute("sandbox")) {
+            \\            var sb = String(fe.getAttribute("sandbox") || "").trim().toLowerCase();
+            \\            if (!sb || sb.split(/\s+/).indexOf("allow-same-origin") === -1) { opaque = true; orig = "null"; break; }
+            \\          }
+            \\          if (fe._cspSandbox !== undefined && fe._cspSandbox !== null) {
+            \\            var csb = String(fe._cspSandbox || "").trim().toLowerCase();
+            \\            if (!csb || csb.split(/\s+/).indexOf("allow-same-origin") === -1) { opaque = true; orig = "null"; break; }
+            \\          }
+            \\        }
+            \\      } catch (e) {}
             \\      try { orig = String((cur && cur.origin) || (cur && cur.location && cur.location.origin) || "null"); } catch (e) { orig = "null"; }
             \\      if (orig && orig !== "null") break;
-            \\      if (cur._opaqueSandbox) break;
             \\      try {
             \\        var href = String((cur.location && cur.location.href) || "");
             \\        if (href && href !== "about:blank" && href !== "about:srcdoc") break;
-            \\        var pw = cur.parent;
-            \\        if (!pw || pw === cur) break;
-            \\        cur = pw;
+            \\        var pw = cur._capsurf_parentWin || cur.parent;
+            \\        var rawPw = (pw && pw.__capsurf_raw_win) || pw;
+            \\        if (!rawPw || rawPw === cur) break;
+            \\        cur = rawPw;
             \\      } catch (e) { break; }
             \\    }
             \\    var d = cur && cur.document;
@@ -4379,17 +4398,22 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    try {
             \\      if (cur && cur.location && typeof cur.location.protocol === "string") proto = cur.location.protocol.toLowerCase();
             \\    } catch (e) {}
-            \\    return { orig: orig, dom: dom, hasSet: hasSet, proto: proto };
+            \\    return { orig: orig, dom: dom, hasSet: hasSet, proto: proto, opaque: opaque, root: cur };
             \\  }
             \\  function isSameOriginDomainWin(w1, w2) {
             \\    if (!w1 || !w2) return false;
-            \\    if (w1 === w2) return true;
-            \\    var a = getWinDomainInfo(w1);
-            \\    var b = getWinDomainInfo(w2);
+            \\    var rw1 = (w1 && w1.__capsurf_raw_win) || w1;
+            \\    var rw2 = (w2 && w2.__capsurf_raw_win) || w2;
+            \\    if (rw1 === rw2) return true;
+            \\    var a = getWinDomainInfo(rw1);
+            \\    var b = getWinDomainInfo(rw2);
             \\    if (a.hasSet && b.hasSet) {
             \\      return a.proto === b.proto && a.dom !== "" && a.dom === b.dom;
             \\    }
-            \\    if (!a.orig || !b.orig || a.orig === "null" || b.orig === "null") return false;
+            \\    if (!a.orig || !b.orig || a.orig === "null" || b.orig === "null") {
+            \\      if (!a.opaque && !b.opaque && a.root && a.root === b.root) return true;
+            \\      return false;
+            \\    }
             \\    return a.orig === b.orig;
             \\  }
             \\  function isOpaqueSandboxedFrame() {
@@ -4584,6 +4608,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  var rawContentWindow = {
             \\    document: initialDoc,
             \\    _frameElement: iframeEl,
+            \\    _capsurf_parentWin: parentWin,
             \\    get parent() {
             \\      if (iframeEl && iframeEl._isTopLevelPopup) return contentWindow;
             \\      if (!isIframeAttached()) return null;
@@ -4918,14 +4943,16 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  Object.defineProperty(contentWindow, "origin", {
             \\    enumerable: true, configurable: true,
             \\    get: function () {
-            \\      if (iframeEl && iframeEl._opaqueSandbox) return "null";
+            \\      if (isOpaqueSandboxedFrame()) return "null";
             \\      try {
-            \\        if (iframeEl && iframeEl.hasAttribute && iframeEl.hasAttribute("sandbox")) {
-            \\          var sb = String(iframeEl.getAttribute("sandbox") || "").trim().toLowerCase();
-            \\          if (!sb || sb.split(/\s+/).indexOf("allow-same-origin") === -1) return "null";
+            \\        var locOrig = (contentWindow.location && contentWindow.location.origin) || "null";
+            \\        if (locOrig && locOrig !== "null") return locOrig;
+            \\        var locHref = String((contentWindow.location && contentWindow.location.href) || "");
+            \\        if (!locHref || locHref === "about:blank" || locHref === "about:srcdoc") {
+            \\          if (parentWin && parentWin !== contentWindow && parentWin.origin) return parentWin.origin;
             \\        }
-            \\      } catch (e) {}
-            \\      try { return (contentWindow.location && contentWindow.location.origin) || "null"; } catch (e) { return "null"; }
+            \\        return locOrig;
+            \\      } catch (e) { return "null"; }
             \\    }
             \\  });
             \\  Object.defineProperty(contentWindow, "localStorage", {

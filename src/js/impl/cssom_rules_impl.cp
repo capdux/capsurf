@@ -2691,6 +2691,14 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
                 (cond_start == 5 || prel[cond_start - 6] == ' ' || prel[cond_start - 6] == '\t'))
             {
                 cond_start -= 5;
+            } else if (cond_start >= 8 && std.ascii.eqlIgnoreCase(prel[cond_start - 8 .. cond_start], "anchored") &&
+                (cond_start == 8 || prel[cond_start - 9] == ' ' || prel[cond_start - 9] == '\t'))
+            {
+                cond_start -= 8;
+            } else if (cond_start >= 12 && std.ascii.eqlIgnoreCase(prel[cond_start - 12 .. cond_start], "scroll-state") &&
+                (cond_start == 12 || prel[cond_start - 13] == ' ' || prel[cond_start - 13] == '\t'))
+            {
+                cond_start -= 12;
             }
             const before = trimAscii(prel[0..cond_start]);
             if (before.len == 0) {
@@ -3109,6 +3117,16 @@ fn crNormalizeContainerQueryAlloc(raw: []const u8, alloc: std.mem.Allocator): []
             const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(out[i - 1]) && out[i - 1] != '-' && out[i - 1] != '_');
             if (prev_ok) {
                 @memcpy(out[i .. i + 5], "style");
+            }
+        } else if (i + 9 <= out.len && std.ascii.eqlIgnoreCase(out[i .. i + 9], "anchored(")) {
+            const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(out[i - 1]) && out[i - 1] != '-' && out[i - 1] != '_');
+            if (prev_ok) {
+                @memcpy(out[i .. i + 8], "anchored");
+            }
+        } else if (i + 13 <= out.len && std.ascii.eqlIgnoreCase(out[i .. i + 13], "scroll-state(")) {
+            const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(out[i - 1]) && out[i - 1] != '-' && out[i - 1] != '_');
+            if (prev_ok) {
+                @memcpy(out[i .. i + 12], "scroll-state");
             }
         }
     }

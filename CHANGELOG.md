@@ -915,3 +915,13 @@
   - Added `peer_port: JSValue` strong reference + `JS_MarkValue` GC cycle tracing on `MessagePortData`, froze `event.ports` arrays (`freezePortsArray`), and treated `null` options as `{}` in `MessagePort.postMessage` (`webmessaging/Transferred_objects_unusable.sub.htm` **1/2 → 2/2 PASS**).
 - `src/js/impl/element_ext_impl.cp` & `src/js/impl/ui_events_impl.cp`:
   - Added `extApplyScaleAroundOrigin` per-ancestor `transform-origin` scaling in `extMakeScaledDomRect`, and fast-pathed inline `style.transform` in `isLayerEstablishingElement`.
+
+## Phase 1886 (2026-12-19) — **93.6% (`11,046 / 11,795`, `FAIL = 749`, `+2 PASS`, `+4 subtests`, 0 reg)**
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - Added `_capsurf_parentWin`, inherited non-opaque `about:blank`/`about:srcdoc` `contentWindow.origin` from `parentWin`, and fixed `getWinDomainInfo`/`isSameOriginDomainWin` to traverse `_capsurf_parentWin` with cycle detection instead of recursing into `get parent()` (`html/browsers/windows/browsing-context.html` **1/3 → 3/3 PASS**, `html/browsers/windows/nested-browsing-contexts/window-top.html` **1/3 → 3/3 PASS**).
+- `src/js/impl/window_kbd_focus_impl.cp`:
+  - Added `wkfHitTestTransformTree` reverse-DFS `getBoundingClientRect()` fallback in `wkfElementFromPointWrapperFn` for CSS-transformed elements.
+- `src/js/impl/cssom_rules_impl.cp`:
+  - Added `anchored(` and `scroll-state(` prefix recognition in `@container` rule parsing and `crNormalizeContainerQueryAlloc`.
+- `src/eval/wpt_native_runner.cp` & `src/js/impl/history_location_impl.cp`:
+  - Parsed `.headers` / `<meta>` `Content-Security-Policy: sandbox` to set `_opaqueSandbox = true` and checked `_opaqueSandbox` in `qjs_window_get_origin`.

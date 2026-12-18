@@ -4333,6 +4333,64 @@ fn wptApplyContentLanguageFromHeaders(
     }
 }
 
+fn wptCspPolicyHasOpaqueSandbox(policy: *const CspPolicy): bool {
+    let di: usize = 0;
+    while (di < policy.directive_count) : (di += 1) {
+        const d = &policy.directives[di];
+        if (std.ascii.eqlIgnoreCase(d.name, "sandbox")) {
+            let has_same_origin = false;
+            let vi: usize = 0;
+            while (vi < d.count) : (vi += 1) {
+                if (std.ascii.eqlIgnoreCase(d.values[vi], "allow-same-origin")) {
+                    has_same_origin = true;
+                    break;
+                }
+            }
+            if (!has_same_origin) return true;
+        }
+    }
+    return false;
+}
+
+fn wptHeadersHasOpaqueSandbox(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+): bool {
+    if (wpt_root.len == 0 || rel_path.len == 0) return false;
+    let clean_rel = rel_path;
+    if (qpos := std.mem.indexOfScalar(u8, clean_rel, '?')) {
+        clean_rel = clean_rel[0..qpos];
+    }
+    if (hpos := std.mem.indexOfScalar(u8, clean_rel, '#')) {
+        clean_rel = clean_rel[0..hpos];
+    }
+    if (clean_rel.len == 0) return false;
+
+    const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return false;
+    defer allocator.free(full_path);
+    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return false;
+    defer allocator.free(hdr_path);
+    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return false;
+    defer allocator.free(hdr_bytes);
+
+    let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
+    while (line_raw := it.next()) {
+        const line = std.mem.trim(u8, line_raw, " \t\r");
+        if (line.len >= 24 && std.ascii.startsWithIgnoreCase(line, "content-security-policy:")) {
+            const raw_val = std.mem.trim(u8, line[24..], " \t\r\n");
+            let pit = std.mem.splitScalar(u8, raw_val, ',');
+            while (part_raw := pit.next()) {
+                const part = std.mem.trim(u8, part_raw, " \t\r\n");
+                if (part.len == 0) continue;
+                let pol = parseCsp(part);
+                if (wptCspPolicyHasOpaqueSandbox(&pol)) return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn wptRenderHtmlToRgba(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -10789,6 +10847,30 @@ pub struct WptNativeRunner {
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Propagate CSP sandbox (without allow-same-origin) from .headers or <meta> to globalThis/document._opaqueSandbox
+        {
+            let is_opaque_sandbox = wptHeadersHasOpaqueSandbox(allocator, wpt_root, name);
+            if (!is_opaque_sandbox) {
+                let pi: usize = 0;
+                while (pi < g_wpt_csp_count) : (pi += 1) {
+                    if (wptCspPolicyHasOpaqueSandbox(&g_wpt_csp_policies[pi])) {
+                        is_opaque_sandbox = true;
+                        break;
+                    }
+                }
+            }
+            if (is_opaque_sandbox) {
+                const g_sb = ctx.getGlobal();
+                defer ctx.freeValue(g_sb);
+                * = JS_SetPropertyStr(ctx.raw_ctx, g_sb, "_opaqueSandbox", jsBool(true));
+                const doc_sb = unsafe { JS_GetPropertyStr(ctx.raw_ctx, g_sb, "document") };
+                defer ctx.freeValue(doc_sb);
+                if (doc_sb.tag == JS_TAG_OBJECT) {
+                    * = JS_SetPropertyStr(ctx.raw_ctx, doc_sb, "_opaqueSandbox", jsBool(true));
                 }
             }
         }

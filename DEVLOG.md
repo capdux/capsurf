@@ -781,3 +781,10 @@
   - `src/js/impl/messaging_impl.cp`：`MessagePortData` 新增 `peer_port` + `JS_MarkValue` 环回收，冻结 `event.ports`（`webmessaging/Transferred_objects_unusable.sub.htm` **2/2 PASS**）。
   - `src/js/impl/element_ext_impl.cp` & `ui_events_impl.cp`：支持逐层 `transform-origin` 复合缩放并加速 `isLayerEstablishingElement`。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,044 / 11,795 = 93.6%`（`FAIL = 751`，Subtests PASS `1,652,794`）**。
+
+### Phase 1886 (2026-12-19)
+- **目标**：消除 `about:blank` iframe `get parent()` 无限递归以修复 creator origin 继承、补齐 CSS `transform` `elementFromPoint` 命中与 `@container anchored(` 规则解析、接通 `.headers` CSP `sandbox`。
+- **关键修复**：
+  - `src/js/impl/html_image_iframe_impl.cp`：新增 `_capsurf_parentWin` 与环检测避免 `getWinDomainInfo` 递归 `get parent()`，非沙箱 `about:blank` 继承父窗口 `origin`（`browsing-context.html` **3/3 PASS**、`window-top.html` **3/3 PASS**）。
+  - `src/js/impl/window_kbd_focus_impl.cp`、`cssom_rules_impl.cp`、`wpt_native_runner.cp`、`history_location_impl.cp`：补齐 transform `elementFromPoint`、`anchored(` 规则前缀与 `.headers` CSP `sandbox`。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 突破 **`FAIL < 750`** 里程碑 -> **`11,046 / 11,795 = 93.6%`（`FAIL = 749`，Subtests PASS `1,652,797`）**。

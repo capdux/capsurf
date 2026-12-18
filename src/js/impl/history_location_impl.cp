@@ -1406,6 +1406,13 @@ fn hlHistoryGoDelta(ctx: *JSContext, nav: *NavState, delta: i32) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     if (!hlCheckGlobalThis(ctx, this_val, global)) return jsException();
+    const opaque_val = hlGetPropStr(ctx, global, "_opaqueSandbox");
+    if (jsIsException(opaque_val)) {
+        * = hlClearException(ctx, opaque_val);
+    } else {
+        defer JS_FreeValue(ctx, opaque_val);
+        if (jsToBool(ctx, opaque_val)) return jsNewString(ctx, "null");
+    }
     const loc_obj = unsafe { func_data[0] };
     const orig = hlGetPropStr(ctx, loc_obj, "origin");
     if (jsIsException(orig)) {
