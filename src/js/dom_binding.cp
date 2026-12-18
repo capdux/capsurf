@@ -2126,6 +2126,13 @@ fn applyShadowRootStyles(doc: *const Document, styles: []ComputedStyle, vw: f32,
         const sr_css_len = collectShadowRootCssInto(doc, sr_nid, sr_css_buf, @as(f64, vw), @as(f64, vh));
         if (sr_css_len == 0) continue;
         StyleSheet.parseInto(sr_sheet_ptr, sr_css_buf[0..sr_css_len], vw, false);
+        if (vh > 0.0) {
+            sr_sheet_ptr.viewport_h = vh;
+        }
+        let ri: usize = 0;
+        while (ri < sr_sheet_ptr.rule_count) : (ri += 1) {
+            sr_sheet_ptr.rules[ri].scope_shadow_root = sr_nid;
+        }
         Cascade.computeStyles(doc, sr_sheet_ptr, sr_styles, 16.0);
         let ni: usize = 1;
         while (ni < count) : (ni += 1) {

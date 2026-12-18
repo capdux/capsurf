@@ -541,3 +541,8 @@
 - `src/js/impl/editing_modelcontext_impl.cp`：按 W3C 8 步规范完整实现 `performInsertParagraph`（同步接入 `insertText("\n")`）并兼容 ShadowRoot 选区与列表 toggle-off → `shadow-dom/execcommand-insertList-in-shadow.html` (**1/1 PASS**)、`insertparagraph?1-1000` (848→**999/1000**, +151 仅差 1 项)、`?5001-6000` (873→**997/1000**, +124)、`?1001-2000` (989/1000)、`?2001-3000` (986/1000)、`?4001-5000` (975/1000)，0 回归。
 - `src/js/impl/fragment_shadow_impl.cp`：XML 文档 `ShadowRoot.innerHTML` 沿 `this.host` 向上收集 `xmlns` / `xmlns:*` 并走 `DOMParser` 解析 → `shadow-dom/innerHTML-setter.xhtml` (1/4→3/4, +2)，0 回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,797 / 11,795 = 91.54%`**（`FAIL = 998`，`subtests PASS = 1,654,337`）。
+
+## Phase 1830 (2026-12-18) — Milestone `10,800` (`91.56%`, `FAIL = 995`)! `insertimage` 962/962 + `insertparagraph?1-1000` 1000/1000 + `slotchange-event` 32/32 (+3 PASS, +187 subtests, 0 reg)
+- `src/js/dom_binding.cp`、`src/js/impl/html_innertext_slot_impl.cp`、`src/js/impl/node_core_impl.cp`：`applyShadowRootStyles` 补设 `scope_shadow_root = sr_nid` 与 `viewport_h`；按 WHATWG 规范落地 `signal_slots` 与 MutationObserver 联合微任务并拦截 `<slot name>` 变更 → **`shadow-dom/slotchange-event.html` (32/32 PASS)**、`MouseEvent-prototype-offsetX-offsetY` (1/3→2/3)，全量 100 `shadow-dom` + 20 `MutationObserver` 基线 0 回归（`slotchange.html` 保持 17/17）。
+- `src/js/impl/editing_modelcontext_impl.cp`：1 球绝杀 `insertparagraph?1-1000`（`<pre>` 尾 `\n` 不多插 `<br>`，**1000/1000 PASS**）；完整实现 `performInsertImage`（**`insertimage.html` 811→962/962 PASS**）；`delete`/`forwarddelete` 跳过不可见元素（`forwarddelete?1-1000` 926→952/1000），0 回归。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,800 / 11,795 = 91.56%`**（`FAIL = 995`，`subtests PASS = 1,654,524`）。

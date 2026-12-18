@@ -103,6 +103,7 @@ struct HtmlItsRealmState {
     html_event_handlers: JSValue,
     doc_event_handlers: JSValue,
     pending_slot_change_hosts: JSValue,
+    signal_slots: JSValue,
     html_element_ctor: JSValue,
     html_element_proto: JSValue,
 }
@@ -120,6 +121,7 @@ struct HtmlItsRealmState {
         JS_MarkValue(rt, s.html_event_handlers, mark_func);
         JS_MarkValue(rt, s.doc_event_handlers, mark_func);
         JS_MarkValue(rt, s.pending_slot_change_hosts, mark_func);
+        JS_MarkValue(rt, s.signal_slots, mark_func);
         JS_MarkValue(rt, s.html_element_ctor, mark_func);
         JS_MarkValue(rt, s.html_element_proto, mark_func);
     }
@@ -134,6 +136,7 @@ struct HtmlItsRealmState {
         JS_FreeValueRT(rt, s.html_event_handlers);
         JS_FreeValueRT(rt, s.doc_event_handlers);
         JS_FreeValueRT(rt, s.pending_slot_change_hosts);
+        JS_FreeValueRT(rt, s.signal_slots);
         JS_FreeValueRT(rt, s.html_element_ctor);
         JS_FreeValueRT(rt, s.html_element_proto);
         std.heap.c_allocator.destroy(s);
@@ -3452,123 +3455,84 @@ fn itsArraysDiffer(ctx: *JSContext, a: JSValue, b: JSValue): bool {
     return jsUndefined();
 }
 
-@c fn qjs_its_flush_slot_changes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+fn itsTakeSignalSlotsImpl(ctx: *JSContext): JSValue {
+    const out = JS_NewArray(ctx);
+    const state = itsGetRealmState(ctx) orelse return out;
+    let fdata: [1]JSValue = [out];
+    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_its_collect_set_foreach, "", 1, 0, 1, @ptrCast(&fdata[0])) };
+    defer JS_FreeValue(ctx, cb);
+    JS_FreeValue(ctx, itsCallMethod1(ctx, state.signal_slots, "forEach", cb));
+    const slen = itsGetArrayLength(ctx, out);
+    if (slen > 0) {
+        JS_FreeValue(ctx, itsCallMethod0(ctx, state.signal_slots, "clear"));
+    }
+    return out;
+}
+
+fn itsDispatchSignalSlotsImpl(ctx: *JSContext, slots_arr: JSValue) {
+    if (!itsIsObject(slots_arr)) return;
+    const alen = itsGetArrayLength(ctx, slots_arr);
+    let ai: u32 = 0;
+    while (ai < alen) : (ai += 1) {
+        const s = JS_GetPropertyUint32(ctx, slots_arr, ai);
+        defer JS_FreeValue(ctx, s);
+        if (!itsIsObject(s)) continue;
+        const disp_fn = unsafe { JS_GetPropertyStr(ctx, s, "dispatchEvent") };
+        defer JS_FreeValue(ctx, disp_fn);
+        if (JS_IsFunction(ctx, disp_fn)) {
+            const ev_name = jsNewString(ctx, "slotchange");
+            const opts = JS_NewObject(ctx);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
+                * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(false));
+                * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(false));
+            }
+            const ev = itsNewGlobal2(ctx, "Event", ev_name, opts);
+            JS_FreeValue(ctx, ev_name);
+            JS_FreeValue(ctx, opts);
+            if (!jsIsException(ev)) {
+                const dr = itsCall1(ctx, disp_fn, s, ev);
+                if (jsIsException(dr)) itsClearException(ctx);
+                JS_FreeValue(ctx, dr);
+            } else {
+                itsClearException(ctx);
+            }
+            JS_FreeValue(ctx, ev);
+        }
+    }
+}
+
+@c fn qjs_its_take_signal_slots(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     * = argc;
     * = argv;
-    const state = itsGetRealmState(ctx) orelse return jsUndefined();
-    const hosts = JS_NewArray(ctx);
-    defer JS_FreeValue(ctx, hosts);
-    let fdata: [1]JSValue = [hosts];
-    const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_its_collect_set_foreach, "", 1, 0, 1, @ptrCast(&fdata[0])) };
-    defer JS_FreeValue(ctx, cb);
-    JS_FreeValue(ctx, itsCallMethod1(ctx, state.pending_slot_change_hosts, "forEach", cb));
-    const hlen = itsGetArrayLength(ctx, hosts);
-    if (hlen == 0) return jsUndefined();
-    JS_FreeValue(ctx, itsCallMethod0(ctx, state.pending_slot_change_hosts, "clear"));
-    let i: u32 = 0;
-    while (i < hlen) : (i += 1) {
-        const host = JS_GetPropertyUint32(ctx, hosts, i);
-        if (itsIsObject(host)) {
-            let job_args: [1]JSValue = [host];
-            JS_FreeValue(ctx, unsafe { qjs_its_slotchange_job(ctx, 1, @ptrCast(&job_args[0])) });
-        }
-        JS_FreeValue(ctx, host);
+    return itsTakeSignalSlotsImpl(ctx);
+}
+
+@c fn qjs_its_dispatch_signal_slots(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc >= 1) {
+        itsDispatchSignalSlotsImpl(ctx, unsafe { argv[0] });
     }
     return jsUndefined();
 }
 
+@c fn qjs_its_flush_slot_changes(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const snap = itsTakeSignalSlotsImpl(ctx);
+    defer JS_FreeValue(ctx, snap);
+    itsDispatchSignalSlotsImpl(ctx, snap);
+    return jsUndefined();
+}
+
 @c fn qjs_its_slotchange_job(ctx: *JSContext, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return jsUndefined();
-    const host = unsafe { argv[0] };
-    if (state := itsGetRealmState(ctx)) {
-        JS_FreeValue(ctx, itsCallMethod1(ctx, state.pending_slot_change_hosts, "delete", host));
-    }
-
-    const seen = itsNewGlobal0(ctx, "Set");
-    defer JS_FreeValue(ctx, seen);
-    const all_slots = JS_NewArray(ctx);
-    defer JS_FreeValue(ctx, all_slots);
-
-    const root = unsafe { JS_GetPropertyStr(ctx, host, "_shadowRoot") };
-    defer JS_FreeValue(ctx, root);
-    if (itsIsObject(root)) {
-        const cur_slots = itsCollectSlotsInShadowRootImpl(ctx, root);
-        defer JS_FreeValue(ctx, cur_slots);
-        const clen = itsGetArrayLength(ctx, cur_slots);
-        let i: u32 = 0;
-        while (i < clen) : (i += 1) {
-            const s = JS_GetPropertyUint32(ctx, cur_slots, i);
-            const has = itsCallMethod1(ctx, seen, "has", s);
-            const is_has = !jsIsException(has) && itsIsTruthy(ctx, has);
-            if (jsIsException(has)) itsClearException(ctx);
-            JS_FreeValue(ctx, has);
-            if (!is_has) {
-                JS_FreeValue(ctx, itsCallMethod1(ctx, seen, "add", s));
-                JS_FreeValue(ctx, itsCallMethod1(ctx, all_slots, "push", s));
-            }
-            JS_FreeValue(ctx, s);
-        }
-    }
-
-    const pset = unsafe { JS_GetPropertyStr(ctx, host, "_pendingSlotSet") };
-    defer JS_FreeValue(ctx, pset);
-    if (itsIsObject(pset)) {
-        let fdata: [2]JSValue = [seen, all_slots];
-        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_its_slot_set_foreach, "", 1, 0, 2, @ptrCast(&fdata[0])) };
-        defer JS_FreeValue(ctx, cb);
-        JS_FreeValue(ctx, itsCallMethod1(ctx, pset, "forEach", cb));
-        JS_FreeValue(ctx, itsCallMethod0(ctx, pset, "clear"));
-    }
-
-    const alen = itsGetArrayLength(ctx, all_slots);
-    let ai: u32 = 0;
-    while (ai < alen) : (ai += 1) {
-        const s = JS_GetPropertyUint32(ctx, all_slots, ai);
-        defer JS_FreeValue(ctx, s);
-
-        let prev = unsafe { JS_GetPropertyStr(ctx, s, "_lastAssignedNodes") };
-        if (!itsIsObject(prev)) {
-            JS_FreeValue(ctx, prev);
-            prev = JS_NewArray(ctx);
-        }
-        defer JS_FreeValue(ctx, prev);
-
-        const next = itsComputeAssignedNodesForSlotImpl(ctx, s);
-        const dirty_v = unsafe { JS_GetPropertyStr(ctx, s, "_slotchangeDirty") };
-        const is_dirty = itsIsTruthy(ctx, dirty_v);
-        JS_FreeValue(ctx, dirty_v);
-
-        const changed = is_dirty || itsArraysDiffer(ctx, prev, next);
-        unsafe { * = JS_SetPropertyStr(ctx, s, "_slotchangeDirty", jsBool(false)); }
-        unsafe { * = JS_SetPropertyStr(ctx, s, "_lastAssignedNodes", next); }
-
-        if (changed) {
-            const disp_fn = unsafe { JS_GetPropertyStr(ctx, s, "dispatchEvent") };
-            defer JS_FreeValue(ctx, disp_fn);
-            if (JS_IsFunction(ctx, disp_fn)) {
-                const ev_name = jsNewString(ctx, "slotchange");
-                const opts = JS_NewObject(ctx);
-                unsafe {
-                    * = JS_SetPropertyStr(ctx, opts, "bubbles", jsBool(true));
-                    * = JS_SetPropertyStr(ctx, opts, "cancelable", jsBool(false));
-                    * = JS_SetPropertyStr(ctx, opts, "composed", jsBool(false));
-                }
-                const ev = itsNewGlobal2(ctx, "Event", ev_name, opts);
-                JS_FreeValue(ctx, ev_name);
-                JS_FreeValue(ctx, opts);
-                if (!jsIsException(ev)) {
-                    const dr = itsCall1(ctx, disp_fn, s, ev);
-                    if (jsIsException(dr)) itsClearException(ctx);
-                    JS_FreeValue(ctx, dr);
-                } else {
-                    itsClearException(ctx);
-                }
-                JS_FreeValue(ctx, ev);
-            }
-        }
-    }
-
+    * = argc;
+    * = argv;
+    const snap = itsTakeSignalSlotsImpl(ctx);
+    defer JS_FreeValue(ctx, snap);
+    itsDispatchSignalSlotsImpl(ctx, snap);
     return jsUndefined();
 }
 
@@ -3591,49 +3555,79 @@ fn itsArraysDiffer(ctx: *JSContext, a: JSValue, b: JSValue): bool {
     JS_FreeValue(ctx, epoch_v);
     unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_domMutationEpoch", jsInt(epoch + 1)); }
 
+    const seen = itsNewGlobal0(ctx, "Set");
+    defer JS_FreeValue(ctx, seen);
+    const all_slots = JS_NewArray(ctx);
+    defer JS_FreeValue(ctx, all_slots);
+
     const slots = itsCollectSlotsInShadowRootImpl(ctx, root);
     defer JS_FreeValue(ctx, slots);
-
-    let pset = unsafe { JS_GetPropertyStr(ctx, host, "_pendingSlotSet") };
-    if (!itsIsObject(pset)) {
-        JS_FreeValue(ctx, pset);
-        pset = itsNewGlobal0(ctx, "Set");
-        unsafe { * = JS_SetPropertyStr(ctx, host, "_pendingSlotSet", JS_DupValue(ctx, pset)); }
-    }
-    defer JS_FreeValue(ctx, pset);
-
     const slen = itsGetArrayLength(ctx, slots);
+    let si: u32 = 0;
+    while (si < slen) : (si += 1) {
+        const s = JS_GetPropertyUint32(ctx, slots, si);
+        const has = itsCallMethod1(ctx, seen, "has", s);
+        const is_has = !jsIsException(has) && itsIsTruthy(ctx, has);
+        if (jsIsException(has)) itsClearException(ctx);
+        JS_FreeValue(ctx, has);
+        if (!is_has) {
+            JS_FreeValue(ctx, itsCallMethod1(ctx, seen, "add", s));
+            JS_FreeValue(ctx, itsCallMethod1(ctx, all_slots, "push", s));
+        }
+        JS_FreeValue(ctx, s);
+    }
+
+    const pset = unsafe { JS_GetPropertyStr(ctx, host, "_pendingSlotSet") };
+    defer JS_FreeValue(ctx, pset);
+    if (itsIsObject(pset)) {
+        let fdata: [2]JSValue = [seen, all_slots];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_its_slot_set_foreach, "", 1, 0, 2, @ptrCast(&fdata[0])) };
+        defer JS_FreeValue(ctx, cb);
+        JS_FreeValue(ctx, itsCallMethod1(ctx, pset, "forEach", cb));
+        JS_FreeValue(ctx, itsCallMethod0(ctx, pset, "clear"));
+    }
+
+    const state = itsGetRealmState(ctx) orelse return jsUndefined();
+    let any_signaled = false;
+    const alen = itsGetArrayLength(ctx, all_slots);
     let i: u32 = 0;
-    while (i < slen) : (i += 1) {
-        const s = JS_GetPropertyUint32(ctx, slots, i);
+    while (i < alen) : (i += 1) {
+        const s = JS_GetPropertyUint32(ctx, all_slots, i);
         defer JS_FreeValue(ctx, s);
-        JS_FreeValue(ctx, itsCallMethod1(ctx, pset, "add", s));
 
         let prev = unsafe { JS_GetPropertyStr(ctx, s, "_lastAssignedNodes") };
         if (!itsIsObject(prev)) {
             JS_FreeValue(ctx, prev);
             prev = JS_NewArray(ctx);
-            unsafe { * = JS_SetPropertyStr(ctx, s, "_lastAssignedNodes", JS_DupValue(ctx, prev)); }
         }
         defer JS_FreeValue(ctx, prev);
 
         const cur = itsComputeAssignedNodesForSlotImpl(ctx, s);
-        defer JS_FreeValue(ctx, cur);
-        if (itsArraysDiffer(ctx, prev, cur)) {
-            unsafe { * = JS_SetPropertyStr(ctx, s, "_slotchangeDirty", jsBool(true)); }
+        const dirty_v = unsafe { JS_GetPropertyStr(ctx, s, "_slotchangeDirty") };
+        const is_dirty = itsIsTruthy(ctx, dirty_v);
+        JS_FreeValue(ctx, dirty_v);
+
+        const changed = is_dirty || itsArraysDiffer(ctx, prev, cur);
+        unsafe { * = JS_SetPropertyStr(ctx, s, "_slotchangeDirty", jsBool(false)); }
+        unsafe { * = JS_SetPropertyStr(ctx, s, "_lastAssignedNodes", cur); }
+
+        if (changed) {
+            JS_FreeValue(ctx, itsCallMethod1(ctx, state.signal_slots, "add", s));
+            any_signaled = true;
         }
     }
 
-    const state = itsGetRealmState(ctx) orelse return jsUndefined();
-    const has_host = itsCallMethod1(ctx, state.pending_slot_change_hosts, "has", host);
-    const already = !jsIsException(has_host) && itsIsTruthy(ctx, has_host);
-    if (jsIsException(has_host)) itsClearException(ctx);
-    JS_FreeValue(ctx, has_host);
-    if (already) return jsUndefined();
+    if (!any_signaled) return jsUndefined();
 
-    JS_FreeValue(ctx, itsCallMethod1(ctx, state.pending_slot_change_hosts, "add", host));
-    let job_args: [1]JSValue = [host];
-    * = unsafe { JS_EnqueueJob(ctx, qjs_its_slotchange_job, 1, @ptrCast(&job_args[0])) };
+    // Per WHATWG DOM spec, signaling a slot change queues the shared mutation observer compound microtask.
+    const sched_mo = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_scheduleMutationDelivery") };
+    defer JS_FreeValue(ctx, sched_mo);
+    if (JS_IsFunction(ctx, sched_mo)) {
+        JS_FreeValue(ctx, itsCall0(ctx, sched_mo, g));
+    } else {
+        let job_args: [1]JSValue = [host];
+        * = unsafe { JS_EnqueueJob(ctx, qjs_its_slotchange_job, 1, @ptrCast(&job_args[0])) };
+    }
     return jsUndefined();
 }
 
@@ -4255,6 +4249,7 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
         html_event_handlers: itsNewGlobal0(ctx, "WeakMap"),
         doc_event_handlers: itsNewGlobal0(ctx, "WeakMap"),
         pending_slot_change_hosts: itsNewGlobal0(ctx, "Set"),
+        signal_slots: itsNewGlobal0(ctx, "Set"),
         html_element_ctor: JS_DupValue(ctx, html_ctor),
         html_element_proto: JS_DupValue(ctx, html_proto),
     };
@@ -4323,6 +4318,8 @@ fn registerHtmlInnerTextAndSlotImpl(ctx: *JSContext, rt: *JSRuntime, global_obj:
     webidlDefineMethod(ctx, global_obj, "__capsurf_computeAssignedNodesForSlot", qjs_its_compute_assigned_nodes_for_slot, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_scheduleSlotChange", qjs_its_schedule_slot_change, 1);
     webidlDefineMethod(ctx, global_obj, "__capsurf_flushSlotChanges", qjs_its_flush_slot_changes, 0);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_takeSignalSlots", qjs_its_take_signal_slots, 0);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_dispatchSignalSlots", qjs_its_dispatch_signal_slots, 1);
 
     webidlDefineGetterSetter(ctx, el_proto, "assignedSlot", qjs_its_assigned_slot_get, null);
     const text_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "Text") };

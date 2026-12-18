@@ -1105,7 +1105,7 @@ fn cloneMutationRecordForObserver(ctx: *JSContext, record: JSValue, options: JSV
     s.mutation_scheduled = false;
 
     const alloc = std.heap.c_allocator;
-    // Snapshot active_observers to allow safe disconnect/observe inside callbacks
+    // Snapshot only observers that currently have pending records (and clear transient targets).
     let snapshot: std.ArrayListUnmanaged(JSValue) = .empty;
     defer {
         for (o of snapshot.items) {
@@ -1114,8 +1114,36 @@ fn cloneMutationRecordForObserver(ctx: *JSContext, record: JSValue, options: JSV
         snapshot.deinit(alloc);
     }
     for (obs of s.active_observers.items) {
-        snapshot.append(alloc, JS_DupValue(ctx, obs)) catch {};
+        if (mo := getMutationObserverData(ctx, obs)) {
+            if (mo.records.items.len > 0) {
+                snapshot.append(alloc, JS_DupValue(ctx, obs)) catch {};
+            } else if (mo.transient_targets.items.len > 0) {
+                for (tsub of mo.transient_targets.items) {
+                    JS_FreeValue(ctx, tsub.target);
+                    JS_FreeValue(ctx, tsub.options);
+                }
+                mo.transient_targets.clearRetainingCapacity();
+            }
+        }
     }
+
+    // Per WHATWG DOM spec (notify mutation observers):
+    // Snapshot and empty signal slots BEFORE invoking mutation observer callbacks.
+    const g_sig = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g_sig);
+    let signal_slots_snap = jsUndefined();
+    defer JS_FreeValue(ctx, signal_slots_snap);
+    const take_fn = JS_GetPropertyStr(ctx, g_sig, "__capsurf_takeSignalSlots");
+    if (JS_IsFunction(ctx, take_fn)) {
+        let tdummy: [1]JSValue = [jsUndefined()];
+        const tr = unsafe { JS_Call(ctx, take_fn, g_sig, 0, @ptrCast(&tdummy[0])) };
+        if (jsIsException(tr)) {
+            clearPendingException(ctx);
+        } else {
+            signal_slots_snap = tr;
+        }
+    }
+    JS_FreeValue(ctx, take_fn);
 
     for (obs of snapshot.items) {
         if (mo := getMutationObserverData(ctx, obs)) {
@@ -1155,16 +1183,26 @@ fn cloneMutationRecordForObserver(ctx: *JSContext, record: JSValue, options: JSV
             }
         }
     }
-    const g_flush = JS_GetGlobalObject(ctx);
-    const flush_fn = JS_GetPropertyStr(ctx, g_flush, "__capsurf_flushSlotChanges");
-    if (JS_IsFunction(ctx, flush_fn)) {
-        let fdummy: [1]JSValue = [jsUndefined()];
-        const fr = unsafe { JS_Call(ctx, flush_fn, g_flush, 0, @ptrCast(&fdummy[0])) };
-        if (jsIsException(fr)) clearPendingException(ctx);
-        JS_FreeValue(ctx, fr);
+
+    // Dispatch snapshotted signal slots AFTER mutation observer callbacks.
+    if (signal_slots_snap.tag == JS_TAG_OBJECT) {
+        const disp_fn = JS_GetPropertyStr(ctx, g_sig, "__capsurf_dispatchSignalSlots");
+        if (JS_IsFunction(ctx, disp_fn)) {
+            let dargs: [1]JSValue = [signal_slots_snap];
+            const dr = unsafe { JS_Call(ctx, disp_fn, g_sig, 1, @ptrCast(&dargs[0])) };
+            if (jsIsException(dr)) clearPendingException(ctx);
+            JS_FreeValue(ctx, dr);
+        }
+        JS_FreeValue(ctx, disp_fn);
     }
-    JS_FreeValue(ctx, flush_fn);
-    JS_FreeValue(ctx, g_flush);
+    return jsUndefined();
+}
+
+@c fn qjs_schedule_mutation_delivery(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    scheduleMutationDelivery(ctx);
     return jsUndefined();
 }
 
@@ -1255,7 +1293,35 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
     const t_str = jsValToAllocSlice(ctx, rec_type, alloc);
     defer if (ts := t_str) alloc.free(ts);
     const is_child_list = if (ts := t_str) std.mem.eql(u8, ts, "childList") else false;
+    const is_attributes = if (ts := t_str) std.mem.eql(u8, ts, "attributes") else false;
     const rem_len = if (is_child_list && JS_IsArray(removed)) getArrayLength(ctx, removed) else 0;
+
+    // Changing `name` attribute on a <slot> element inside a shadow tree triggers slot assignment recalculation.
+    if (is_attributes && rec_target.tag == JS_TAG_OBJECT && getNodeType(ctx, rec_target) == ELEMENT_NODE) {
+        const attr_name_v = JS_GetPropertyStr(ctx, record, "attributeName");
+        defer JS_FreeValue(ctx, attr_name_v);
+        if (aname := jsValToAllocSlice(ctx, attr_name_v, alloc)) {
+            const is_name_attr = std.mem.eql(u8, aname, "name");
+            alloc.free(aname);
+            if (is_name_attr) {
+                if (tag := getLowerTagName(ctx, rec_target, alloc)) {
+                    const is_slot = std.mem.eql(u8, tag, "slot");
+                    alloc.free(tag);
+                    if (is_slot) {
+                        const rn = callMethod0(ctx, rec_target, "getRootNode");
+                        defer JS_FreeValue(ctx, rn);
+                        if (rn.tag == JS_TAG_OBJECT && getNodeType(ctx, rn) == DOCUMENT_FRAGMENT_NODE) {
+                            const host = JS_GetPropertyStr(ctx, rn, "host");
+                            defer JS_FreeValue(ctx, host);
+                            if (host.tag == JS_TAG_OBJECT) {
+                                callGlobal1(ctx, "__capsurf_scheduleSlotChange", host);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -4798,6 +4864,7 @@ pub fn registerNodeCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     * = JS_DefinePropertyValueStr(ctx, global_obj, "MutationObserver", mo_ctor, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
 
     webidlDefineMethod(ctx, global_obj, "__capsurf_notifyMutation", qjs_notify_mutation_global, 1);
+    webidlDefineMethod(ctx, global_obj, "__capsurf_scheduleMutationDelivery", qjs_schedule_mutation_delivery, 0);
     webidlDefineMethod(ctx, global_obj, "__capsurf_suppressChildListMutations", qjs_suppress_child_list_mutations, 2);
     webidlDefineMethod(ctx, global_obj, "__capsurf_patchNodeCore", qjs_patch_node_core, 4);
     webidlDefineMethod(ctx, global_obj, "__capsurf_computeDocumentBaseURI", qjs_compute_doc_base_uri, 1);

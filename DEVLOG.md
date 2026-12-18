@@ -407,3 +407,7 @@
 ### Phase 1829 (2026-12-18): W3C `insertParagraph` + ShadowRoot XML `innerHTML` (`10,797/11,795 = 91.54%`, `FAIL = 998`)
 - **Editing (`editing_modelcontext_impl.cp`)**：全新实现 `performInsertParagraph` 推动 5 个切片跃升 +561 subtests（`?1-1000` 999/1000 仅差 1 项），并拿下 `shadow-dom/execcommand-insertList-in-shadow.html` PASS。
 - **Shadow DOM (`fragment_shadow_impl.cp`)**：XML `ShadowRoot.innerHTML` 保留祖先命名空间前缀（`innerHTML-setter.xhtml` 1→3/4）；另发现 `dom_binding.cp:2128` `applyShadowRootStyles` 遗漏 `scope_shadow_root = sr_nid`，已排入 Phase 1830 立即收割。
+
+### Phase 1830 (2026-12-18): Milestone `10,800` (`91.56%`, `FAIL = 995`) — `slotchange-event` 32/32 + `insertimage` 962/962 + `insertparagraph` 1000/1000
+- **Shadow DOM (`dom_binding.cp`, `html_innertext_slot_impl.cp`, `node_core_impl.cp`)**：`signal_slots` 与 `qjs_deliver_mutations` 合并为规范联合微任务（先拍快照并清空 `signal_slots`，仅投递有记录的 MO，回调后派发 `slotchange`），配合 `notifyMutation` 拦截 `<slot name>` 属性变更，实现 `slotchange-event.html` 32/32 全绿且 `slotchange.html` 17/17 零回归；`applyShadowRootStyles` 补设 `scope_shadow_root = sr_nid` 推动 `MouseEvent-offsetX-offsetY` 至 2/3。
+- **Editing (`editing_modelcontext_impl.cp`)**：`performInsertImage` 一次成型拿下 962/962 满分，`insertparagraph?1-1000` 拿下 1000/1000 满分，119/119 全量 0 回归达成 **Milestone `10,800`**。
