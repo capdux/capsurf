@@ -6052,6 +6052,305 @@ fn dtlRegisterUaWidgets(ctx: *JSContext, global: JSValue) {
 }
 
 // ============================================================================
+// Global Attributes Patches (ParsedDocument getElementById, CDATASection dir=auto, :lang() NS)
+// ============================================================================
+
+fn dtlGetNodeType(ctx: *JSContext, node: JSValue): i32 {
+    if (!dtlIsObj(node)) return 0;
+    const nt_v = JS_GetPropertyStr(ctx, node, "nodeType");
+    defer JS_FreeValue(ctx, nt_v);
+    let nt: i32 = 0;
+    if (!dtlIsNum(nt_v) || JS_ToInt32(ctx, &nt, nt_v) != 0) {
+        dtlClearExc(ctx);
+        return 0;
+    }
+    return nt;
+}
+
+fn dtlGetChildrenArray(ctx: *JSContext, node: JSValue): JSValue {
+    const c1 = JS_GetPropertyStr(ctx, node, "_children");
+    if (dtlIsObj(c1)) return c1;
+    JS_FreeValue(ctx, c1);
+    const c2 = JS_GetPropertyStr(ctx, node, "childNodes");
+    if (dtlIsObj(c2)) return c2;
+    JS_FreeValue(ctx, c2);
+    return jsNull();
+}
+
+fn dtlWalkGetElementById(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, want_id: []const u8, depth: u32): JSValue {
+    if (!dtlIsObj(node) || depth > 256) return jsNull();
+    const kids = dtlGetChildrenArray(ctx, node);
+    defer JS_FreeValue(ctx, kids);
+    if (!dtlIsObj(kids)) return jsNull();
+    const len_v = JS_GetPropertyStr(ctx, kids, "length");
+    let klen: i32 = 0;
+    if (!dtlIsNum(len_v) || JS_ToInt32(ctx, &klen, len_v) != 0) {
+        dtlClearExc(ctx);
+        klen = 0;
+    }
+    JS_FreeValue(ctx, len_v);
+    let i: i32 = 0;
+    while (i < klen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        if (dtlGetNodeType(ctx, ch) == 1) {
+            const cid = dtlGetAttrSlice(ctx, alloc, ch, "id");
+            const matched = cid.len == want_id.len && std.mem.eql(u8, cid, want_id);
+            if (cid.len > 0) alloc.free(cid);
+            if (matched) return ch;
+            const sub = dtlWalkGetElementById(ctx, alloc, ch, want_id, depth + 1);
+            JS_FreeValue(ctx, ch);
+            if (dtlIsObj(sub)) return sub;
+            JS_FreeValue(ctx, sub);
+        } else {
+            JS_FreeValue(ctx, ch);
+        }
+    }
+    return jsNull();
+}
+
+@c fn dtlParsedGetElementById(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+): JSValue {
+    const alloc = std.heap.c_allocator;
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "undefined");
+    defer if (argc < 1) JS_FreeValue(ctx, arg0);
+    const want_id = dtlToOwnedSlice(ctx, alloc, arg0);
+    defer if (want_id.len > 0) alloc.free(want_id);
+    if (want_id.len == 0) return jsNull();
+    return dtlWalkGetElementById(ctx, alloc, this_val, want_id, 0);
+}
+
+fn dtlScanDirAutoWithCdata(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    node: JSValue,
+    is_root: bool,
+    depth: u32,
+    found_cdata: *bool,
+): ([]const u8)? {
+    if (!dtlIsObj(node) || depth > 64) return null;
+    const nt = dtlGetNodeType(ctx, node);
+    if (nt == 3 || nt == 4) {
+        if (nt == 4) found_cdata.* = true;
+        let txt_v = JS_GetPropertyStr(ctx, node, "data");
+        if (jsIsException(txt_v) || jsIsUndefined(txt_v)) {
+            if (jsIsException(txt_v)) dtlClearExc(ctx) else JS_FreeValue(ctx, txt_v);
+            txt_v = JS_GetPropertyStr(ctx, node, "textContent");
+            if (jsIsException(txt_v)) {
+                dtlClearExc(ctx);
+                return null;
+            }
+        }
+        defer JS_FreeValue(ctx, txt_v);
+        const txt = dtlToOwnedSlice(ctx, alloc, txt_v);
+        defer if (txt.len > 0) alloc.free(txt);
+        return dtlFirstStrongDir(alloc, txt);
+    }
+    if (nt != 1 && nt != 11) return null;
+
+    if (!is_root && nt == 1) {
+        let tbuf: [64]u8 = undefined;
+        const tlen = dtlGetTagLower(ctx, node, &tbuf);
+        const tag = tbuf[0..tlen];
+        if (std.mem.eql(u8, tag, "bdi") || std.mem.eql(u8, tag, "script") ||
+            std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "textarea")) {
+            return null;
+        }
+        const da_raw = dtlGetAttrSlice(ctx, alloc, node, "dir");
+        const da = dtlTrimAscii(da_raw);
+        const has_valid_dir = dtlAsciiLowerEql(da, "ltr") || dtlAsciiLowerEql(da, "rtl") || dtlAsciiLowerEql(da, "auto");
+        if (da_raw.len > 0) alloc.free(da_raw);
+        if (has_valid_dir) return null;
+    }
+
+    const kids = dtlGetChildrenArray(ctx, node);
+    defer JS_FreeValue(ctx, kids);
+    if (!dtlIsObj(kids)) return null;
+    const len_v = JS_GetPropertyStr(ctx, kids, "length");
+    let klen: i32 = 0;
+    if (!dtlIsNum(len_v) || JS_ToInt32(ctx, &klen, len_v) != 0) {
+        dtlClearExc(ctx);
+        klen = 0;
+    }
+    JS_FreeValue(ctx, len_v);
+    let i: i32 = 0;
+    while (i < klen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, kids, @as(u32, @intCast(i)));
+        const d = dtlScanDirAutoWithCdata(ctx, alloc, ch, false, depth + 1, found_cdata);
+        JS_FreeValue(ctx, ch);
+        if (d != null) return d;
+    }
+    return null;
+}
+
+@c fn dtlWrappedGetNodeDirectionality(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    const el = dtlGetArg(argc, argv, 0);
+    if (dtlIsObj(el)) {
+        const alloc = std.heap.c_allocator;
+        let cur = JS_DupValue(ctx, el);
+        let steps: u32 = 0;
+        while (dtlIsObj(cur) && steps < 512) : (steps += 1) {
+            const nt = dtlGetNodeType(ctx, cur);
+            if (nt == 1) {
+                const da_raw = dtlGetAttrSlice(ctx, alloc, cur, "dir");
+                const da = dtlTrimAscii(da_raw);
+                const is_ltr = dtlAsciiLowerEql(da, "ltr");
+                const is_rtl = dtlAsciiLowerEql(da, "rtl");
+                const is_auto = dtlAsciiLowerEql(da, "auto");
+                if (da_raw.len > 0) alloc.free(da_raw);
+                if (is_ltr || is_rtl) break;
+
+                let tbuf: [64]u8 = undefined;
+                const tlen = dtlGetTagLower(ctx, cur, &tbuf);
+                const tag = tbuf[0..tlen];
+                if (is_auto || std.mem.eql(u8, tag, "bdi")) {
+                    let found_cdata = false;
+                    const res = dtlScanDirAutoWithCdata(ctx, alloc, cur, true, 0, &found_cdata);
+                    if (found_cdata) {
+                        JS_FreeValue(ctx, cur);
+                        return jsNewString(ctx, res orelse "ltr");
+                    }
+                    break;
+                }
+            }
+            let nxt = JS_GetPropertyStr(ctx, cur, "parentNode");
+            if (jsIsException(nxt)) {
+                dtlClearExc(ctx);
+                nxt = jsNull();
+            }
+            JS_FreeValue(ctx, cur);
+            cur = nxt;
+        }
+        JS_FreeValue(ctx, cur);
+    }
+    if (JS_IsFunction(ctx, orig_fn)) {
+        let args: [1]JSValue = [el];
+        return JS_Call(ctx, orig_fn, this_val, if (argc >= 1) 1 else 0, unsafe { @ptrCast(&args[0]) });
+    }
+    return jsNewString(ctx, "ltr");
+}
+
+@c fn dtlWrappedElementMatches(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const orig_matches = unsafe { func_data[0] };
+    if (argc >= 1) {
+        const alloc = std.heap.c_allocator;
+        const sel_raw = dtlToOwnedSlice(ctx, alloc, unsafe { argv[0] });
+        const has_lang = dtlContainsIgnoreCase(sel_raw, ":lang(");
+        if (sel_raw.len > 0) alloc.free(sel_raw);
+        if (has_lang) {
+            let in_shadow = false;
+            const grn = JS_GetPropertyStr(ctx, this_val, "getRootNode");
+            if (JS_IsFunction(ctx, grn)) {
+                let dummy: [1]JSValue = [jsUndefined()];
+                const root = JS_Call(ctx, grn, this_val, 0, unsafe { @ptrCast(&dummy[0]) });
+                if (!jsIsException(root)) {
+                    const host = JS_GetPropertyStr(ctx, root, "host");
+                    in_shadow = dtlIsObj(host);
+                    JS_FreeValue(ctx, host);
+                } else {
+                    const exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, exc);
+                }
+                JS_FreeValue(ctx, root);
+            }
+            JS_FreeValue(ctx, grn);
+            if (!in_shadow) {
+                if (JS_IsFunction(ctx, orig_matches)) {
+                    let margs: [1]JSValue = [unsafe { argv[0] }];
+                    const mr = JS_Call(ctx, orig_matches, this_val, 1, unsafe { @ptrCast(&margs[0]) });
+                    if (jsIsException(mr)) return mr;
+                    JS_FreeValue(ctx, mr);
+                }
+                const global = JS_GetGlobalObject(ctx);
+                defer JS_FreeValue(ctx, global);
+                const mes = JS_GetPropertyStr(ctx, global, "matchesElementSelector");
+                defer JS_FreeValue(ctx, mes);
+                if (JS_IsFunction(ctx, mes)) {
+                    let args4: [4]JSValue = [this_val, unsafe { argv[0] }, jsNull(), jsBool(true)];
+                    return JS_Call(ctx, mes, global, 4, unsafe { @ptrCast(&args4[0]) });
+                }
+            }
+        }
+    }
+    if (JS_IsFunction(ctx, orig_matches)) {
+        return JS_Call(ctx, orig_matches, this_val, argc, unsafe { @constCast(argv) });
+    }
+    return jsBool(false);
+}
+
+fn dtlRegisterGlobalAttrPatches(ctx: *JSContext, global: JSValue) {
+    // 1. Patch ParsedDocument.prototype.getElementById & ParsedElement.prototype.getElementById
+    //    so numeric/special IDs do not throw SyntaxError via querySelector("#" + id).
+    const pd_ctor = JS_GetPropertyStr(ctx, global, "ParsedDocument");
+    if (dtlIsObj(pd_ctor) || JS_IsFunction(ctx, pd_ctor)) {
+        const pd_proto = JS_GetPropertyStr(ctx, pd_ctor, "prototype");
+        if (dtlIsObj(pd_proto)) {
+            const fn_v = JS_NewCFunction2(ctx, dtlParsedGetElementById, "getElementById", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx, pd_proto, "getElementById", fn_v);
+        }
+        JS_FreeValue(ctx, pd_proto);
+    }
+    JS_FreeValue(ctx, pd_ctor);
+
+    const pe_ctor = JS_GetPropertyStr(ctx, global, "ParsedElement");
+    if (dtlIsObj(pe_ctor) || JS_IsFunction(ctx, pe_ctor)) {
+        const pe_proto = JS_GetPropertyStr(ctx, pe_ctor, "prototype");
+        if (dtlIsObj(pe_proto)) {
+            const fn_v = JS_NewCFunction2(ctx, dtlParsedGetElementById, "getElementById", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx, pe_proto, "getElementById", fn_v);
+        }
+        JS_FreeValue(ctx, pe_proto);
+    }
+    JS_FreeValue(ctx, pe_ctor);
+
+    // 2. Wrap __capsurf_getNodeDirectionality to include CDATASection (nodeType == 4) in dir=auto scans
+    const orig_dir = JS_GetPropertyStr(ctx, global, "__capsurf_getNodeDirectionality");
+    if (JS_IsFunction(ctx, orig_dir)) {
+        let dir_data: [1]JSValue = [orig_dir];
+        const wrapped_dir = JS_NewCFunctionData2(ctx, dtlWrappedGetNodeDirectionality, "__capsurf_getNodeDirectionality", 1, 0, 1, unsafe { @ptrCast(&dir_data[0]) });
+        * = JS_SetPropertyStr(ctx, global, "__capsurf_getNodeDirectionality", wrapped_dir);
+    }
+    JS_FreeValue(ctx, orig_dir);
+
+    // 3. Wrap Element.prototype.matches to route :lang(...) through matchesElementSelector (HTML NS + xml:lang)
+    const el_ctor = JS_GetPropertyStr(ctx, global, "Element");
+    if (dtlIsObj(el_ctor) || JS_IsFunction(ctx, el_ctor)) {
+        const el_proto = JS_GetPropertyStr(ctx, el_ctor, "prototype");
+        if (dtlIsObj(el_proto)) {
+            const orig_m = JS_GetPropertyStr(ctx, el_proto, "matches");
+            if (JS_IsFunction(ctx, orig_m)) {
+                let m_data: [1]JSValue = [orig_m];
+                const wrapped_m = JS_NewCFunctionData2(ctx, dtlWrappedElementMatches, "matches", 1, 0, 1, unsafe { @ptrCast(&m_data[0]) });
+                * = JS_SetPropertyStr(ctx, el_proto, "matches", wrapped_m);
+            }
+            JS_FreeValue(ctx, orig_m);
+        }
+        JS_FreeValue(ctx, el_proto);
+    }
+    JS_FreeValue(ctx, el_ctor);
+}
+
+// ============================================================================
 // Public Entry Point
 // ============================================================================
 
@@ -6059,4 +6358,5 @@ pub fn registerDomBindingTail(ctx: *JSContext, global: JSValue) {
     dtlRegisterRemoteObjects(ctx, global);
     dtlRegisterCssGcsPatches(ctx, global);
     dtlRegisterUaWidgets(ctx, global);
+    dtlRegisterGlobalAttrPatches(ctx, global);
 }

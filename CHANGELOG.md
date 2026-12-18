@@ -551,3 +551,9 @@
 - `src/js/impl/editing_modelcontext_impl.cp`：4 大根因聚类修复 `forwarddelete` / `delete`（Unicode 组合标记整簇删除、表格边界与占位 `<br>`、块/内联双向合并与嵌套下钻、删除后空白与 NBSP 规范化）→ **`forwarddelete?1-1000` (952→1000/1000 PASS)**、`delete?1-1000` (958→**986/1000**, +28 仅差 14 项)，0 回归。
 - `src/js/impl/selection_impl.cp`：`Selection.toString()` 非 `pre` 空白折叠与块边界换行；`qjs_sel_on_node_removed` 对移除 Shadow Host 清空 Legacy Selection Range → **`selection/script-and-style-elements.html` (1/1 PASS)**、**`selection/selection-range-in-shadow-after-the-shadow-removed.tentative.html` (8/8 PASS)**、**`selection/fire-selectionchange-event-on-deleting-single-character-inside-inline-element.html` (3/3 PASS)**，0 回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,804 / 11,795 = 91.60%`**（`FAIL = 991`，`subtests PASS = 1,654,618`）。
+
+## Phase 1832 (2026-12-18) — `global-attributes` +2 & `selection` Shadow-Input-Delete PASS + `delete?1-1000` 998/1000 + Audit #21 (+3 PASS, +17 subtests, 0 reg -> 10,807/11,795 = 91.62%, FAIL = 988)
+- `src/js/impl/editing_modelcontext_impl.cp`：修复 `delete` 方向 `<hr>` 拦截、`<a>` 解包、跨节点空白规范化与块合并前边界空格剥离（`delete?1-1000` 986→**998/1000**, +12 仅差 2 项），并新增 `delExecCommandOnTextControl` 打通 ShadowRoot `<input>` `execCommand("delete")` → **`selection/fire-selectionchange-event-on-document-if-textcontrol-element-is-in-shadow-tree.html` (1/1 PASS)**，0 回归。
+- `src/js/impl/dom_binding_tail_impl.cp`：修复 `ParsedDocument.getElementById` 数字 ID、纳入 `CDATASection` 扫描及非 ShadowRoot 的 `Element.matches(':lang(...)')` 非 HTML NS 校验 → **`cdata-dir_auto.html` (4/4 PASS)**、**`lang-attribute.window.html` (1/1 PASS)**，`lang-attribute-shadow.window.html` 保持 6/6 0 回归。
+- `GEMINI.md`：固化 3 小时定时审计 #21（重型切片轮询均衡、改签名必 `rg` 全文件调用点、列表释放幂等与 DOM 偏移硬钳制）。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,807 / 11,795 = 91.62%`**（`FAIL = 988`，`subtests PASS = 1,654,635`）。

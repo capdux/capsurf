@@ -415,3 +415,7 @@
 ### Phase 1831 (2026-12-18): `91.60%` (`10,804/11,795`, `FAIL = 991`) — `forwarddelete` 1000/1000 + `selection/` +3 PASS
 - **Editing (`editing_modelcontext_impl.cp`)**：全覆盖 `forwarddelete?1-1000` 48 项失败直冲 1000/1000 满分，并带动对称 `delete?1-1000` 升至 986/1000（差 14 项）。
 - **Selection (`selection_impl.cp`)**：`toString()` 空白折叠与 Shadow Host 移除清 Range 拿下 `selection/` +3 PASS（`71/84`），`toString-user-select-none` / `addRange-00` / `modify` 全绿 0 回归。
+
+### Phase 1832 (2026-12-18): `global-attributes` +2 + Shadow-Input-Delete PASS + `delete?1-1000` 998/1000 (`10,807/11,795 = 91.62%`)
+- **Editing (`editing_modelcontext_impl.cp`)**：`delExecCommandOnTextControl` 穿透 `shadowRoot.activeElement` 拿下 `selection/fire-selectionchange-event-on-document-if-textcontrol-element-is-in-shadow-tree.html` PASS；`!is_forward` 4 类定向修复将 `delete?1-1000` 推至 998/1000（差 2 项），`forwarddelete?1-1000` 保持 1000/1000 0 回归。
+- **Global Attributes (`dom_binding_tail_impl.cp`)**：覆写 `ParsedDocument.getElementById`、补齐 CDATA `dir="auto"` 扫描与 `:lang()` 非 HTML NS 校验（对 ShadowRoot 内元素保留原生跨 Shadow `:lang()` 匹配），拿下 `cdata-dir_auto` & `lang-attribute` +2 PASS 且 `lang-attribute-shadow` 6/6 零回归。

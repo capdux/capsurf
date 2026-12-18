@@ -11660,6 +11660,309 @@ fn delPruneEmptyInlineAncestors(ctx: *JSContext, range: JSValue, start_node: JSV
     }
 }
 
+fn delIsAnchorTag(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    return std.mem.eql(u8, tag, "a");
+}
+
+fn delFindEdgeTextInBlock(ctx: *JSContext, block: JSValue, from_end: bool, alloc: std.mem.Allocator): JSValue {
+    if (!jsIsObj(block)) return jsNull();
+    let cur = getPropCStr(ctx, block, if (from_end) "lastChild" else "firstChild");
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 32) : (guard += 1) {
+        const nt = getPropInt(ctx, cur, "nodeType", 0);
+        if (nt == 3) {
+            if (getNodeTextLen(ctx, cur) > 0) return cur;
+            const sib = getPropCStr(ctx, cur, if (from_end) "previousSibling" else "nextSibling");
+            JS_FreeValue(ctx, cur);
+            cur = sib;
+            continue;
+        }
+        if (nt == 1) {
+            if (delIsInvisibleElem(ctx, cur, alloc)) {
+                const sib = getPropCStr(ctx, cur, if (from_end) "previousSibling" else "nextSibling");
+                JS_FreeValue(ctx, cur);
+                cur = sib;
+                continue;
+            }
+            if (isBlockNodeForEditing(ctx, cur) || delIsVoidLeafTag(ctx, cur, alloc) || delIsTableBoundaryElem(ctx, cur, alloc)) {
+                JS_FreeValue(ctx, cur);
+                return jsNull();
+            }
+            const child = getPropCStr(ctx, cur, if (from_end) "lastChild" else "firstChild");
+            if (jsIsObj(child)) {
+                JS_FreeValue(ctx, cur);
+                cur = child;
+                continue;
+            }
+            JS_FreeValue(ctx, child);
+            const sib = getPropCStr(ctx, cur, if (from_end) "previousSibling" else "nextSibling");
+            JS_FreeValue(ctx, cur);
+            cur = sib;
+            continue;
+        }
+        const sib = getPropCStr(ctx, cur, if (from_end) "previousSibling" else "nextSibling");
+        JS_FreeValue(ctx, cur);
+        cur = sib;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn delStripBoundarySpacesBeforeMerge(ctx: *JSContext, dst_block: JSValue, src_block: JSValue, alloc: std.mem.Allocator) {
+    const dst_tn = delFindEdgeTextInBlock(ctx, dst_block, true, alloc);
+    if (jsIsObj(dst_tn)) {
+        defer JS_FreeValue(ctx, dst_tn);
+        if (lbGetWhiteSpaceMode(ctx, dst_tn, alloc) != 1) {
+            const dv = getPropCStr(ctx, dst_tn, "data");
+            let ds: []u8 = [];
+            if (!jsIsUndefined(dv)) {
+                if (s := valueToSlice(ctx, dv, alloc)) ds = s;
+            }
+            JS_FreeValue(ctx, dv);
+            defer if (ds.len > 0) alloc.free(ds);
+            let end_i = ds.len;
+            while (end_i > 0 && (ds[end_i - 1] == ' ' || ds[end_i - 1] == '\t' || ds[end_i - 1] == '\n' || ds[end_i - 1] == '\r')) {
+                end_i -= 1;
+            }
+            if (end_i < ds.len) {
+                unsafe { * = JS_SetPropertyStr(ctx, dst_tn, "data", jsNewString(ctx, ds[0..end_i])); }
+            }
+        }
+    }
+    const src_tn = delFindEdgeTextInBlock(ctx, src_block, false, alloc);
+    if (jsIsObj(src_tn)) {
+        defer JS_FreeValue(ctx, src_tn);
+        if (lbGetWhiteSpaceMode(ctx, src_tn, alloc) != 1) {
+            const sv = getPropCStr(ctx, src_tn, "data");
+            let ss: []u8 = [];
+            if (!jsIsUndefined(sv)) {
+                if (s := valueToSlice(ctx, sv, alloc)) ss = s;
+            }
+            JS_FreeValue(ctx, sv);
+            defer if (ss.len > 0) alloc.free(ss);
+            let start_i: usize = 0;
+            while (start_i < ss.len && (ss[start_i] == ' ' || ss[start_i] == '\t' || ss[start_i] == '\n' || ss[start_i] == '\r')) {
+                start_i += 1;
+            }
+            if (start_i > 0) {
+                unsafe { * = JS_SetPropertyStr(ctx, src_tn, "data", jsNewString(ctx, ss[start_i..ss.len])); }
+            }
+        }
+    }
+}
+
+fn delFindAdjacentTextInBlock(ctx: *JSContext, container: JSValue, idx: i32, host: JSValue, go_left: bool, alloc: std.mem.Allocator): JSValue {
+    if (!jsIsObj(container)) return jsNull();
+    let cur_p = unsafe { JS_DupValue(ctx, container) };
+    let cur_i = idx;
+    let steps: usize = 0;
+    while (jsIsObj(cur_p) && steps < 64) : (steps += 1) {
+        const cnt = delGetChildCount(ctx, cur_p);
+        const has_sib = if (go_left) (cur_i > 0) else (cur_i < cnt);
+        if (has_sib) {
+            const sib_idx = if (go_left) cur_i - 1 else cur_i;
+            const sib = delGetChildAt(ctx, cur_p, sib_idx);
+            if (!jsIsObj(sib)) {
+                JS_FreeValue(ctx, sib);
+                break;
+            }
+            const nt = getPropInt(ctx, sib, "nodeType", 0);
+            if (nt == 3) {
+                if (getNodeTextLen(ctx, sib) > 0) {
+                    JS_FreeValue(ctx, cur_p);
+                    return sib;
+                }
+                JS_FreeValue(ctx, sib);
+                if (go_left) { cur_i -= 1; } else { cur_i += 1; }
+                continue;
+            }
+            if (nt == 1) {
+                if (delIsInvisibleElem(ctx, sib, alloc)) {
+                    JS_FreeValue(ctx, sib);
+                    if (go_left) { cur_i -= 1; } else { cur_i += 1; }
+                    continue;
+                }
+                if (isBlockNodeForEditing(ctx, sib) || delIsVoidLeafTag(ctx, sib, alloc) || delIsTableBoundaryElem(ctx, sib, alloc)) {
+                    JS_FreeValue(ctx, sib);
+                    break;
+                }
+                const scnt = delGetChildCount(ctx, sib);
+                if (scnt == 0) {
+                    JS_FreeValue(ctx, sib);
+                    if (go_left) { cur_i -= 1; } else { cur_i += 1; }
+                    continue;
+                }
+                JS_FreeValue(ctx, cur_p);
+                cur_p = sib;
+                cur_i = if (go_left) scnt else 0;
+                continue;
+            }
+            JS_FreeValue(ctx, sib);
+            if (go_left) { cur_i -= 1; } else { cur_i += 1; }
+            continue;
+        }
+        if ((jsIsObj(host) && jsStrictEq(cur_p, host)) || isBlockNodeForEditing(ctx, cur_p) || delIsTableBoundaryElem(ctx, cur_p, alloc)) {
+            break;
+        }
+        const up = getPropCStr(ctx, cur_p, "parentNode");
+        if (!jsIsObj(up)) {
+            JS_FreeValue(ctx, up);
+            break;
+        }
+        const pidx = delGetIndexInParent(ctx, cur_p, up);
+        JS_FreeValue(ctx, cur_p);
+        cur_p = up;
+        cur_i = if (go_left) pidx else pidx + 1;
+    }
+    JS_FreeValue(ctx, cur_p);
+    return jsNull();
+}
+
+fn delExecCommandOnTextControl(ctx: *JSContext, doc: JSValue, is_forward: bool, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(doc)) return false;
+    let ae = getPropCStr(ctx, doc, "activeElement");
+    let depth: usize = 0;
+    while (jsIsObj(ae) && depth < 16) : (depth += 1) {
+        const sr = getPropCStr(ctx, ae, "shadowRoot");
+        if (!jsIsObj(sr)) {
+            JS_FreeValue(ctx, sr);
+            break;
+        }
+        const inner = getPropCStr(ctx, sr, "activeElement");
+        JS_FreeValue(ctx, sr);
+        if (!jsIsObj(inner) || jsStrictEq(inner, ae)) {
+            JS_FreeValue(ctx, inner);
+            break;
+        }
+        JS_FreeValue(ctx, ae);
+        ae = inner;
+    }
+    if (!jsIsObj(ae)) {
+        JS_FreeValue(ctx, ae);
+        return false;
+    }
+    defer JS_FreeValue(ctx, ae);
+
+    if (getPropInt(ctx, ae, "nodeType", 0) != 1) return false;
+    const tag = getNodeTagLower(ctx, ae, alloc);
+    const is_tc = std.mem.eql(u8, tag, "input") || std.mem.eql(u8, tag, "textarea");
+    if (tag.len > 0) alloc.free(tag);
+    if (!is_tc) return false;
+
+    const ro_v = getPropCStr(ctx, ae, "readOnly");
+    const is_ro = jsToBool(ctx, ro_v);
+    JS_FreeValue(ctx, ro_v);
+    const dis_v = getPropCStr(ctx, ae, "disabled");
+    const is_dis = jsToBool(ctx, dis_v);
+    JS_FreeValue(ctx, dis_v);
+    if (is_ro || is_dis) return false;
+
+    const ss_v = getPropCStr(ctx, ae, "selectionStart");
+    const se_v = getPropCStr(ctx, ae, "selectionEnd");
+    if (jsIsNull(ss_v) || jsIsUndefined(ss_v) || jsIsNull(se_v) || jsIsUndefined(se_v)) {
+        JS_FreeValue(ctx, ss_v);
+        JS_FreeValue(ctx, se_v);
+        return false;
+    }
+    let ss_raw: i32 = 0;
+    let se_raw: i32 = 0;
+    unsafe {
+        * = JS_ToInt32(ctx, &ss_raw, ss_v);
+        * = JS_ToInt32(ctx, &se_raw, se_v);
+    }
+    JS_FreeValue(ctx, ss_v);
+    JS_FreeValue(ctx, se_v);
+
+    const val_v = getPropCStr(ctx, ae, "value");
+    let full_s: []u8 = [];
+    if (!jsIsUndefined(val_v) && !jsIsNull(val_v)) {
+        if (s := valueToSlice(ctx, val_v, alloc)) full_s = s;
+    }
+    JS_FreeValue(ctx, val_v);
+    defer if (full_s.len > 0) alloc.free(full_s);
+
+    const u16_len = utf16LenOfUtf8(full_s);
+    let ss: i32 = if (ss_raw < 0) 0 else if (ss_raw > u16_len) u16_len else ss_raw;
+    let se: i32 = if (se_raw < 0) 0 else if (se_raw > u16_len) u16_len else se_raw;
+    let del_s: i32 = if (ss < se) ss else se;
+    let del_e: i32 = if (ss < se) se else ss;
+    if (del_s == del_e) {
+        if (!is_forward) {
+            if (del_s > 0) {
+                const cb = utf16OffsetToUtf8Byte(full_s, del_s);
+                const pb = utf8PrevCodepointStart(full_s, cb);
+                del_s = utf16LenOfUtf8(full_s[0..pb]);
+            }
+        } else {
+            if (del_e < u16_len) {
+                const cb = utf16OffsetToUtf8Byte(full_s, del_e);
+                const nb = utf8NextCodepointEnd(full_s, cb);
+                del_e = utf16LenOfUtf8(full_s[0..nb]);
+            }
+        }
+    }
+    if (del_e <= del_s) return true;
+
+    const b_s = utf16OffsetToUtf8Byte(full_s, del_s);
+    const b_e = utf16OffsetToUtf8Byte(full_s, del_e);
+    let next_buf = std.ArrayListUnmanaged(u8).empty;
+    defer next_buf.deinit(alloc);
+    next_buf.appendSlice(alloc, full_s[0..b_s]) catch return true;
+    next_buf.appendSlice(alloc, full_s[b_e..full_s.len]) catch return true;
+
+    const ssr_fn = getPropCStr(ctx, ae, "setSelectionRange");
+    defer JS_FreeValue(ctx, ssr_fn);
+    if (JS_IsFunction(ctx, ssr_fn) && (del_s != ss || del_s != se)) {
+        const none_js = jsNewString(ctx, "none");
+        let a3: [3]JSValue = [jsInt(del_s), jsInt(del_s), none_js];
+        const r1 = unsafe { JS_Call(ctx, ssr_fn, ae, 3, @ptrCast(&a3[0])) };
+        JS_FreeValue(ctx, none_js);
+        if (jsIsException(r1)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r1);
+    }
+
+    unsafe { * = JS_SetPropertyStr(ctx, ae, "value", jsNewString(ctx, next_buf.items)); }
+
+    if (JS_IsFunction(ctx, ssr_fn)) {
+        const none_js2 = jsNewString(ctx, "none");
+        let a3b: [3]JSValue = [jsInt(del_s), jsInt(del_s), none_js2];
+        const r2 = unsafe { JS_Call(ctx, ssr_fn, ae, 3, @ptrCast(&a3b[0])) };
+        JS_FreeValue(ctx, none_js2);
+        if (jsIsException(r2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, r2);
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const ev_ctor = getPropCStr(ctx, g, "Event");
+    defer JS_FreeValue(ctx, ev_ctor);
+    const disp_fn = getPropCStr(ctx, ae, "dispatchEvent");
+    defer JS_FreeValue(ctx, disp_fn);
+    if (JS_IsFunction(ctx, ev_ctor) && JS_IsFunction(ctx, disp_fn)) {
+        const init_obj = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+            * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false));
+            * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+        }
+        const in_t = jsNewString(ctx, "input");
+        let ea: [2]JSValue = [in_t, init_obj];
+        const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&ea[0])) };
+        JS_FreeValue(ctx, in_t);
+        JS_FreeValue(ctx, init_obj);
+        if (jsIsException(ev)) {
+            * = JS_GetException(ctx);
+        } else {
+            let da: [1]JSValue = [ev];
+            const dr = unsafe { JS_Call(ctx, disp_fn, ae, 1, @ptrCast(&da[0])) };
+            if (jsIsException(dr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, dr);
+            JS_FreeValue(ctx, ev);
+        }
+    }
+    return true;
+}
+
 fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_node: JSValue, so: i32, is_forward: bool, host: JSValue, alloc: std.mem.Allocator): bool {
     const data_v = getPropCStr(ctx, text_node, "data");
     let full_s: []u8 = [];
@@ -11679,6 +11982,8 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
             }
         }
         const deleted_was_space = delIsSpaceOrNbspSlice(full_s[prev_b..cur_b]);
+        const deleted_was_ascii_space = (prev_b < cur_b && full_s[prev_b] == ' ');
+        const deleted_was_nbsp = (cur_b >= prev_b + 2 && full_s[prev_b] == 0xC2 && full_s[prev_b + 1] == 0xA0);
         let buf = std.ArrayListUnmanaged(u8).empty;
         defer buf.deinit(alloc);
         buf.appendSlice(alloc, full_s[0..prev_b]) catch return true;
@@ -11692,12 +11997,78 @@ fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_no
                 setRangeEndpoints(ctx, range, parent, idx, parent, idx);
                 delPruneEmptyInlineAncestors(ctx, range, parent, host);
                 const final_sc = getPropCStr(ctx, range, "startContainer");
+                const final_so = getPropInt(ctx, range, "startOffset", 0);
                 delEnsureTableCellPlaceholderBr(ctx, doc, range, final_sc, alloc);
+                if (ws_mode != 1 && deleted_was_space && jsIsObj(final_sc) && getPropInt(ctx, final_sc, "nodeType", 0) == 1) {
+                    const left_tn = delFindAdjacentTextInBlock(ctx, final_sc, final_so, host, true, alloc);
+                    const right_tn = delFindAdjacentTextInBlock(ctx, final_sc, final_so, host, false, alloc);
+                    if (jsIsObj(left_tn) && jsIsObj(right_tn) &&
+                        lbGetWhiteSpaceMode(ctx, left_tn, alloc) != 1 &&
+                        lbGetWhiteSpaceMode(ctx, right_tn, alloc) != 1)
+                    {
+                        const lv = getPropCStr(ctx, left_tn, "data");
+                        const rv = getPropCStr(ctx, right_tn, "data");
+                        let ls: []u8 = [];
+                        let rs: []u8 = [];
+                        if (!jsIsUndefined(lv)) {
+                            if (s := valueToSlice(ctx, lv, alloc)) ls = s;
+                        }
+                        if (!jsIsUndefined(rv)) {
+                            if (s := valueToSlice(ctx, rv, alloc)) rs = s;
+                        }
+                        JS_FreeValue(ctx, lv);
+                        JS_FreeValue(ctx, rv);
+                        if (ls.len > 0 && ls[ls.len - 1] == ' ' && rs.len > 0 && rs[0] == ' ') {
+                            let rbuf = std.ArrayListUnmanaged(u8).empty;
+                            defer rbuf.deinit(alloc);
+                            rbuf.appendSlice(alloc, "\xC2\xA0") catch {};
+                            rbuf.appendSlice(alloc, rs[1..rs.len]) catch {};
+                            unsafe { * = JS_SetPropertyStr(ctx, right_tn, "data", jsNewString(ctx, rbuf.items)); }
+                        }
+                        if (ls.len > 0) alloc.free(ls);
+                        if (rs.len > 0) alloc.free(rs);
+                    }
+                    JS_FreeValue(ctx, left_tn);
+                    JS_FreeValue(ctx, right_tn);
+                }
                 JS_FreeValue(ctx, final_sc);
                 return true;
             }
         }
         if (ws_mode != 1 && deleted_was_space) {
+            if (prev_b == 0) {
+                const parent_b = getPropCStr(ctx, text_node, "parentNode");
+                if (jsIsObj(parent_b)) {
+                    const tidx_b = delGetIndexInParent(ctx, text_node, parent_b);
+                    const left_tn = delFindAdjacentTextInBlock(ctx, parent_b, tidx_b, host, true, alloc);
+                    if (jsIsObj(left_tn) && lbGetWhiteSpaceMode(ctx, left_tn, alloc) != 1) {
+                        const lv = getPropCStr(ctx, left_tn, "data");
+                        let ls: []u8 = [];
+                        if (!jsIsUndefined(lv)) {
+                            if (s := valueToSlice(ctx, lv, alloc)) ls = s;
+                        }
+                        JS_FreeValue(ctx, lv);
+                        if (ls.len > 0 && ls[ls.len - 1] == ' ') {
+                            if (deleted_was_ascii_space) {
+                                let trim_e = ls.len;
+                                while (trim_e > 0 && ls[trim_e - 1] == ' ') {
+                                    trim_e -= 1;
+                                }
+                                unsafe { * = JS_SetPropertyStr(ctx, left_tn, "data", jsNewString(ctx, ls[0..trim_e])); }
+                            } else if (deleted_was_nbsp) {
+                                let lbuf = std.ArrayListUnmanaged(u8).empty;
+                                defer lbuf.deinit(alloc);
+                                lbuf.appendSlice(alloc, ls[0..ls.len - 1]) catch {};
+                                lbuf.appendSlice(alloc, "\xC2\xA0") catch {};
+                                unsafe { * = JS_SetPropertyStr(ctx, left_tn, "data", jsNewString(ctx, lbuf.items)); }
+                            }
+                        }
+                        if (ls.len > 0) alloc.free(ls);
+                    }
+                    JS_FreeValue(ctx, left_tn);
+                }
+                JS_FreeValue(ctx, parent_b);
+            }
             const new_so = delCanonicalizeSpacesAfterDelete(ctx, text_node, host, buf.items, prev_b, alloc);
             setRangeEndpoints(ctx, range, text_node, new_so, text_node, new_so);
             return true;
@@ -12183,6 +12554,12 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                         JS_FreeValue(ctx, cur_parent);
                         return true;
                     }
+                    if (delIsAnchorTag(ctx, prev, alloc)) {
+                        unwrapPreservingChildren(ctx, prev);
+                        JS_FreeValue(ctx, prev);
+                        JS_FreeValue(ctx, cur_parent);
+                        return true;
+                    }
                     if (delIsVoidLeafTag(ctx, prev, alloc)) {
                         delRemoveChild(ctx, cur_parent, prev);
                         JS_FreeValue(ctx, prev);
@@ -12264,8 +12641,15 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                             handled = true;
                             break;
                         }
+                        if (delIsVoidLeafTag(ctx, prev_sib, alloc)) {
+                            delRemoveChild(ctx, cparent, prev_sib);
+                            JS_FreeValue(ctx, prev_sib);
+                            handled = true;
+                            break;
+                        }
                         if (getPropInt(ctx, prev_sib, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, prev_sib) && isNodeEditable(ctx, prev_sib)) {
                             const dst_blk = delDeepestLastBlock(ctx, prev_sib, alloc);
+                            delStripBoundarySpacesBeforeMerge(ctx, dst_blk, src_block, alloc);
                             delMergeBlocks(ctx, range, dst_blk, src_block, host, alloc);
                             JS_FreeValue(ctx, dst_blk);
                             JS_FreeValue(ctx, prev_sib);
@@ -16871,6 +17255,13 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const doc = getDocForEditing(ctx, this_val);
         defer JS_FreeValue(ctx, doc);
         return jsBool(performUndoOrRedo(ctx, doc, st, std.mem.eql(u8, cmd, "redo")));
+    }
+
+    if (std.mem.eql(u8, cmd, "delete") || std.mem.eql(u8, cmd, "forwarddelete")) {
+        const doc_tc = getDocForEditing(ctx, this_val);
+        const handled_tc = delExecCommandOnTextControl(ctx, doc_tc, std.mem.eql(u8, cmd, "forwarddelete"), alloc);
+        JS_FreeValue(ctx, doc_tc);
+        if (handled_tc) return jsBool(true);
     }
 
     const range = getActiveEditingRange(ctx, this_val);
