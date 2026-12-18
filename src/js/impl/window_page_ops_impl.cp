@@ -66,6 +66,7 @@ import {
 
 @c {
     fn JS_GetPrototype(ctx: *JSContext, val: JSValue): JSValue;
+    fn JS_IsProxy(val: JSValue): bool;
 }
 
 fn poClearExc(ctx: *JSContext) {
@@ -147,7 +148,23 @@ fn poCheckWindowReceiver(ctx: *JSContext, this_val: JSValue): (JSValue)? {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     if (jsIsUndefined(this_val) || jsIsNull(this_val)) return JS_DupValue(ctx, g);
+    if (!poIsObj(this_val)) return null;
     if (poSameObj(this_val, g)) return JS_DupValue(ctx, this_val);
+    const g_win = unsafe { JS_GetPropertyStr(ctx, g, "window") };
+    defer JS_FreeValue(ctx, g_win);
+    if (poIsObj(g_win) && poSameObj(this_val, g_win)) return JS_DupValue(ctx, this_val);
+    const g_self = unsafe { JS_GetPropertyStr(ctx, g, "self") };
+    defer JS_FreeValue(ctx, g_self);
+    if (poIsObj(g_self) && poSameObj(this_val, g_self)) return JS_DupValue(ctx, this_val);
+    if (JS_IsProxy(this_val)) {
+        const raw = unsafe { JS_GetPropertyStr(ctx, this_val, "__capsurf_raw_win") };
+        if (jsIsException(raw)) {
+            poClearExc(ctx);
+            return null;
+        }
+        defer JS_FreeValue(ctx, raw);
+        if (poIsObj(raw) && poSameObj(raw, g)) return JS_DupValue(ctx, this_val);
+    }
     return null;
 }
 

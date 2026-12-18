@@ -707,3 +707,11 @@
   - `src/js/impl/window_css_rawmap_impl.cp`：`@function` 参数类型规范化、默认参数作用域、IACVT 遮蔽与局部 CSS-wide 关键字（`function-parameter-types.tentative.html` **7/7 PASS**、`dashed-function-cycles.html` `13→15/25`）。
   - `src/html/tree_builder.cp` & `wpt_native_runner.cp`：`processText` `ignore_leading_lf` 与 `15ms` 动态导入调度防抢跑。
 - **验证**：9/9 冒烟 0 回归；总计 **`+2 PASS, +7 subtests -> 11,037 / 11,795 = 93.6%`（`FAIL = 758`，Subtests PASS `1,652,777`）**！
+
+### Phase 1875 (2026-12-18)
+- **目标**：修复 `dom.cp` `root_element` 生命周期、`poCheckWindowReceiver` 代理接收者与 `@function` 环/作用域。
+- **关键修复**：
+  - `src/dom/dom.cp`：`removeChild`/`appendChild`/`insertBefore`/`replaceChild` 同步维护 `_.root_element`（DOM 单元测试 **2/2 PASS**）。
+  - `src/js/impl/window_page_ops_impl.cp`：`poCheckWindowReceiver` 兼容 `self`/`window`/`JS_IsProxy` 解包。
+  - `window_css_rawmap_impl.cp` 因触发 `local-if-substitution` 回归已干净回滚，严守 0 回归。
+- **验证**：4/4 冒烟 0 回归；维持 **`11,037 / 11,795 = 93.6%`（`FAIL = 758`，Subtests PASS `1,652,777`）**。

@@ -1592,6 +1592,11 @@ pub struct Document {
             return;
         }
 
+        // Detach if already attached to a parent
+        if (_.nodes.items[@as(usize, child_id)].parent != NULL_NODE) {
+            _.removeChild(child_id);
+        }
+
         _.mutation_seq += 1;
         _.recordDamage(parent_id);
         _.recordDamage(child_id);
@@ -1612,6 +1617,12 @@ pub struct Document {
             _.nodes.items[@as(usize, parent_id)].child_element_count += 1;
             _.nodes.items[@as(usize, child_id)].element_index_in_parent =
                 _.nodes.items[@as(usize, parent_id)].child_element_count;
+            if (_.root_element == NULL_NODE &&
+                _.nodes.items[@as(usize, parent_id)].node_type == NodeType.Document &&
+                !std.mem.eql(u8, _.nodes.items[@as(usize, parent_id)].tag_name, "#shadow-root"))
+            {
+                _.root_element = child_id;
+            }
         }
     }
 
@@ -1621,6 +1632,13 @@ pub struct Document {
         }
         const parent_id = _.nodes.items[@as(usize, node_id)].parent;
         if (parent_id == NULL_NODE || @as(usize, parent_id) >= _.nodes.items.len) {
+            if (node_id == _.root_element) {
+                _.mutation_seq += 1;
+                _.recordDamage(node_id);
+                _.root_element = NULL_NODE;
+                _.nodes.items[@as(usize, node_id)].prev_sibling = NULL_NODE;
+                _.nodes.items[@as(usize, node_id)].next_sibling = NULL_NODE;
+            }
             return;
         }
 
@@ -1650,6 +1668,9 @@ pub struct Document {
         _.nodes.items[@as(usize, node_id)].parent = NULL_NODE;
         _.nodes.items[@as(usize, node_id)].prev_sibling = NULL_NODE;
         _.nodes.items[@as(usize, node_id)].next_sibling = NULL_NODE;
+        if (node_id == _.root_element) {
+            _.root_element = NULL_NODE;
+        }
     }
 
     fn reindexElementChildren(*_, parent_id: NodeId) {
@@ -1730,6 +1751,13 @@ pub struct Document {
         }
 
         _.reindexElementChildren(parent_id);
+        if (_.root_element == NULL_NODE &&
+            _.nodes.items[@as(usize, child_id)].node_type == NodeType.Element &&
+            _.nodes.items[@as(usize, parent_id)].node_type == NodeType.Document &&
+            !std.mem.eql(u8, _.nodes.items[@as(usize, parent_id)].tag_name, "#shadow-root"))
+        {
+            _.root_element = child_id;
+        }
     }
 
     fn replaceChild(*_, parent_id: NodeId, new_child_id: NodeId, old_child_id: NodeId) {
@@ -1750,6 +1778,13 @@ pub struct Document {
 
         _.insertBefore(parent_id, new_child_id, old_child_id);
         _.removeChild(old_child_id);
+        if (_.root_element == NULL_NODE &&
+            _.nodes.items[@as(usize, new_child_id)].node_type == NodeType.Element &&
+            _.nodes.items[@as(usize, parent_id)].node_type == NodeType.Document &&
+            !std.mem.eql(u8, _.nodes.items[@as(usize, parent_id)].tag_name, "#shadow-root"))
+        {
+            _.root_element = new_child_id;
+        }
     }
 
     fn reparentChildren(*_, from_id: NodeId, to_id: NodeId) {

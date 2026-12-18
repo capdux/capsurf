@@ -837,3 +837,10 @@
   - Canonicalized `@function` typed parameters/returns (`canonicalizeRegisteredPropValImpl`), added default parameter scoping, IACVT argument shadowing, local CSS-wide keywords (`initial`/`inherit`/`unset`/`revert*`), and whitespace `result: ;` preservation (`css/css-mixins/functions/function-parameter-types.tentative.html` **3/7 → 7/7 PASS**, `dashed-function-cycles.html` `13→15/25`).
 - `src/html/tree_builder.cp` & `src/eval/wpt_native_runner.cp`:
   - Handled `ignore_leading_lf` in `processText` `.Characters` and bumped `wptNativeDynamicImport` async timer delay to `15ms` avoiding `qjs_drain_hop_job` preemption.
+
+## Phase 1875 (2026-12-18) — **93.6% (`11,037 / 11,795`, `FAIL = 758`, 0 reg)**
+- `src/dom/dom.cp`:
+  - Cleared `_.root_element` on `removeChild`, detached existing parent before `appendChild`, and updated `_.root_element` when inserting an `Element` into `Document` (`test_arena_mutations_and_clone.cp` & `test_node_traversal_and_clone_edge.cp` **2/2 PASS**).
+- `src/js/impl/window_page_ops_impl.cp`:
+  - Updated `poCheckWindowReceiver` to accept `global.window`/`global.self` and `JS_IsProxy`-guarded `__capsurf_raw_win`.
+- Reverted `window_css_rawmap_impl.cp` after target gate caught `local-if-substitution.html` regression (`0/20`).
