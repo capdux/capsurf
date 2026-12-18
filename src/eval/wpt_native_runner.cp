@@ -1238,6 +1238,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.setup = setup;\n" ++
     "  root.AssertionError = AssertionError;\n" ++
     "  root.promise_setup = promise_setup;\n" ++
+    "  root.__capsurfAllowUncaughtException = function() { return Boolean(_setupProps && _setupProps.allow_uncaught_exception); };\n" ++
     "  if (typeof root.GLOBAL === 'undefined') {\n" ++
     "    root.GLOBAL = {\n" ++
     "      isWindow: function() { return true; },\n" ++
@@ -8778,10 +8779,13 @@ fn wptReadJsPropString(ctx: *const JsContext, obj: JSValue, prop: [*c]const u8, 
 }
 
 fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8): ([]u8)! {
-    let out = std.ArrayListUnmanaged(u8).empty;
-    errdefer out.deinit(allocator);
+    let meta_scripts = std.ArrayListUnmanaged(u8).empty;
+    defer meta_scripts.deinit(allocator);
 
-    out.appendSlice(allocator, "<!DOCTYPE html><html><head></head><body>\n")?;
+    let has_window_global = false;
+    let has_worker_global = false;
+    let has_module_global = false;
+    let has_classic_global = false;
 
     let pos: usize = 0;
     while (pos < js_code.len) {
@@ -8800,16 +8804,61 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
             if (std.mem.startsWith(u8, meta_body, "script=")) {
                 const script_src = std.mem.trim(u8, meta_body[7..], " \t");
                 if (script_src.len > 0) {
-                    out.appendSlice(allocator, "<script src=\"")?;
-                    out.appendSlice(allocator, script_src)?;
-                    out.appendSlice(allocator, "\"></script>\n")?;
+                    meta_scripts.appendSlice(allocator, "<script src=\"")?;
+                    meta_scripts.appendSlice(allocator, script_src)?;
+                    meta_scripts.appendSlice(allocator, "\"></script>\n")?;
+                }
+            } else if (std.mem.startsWith(u8, meta_body, "global=")) {
+                const global_list = std.mem.trim(u8, meta_body[7..], " \t");
+                let gpos: usize = 0;
+                while (gpos < global_list.len) {
+                    const comma_rel = std.mem.indexOfScalar(u8, global_list[gpos..], ',');
+                    const gend = if (comma_rel != null) gpos + comma_rel.? else global_list.len;
+                    const tok = std.mem.trim(u8, global_list[gpos..gend], " \t");
+                    if (tok.len > 0) {
+                        if (std.mem.eql(u8, tok, "window") || std.mem.eql(u8, tok, "default")) {
+                            has_window_global = true;
+                            has_classic_global = true;
+                        } else if (std.mem.eql(u8, tok, "window-module")) {
+                            has_window_global = true;
+                            has_module_global = true;
+                        } else if (std.mem.endsWith(u8, tok, "-module")) {
+                            has_worker_global = true;
+                            has_module_global = true;
+                        } else if (std.mem.eql(u8, tok, "dedicatedworker") ||
+                            std.mem.eql(u8, tok, "sharedworker") ||
+                            std.mem.eql(u8, tok, "serviceworker") ||
+                            std.mem.eql(u8, tok, "worker")) {
+                            has_worker_global = true;
+                            has_classic_global = true;
+                        }
+                    }
+                    gpos = if (gend < global_list.len) gend + 1 else global_list.len;
                 }
             }
         }
         pos = if (line_end < js_code.len) line_end + 1 else js_code.len;
     }
 
-    out.appendSlice(allocator, "<script>\n")?;
+    const is_worker_only = has_worker_global && !has_window_global;
+    const is_module_only = has_module_global && !has_classic_global;
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    errdefer out.deinit(allocator);
+
+    out.appendSlice(allocator, "<!DOCTYPE html><html><head>")?;
+    if (is_worker_only) {
+        out.appendSlice(allocator, "<meta name=\"capsurf-wpt-worker\" content=\"1\">")?;
+    }
+    out.appendSlice(allocator, "</head><body>\n")?;
+    if (meta_scripts.items.len > 0) {
+        out.appendSlice(allocator, meta_scripts.items)?;
+    }
+    if (is_module_only) {
+        out.appendSlice(allocator, "<script type=\"module\">\n")?;
+    } else {
+        out.appendSlice(allocator, "<script>\n")?;
+    }
     out.appendSlice(allocator, js_code)?;
     out.appendSlice(allocator, "\n</script>\n</body></html>\n")?;
     return out.toOwnedSlice(allocator);
@@ -9760,6 +9809,75 @@ pub struct WptNativeRunner {
         ctx.freeValue(reftest_id_val);
     }
 
+    if (std.mem.indexOf(u8, html, "name=\"capsurf-wpt-worker\"") != null) {
+        const worker_shim_js =
+            "(function(g) {\n" ++
+            "  if (typeof g.Window === 'function') {\n" ++
+            "    try { Object.defineProperty(g.Window, Symbol.hasInstance, { value: function() { return false; }, configurable: true }); } catch (_e) {}\n" ++
+            "  }\n" ++
+            "  if (g.GLOBAL) {\n" ++
+            "    g.GLOBAL.isWindow = function() { return false; };\n" ++
+            "    g.GLOBAL.isWorker = function() { return true; };\n" ++
+            "  }\n" ++
+            "  g.importScripts = function() {\n" ++
+            "    if (arguments.length === 0) return;\n" ++
+            "    var base = (g.location && g.location.href) ? g.location.href : 'http://web-platform.test:8000/';\n" ++
+            "    for (var i = 0; i < arguments.length; i++) {\n" ++
+            "      var rawUrl = String(arguments[i]);\n" ++
+            "      var absUrl = '';\n" ++
+            "      try {\n" ++
+            "        absUrl = (new URL(rawUrl, base)).href;\n" ++
+            "      } catch (_e) {\n" ++
+            "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + rawUrl + \"' failed to load.\", 'NetworkError');\n" ++
+            "      }\n" ++
+            "      var code = typeof g.__capsurf_native_load_fixture === 'function' ? g.__capsurf_native_load_fixture(absUrl) : null;\n" ++
+            "      if (typeof code !== 'string') {\n" ++
+            "        throw new DOMException(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': The script at '\" + absUrl + \"' failed to load.\", 'NetworkError');\n" ++
+            "      }\n" ++
+            "      (0, eval)(code);\n" ++
+            "    }\n" ++
+            "  };\n" ++
+            "})(globalThis);\n";
+        const wsv = ctx.evalWithFilename(worker_shim_js, "<wpt-worker-shim>");
+        if (jsIsException(wsv)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(wsv);
+        }
+    }
+
+    {
+        const err_helper_js =
+            "globalThis.__capsurfDispatchScriptError = function() {\n" ++
+            "  var e = globalThis.__capsurf_last_exc;\n" ++
+            "  globalThis.__capsurf_last_exc = undefined;\n" ++
+            "  var msg = (e && e.message) ? String(e.message) : String(e);\n" ++
+            "  var handled = false;\n" ++
+            "  if (typeof globalThis.onerror === 'function') {\n" ++
+            "    try {\n" ++
+            "      if (globalThis.onerror.call(globalThis, msg, '', 0, 0, e) === true) handled = true;\n" ++
+            "    } catch (_e2) {}\n" ++
+            "  } else if (typeof globalThis.dispatchEvent === 'function' && typeof ErrorEvent === 'function') {\n" ++
+            "    try {\n" ++
+            "      var ev = new ErrorEvent('error', { message: msg, error: e, cancelable: true });\n" ++
+            "      if (!globalThis.dispatchEvent(ev)) handled = true;\n" ++
+            "    } catch (_e3) {}\n" ++
+            "  }\n" ++
+            "  if (typeof globalThis.__capsurfAllowUncaughtException === 'function' && globalThis.__capsurfAllowUncaughtException()) {\n" ++
+            "    handled = true;\n" ++
+            "  }\n" ++
+            "  return handled;\n" ++
+            "};\n";
+        const ehv = ctx.evalWithFilename(err_helper_js, "<wpt-err-helper>");
+        if (jsIsException(ehv)) {
+            const exc = ctx.getException();
+            ctx.freeValue(exc);
+        } else {
+            ctx.freeValue(ehv);
+        }
+    }
+
     let script_buf = std.ArrayListUnmanaged(u8).empty;
         defer script_buf.deinit(allocator);
 
@@ -9921,22 +10039,71 @@ pub struct WptNativeRunner {
             }
             if (jsIsException(eval_val)) {
                 const exc = ctx.getException();
-                defer ctx.freeValue(exc);
+                let exc_str_opt: ([]u8)? = null;
+                defer if (es := exc_str_opt) allocator.free(es);
                 if (!is_crash_without_harness) {
-                    const exc_str = ctx.toCString(exc);
-                    defer std.heap.page_allocator.free(exc_str);
+                    const exc_s = ctx.toCString(exc);
+                    defer std.heap.page_allocator.free(exc_s);
+                    exc_str_opt = allocator.dupe(u8, exc_s) catch null;
+                }
+                if (is_module) {
+                    ctx.drainJobs();
+                }
+                const g_err = ctx.getGlobal();
+                * = unsafe { JS_SetPropertyStr(ctx.raw_ctx, g_err, "__capsurf_last_exc", exc) };
+                ctx.freeValue(g_err);
+                const disp_v = ctx.eval("typeof globalThis.__capsurfDispatchScriptError === 'function' ? globalThis.__capsurfDispatchScriptError() : false;");
+                let err_handled = false;
+                if (jsIsException(disp_v)) {
+                    const d_exc = ctx.getException();
+                    ctx.freeValue(d_exc);
+                } else {
+                    err_handled = jsToBool(ctx.raw_ctx, disp_v);
+                    ctx.freeValue(disp_v);
+                }
+                if (!is_module) {
+                    ctx.drainJobs();
+                }
+                if (!err_handled && !is_crash_without_harness) {
+                    const msg_slice = exc_str_opt ?? "Uncaught script error";
                     harness_ok = false;
                     report.subtests_failed += 1;
                     report.subtests.append(allocator, WptSubtestResult{
                         name: wptDupeString(allocator, "<harness>")?,
                         passed: false,
-                        message: wptDupeString(allocator, exc_str)?,
+                        message: wptDupeString(allocator, msg_slice)?,
                     })?;
                 }
             } else {
-                ctx.freeValue(eval_val);
+                if (is_module && eval_val.tag == JS_TAG_OBJECT) {
+                    const g_mod = ctx.getGlobal();
+                    * = unsafe { JS_SetPropertyStr(ctx.raw_ctx, g_mod, "__capsurf_mod_res", eval_val) };
+                    ctx.freeValue(g_mod);
+                    const mod_hook_v = ctx.eval(
+                        "(function() {\n" ++
+                        "  var r = globalThis.__capsurf_mod_res;\n" ++
+                        "  globalThis.__capsurf_mod_res = undefined;\n" ++
+                        "  if (r && typeof r.then === 'function') {\n" ++
+                        "    r.then(undefined, function(e) {\n" ++
+                        "      globalThis.__capsurf_last_exc = e;\n" ++
+                        "      if (typeof globalThis.__capsurfDispatchScriptError === 'function') {\n" ++
+                        "        globalThis.__capsurfDispatchScriptError();\n" ++
+                        "      }\n" ++
+                        "    });\n" ++
+                        "  }\n" ++
+                        "})();"
+                    );
+                    if (jsIsException(mod_hook_v)) {
+                        const m_exc = ctx.getException();
+                        ctx.freeValue(m_exc);
+                    } else {
+                        ctx.freeValue(mod_hook_v);
+                    }
+                } else {
+                    ctx.freeValue(eval_val);
+                }
+                ctx.drainJobs();
             }
-            ctx.drainJobs();
         }
 
         // 2a. Initialize any parser-inserted iframe/frame elements before DOMContentLoaded/load

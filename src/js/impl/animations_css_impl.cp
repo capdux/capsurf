@@ -4897,10 +4897,10 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                 defer freeSlice(alloc, f0_comp);
 
                 const off_v = unsafe { JS_GetPropertyStr(ctx, f0, "offset") };
-                let off_is_null_or_one = true;
+                let off_opt: f64? = null;
                 if (!jsIsException(off_v) && !jsIsNull(off_v) && !jsIsUndefined(off_v)) {
                     let od: f64 = 0.0;
-                    if (jsValToDouble(ctx, off_v, &od)) off_is_null_or_one = (od == 1.0);
+                    if (jsValToDouble(ctx, off_v, &od)) off_opt = od;
                 } else if (jsIsException(off_v)) {
                     clearPendingException(ctx);
                 }
@@ -4946,13 +4946,27 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                         if (fv_s == null) continue;
                         defer freeSlice(alloc, fv_s.?);
 
-                        const target_val = composeAnimValue(ctx, alloc, kebab, u_opt, fv_s.?, f0_comp) ?? continue;
+                        const res_fv = resolveWideAndVars(ctx, alloc, el, kebab, fv_s.?, u_opt, result, underlying_map) ?? continue;
+                        defer freeSlice(alloc, res_fv);
+
+                        const target_val = composeAnimValue(ctx, alloc, kebab, u_opt, res_fv, f0_comp) ?? continue;
                         defer freeSlice(alloc, target_val);
 
                         let out_val: []u8 = "";
-                        if (u_opt != null && off_is_null_or_one) {
+                        if (u_opt != null) {
                             const fs_px = getElFontSizePx(ctx, result, underlying_map);
-                            out_val = interpolateAnimValue(ctx, alloc, kebab, u_opt.?, target_val, eased_single, fs_px) ?? dupeStr(alloc, target_val) ?? emptyMutU8();
+                            if (off_opt == null || off_opt.? >= 1.0) {
+                                out_val = interpolateAnimValue(ctx, alloc, kebab, u_opt.?, target_val, eased_single, fs_px) ?? dupeStr(alloc, target_val) ?? emptyMutU8();
+                            } else if (off_opt.? <= 0.0) {
+                                out_val = interpolateAnimValue(ctx, alloc, kebab, target_val, u_opt.?, eased_single, fs_px) ?? dupeStr(alloc, target_val) ?? emptyMutU8();
+                            } else {
+                                const mid = off_opt.?;
+                                if (eased_single <= mid) {
+                                    out_val = interpolateAnimValue(ctx, alloc, kebab, u_opt.?, target_val, eased_single / mid, fs_px) ?? dupeStr(alloc, target_val) ?? emptyMutU8();
+                                } else {
+                                    out_val = interpolateAnimValue(ctx, alloc, kebab, target_val, u_opt.?, (eased_single - mid) / (1.0 - mid), fs_px) ?? dupeStr(alloc, target_val) ?? emptyMutU8();
+                                }
+                            }
                         } else {
                             out_val = dupeStr(alloc, target_val) ?? emptyMutU8();
                         }

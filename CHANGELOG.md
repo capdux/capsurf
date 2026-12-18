@@ -735,3 +735,11 @@
   - Fixed double-swap of `style.grid_column`/`grid_row` in `parent_grid_is_vert`, fixed `vertical-lr`/`vertical-rl` `align-self: baseline` + orthogonal synthetic baseline in `td_applyGridBaselineAlignment`, and fixed `td_liftBaselineItemToOwnerGrid` axis mapping (`grid-self-baseline-vertical-lr-002.html`, `004.html` **PASS**).
 - `src/js/impl/url_impl.cp`:
   - Added UTS #46 Latin/Greek/Cyrillic case folding, ignored codepoints (`U+034F`, `U+180E`, `U+2060..2064`, `U+206A..206F`, variation selectors), NFC diacritics (`≠`/`≮`/`≯`, Greek tonos), IDNA disallowed codepoints, and post-IDNA forbidden char check (`url/toascii.window.html` `460→631/784` `+171`, `url/IdnaTestV2.any.html` `1587→1630/2671` `+43`).
+
+## Phase 1862 (2026-12-18) — **93.14% (`10,986 / 11,795`, `FAIL = 809 (<810!)`, `+6 net PASS`, `+6 subtests`)**
+- `src/eval/wpt_native_runner.cp`:
+  - Parsed `// META: global=...` in `wptBuildSyntheticHtmlFromJs` for `*-module` (`<script type="module">`) and worker-only `importScripts` + `GLOBAL.isWorker()` (`<meta name="capsurf-wpt-worker" content="1">`).
+  - Added classic vs module script `onerror` + `ctx.drainJobs()` microtask checkpoint ordering and `allow_uncaught_exception` support (`/html/semantics/scripting-1/the-script-element/microtasks/` **0/7 → 7/7 SLAM**).
+- `src/js/impl/animations_css_impl.cp`:
+  - Fixed single-keyframe `offset: 0` (`to: neutralKeyframe`) interpolation direction and `resolveWideAndVars` in `qjs_compute_animated_styles_for_element`.
+- `GEMINI.md`: Added 3h Audit #24 (`<250ms` fast smoke filtering, immediate 3-way slot backfill, single-file regression revert).

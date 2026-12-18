@@ -605,3 +605,11 @@
   - `src/layout/taffy_driver.cp`：修复 `parent_grid_is_vert` 双重轴互换与 `vertical-lr`/`vertical-rl` 合成基线分组（`grid-self-baseline-vertical-lr-002/004` **PASS**）。
   - `src/js/impl/url_impl.cp`：补齐 UTS #46 大小写折叠、忽略码点、NFC 组合与 IDNA 禁用字符表（`toascii.window.html` `+171`、`IdnaTestV2.any.html` `+43` subtests）。
 - **验证**：9/9 冒烟 0 回归；总计 **`+2 PASS, +217 subtests -> 10,980 / 11,795 = 93.1%`（`FAIL = 815`，Subtests PASS `1,651,210`）**。
+
+### Phase 1862 (2026-12-18)
+- **目标**：攻坚 `/html/semantics/scripting-1/the-script-element/microtasks/` (7/7)、`calc-size/animation/` 与 3 小时定时审计 #24。
+- **关键修复**：
+  - `src/eval/wpt_native_runner.cp`：解析 `META: global=` `*-module` 与 worker-only `importScripts`、`classic`/`module` 脚本 `onerror` 与 `drainJobs()` 时序、`allow_uncaught_exception`（`microtasks/` **7/7 SLAM**）。
+  - `src/js/impl/animations_css_impl.cp`：修复单关键帧 `offset: 0`（`to: neutral`）插值方向与 CSS-wide 关键字展开。
+  - `painter.cp` 因触发 `fixed-pos-filter-clip-001.html` 回退已回滚。
+- **验证**：`+6 net PASS, +6 subtests -> 10,986 / 11,795 = 93.14%`（`FAIL = 809`，Subtests PASS `1,651,216`）。
