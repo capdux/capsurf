@@ -976,3 +976,9 @@
   - Added `wpIsObj(el)` guard at `wpGetSiblingIndexCount` entry.
 - `src/js/impl/html_image_iframe_impl.cp`:
   - Defined `Symbol.toStringTag = "Window"` on `rawContentWindow` (`eventhandler-cancellation.html` now reports `[object Window]`).
+
+## Phase 1894 (2026-12-19) — **93.7% (`11,055 / 11,795`, `FAIL = 740`, 0 reg)**
+- `src/js/impl/cssom_cascade_impl.cp`:
+  - Extended `checkDocAdvColorCache` selector to `"style, link"`, normalized relative `sheet_href` in `ccResolveCssUrlsIfNeeded`, added `getAttribute("href")` fallback in `collectDocCascadeData`, and triggered cascade resolution for relative `url(...)` in `qjs_resolveWithCascadeIfNeeded`.
+- `src/js/impl/window_css_gcs_impl.cp`:
+  - Added `sibling-index(`/`sibling-count(` interception in `gcsTryNativeComputedProp` to ensure fallback to `gcsBuildLiveComputedMap`.

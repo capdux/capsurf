@@ -836,3 +836,7 @@
 ### Phase 1893 (2026-12-19)
 - **目标**：加固 XHTML `_contentType` 与向上 `xmlns:<prefix>` 解析、`wpGetSiblingIndexCount` 空值保护与 `contentWindow` `Symbol.toStringTag`。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,055 / 11,795 = 93.7%`（`FAIL = 740`，Subtests PASS `1,652,827`）**。
+
+### Phase 1894 (2026-12-19)
+- **目标**：补齐 `cssom_cascade_impl.cp` 对 `<link>` 样式表相对 URL 级联入口与 `gcsTryNativeComputedProp` `sibling-index`/`sibling-count` 拦截。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,055 / 11,795 = 93.7%`（`FAIL = 740`，Subtests PASS `1,652,827`）**。

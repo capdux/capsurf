@@ -1445,6 +1445,7 @@ fn gcsTryNativeComputedProp(
             gcsContainsAsciiCI(anim_style_attr, "var(") || gcsContainsAsciiCI(anim_style_attr, "env(") ||
             gcsContainsAsciiCI(anim_style_attr, "attr(") || gcsContainsAsciiCI(anim_style_attr, "calc-mix(") ||
             gcsContainsAsciiCI(anim_style_attr, "if(") ||
+            gcsContainsAsciiCI(anim_style_attr, "sibling-index(") || gcsContainsAsciiCI(anim_style_attr, "sibling-count(") ||
             gcsHasWordCI(anim_style_attr, "inherit") || gcsHasWordCI(anim_style_attr, "unset") ||
             gcsContainsAsciiCI(anim_style_attr, "revert")) {
             return null;
@@ -1527,6 +1528,8 @@ fn gcsTryNativeComputedProp(
                     gcsContainsAsciiCI(txt, "env(") ||
                     gcsContainsFuncAsciiCI(txt, "attr(") ||
                     gcsContainsFuncAsciiCI(txt, "if(") ||
+                    gcsContainsAsciiCI(txt, "sibling-index(") ||
+                    gcsContainsAsciiCI(txt, "sibling-count(") ||
                     (std.mem.indexOf(u8, txt, "@container") != null && gcsContainsFuncAsciiCI(txt, "style(")) ||
                     gcsContainsAsciiCI(txt, "revert") ||
                     gcsContainsAsciiCI(txt, ":visited") ||
@@ -1759,6 +1762,7 @@ fn gcsTryNativeComputedProp(
                 gcsContainsAsciiCI(anim_style_attr, "round(") || gcsContainsAsciiCI(anim_style_attr, "mod(") ||
                 gcsContainsAsciiCI(anim_style_attr, "rem(") || gcsContainsAsciiCI(anim_style_attr, "abs(") ||
                 gcsContainsAsciiCI(anim_style_attr, "sign(") ||
+                gcsContainsAsciiCI(anim_style_attr, "sibling-index(") || gcsContainsAsciiCI(anim_style_attr, "sibling-count(") ||
                 gcsContainsAsciiCI(anim_style_attr, "fit-content(") ||
                 gcsHasWordCI(anim_style_attr, "lh") || gcsHasWordCI(anim_style_attr, "rlh") ||
                 gcsHasWordCI(anim_style_attr, "cap") || gcsHasWordCI(anim_style_attr, "rcap") ||

@@ -2033,18 +2033,45 @@ fn ccResolveCssUrlsIfNeeded(cctx: CascadeCtx, el: JSValue, val: []const u8, shee
     if (!ccHasRelativeUrlCall(val)) return val;
 
     let base_href = sheet_href;
-    if (base_href.len == 0) {
+    if (std.ascii.eqlIgnoreCase(base_href, "about:blank")) base_href = "";
+    if (base_href.len == 0 || !ccUrlHasScheme(base_href)) {
+        let doc_base: []const u8 = "";
         const doc = getDocForEl(cctx, el);
         defer JS_FreeValue(cctx.ctx, doc);
         if (qjsIsValidObj(doc)) {
-            base_href = qjsGetStrProp(cctx.ctx, cctx.alloc, doc, "baseURI") ?? "";
+            const b0 = qjsGetStrProp(cctx.ctx, cctx.alloc, doc, "baseURI") ?? "";
+            if (b0.len > 0 && !std.ascii.eqlIgnoreCase(b0, "about:blank")) doc_base = b0;
         }
-        if (base_href.len == 0) {
+        if (doc_base.len == 0) {
             const loc = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "location");
             defer JS_FreeValue(cctx.ctx, loc);
             if (qjsIsValidObj(loc)) {
-                base_href = qjsGetStrProp(cctx.ctx, cctx.alloc, loc, "href") ?? "";
+                const b1 = qjsGetStrProp(cctx.ctx, cctx.alloc, loc, "href") ?? "";
+                if (b1.len > 0 && !std.ascii.eqlIgnoreCase(b1, "about:blank")) doc_base = b1;
             }
+        }
+        if (base_href.len > 0 && doc_base.len > 0) {
+            const url_c = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "URL");
+            defer JS_FreeValue(cctx.ctx, url_c);
+            if (JS_IsFunction(cctx.ctx, url_c)) {
+                const j_sh = jsNewString(cctx.ctx, base_href);
+                const j_db = jsNewString(cctx.ctx, doc_base);
+                let b_args: [2]JSValue = [j_sh, j_db];
+                const uo = JS_CallConstructor(cctx.ctx, url_c, 2, unsafe { @ptrCast(&b_args[0]) });
+                JS_FreeValue(cctx.ctx, j_sh);
+                JS_FreeValue(cctx.ctx, j_db);
+                if (jsIsException(uo)) {
+                    qjsClearException(cctx.ctx);
+                } else {
+                    defer JS_FreeValue(cctx.ctx, uo);
+                    if (qjsIsValidObj(uo)) {
+                        const abs_sh = qjsGetStrProp(cctx.ctx, cctx.alloc, uo, "href") ?? "";
+                        if (abs_sh.len > 0) base_href = abs_sh;
+                    }
+                }
+            }
+        } else if (base_href.len == 0) {
+            base_href = doc_base;
         }
     }
     if (base_href.len == 0) return val;
@@ -2242,6 +2269,14 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
                 if (sh_href.len == 0) {
                     sh_href = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "href") ?? "";
                 }
+                if (sh_href.len == 0) {
+                    const j_href = jsNewString(cctx.ctx, "href");
+                    const href_v = qjsCallMethod1(cctx.ctx, st_el, "getAttribute", j_href);
+                    JS_FreeValue(cctx.ctx, j_href);
+                    sh_href = qjsToAllocStr(cctx.ctx, cctx.alloc, href_v) ?? "";
+                    JS_FreeValue(cctx.ctx, href_v);
+                }
+                if (std.ascii.eqlIgnoreCase(sh_href, "about:blank")) sh_href = "";
                 const ns_map = newNsMap(cctx, &data);
                 ns_map.sheet_href = sh_href;
                 if (is_el_in_shadow) {
@@ -4054,7 +4089,7 @@ fn checkDocAdvColorCache(cctx: CascadeCtx, el: JSValue, is_color_only: bool): bo
 
     let has_adv = false;
     let has_cc = false;
-    const j_style = jsNewString(cctx.ctx, "style");
+    const j_style = jsNewString(cctx.ctx, "style, link");
     const styles = qjsCallMethod1(cctx.ctx, doc, "querySelectorAll", j_style);
     JS_FreeValue(cctx.ctx, j_style);
     defer JS_FreeValue(cctx.ctx, styles);
@@ -4065,7 +4100,29 @@ fn checkDocAdvColorCache(cctx: CascadeCtx, el: JSValue, is_color_only: bool): bo
         while (i < slen) : (i += 1) {
             const st = JS_GetPropertyUint32(cctx.ctx, styles, @as(u32, @intCast(i)));
             defer JS_FreeValue(cctx.ctx, st);
-            const txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st, "textContent") ?? "";
+            const tag_s = qjsGetStrProp(cctx.ctx, cctx.alloc, st, "tagName") ?? "";
+            let txt: []const u8 = "";
+            if (std.ascii.eqlIgnoreCase(tag_s, "link")) {
+                const j_rel = jsNewString(cctx.ctx, "rel");
+                const rel_v = qjsCallMethod1(cctx.ctx, st, "getAttribute", j_rel);
+                JS_FreeValue(cctx.ctx, j_rel);
+                const rel_s = qjsToAllocStr(cctx.ctx, cctx.alloc, rel_v) ?? "";
+                JS_FreeValue(cctx.ctx, rel_v);
+                if (!ccHasRelStylesheet(rel_s)) continue;
+                const sh = JS_GetPropertyStr(cctx.ctx, st, "sheet");
+                defer JS_FreeValue(cctx.ctx, sh);
+                if (!qjsIsValidObj(sh)) continue;
+                const dis = JS_GetPropertyStr(cctx.ctx, sh, "disabled");
+                const is_dis = !qjsIsNullOrUndef(dis) && JS_ToBool(cctx.ctx, dis) > 0;
+                JS_FreeValue(cctx.ctx, dis);
+                if (is_dis) continue;
+                txt = qjsGetStrProp(cctx.ctx, cctx.alloc, sh, "_cascadeCssText") ?? "";
+                if (txt.len == 0) {
+                    txt = qjsGetStrProp(cctx.ctx, cctx.alloc, sh, "_preloadedCssText") ?? "";
+                }
+            } else {
+                txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st, "textContent") ?? "";
+            }
             if (hasVarOrEnvCall(txt) || hasAdvColorOrAtRule(txt) ||
                 ccContainsIgnoreCaseWord(txt, "revert-rule") || ccContainsIgnoreCaseWord(txt, "revert-layer")) {
                 has_adv = true;
@@ -4273,7 +4330,7 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
         return JS_DupValue(ctx, val_js);
     }
 
-    let maybe_authored_var = has_special_val;
+    let maybe_authored_var = has_special_val || (val_is_str && ccHasRelativeUrlCall(val_s));
     const is_adv_color_prop = isAdvColorPropName(prop);
     const is_color_only_prop = std.mem.eql(u8, prop, "color") || ccEndsWith(prop, "-color");
 
@@ -4319,6 +4376,7 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
         }
         const wlow = ccToLowerAlloc(alloc, ccTrim(win.value));
         const should_resolve = hasVarOrEnvCall(win.value) ||
+            ccHasRelativeUrlCall(win.value) ||
             isWideKw(wlow) ||
             std.mem.eql(u8, prop, "white-space") ||
             cascade.has_namespace ||
