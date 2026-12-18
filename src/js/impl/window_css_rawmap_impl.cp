@@ -2009,7 +2009,8 @@ fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: s
         if (ks.len == 0 || rwStartsWith(ks, "--")) continue;
         if (vv.tag != JS_TAG_STRING) continue;
         const val = rwTrim(rwToAllocStr(ctx, alloc, vv) ?? "");
-        if (val.len == 0 || !rwMathHasRelevantKeyword(val)) continue;
+        const is_rotate_calc = rwEqlIgnoreCase(ks, "rotate") && rwIndexOfIgnoreCase(val, "calc(") != null;
+        if (val.len == 0 || (!rwMathHasRelevantKeyword(val) && !is_rotate_calc)) continue;
 
         if (!sib_computed && (rwIndexOfIgnoreCase(val, "sibling-index") != null || rwIndexOfIgnoreCase(val, "sibling-count") != null)) {
             sib_stats = rwComputeSiblingStats(ctx, element);
@@ -2023,9 +2024,9 @@ fn rwSimplifyCssMathInComputedMap(ctx: *JSContext, global_obj: JSValue, alloc: s
         }
         const is_mix = rwIndexOfIgnoreCase(val, "calc-mix(") != null;
         const is_direct_sib = rwEqlIgnoreCase(val, "sibling-index()") || rwEqlIgnoreCase(val, "sibling-count()");
-        const is_rotate_trig = rwEqlIgnoreCase(ks, "rotate") &&
+        const is_rotate_trig = is_rotate_calc || (rwEqlIgnoreCase(ks, "rotate") &&
             (rwIndexOfIgnoreCase(val, "sibling-") != null || rwIndexOfIgnoreCase(val, "sin(") != null ||
-             rwIndexOfIgnoreCase(val, "cos(") != null || rwIndexOfIgnoreCase(val, "tan(") != null);
+             rwIndexOfIgnoreCase(val, "cos(") != null || rwIndexOfIgnoreCase(val, "tan(") != null));
         let simplified = false;
         if (res := rwEvalCssMathFull(alloc, val, fs_px, sib_stats.idx, sib_stats.cnt)) {
             if (fmt := rwFormatCssMathResult(alloc, ks, res, is_mix || is_direct_sib || is_rotate_trig)) {

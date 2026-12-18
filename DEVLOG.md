@@ -502,3 +502,10 @@
   - `src/js/impl/cssom_rules_impl.cp`：`@import url("..." <modifiers>)` 合法性校验与序列化，以及预加载外链样式表 `base_url` 同步（`url-request-modifiers-import-parsing.sub.html` 10/10）。
   - `src/js/impl/window_css_rawmap_impl.cp`：实现 CSS `@function` 与 `--dashed-function()` 原生求值引擎（ShadowDOM 作用域、参数类型校验、局部循环检测、`@supports`/`@media` 条件分支），`/css/css-mixins/functions/` 子测试从 `0 → 61 PASS`。
 - **验证**：**`+3 PASS, +68 subtests -> 10,928 / 11,795 = 92.65%`（`FAIL = 867`，0 回归）**。
+
+### Phase 1848 (2026-12-18)
+- **目标**：验证「3 路并发 + 10 秒冒烟前置门禁 + 大集群/临门一脚聚类」加速方案。
+- **关键修复与验证**：
+  - `src/js/impl/cssom_cascade_impl.cp`：补全 `<link rel="stylesheet">` 样式表收集与 `sheet_href` 透传、保护已解析绝对 `url(...)`、透传 `--ident(` 计算值并跳过 `@function` 等规则块（`resolve-relative-to-base.sub.html` 2/2 PASS，`resolve-relative-to-stylesheet.html` 0→2/3，`/css/css-mixins/functions/` +7 subtests）。
+  - `src/js/impl/window_css_rawmap_impl.cp`：补充 `rotate` + `calc(...)` 简化通道。
+  - **10 秒冒烟前置门禁实效验证**：8 秒内即捕获 `1848B`（`CSS2/tables`）触发的 2 条 `border-collapse` 回归并秒级回滚（省去 3 分钟无效全目录重扫），最终 **`+1 PASS, +10 subtests -> 10,929 / 11,795 = 92.66%`（`FAIL = 866`，0 回归）**，已将实测有效加速方案固化进 `GEMINI.md`。

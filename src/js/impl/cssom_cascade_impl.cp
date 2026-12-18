@@ -27,6 +27,7 @@ import {
     JS_NewObject,
     JS_NewArray,
     JS_Call,
+    JS_CallConstructor,
     JS_Eval,
     JS_GetException,
     JS_IsArray,
@@ -918,6 +919,7 @@ struct NsMap {
     prefixes: std.StringHashMapUnmanaged([]const u8);
     has_js_obj: bool;
     js_obj: JSValue;
+    sheet_href: []const u8 = "";
 }
 
 struct CascadeRule {
@@ -952,6 +954,7 @@ struct WinDecl {
     seq: i32;
     spec: Spec;
     from_shorthand: []const u8;
+    sheet_href: []const u8 = "";
 }
 
 struct VarCall {
@@ -1456,6 +1459,7 @@ fn newNsMap(cctx: CascadeCtx, data: *CascadeData): *NsMap! {
         prefixes: .empty,
         has_js_obj: false,
         js_obj: jsUndefined(),
+        sheet_href: "",
     };
     data.ns_maps.append(cctx.alloc, ptr) catch {};
     return ptr;
@@ -1715,6 +1719,13 @@ fn walkCascadeBlock(
         }
 
         if (raw_sel[0] == '@') {
+            if (ccStartsWithIgnoreCase(raw_sel, "@function") ||
+                ccStartsWithIgnoreCase(raw_sel, "@keyframes") ||
+                ccStartsWithIgnoreCase(raw_sel, "@-webkit-keyframes") ||
+                ccStartsWithIgnoreCase(raw_sel, "@font-face") ||
+                ccStartsWithIgnoreCase(raw_sel, "@mixin")) {
+                continue;
+            }
             walkCascadeBlock(cctx, data, ws, decl_text, layer_order, parent_sel, ns_map);
             continue;
         }
@@ -1837,6 +1848,228 @@ fn walkShadowRootsForCascade(
     }
 }
 
+fn ccHasRelStylesheet(rel: []const u8): bool {
+    let it = std.mem.tokenizeAny(u8, rel, " \t\r\n\x0c");
+    while (tok := it.next()) {
+        if (std.ascii.eqlIgnoreCase(tok, "stylesheet")) return true;
+    }
+    return false;
+}
+
+fn ccHasDashedFnCall(s: []const u8): bool {
+    let i: usize = 0;
+    let in_sq = false;
+    let in_dq = false;
+    while (i + 3 < s.len) : (i += 1) {
+        const ch = s[i];
+        if (ch == '\\' && i + 1 < s.len) {
+            i += 1;
+            continue;
+        }
+        if (in_sq) {
+            if (ch == '\'') in_sq = false;
+            continue;
+        }
+        if (in_dq) {
+            if (ch == '"') in_dq = false;
+            continue;
+        }
+        if (ch == '\'') {
+            in_sq = true;
+            continue;
+        }
+        if (ch == '"') {
+            in_dq = true;
+            continue;
+        }
+        if (ch == '-' && s[i + 1] == '-') {
+            const prev_ok = i == 0 || !ccIsIdentChar(s[i - 1]);
+            if (prev_ok) {
+                let j = i + 2;
+                while (j < s.len && (ccIsIdentChar(s[j]) || s[j] >= 0x80)) : (j += 1) {}
+                if (j > i + 2 && j < s.len && s[j] == '(') return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn ccUrlHasScheme(u: []const u8): bool {
+    let i: usize = 0;
+    while (i < u.len) : (i += 1) {
+        const c = u[i];
+        if (c == ':') return i > 0;
+        if (c == '/' || c == '?' || c == '#') return false;
+        const ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
+        if (!ok) return false;
+    }
+    return false;
+}
+
+fn ccHasAbsHttpUrlCall(s: []const u8): bool {
+    return std.mem.indexOf(u8, s, "url(\"http://") != null ||
+        std.mem.indexOf(u8, s, "url(\"https://") != null ||
+        std.mem.indexOf(u8, s, "url(http://") != null ||
+        std.mem.indexOf(u8, s, "url(https://") != null;
+}
+
+fn ccHasRelativeUrlCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 4 < s.len) : (i += 1) {
+        if (ccStartsWithIgnoreCase(s[i..], "url(") && (i == 0 || !ccIsIdentChar(s[i - 1]))) {
+            let j = i + 4;
+            while (j < s.len && ccIsWs(s[j])) : (j += 1) {}
+            if (j < s.len && (s[j] == '"' || s[j] == '\'')) j += 1;
+            while (j < s.len && ccIsWs(s[j])) : (j += 1) {}
+            if (j < s.len && s[j] != '#' && s[j] != '/' && s[j] != ')') {
+                let k = j;
+                while (k < s.len && s[k] != ')' && s[k] != '"' && s[k] != '\'') : (k += 1) {}
+                const inner = ccTrim(s[j..k]);
+                if (inner.len > 0 && !ccUrlHasScheme(inner)) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn ccResolveCssUrlsIfNeeded(cctx: CascadeCtx, el: JSValue, val: []const u8, sheet_href: []const u8): []const u8 {
+    if (!ccHasRelativeUrlCall(val)) return val;
+
+    let base_href = sheet_href;
+    if (base_href.len == 0) {
+        const doc = getDocForEl(cctx, el);
+        defer JS_FreeValue(cctx.ctx, doc);
+        if (qjsIsValidObj(doc)) {
+            base_href = qjsGetStrProp(cctx.ctx, cctx.alloc, doc, "baseURI") ?? "";
+        }
+        if (base_href.len == 0) {
+            const loc = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "location");
+            defer JS_FreeValue(cctx.ctx, loc);
+            if (qjsIsValidObj(loc)) {
+                base_href = qjsGetStrProp(cctx.ctx, cctx.alloc, loc, "href") ?? "";
+            }
+        }
+    }
+    if (base_href.len == 0) return val;
+
+    const url_ctor = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "URL");
+    defer JS_FreeValue(cctx.ctx, url_ctor);
+    if (!JS_IsFunction(cctx.ctx, url_ctor)) return val;
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let last: usize = 0;
+    let changed = false;
+    let i: usize = 0;
+    let in_sq = false;
+    let in_dq = false;
+    while (i < val.len) {
+        const ch = val[i];
+        if (ch == '\\' && i + 1 < val.len) {
+            i += 2;
+            continue;
+        }
+        if (in_sq) {
+            if (ch == '\'') in_sq = false;
+            i += 1;
+            continue;
+        }
+        if (in_dq) {
+            if (ch == '"') in_dq = false;
+            i += 1;
+            continue;
+        }
+        if (ch == '\'') {
+            in_sq = true;
+            i += 1;
+            continue;
+        }
+        if (ch == '"') {
+            in_dq = true;
+            i += 1;
+            continue;
+        }
+        if (i + 4 <= val.len && ccStartsWithIgnoreCase(val[i..], "url(") && (i == 0 || !ccIsIdentChar(val[i - 1]))) {
+            let p = i + 4;
+            let u_sq = false;
+            let u_dq = false;
+            while (p < val.len) : (p += 1) {
+                const uc = val[p];
+                if (uc == '\\' && p + 1 < val.len) {
+                    p += 1;
+                    continue;
+                }
+                if (u_sq) {
+                    if (uc == '\'') u_sq = false;
+                } else if (u_dq) {
+                    if (uc == '"') u_dq = false;
+                } else if (uc == '\'') {
+                    u_sq = true;
+                } else if (uc == '"') {
+                    u_dq = true;
+                } else if (uc == ')') {
+                    break;
+                }
+            }
+            if (p < val.len && val[p] == ')') {
+                let inner = ccTrim(val[i + 4 .. p]);
+                if (inner.len >= 2 && ((inner[0] == '"' && inner[inner.len - 1] == '"') || (inner[0] == '\'' && inner[inner.len - 1] == '\''))) {
+                    inner = inner[1 .. inner.len - 1];
+                }
+                if (inner.len > 0 && inner[0] != '#' && !ccUrlHasScheme(inner)) {
+                    const j_rel = jsNewString(cctx.ctx, inner);
+                    const j_base = jsNewString(cctx.ctx, base_href);
+                    let u_args: [2]JSValue = [j_rel, j_base];
+                    const u_obj = JS_CallConstructor(cctx.ctx, url_ctor, 2, unsafe { @ptrCast(&u_args[0]) });
+                    JS_FreeValue(cctx.ctx, j_rel);
+                    JS_FreeValue(cctx.ctx, j_base);
+                    if (jsIsException(u_obj)) {
+                        qjsClearException(cctx.ctx);
+                    } else {
+                        defer JS_FreeValue(cctx.ctx, u_obj);
+                        if (qjsIsValidObj(u_obj)) {
+                            const abs_href = qjsGetStrProp(cctx.ctx, cctx.alloc, u_obj, "href") ?? "";
+                            if (abs_href.len > 0) {
+                                out.appendSlice(cctx.alloc, val[last..i]) catch {};
+                                out.appendSlice(cctx.alloc, "url(\"") catch {};
+                                out.appendSlice(cctx.alloc, abs_href) catch {};
+                                out.appendSlice(cctx.alloc, "\")") catch {};
+                                last = p + 1;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                i = p + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if (!changed) return val;
+    if (last < val.len) out.appendSlice(cctx.alloc, val[last..]) catch {};
+    return out.items;
+}
+
+fn ccSerializeSheetCssRules(ctx: *JSContext, alloc: std.mem.Allocator, sheet: JSValue): []const u8 {
+    const crules = JS_GetPropertyStr(ctx, sheet, "cssRules");
+    defer JS_FreeValue(ctx, crules);
+    if (!qjsIsValidObj(crules)) return "";
+    const rlen = qjsGetIntProp(ctx, crules, "length", 0);
+    let sbuf: std.ArrayListUnmanaged(u8) = .empty;
+    let ri: i32 = 0;
+    while (ri < rlen) : (ri += 1) {
+        const r_obj = JS_GetPropertyUint32(ctx, crules, @as(u32, @intCast(ri)));
+        defer JS_FreeValue(ctx, r_obj);
+        if (!qjsIsValidObj(r_obj)) continue;
+        if (rt_str := qjsGetStrProp(ctx, alloc, r_obj, "cssText")) {
+            sbuf.appendSlice(alloc, rt_str) catch {};
+            sbuf.append(alloc, '\n') catch {};
+        }
+    }
+    return sbuf.items;
+}
+
 fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
     let data = CascadeData{
         rules: .empty,
@@ -1853,7 +2086,7 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
     JS_FreeValue(cctx.ctx, qsa_fn);
     if (!has_qsa) return data;
 
-    const j_style = jsNewString(cctx.ctx, "style");
+    const j_style = jsNewString(cctx.ctx, "style, link");
     const styles = qjsCallMethod1(cctx.ctx, doc, "querySelectorAll", j_style);
     JS_FreeValue(cctx.ctx, j_style);
     defer JS_FreeValue(cctx.ctx, styles);
@@ -1865,10 +2098,58 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
         while (i < slen) : (i += 1) {
             const st_el = JS_GetPropertyUint32(cctx.ctx, styles, @as(u32, @intCast(i)));
             defer JS_FreeValue(cctx.ctx, st_el);
+            const tag_s = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "tagName") ?? "";
+            if (std.ascii.eqlIgnoreCase(tag_s, "link")) {
+                const j_rel = jsNewString(cctx.ctx, "rel");
+                const rel_v = qjsCallMethod1(cctx.ctx, st_el, "getAttribute", j_rel);
+                JS_FreeValue(cctx.ctx, j_rel);
+                const rel_s = qjsToAllocStr(cctx.ctx, cctx.alloc, rel_v) ?? "";
+                JS_FreeValue(cctx.ctx, rel_v);
+                if (!ccHasRelStylesheet(rel_s)) continue;
+
+                const sh = JS_GetPropertyStr(cctx.ctx, st_el, "sheet");
+                defer JS_FreeValue(cctx.ctx, sh);
+                if (!qjsIsValidObj(sh)) continue;
+
+                const dis = JS_GetPropertyStr(cctx.ctx, sh, "disabled");
+                const is_dis = !qjsIsNullOrUndef(dis) && JS_ToBool(cctx.ctx, dis) > 0;
+                JS_FreeValue(cctx.ctx, dis);
+                if (is_dis) continue;
+
+                const sync_r = qjsCallMethod0(cctx.ctx, sh, "_syncFromOwner");
+                JS_FreeValue(cctx.ctx, sync_r);
+
+                let txt = qjsGetStrProp(cctx.ctx, cctx.alloc, sh, "_cascadeCssText") ?? "";
+                if (txt.len == 0) {
+                    const load_r = qjsCallMethod0(cctx.ctx, sh, "_loadLinkSheet");
+                    JS_FreeValue(cctx.ctx, load_r);
+                    txt = qjsGetStrProp(cctx.ctx, cctx.alloc, sh, "_cascadeCssText") ?? "";
+                }
+                if (txt.len == 0) {
+                    txt = qjsGetStrProp(cctx.ctx, cctx.alloc, sh, "_preloadedCssText") ?? "";
+                }
+                if (txt.len == 0) {
+                    txt = ccSerializeSheetCssRules(cctx.ctx, cctx.alloc, sh);
+                }
+                if (txt.len == 0) continue;
+
+                let sh_href = qjsGetStrProp(cctx.ctx, cctx.alloc, sh, "href") ?? "";
+                if (sh_href.len == 0) {
+                    sh_href = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "href") ?? "";
+                }
+                const ns_map = newNsMap(cctx, &data);
+                ns_map.sheet_href = sh_href;
+                walkCascadeBlock(cctx, &data, &ws, txt, 1.0e9, "", ns_map);
+                continue;
+            }
             let txt: []const u8 = "";
             const sh = JS_GetPropertyStr(cctx.ctx, st_el, "_sheet");
             defer JS_FreeValue(cctx.ctx, sh);
             if (qjsIsValidObj(sh)) {
+                const dis = JS_GetPropertyStr(cctx.ctx, sh, "disabled");
+                const is_dis = !qjsIsNullOrUndef(dis) && JS_ToBool(cctx.ctx, dis) > 0;
+                JS_FreeValue(cctx.ctx, dis);
+                if (is_dis) continue;
                 const mut_v = JS_GetPropertyStr(cctx.ctx, sh, "_hasCssomMutation");
                 const has_mut = !qjsIsNullOrUndef(mut_v) && JS_ToBool(cctx.ctx, mut_v) > 0;
                 JS_FreeValue(cctx.ctx, mut_v);
@@ -2136,6 +2417,7 @@ fn findWinningDeclFiltered(
                     seq: dd.seq,
                     spec: sp,
                     from_shorthand: "",
+                    sheet_href: r.ns_map.sheet_href,
                 }) catch {};
             }
         }
@@ -2157,6 +2439,7 @@ fn findWinningDeclFiltered(
                         seq: sh_d.seq,
                         spec: sp,
                         from_shorthand: sh_name,
+                        sheet_href: r.ns_map.sheet_href,
                     }) catch {};
                 }
             }
@@ -3807,15 +4090,17 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
         let win_has_var = false;
         let win_has_if = false;
         let win_has_attr = false;
+        let win_has_fn = false;
         if (w := win_opt) {
             win_has_if = ccHasIfCall(w.value);
             win_has_attr = ccHasAttrCall(w.value);
+            win_has_fn = ccHasDashedFnCall(w.value);
             win_has_var = hasVarOrEnvCall(w.value);
             const wlow = ccToLowerAlloc(alloc, ccTrim(w.value));
             win_special = win_has_var || isWideKw(wlow);
         }
 
-        if ((win_has_if || win_has_attr) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s)))) {
+        if ((win_has_if || win_has_attr || win_has_fn) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s) || ccHasDashedFnCall(val_s)))) {
             return JS_DupValue(ctx, val_js);
         }
 
@@ -3874,7 +4159,7 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
     const win_opt = findWinningDecl(cctx, el, prop, &cascade, 2.0e9, 2000000000, &empty_skip);
 
     if (win := win_opt) {
-        if ((ccHasIfCall(win.value) || ccHasAttrCall(win.value)) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s)))) {
+        if ((ccHasIfCall(win.value) || ccHasAttrCall(win.value) || ccHasDashedFnCall(win.value)) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s) || ccHasDashedFnCall(val_s)))) {
             return JS_DupValue(ctx, val_js);
         }
         const wlow = ccToLowerAlloc(alloc, ccTrim(win.value));
@@ -3911,7 +4196,11 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
                     qjsCallGlobalBoolStr2(ctx, g_obj, "__capsurf_isValidCssValue", prop, val_s)) {
                     return JS_DupValue(ctx, val_js);
                 }
-                return jsNewString(ctx, resolved);
+                if (val_is_str && val_s.len > 0 && !hasVarOrEnvCall(val_s) && ccHasAbsHttpUrlCall(val_s) && ccHasRelativeUrlCall(resolved)) {
+                    return JS_DupValue(ctx, val_js);
+                }
+                const resolved_urls = ccResolveCssUrlsIfNeeded(cctx, el, resolved, win.sheet_href);
+                return jsNewString(ctx, resolved_urls);
             }
             if (init_v := getStdInitialValue(prop)) {
                 return jsNewString(ctx, init_v);
@@ -3936,12 +4225,13 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
             return jsNewString(ctx, "");
         }
         const out = out_opt.?;
-        if (!qjsCallGlobalBoolStr2(ctx, g_obj, "__capsurf_isValidCssValue", prop, out)) {
+        const out_urls = ccResolveCssUrlsIfNeeded(cctx, el, out, if (w := win_opt) w.sheet_href else "");
+        if (!qjsCallGlobalBoolStr2(ctx, g_obj, "__capsurf_isValidCssValue", prop, out_urls)) {
             if (init_v := getStdInitialValue(prop)) {
                 return jsNewString(ctx, init_v);
             }
         }
-        return jsNewString(ctx, out);
+        return jsNewString(ctx, out_urls);
     }
 
     return JS_DupValue(ctx, val_js);

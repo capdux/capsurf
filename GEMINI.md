@@ -685,3 +685,6 @@
     - **5–15 FAIL 目录轮动双轨提速 2 倍**：相比死磕已榨干的单一目录，将 2 路全新子智能体持续轮动投向 5–15 FAIL 的纯 JS / 同源 reftest 集群，单批均值跃升至 **+7.8 PASS/批**（Phase 1838 `+14`、Phase 1842 `+19`）。
     - **Python 解析 WPT JSONL 强制 `errors="replace"`**：WPT 子测试名偶含孤立 UTF-16 代理对，汇总脚本一律使用 `open(fn, encoding="utf-8", errors="replace")`，杜绝跑完 372 文件后解析崩溃。
     - **QuickJS-NG C-API 防编译返工**：① `JS_IsArray(val)` 为单参（严禁 `JS_IsArray(ctx, val)`）；② 给 `[]u8` 赋值严禁写 `x = opt ?? ""`（`""` 为 `[]const u8` 触发 const 丢弃），一律写 `if (v := opt) { x = v; }`。
+  - **92%+ 后期长尾加速铁律（2026-12-18 实测固化）**：
+    - **3 路严格文件隔离并发 + 10 秒冒烟前置门禁**：保持 **3 路**全新子智能体并行（1 路布局/渲染、1 路 CSS/CSSOM、1 路 DOM/WebAPI），各自独占不同 `.cp` 文件。增量编译后**先用 `WPT_THREADS=1` 跑 10 秒冒烟样本（30–50 个 PASS 样本，严禁用 `WPT_THREADS>1` 防多线程 Segfault）**；一旦发现回归立即秒级回退或定点隔离，**绝不浪费 3 分钟跑全目录扫描**。
+    - **双轨高回报靶单（拒绝零散微型目录）**：① 从 `test/stats.db` 按 `(subtests_total - subtests_passed) <= 2` 聚类导出「临门一脚」文件群（共 106 个），按缺失 API/属性根因批量收割；② 主攻 20–50 FAIL 同质大集群或跨目录共性引擎缺口，追求单批 ≥10 PASS。
