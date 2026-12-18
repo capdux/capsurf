@@ -516,3 +516,8 @@
 - `src/js/impl/editing_modelcontext_impl.cp`：补齐 `removeformat` 非候选块级祖先内联样式下推；完整实现 W3C `indent`（含 `uso` 越界防护）、`insertorderedlist` 与 `insertunorderedlist` → `removeformat.html` (**1832/1832 PASS**)、`indent.html` (**1035→1328/1329**, +293 仅差 1 项)、`insertorderedlist`/`insertunorderedlist` 4 切片合计 **+599 subtests**，0 回归。
 - `src/js/impl/window_css_rawmap_impl.cp`、`src/js/impl/window_css_rules_impl.cp`、`src/js/impl/window_css_gcs_impl.cp`：补齐 `color`/`min-color`/`max-color`/`monochrome`/`color-index` 媒体特征、跨 iframe `if(media(...))` 缓存键、`_attrTaintedProps` 跨 transition 保留及 `@container style(...)` 门禁 → `if-conditionals.html` (**203/203 PASS**)，0 回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,770 / 11,795 = 91.31%`**（`FAIL = 1,025`，`subtests PASS = 1,652,135`）。
+
+## Phase 1825 (2026-12-18) — `indent` 1329/1329 全绿 & `subgrid` +3 PASS (`73/99`) + `insert*list` 998/992 (+4 PASS, +296 subtests, 0 reg -> 10,774/11,795 = 91.34%)
+- `src/js/impl/editing_modelcontext_impl.cp`：绝杀 `indent.html` 唯一剩余的嵌套 `<ol>` 选区（**1329/1329 PASS**）；补齐 `performToggleList` 选区端点恢复、同类列表 Toggle-OFF 嵌套降级与异类列表转换 → `insertorderedlist?1-1000` (909→**998/1000**, +89)、`insertunorderedlist?1-1000` (907→**992/1000**, +85)、后续切片合计 +118 subtests，0 回归。
+- `src/layout/taffy_driver.cp`：实现命名网格线升序排序、Standalone 轴 `minmax(auto, <fixed>)` Pass 1 贡献钳制、父网格 `fr`/`repeat()` 与 `subgrid_cols` 确定宽度传播、不确定容器 `fr` 轨道 §11.7.1 扩展 → `contribution-size-flex-tracks-001`、`standalone-axis-size-004`、`standalone-axis-size-009`（+3 PASS，`subgrid` 70→73/99），全量 99 `subgrid` + 30 `alignment/abspos` 基线 0 回归。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,774 / 11,795 = 91.34%`**（`FAIL = 1,021`，`subtests PASS = 1,652,431`）。
