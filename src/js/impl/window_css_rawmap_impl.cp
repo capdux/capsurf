@@ -1006,22 +1006,139 @@ fn rwEvaluateMediaQuery(ctx: *JSContext, global_obj: JSValue, query: []const u8)
     return rwEvaluateMediaQueryOnWin(ctx, global_obj, norm_q);
 }
 
+fn rwParsePxCssValue(s_raw: []const u8): f64? {
+    const s = rwTrim(s_raw);
+    if (s.len > 2 && rwEqlIgnoreCase(s[s.len - 2 ..], "px")) {
+        const num_s = rwTrim(s[0 .. s.len - 2]);
+        const v = std.fmt.parseFloat(f64, num_s) catch return null;
+        if (std.math.isFinite(v) && v >= 0.0) return v;
+    }
+    return null;
+}
+
+fn rwGetIframeElementForWin(ctx: *JSContext, win: JSValue, doc: JSValue): JSValue {
+    if (rwIsValidObj(win)) {
+        const fe1 = rwGetPropStr(ctx, win, "_frameElement");
+        if (rwIsValidObj(fe1)) return fe1;
+        JS_FreeValue(ctx, fe1);
+        const fe2 = rwGetPropStr(ctx, win, "frameElement");
+        if (rwIsValidObj(fe2)) return fe2;
+        JS_FreeValue(ctx, fe2);
+    }
+    if (rwIsValidObj(doc)) {
+        const fe3 = rwGetPropStr(ctx, doc, "_iframeElement");
+        if (rwIsValidObj(fe3)) return fe3;
+        JS_FreeValue(ctx, fe3);
+    }
+    return jsNull();
+}
+
+fn rwGetIframeDimFromEl(ctx: *JSContext, alloc: std.mem.Allocator, fe: JSValue, prop: [*c]const u8, attr_name: []const u8, fallback: f64): f64 {
+    const st = rwGetPropStr(ctx, fe, "style");
+    defer JS_FreeValue(ctx, st);
+    if (rwIsValidObj(st)) {
+        if (sv := rwGetStrProp(ctx, alloc, st, prop)) {
+            if (px := rwParsePxCssValue(sv)) {
+                if (px > 0.0) return px;
+            }
+        }
+    }
+    if (pv := rwGetStrProp(ctx, alloc, fe, prop)) {
+        const p_trim = rwTrim(pv);
+        if (p_trim.len > 0) {
+            if (px := rwParsePxCssValue(p_trim)) {
+                if (px > 0.0) return px;
+            }
+            const pf = std.fmt.parseFloat(f64, p_trim) catch -1.0;
+            if (std.math.isFinite(pf) && pf > 0.0) return pf;
+        }
+    }
+    if (rwHasMethod(ctx, fe, "getAttribute")) {
+        if (av := rwGetAttribute(ctx, alloc, fe, attr_name)) {
+            const a_trim = rwTrim(av);
+            if (a_trim.len > 0) {
+                if (px := rwParsePxCssValue(a_trim)) {
+                    if (px > 0.0) return px;
+                }
+                const af = std.fmt.parseFloat(f64, a_trim) catch -1.0;
+                if (std.math.isFinite(af) && af > 0.0) return af;
+            }
+        }
+    }
+    return fallback;
+}
+
+fn rwHasJsOnlyMediaFeature(q: []const u8): bool {
+    const js_feats: [11][]const u8 = [
+        "device-", "resolution", "aspect-ratio", "prefers-", "hover",
+        "em", "display-mode", "display-state", "dynamic-range",
+        "forced-colors", "inverted-colors",
+    ];
+    for (jf of js_feats) {
+        if (rwIndexOfIgnoreCase(q, jf) != null) return true;
+    }
+    return false;
+}
+
 fn rwEvaluateMediaQueryForEl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, query: []const u8): bool {
     const norm_q = rwNormalizeColorMediaFeatures(alloc, query);
+    let target_win = global_obj;
+    let owned_win: JSValue = jsNull();
     if (rwIsValidObj(element)) {
         const doc = rwGetPropStr(ctx, element, "ownerDocument");
         defer JS_FreeValue(ctx, doc);
         if (rwIsValidObj(doc)) {
             const win = rwGetPropStr(ctx, doc, "defaultView");
-            defer JS_FreeValue(ctx, win);
             if (rwIsValidObj(win)) {
-                const mm = rwGetPropStr(ctx, win, "matchMedia");
-                const is_fn = JS_IsFunction(ctx, mm);
-                JS_FreeValue(ctx, mm);
-                if (is_fn) {
-                    return rwEvaluateMediaQueryOnWin(ctx, win, norm_q);
+                owned_win = win;
+                target_win = owned_win;
+            } else {
+                JS_FreeValue(ctx, win);
+            }
+        }
+    }
+    defer JS_FreeValue(ctx, owned_win);
+
+    const native_eval = rwGetPropStr(ctx, global_obj, "__capsurf_eval_media_query");
+    defer JS_FreeValue(ctx, native_eval);
+    if (JS_IsFunction(ctx, native_eval) && !rwHasJsOnlyMediaFeature(norm_q)) {
+        const dims = rwGetElementViewDims(ctx, global_obj, element);
+        let cur_media: []const u8 = "screen";
+        const em_v = rwGetPropStr(ctx, target_win, "__capsurf_emulated_media");
+        defer JS_FreeValue(ctx, em_v);
+        if (em_v.tag == JS_TAG_STRING) {
+            if (es := rwToAllocStr(ctx, alloc, em_v)) {
+                if (es.len > 0) cur_media = es;
+            }
+        } else {
+            const g_em = rwGetPropStr(ctx, global_obj, "__capsurf_emulated_media");
+            defer JS_FreeValue(ctx, g_em);
+            if (g_em.tag == JS_TAG_STRING) {
+                if (ges := rwToAllocStr(ctx, alloc, g_em)) {
+                    if (ges.len > 0) cur_media = ges;
                 }
             }
+        }
+        const j_q = jsNewString(ctx, norm_q);
+        const j_m = jsNewString(ctx, cur_media);
+        defer JS_FreeValue(ctx, j_q);
+        defer JS_FreeValue(ctx, j_m);
+        let args: [4]JSValue = [j_q, jsFloat(dims.vw), jsFloat(dims.vh), j_m];
+        const res = JS_Call(ctx, native_eval, global_obj, 4, unsafe { @ptrCast(&args[0]) });
+        defer JS_FreeValue(ctx, res);
+        if (jsIsException(res)) {
+            rwClearEx(ctx);
+        } else if (res.tag == JS_TAG_BOOL) {
+            return JS_ToBool(ctx, res) > 0;
+        }
+    }
+
+    if (rwIsValidObj(owned_win)) {
+        const mm = rwGetPropStr(ctx, owned_win, "matchMedia");
+        const is_fn = JS_IsFunction(ctx, mm);
+        JS_FreeValue(ctx, mm);
+        if (is_fn) {
+            return rwEvaluateMediaQueryOnWin(ctx, owned_win, norm_q);
         }
     }
     return rwEvaluateMediaQueryOnWin(ctx, global_obj, norm_q);
@@ -1035,10 +1152,11 @@ struct RwVpDims {
 fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue): RwVpDims {
     let target = global_obj;
     let owned_win: JSValue = jsNull();
+    let owned_doc: JSValue = jsNull();
     if (rwIsValidObj(element)) {
         const doc = rwGetPropStr(ctx, element, "ownerDocument");
-        defer JS_FreeValue(ctx, doc);
         if (rwIsValidObj(doc)) {
+            owned_doc = doc;
             const win = rwGetPropStr(ctx, doc, "defaultView");
             if (rwIsValidObj(win)) {
                 owned_win = win;
@@ -1046,11 +1164,25 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
             } else {
                 JS_FreeValue(ctx, win);
             }
+        } else {
+            JS_FreeValue(ctx, doc);
         }
     }
     defer JS_FreeValue(ctx, owned_win);
-    const vw = rwGetFloatProp(ctx, target, "innerWidth", 0.0);
-    const vh = rwGetFloatProp(ctx, target, "innerHeight", 0.0);
+    defer JS_FreeValue(ctx, owned_doc);
+    let vw = rwGetFloatProp(ctx, target, "innerWidth", 0.0);
+    let vh = rwGetFloatProp(ctx, target, "innerHeight", 0.0);
+    if (rwIsValidObj(owned_win) || rwIsValidObj(owned_doc)) {
+        const fe = rwGetIframeElementForWin(ctx, owned_win, owned_doc);
+        defer JS_FreeValue(ctx, fe);
+        if (rwIsValidObj(fe)) {
+            let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+            defer arena_inst.deinit();
+            const tmp_alloc = arena_inst.allocator();
+            vw = rwGetIframeDimFromEl(ctx, tmp_alloc, fe, "width", "width", if (vw > 0.0) vw else 300.0);
+            vh = rwGetIframeDimFromEl(ctx, tmp_alloc, fe, "height", "height", if (vh > 0.0) vh else 150.0);
+        }
+    }
     return RwVpDims{ vw: vw, vh: vh };
 }
 
@@ -3214,6 +3346,7 @@ const VarResolverState = struct {
     track_visited: bool,
     visited_custom_for_prop: std.ArrayListUnmanaged(VisitedCustomProp),
     attr_tainted_custom: std.StringHashMapUnmanaged(u8),
+    font_rel_custom: std.StringHashMapUnmanaged(u8),
     funcs_loaded: bool,
     funcs: std.StringHashMapUnmanaged(RwCssFuncDef),
     func_frames: std.ArrayListUnmanaged(RwFuncStackFrame),
@@ -6254,6 +6387,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         track_visited: false,
         visited_custom_for_prop: .empty,
         attr_tainted_custom: .empty,
+        font_rel_custom: .empty,
         funcs_loaded: false,
         funcs: .empty,
         func_frames: .empty,
@@ -6271,6 +6405,20 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                 const ts = rwToStringOrEmpty(ctx, alloc, tv);
                 JS_FreeValue(ctx, tv);
                 if (ts.len > 0) st.attr_tainted_custom.put(alloc, ts, 1) catch {};
+            }
+        }
+    }
+    {
+        const fr_props = rwGetPropStr(ctx, computed_map, "_fontRelCustomProps");
+        defer JS_FreeValue(ctx, fr_props);
+        if (JS_IsArray(fr_props)) {
+            const flen = rwGetArrayLen(ctx, fr_props);
+            let fi: u32 = 0;
+            while (fi < flen) : (fi += 1) {
+                const fv = JS_GetPropertyUint32(ctx, fr_props, fi);
+                const fs = rwToStringOrEmpty(ctx, alloc, fv);
+                JS_FreeValue(ctx, fv);
+                if (fs.len > 0) st.font_rel_custom.put(alloc, fs, 1) catch {};
             }
         }
     }
@@ -6460,7 +6608,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                         if (rwIsValidObj(reg)) {
                             const syn = rwGetStrProp(ctx, alloc, reg, "syntax") ?? "*";
                             if (rwIndexOfIgnoreCase(syn, "<length>") != null || rwIndexOfIgnoreCase(syn, "<length-percentage>") != null || rwIndexOf(syn, "*") != null) {
-                                if (rwHasFontRelativeUnit(vc.val)) {
+                                if (rwHasFontRelativeUnit(vc.val) || st.font_rel_custom.contains(vc.name)) {
                                     invalid = true;
                                     break;
                                 }
@@ -7383,6 +7531,7 @@ fn rwVisitScopedRules(
                                 track_visited: false,
                                 visited_custom_for_prop: .empty,
                                 attr_tainted_custom: .empty,
+                                font_rel_custom: .empty,
                                 funcs_loaded: false,
                                 funcs: .empty,
                                 func_frames: .empty,
@@ -7927,6 +8076,170 @@ fn collectElementOwnDeclarationsImpl(
         const j_ua = jsNewString(ctx, ua_css);
         rwParseCssRulesInto(ctx, global_obj, element, j_ua, target_map, normalized_pseudo, "important");
         JS_FreeValue(ctx, j_ua);
+    }
+    rwCollectFontRelCustomProps(ctx, global_obj, alloc, element, sheet_texts, normalized_pseudo, target_map);
+}
+
+fn rwScanDeclsForFontRelCustomProps(alloc: std.mem.Allocator, decl_text: []const u8, out_map: *std.StringHashMapUnmanaged(bool)) {
+    let i: usize = 0;
+    let d_start: usize = 0;
+    let p_depth: i32 = 0;
+    let in_q: u8 = 0;
+    while (i <= decl_text.len) : (i += 1) {
+        const at_end = i == decl_text.len;
+        if (!at_end) {
+            const ch = decl_text[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < decl_text.len) {
+                    i += 1;
+                } else if (ch == in_q) {
+                    in_q = 0;
+                }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') {
+                in_q = ch;
+                continue;
+            }
+            if (ch == '(') { p_depth += 1; continue; }
+            if (ch == ')') { if (p_depth > 0) p_depth -= 1; continue; }
+            if (ch != ';' || p_depth != 0) continue;
+        }
+        const decl = rwTrim(decl_text[d_start..i]);
+        d_start = i + 1;
+        if (decl.len == 0) continue;
+        if (rwStartsWith(decl, "--")) {
+            if (c_idx := std.mem.indexOfScalar(u8, decl, ':')) {
+                const prop_name = rwTrim(decl[0..c_idx]);
+                if (prop_name.len > 2) {
+                    let val_s = rwTrim(decl[c_idx + 1 ..]);
+                    if (rwEndsWithIgnoreCase(val_s, "!important")) {
+                        val_s = rwTrim(val_s[0 .. val_s.len - 10]);
+                    }
+                    out_map.put(alloc, prop_name, rwHasFontRelativeUnit(val_s)) catch {};
+                }
+            }
+        }
+    }
+}
+
+fn rwScanRulesForFontRelCustomProps(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    alloc: std.mem.Allocator,
+    parse_fn: JSValue,
+    element: JSValue,
+    pseudo: []const u8,
+    rules_arr: JSValue,
+    out_map: *std.StringHashMapUnmanaged(bool),
+) {
+    if (!rwIsValidObj(rules_arr)) return;
+    const len = rwGetArrayLen(ctx, rules_arr);
+    let ri: u32 = 0;
+    while (ri < len) : (ri += 1) {
+        const r = JS_GetPropertyUint32(ctx, rules_arr, ri);
+        defer JS_FreeValue(ctx, r);
+        if (!rwIsValidObj(r)) continue;
+        const st_text = rwTrim(rwGetStrProp(ctx, alloc, r, "selectorText") ?? "");
+        const decl_text = rwGetStrProp(ctx, alloc, r, "declText") ?? "";
+        if (decl_text.len == 0) continue;
+        if (rwStartsWith(st_text, "@")) {
+            if (rwStartsWithIgnoreCase(st_text, "@media") ||
+                rwStartsWithIgnoreCase(st_text, "@supports") ||
+                rwStartsWithIgnoreCase(st_text, "@layer") ||
+                rwStartsWithIgnoreCase(st_text, "@container") ||
+                rwStartsWithIgnoreCase(st_text, "@scope"))
+            {
+                const j_sub = jsNewString(ctx, decl_text);
+                let args: [1]JSValue = [j_sub];
+                const sub_rules = JS_Call(ctx, parse_fn, global_obj, 1, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(ctx, j_sub);
+                if (jsIsException(sub_rules)) {
+                    rwClearEx(ctx);
+                } else {
+                    defer JS_FreeValue(ctx, sub_rules);
+                    rwScanRulesForFontRelCustomProps(ctx, global_obj, alloc, parse_fn, element, pseudo, sub_rules, out_map);
+                }
+            }
+            continue;
+        }
+        if (rwIndexOf(decl_text, "--") == null) continue;
+        let sels = rwSplitSelectorsTopLevel(alloc, st_text);
+        let matched = false;
+        for (sel of sels.items) {
+            if (rwMatchesSelector(ctx, global_obj, element, sel, pseudo)) {
+                matched = true;
+                break;
+            }
+        }
+        if (matched) {
+            rwScanDeclsForFontRelCustomProps(alloc, decl_text, out_map);
+        }
+    }
+}
+
+fn rwCollectFontRelCustomProps(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    alloc: std.mem.Allocator,
+    element: JSValue,
+    sheet_texts: JSValue,
+    pseudo: []const u8,
+    target_map: JSValue,
+) {
+    if (!rwMapHas(ctx, target_map, "font-size")) return;
+    const fs_v = rwMapGet(ctx, target_map, "font-size");
+    defer JS_FreeValue(ctx, fs_v);
+    if (fs_v.tag != JS_TAG_STRING) return;
+    const fs_s = rwToAllocStr(ctx, alloc, fs_v) ?? "";
+    if (!rwHasVarOrEnvCall(fs_s)) return;
+
+    let font_rel_map: std.StringHashMapUnmanaged(bool) = .empty;
+    const parse_fn = rwGetPropStr(ctx, global_obj, "splitStylesheetRules");
+    defer JS_FreeValue(ctx, parse_fn);
+    if (JS_IsFunction(ctx, parse_fn) && JS_IsArray(sheet_texts)) {
+        const slen = rwGetArrayLen(ctx, sheet_texts);
+        let si: u32 = 0;
+        while (si < slen) : (si += 1) {
+            const sv = JS_GetPropertyUint32(ctx, sheet_texts, si);
+            const txt = if (sv.tag == JS_TAG_STRING) (rwToAllocStr(ctx, alloc, sv) ?? "") else "";
+            JS_FreeValue(ctx, sv);
+            if (txt.len == 0 || rwIndexOf(txt, "--") == null || !rwHasFontRelativeUnit(txt)) continue;
+            const clean_txt = rwStripCssComments(alloc, txt);
+            const j_ct = jsNewString(ctx, clean_txt);
+            let args: [1]JSValue = [j_ct];
+            const rules = JS_Call(ctx, parse_fn, global_obj, 1, unsafe { @ptrCast(&args[0]) });
+            JS_FreeValue(ctx, j_ct);
+            if (jsIsException(rules)) {
+                rwClearEx(ctx);
+            } else {
+                defer JS_FreeValue(ctx, rules);
+                rwScanRulesForFontRelCustomProps(ctx, global_obj, alloc, parse_fn, element, pseudo, rules, &font_rel_map);
+            }
+        }
+    }
+    if (pseudo.len == 0 && rwIsValidObj(element) && rwHasMethod(ctx, element, "getAttribute")) {
+        const inline_txt = rwGetInlineStyleText(ctx, alloc, element);
+        if (inline_txt.len > 0 && rwIndexOf(inline_txt, "--") != null && rwHasFontRelativeUnit(inline_txt)) {
+            rwScanDeclsForFontRelCustomProps(alloc, inline_txt, &font_rel_map);
+        }
+    }
+    if (font_rel_map.count() > 0) {
+        const arr = JS_NewArray(ctx);
+        let ai: u32 = 0;
+        let it = font_rel_map.iterator();
+        while (entry := it.next()) {
+            if (entry.value_ptr.*) {
+                const j_k = jsNewString(ctx, entry.key_ptr.*);
+                rwArrayPush(ctx, arr, &ai, j_k);
+                JS_FreeValue(ctx, j_k);
+            }
+        }
+        if (ai > 0) {
+            * = JS_SetPropertyStr(ctx, target_map, "_fontRelCustomProps", arr);
+        } else {
+            JS_FreeValue(ctx, arr);
+        }
     }
 }
 
@@ -8639,6 +8952,11 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                     if (JS_IsArray(f_taint)) {
                         * = JS_SetPropertyStr(ctx, cloned, "_attrTaintedProps", JS_DupValue(ctx, f_taint));
                     }
+                    const f_fr = rwGetPropStr(ctx, f_cache, "fontRelCustomProps");
+                    defer JS_FreeValue(ctx, f_fr);
+                    if (JS_IsArray(f_fr)) {
+                        * = JS_SetPropertyStr(ctx, cloned, "_fontRelCustomProps", JS_DupValue(ctx, f_fr));
+                    }
                     const f_cmw = rwGetPropStr(ctx, f_cache, "calcMixWidth");
                     if (JS_ToBool(ctx, f_cmw) > 0) {
                         * = JS_SetPropertyStr(ctx, cloned, "_calcMixWidth", jsBool(true));
@@ -9286,6 +9604,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, computed_map, "_element", JS_DupValue(ctx, element));
     }
     resolveVarsInMapImpl(ctx, global_obj, alloc, computed_map);
+    rwDeletePropStr(ctx, computed_map, "_fontRelCustomProps");
     rwDeletePropStr(ctx, computed_map, "_element");
     rwDeletePropStr(ctx, computed_map, "_inheritedSnap");
     rwDeletePropStr(ctx, computed_map, "_prevLayerSnap");
@@ -9485,6 +9804,11 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             JS_FreeValue(ctx, c_taint);
             break :blk_ft jsNull();
         };
+        const c_fr = rwGetPropStr(ctx, computed_map, "_fontRelCustomProps");
+        const full_fr = if (JS_IsArray(c_fr)) c_fr else blk_fr: {
+            JS_FreeValue(ctx, c_fr);
+            break :blk_fr jsNull();
+        };
         const c_cmw = rwGetPropStr(ctx, computed_map, "_calcMixWidth");
         const has_cmw = JS_ToBool(ctx, c_cmw) > 0;
         JS_FreeValue(ctx, c_cmw);
@@ -9507,6 +9831,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
         * = JS_SetPropertyStr(ctx, f_obj, "impKeys", full_imp);
         * = JS_SetPropertyStr(ctx, f_obj, "varTemplates", full_tpl);
         * = JS_SetPropertyStr(ctx, f_obj, "attrTaintedProps", full_taint);
+        * = JS_SetPropertyStr(ctx, f_obj, "fontRelCustomProps", full_fr);
         * = JS_SetPropertyStr(ctx, f_obj, "calcMixWidth", jsBool(has_cmw));
         * = JS_SetPropertyStr(ctx, f_obj, "attrResolvedWidth", jsBool(has_arw));
         const f_lvh_save = rwGetPropStr(ctx, computed_map, "_linkVarSheetHref");
@@ -9546,6 +9871,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
     const computed_map = if (argc >= 1) unsafe { argv[0] } else jsNull();
     resolveVarsInMapImpl(ctx, global_obj, alloc, computed_map);
     rwDeletePropStr(ctx, computed_map, "_attrTaintedProps");
+    rwDeletePropStr(ctx, computed_map, "_fontRelCustomProps");
     return jsUndefined();
 }
 

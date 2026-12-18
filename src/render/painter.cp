@@ -8291,10 +8291,26 @@ fn paintNodeRecursive(
 
         const cw_u = @as(usize, off_canvas.width);
         const ch_u = @as(usize, off_canvas.height);
-        let cy: usize = 0;
-        while (cy < ch_u) : (cy += 1) {
-            let cx: usize = 0;
-            while (cx < cw_u) : (cx += 1) {
+        const comp_clip: ClipRect? = if (style.position == CssPosition.Fixed)
+            null
+        else if (style.position == CssPosition.Absolute)
+            abs_clip
+        else
+            clip;
+        let y_start: usize = 0;
+        let y_end: usize = ch_u;
+        let x_start: usize = 0;
+        let x_end: usize = cw_u;
+        if (cc := comp_clip) {
+            if (cc.x0 > 0) x_start = @min(cw_u, @as(usize, @intCast(cc.x0)));
+            if (cc.y0 > 0) y_start = @min(ch_u, @as(usize, @intCast(cc.y0)));
+            x_end = if (cc.x1 <= 0) 0 else @min(cw_u, @as(usize, @intCast(cc.x1)));
+            y_end = if (cc.y1 <= 0) 0 else @min(ch_u, @as(usize, @intCast(cc.y1)));
+        }
+        let cy: usize = y_start;
+        while (cy < y_end) : (cy += 1) {
+            let cx: usize = x_start;
+            while (cx < x_end) : (cx += 1) {
                 const idx = (cy * cw_u + cx) * 4;
                 const oa = off_canvas.pixels[idx + 3];
                 if (oa == 0) continue;

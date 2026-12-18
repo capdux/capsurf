@@ -901,3 +901,11 @@
   - `src/layout/taffy_driver.cp`：`td_buildTaffySubtree` 传播 `parent_cb_w_indefinite`，在不定包含块宽度下对含百分比 `calc(...)` 回退 `auto`（`calc-width-block-intrinsic-1.html` & `calc-max-width-block-intrinsic-1.html` **1/1 PASS**）。
   - `src/css/cascade.cp`：新增 `g_cascade_current_lh_px` 并按 `font-size` -> `font` -> `line-height` 顺序重放后解析 `lh` 与 `background-size: 1lh`（`lh-unit-same-element-font-size-dependency.html` & `ic-unit-016.html` **1/1 PASS**）。
 - **验证**：11/11 全绿（1.18s），0 回归；`stats.db` 突破 **`11,083 / 11,795 = 94.0%`（`FAIL = 712`，Subtests PASS `1,652,856`）**。
+
+### Phase 1908 (2026-12-19)
+- **目标**：修复离屏模糊滤镜裁剪溢出、无上下文 `%` 媒体查询误匹配，以及 `if(media())`/循环依赖检测辅助逻辑。
+- **关键修复**：
+  - `src/render/painter.cp`：`paintNode` `needs_offscreen` 合成阶段按 `comp_clip` 裁剪，防止 `blur()` 阴影溢出 `overflow: hidden`（`blur-clip-stacking-context-001.html` **1/1 PASS**）。
+  - `src/css/cascade.cp`：`evalMediaPreludeWithMediaAndDpr` 对含 `%` 的解析失败媒体查询直接返回 `false`（`resolution-with-percentage-without-context.html` **1/1 PASS**）。
+  - `src/js/impl/window_css_rawmap_impl.cp`：补充 `iframe` 视口维度实时读取与 `rwCollectFontRelCustomProps` 收集。
+- **验证**：6/6 核心冒烟 PASS，0 回归；`stats.db` 升至 **`11,085 / 11,795 = 94.0%`（`FAIL = 710`，Subtests PASS `1,652,858`）**。

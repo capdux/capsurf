@@ -1060,3 +1060,11 @@
   - Tracked `parent_cb_w_indefinite` in `td_buildTaffySubtree` and fell back to `taffy.Dimension.auto()` when percentage-dependent `calc(...)` (`width`/`min-width`/`max-width`) has an indefinite containing-block width (`css/css-values/calc-width-block-intrinsic-1.html` & `calc-max-width-block-intrinsic-1.html` **0/1 → 1/1 PASS**).
 - `src/css/cascade.cp`:
   - Added `g_cascade_current_lh_px`, `lh`/`rlh` resolution against live `resolvedLineHeight()`/`g_cascade_root_lh_px`, `background-size` length parsing (`1lh`), and fast-path `font-size`/`font`/`line-height` dependency replay (`css/css-values/lh-unit-same-element-font-size-dependency.html` & `ic-unit-016.html` **1/1 PASS**).
+
+## Phase 1908 (2026-12-19)
+- `src/render/painter.cp`:
+  - Clipped `needs_offscreen` `off_canvas` composite loop to `comp_clip` (`position == Fixed ? null : position == Absolute ? abs_clip : clip`) in `paintNode` (`css/filter-effects/blur-clip-stacking-context-001.html` **0/1 → 1/1 PASS**).
+- `src/css/cascade.cp`:
+  - Returned `false` in `StyleSheet.evalMediaPreludeWithMediaAndDpr` when a failed-parse `@media` condition contains `%` without context (`css/css-values/resolution-with-percentage-without-context.html` **0/1 → 1/1 PASS**).
+- `src/js/impl/window_css_rawmap_impl.cp`:
+  - Added iframe viewport dimension lookup in `rwGetElementViewDims`/`rwEvaluateMediaQueryForEl` and `rwCollectFontRelCustomProps` tracking for `@property`-simplified font-relative custom properties.

@@ -15798,6 +15798,9 @@ pub struct StyleSheet {
             };
             return mql.evaluate(env);
         }
+        if (std.mem.indexOfScalar(u8, cond, '%') != null) {
+            return false;
+        }
         if (std.mem.indexOf(u8, cond, "aspect-ratio") != null ||
             std.mem.indexOf(u8, cond, "device-pixel-ratio") != null ||
             std.mem.indexOf(u8, cond, "resolution") != null)
