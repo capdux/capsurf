@@ -285,6 +285,74 @@ fn getNowMsForObserver(ctx: *JSContext, obs_val: JSValue): f64 {
     return getNowMs(ctx);
 }
 
+fn getPerfTimeOrigin(ctx: *JSContext, win_obj: JSValue): f64? {
+    if (!isJsObject(win_obj)) return null;
+    const perf = JS_GetPropertyStr(ctx, win_obj, "performance");
+    if (jsIsException(perf)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, perf);
+    if (!isJsObject(perf)) return null;
+    const to_v = JS_GetPropertyStr(ctx, perf, "timeOrigin");
+    if (jsIsException(to_v)) {
+        clearPendingException(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, to_v);
+    if (jsIsUndefined(to_v) || jsIsNull(to_v)) return null;
+    const v = toFiniteFloat(ctx, to_v, std.math.nan(f64));
+    if (std.math.isNan(v)) return null;
+    return v;
+}
+
+fn getNowMsForObserverFromFrame(ctx: *JSContext, obs_val: JSValue, frame_top_now: f64, has_top_origin: bool, top_origin: f64): f64 {
+    if (isJsObject(obs_val)) {
+        const ow = JS_GetPropertyStr(ctx, obs_val, "__capsurf_ownerWindow");
+        if (!jsIsException(ow) && isJsObject(ow)) {
+            defer JS_FreeValue(ctx, ow);
+            const perf = JS_GetPropertyStr(ctx, ow, "performance");
+            if (!jsIsException(perf) && isJsObject(perf)) {
+                defer JS_FreeValue(ctx, perf);
+                const sp_v = JS_GetPropertyStr(ctx, perf, "__capsurf_startPerfNow");
+                if (!jsIsException(sp_v)) {
+                    defer JS_FreeValue(ctx, sp_v);
+                    if (!jsIsUndefined(sp_v) && !jsIsNull(sp_v)) {
+                        const sp = toFiniteFloat(ctx, sp_v, std.math.nan(f64));
+                        if (!std.math.isNan(sp)) {
+                            const diff = frame_top_now - sp;
+                            return if (diff > 0.0) diff else 0.0;
+                        }
+                    }
+                } else {
+                    clearPendingException(ctx);
+                }
+                if (has_top_origin) {
+                    const ow_to_v = JS_GetPropertyStr(ctx, perf, "timeOrigin");
+                    if (!jsIsException(ow_to_v)) {
+                        defer JS_FreeValue(ctx, ow_to_v);
+                        if (!jsIsUndefined(ow_to_v) && !jsIsNull(ow_to_v)) {
+                            const ow_to = toFiniteFloat(ctx, ow_to_v, std.math.nan(f64));
+                            if (!std.math.isNan(ow_to)) {
+                                const diff = frame_top_now - (ow_to - top_origin);
+                                return if (diff > 0.0) diff else 0.0;
+                            }
+                        }
+                    } else {
+                        clearPendingException(ctx);
+                    }
+                }
+            } else {
+                if (jsIsException(perf)) clearPendingException(ctx) else JS_FreeValue(ctx, perf);
+            }
+            return getNowMsForObserver(ctx, obs_val);
+        } else {
+            if (jsIsException(ow)) clearPendingException(ctx) else JS_FreeValue(ctx, ow);
+        }
+    }
+    return frame_top_now;
+}
+
 fn reportObserverError(ctx: *JSContext, callback: JSValue, err_val: JSValue) {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -296,17 +364,23 @@ fn reportObserverError(ctx: *JSContext, callback: JSValue, err_val: JSValue) {
             target_win = direct_realm;
         } else {
             if (jsIsException(direct_realm)) clearPendingException(ctx) else JS_FreeValue(ctx, direct_realm);
-            const getter = JS_GetPropertyStr(ctx, global, "__capsurf_getCallbackRealm");
-            if (!jsIsException(getter) && JS_IsFunction(ctx, getter)) {
-                let gargs: [1]JSValue = [callback];
-                const rwin = unsafe { JS_Call(ctx, getter, global, 1, @ptrCast(&gargs)) };
-                if (!jsIsException(rwin) && isJsObject(rwin)) {
-                    target_win = rwin;
-                } else {
-                    if (jsIsException(rwin)) clearPendingException(ctx) else JS_FreeValue(ctx, rwin);
+            const wpt_realm = JS_GetPropertyStr(ctx, callback, "__capsurfWptRealmWin");
+            if (!jsIsException(wpt_realm) && isJsObject(wpt_realm)) {
+                target_win = wpt_realm;
+            } else {
+                if (jsIsException(wpt_realm)) clearPendingException(ctx) else JS_FreeValue(ctx, wpt_realm);
+                const getter = JS_GetPropertyStr(ctx, global, "__capsurf_getCallbackRealm");
+                if (!jsIsException(getter) && JS_IsFunction(ctx, getter)) {
+                    let gargs: [1]JSValue = [callback];
+                    const rwin = unsafe { JS_Call(ctx, getter, global, 1, @ptrCast(&gargs)) };
+                    if (!jsIsException(rwin) && isJsObject(rwin)) {
+                        target_win = rwin;
+                    } else {
+                        if (jsIsException(rwin)) clearPendingException(ctx) else JS_FreeValue(ctx, rwin);
+                    }
                 }
+                if (jsIsException(getter)) clearPendingException(ctx) else JS_FreeValue(ctx, getter);
             }
-            if (jsIsException(getter)) clearPendingException(ctx) else JS_FreeValue(ctx, getter);
         }
     }
     defer JS_FreeValue(ctx, target_win);
@@ -3695,11 +3769,20 @@ pub fn flushIntersectionObserversForCtx(ctx: *JSContext) {
     }
     JS_FreeValue(ctx, arr);
 
+    const frame_top_now = getNowMs(ctx);
+    let has_top_origin = false;
+    let top_origin: f64 = 0.0;
+    if (to_v := getPerfTimeOrigin(ctx, global)) {
+        has_top_origin = true;
+        top_origin = to_v;
+    }
+
     for (obs_val of snapshot.items) {
         if (ptr := JS_GetOpaque(obs_val, g_io_class_id)) {
             const data = unsafe { @as(*IoData, @ptrCast(ptr)) };
             if (data.targets.items.len > 0) {
-                evaluateIntersectionObserver(ctx, obs_val, data);
+                const obs_now_ms = getNowMsForObserverFromFrame(ctx, obs_val, frame_top_now, has_top_origin, top_origin);
+                evaluateIntersectionObserverWithTime(ctx, obs_val, data, obs_now_ms);
             }
         }
     }
@@ -3707,8 +3790,13 @@ pub fn flushIntersectionObserversForCtx(ctx: *JSContext) {
 
 fn evaluateIntersectionObserver(ctx: *JSContext, obs_val: JSValue, data: *IoData) {
     if (data.targets.items.len == 0) return;
-
     const now_ms = getNowMsForObserver(ctx, obs_val);
+    evaluateIntersectionObserverWithTime(ctx, obs_val, data, now_ms);
+}
+
+fn evaluateIntersectionObserverWithTime(ctx: *JSContext, obs_val: JSValue, data: *IoData, now_ms: f64) {
+    if (data.targets.items.len == 0) return;
+
     if (data.delay > 0 && data.last_eval_ms > 0.0 && (now_ms - data.last_eval_ms) <= f64(data.delay)) {
         return;
     }

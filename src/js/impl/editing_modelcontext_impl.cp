@@ -820,6 +820,22 @@ fn mcParseValidOrigin(ctx: *JSContext, raw_val: JSValue, require_trustworthy: bo
     return origin_s;
 }
 
+fn mcIsAboutBlankOrSrcdoc(ctx: *JSContext, doc: JSValue): bool {
+    if (!jsIsObj(doc)) return false;
+    const alloc = std.heap.c_allocator;
+    if (u := getPropSliceString(ctx, doc, "URL", alloc)) {
+        defer alloc.free(u);
+        if (u.len == 0 || std.mem.eql(u8, u, "about:blank") || std.mem.eql(u8, u, "about:srcdoc")) return true;
+        return false;
+    }
+    if (u2 := getPropSliceString(ctx, doc, "documentURI", alloc)) {
+        defer alloc.free(u2);
+        if (u2.len == 0 || std.mem.eql(u8, u2, "about:blank") || std.mem.eql(u8, u2, "about:srcdoc")) return true;
+        return false;
+    }
+    return false;
+}
+
 fn mcGetDocOrigin(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator): ([]u8)? {
     const win = mcGetDocWindow(ctx, doc);
     defer JS_FreeValue(ctx, win);
@@ -839,16 +855,18 @@ fn mcGetDocOrigin(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator): ([]u
         if (is_os2) return alloc.dupe(u8, "null") catch null;
     }
 
+    const inherit_blank = jsIsObj(fe) && mcIsAboutBlankOrSrcdoc(ctx, doc);
+
     if (jsIsObj(win)) {
         if (s := getPropSliceString(ctx, win, "origin", alloc)) {
-            if (s.len > 0) return s;
+            if (s.len > 0 && !(inherit_blank && std.mem.eql(u8, s, "null"))) return s;
             alloc.free(s);
         }
         const loc = getPropCStr(ctx, win, "location");
         defer JS_FreeValue(ctx, loc);
         if (jsIsObj(loc)) {
             if (s := getPropSliceString(ctx, loc, "origin", alloc)) {
-                if (s.len > 0) return s;
+                if (s.len > 0 && !(inherit_blank && std.mem.eql(u8, s, "null"))) return s;
                 alloc.free(s);
             }
         }
@@ -858,9 +876,16 @@ fn mcGetDocOrigin(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator): ([]u
         defer JS_FreeValue(ctx, dloc);
         if (jsIsObj(dloc)) {
             if (s := getPropSliceString(ctx, dloc, "origin", alloc)) {
-                if (s.len > 0) return s;
+                if (s.len > 0 && !(inherit_blank && std.mem.eql(u8, s, "null"))) return s;
                 alloc.free(s);
             }
+        }
+    }
+    if (inherit_blank) {
+        const owner_doc = getPropCStr(ctx, fe, "ownerDocument");
+        defer JS_FreeValue(ctx, owner_doc);
+        if (jsIsObj(owner_doc) && !jsStrictEq(owner_doc, doc)) {
+            if (po := mcGetDocOrigin(ctx, owner_doc, alloc)) return po;
         }
     }
     const g = JS_GetGlobalObject(ctx);

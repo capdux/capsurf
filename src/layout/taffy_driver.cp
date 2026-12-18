@@ -1345,6 +1345,7 @@ fn td_expandRepeatTracksStr(
     avail_inner_opt: f32?,
     gap_px: f32,
     owned: *OwnedGridSlices,
+    force_expand_auto_fill: bool,
 ): ([]const u8)! {
     const has_bracket = std.mem.indexOfScalar(u8, raw, '[') != null;
     const first_rep = td_findRepeatCall(raw, 0);
@@ -1352,8 +1353,9 @@ fn td_expandRepeatTracksStr(
         return td_mergeAdjacentLineNameBlocks(allocator, raw, owned);
     }
 
-    // First pass: check if we even need expansion (only when `[` is present or repeat(N, ...) with `[`)
-    if (!has_bracket) {
+    // First pass: check if we even need expansion (only when `[` is present, or forced for
+    // definite-inset positioned `repeat(auto-fill, ...)` containers)
+    if (!has_bracket && !force_expand_auto_fill) {
         return raw;
     }
 
@@ -1441,7 +1443,7 @@ fn td_expandRepeatTracksStr(
                 if (n := std.fmt.parseInt(usize, cnt_str, 10) catch null) {
                     reps = @min(@max(n, 1), 64);
                     do_expand = true;
-                } else if (std.ascii.eqlIgnoreCase(cnt_str, "auto-fill") || std.ascii.eqlIgnoreCase(cnt_str, "auto-fit")) {
+                } else if (std.ascii.eqlIgnoreCase(cnt_str, "auto-fill") || (has_bracket && std.ascii.eqlIgnoreCase(cnt_str, "auto-fit"))) {
                     if (avail_inner := avail_inner_opt) {
                         const body_clean = td_stripLineNameBrackets(allocator, body, owned) catch body;
                         if (parsed_body := taffy.parseGridTemplateTracks(body_clean) catch null) {
@@ -2081,13 +2083,22 @@ fn td_injectGridTemplateTracks(
     let exp_col_tracks: usize = 0;
     let exp_row_tracks: usize = 0;
 
+    const oof_both_x = (style.position == .Absolute || style.position == .Fixed)
+        && style.size.width.isAuto()
+        && !style.inset.left.isAuto() && !style.inset.right.isAuto()
+        && avail_inner_w != null;
+    const oof_both_y = (style.position == .Absolute || style.position == .Fixed)
+        && style.size.height.isAuto()
+        && !style.inset.top.isAuto() && !style.inset.bottom.isAuto()
+        && avail_inner_h != null;
+
     const cv_opt = td_getComputedValues(ctx.styles, dom_node);
     if (cv := cv_opt) {
         const font_px: f32 = if (std.math.isFinite(cv.inherited_font.font_size_px) && cv.inherited_font.font_size_px > 0.0) cv.inherited_font.font_size_px else 16.0;
         const cols_raw = td_trimAscii(cv.grid_extra.grid_template_columns_raw);
         if (cols_raw.len > 0 && !td_eqlIgnoreCaseAscii(cols_raw, "none") && !td_startsWithSubgrid(cols_raw)) {
             const cols_res = td_resolveGridTrackUnits(ctx.allocator, cols_raw, font_px, &ctx.owned_grid) catch cols_raw;
-            const eff_cols = td_expandRepeatTracksStr(ctx.allocator, cols_res, avail_inner_w, col_gap_px, &ctx.owned_grid) catch cols_res;
+            const eff_cols = td_expandRepeatTracksStr(ctx.allocator, cols_res, avail_inner_w, col_gap_px, &ctx.owned_grid, oof_both_x && !td_containsAutoFitCall(cols_res)) catch cols_res;
             const parsed_cols = taffy.parseGridTemplateTracks(eff_cols) catch null;
             if (pc := parsed_cols) {
                 exp_col_tracks = pc.track_len;
@@ -2115,7 +2126,7 @@ fn td_injectGridTemplateTracks(
         const rows_raw = td_trimAscii(cv.grid_extra.grid_template_rows_raw);
         if (rows_raw.len > 0 && !td_eqlIgnoreCaseAscii(rows_raw, "none") && !td_startsWithSubgrid(rows_raw)) {
             const rows_res = td_resolveGridTrackUnits(ctx.allocator, rows_raw, font_px, &ctx.owned_grid) catch rows_raw;
-            const eff_rows = td_expandRepeatTracksStr(ctx.allocator, rows_res, avail_inner_h, row_gap_px, &ctx.owned_grid) catch rows_res;
+            const eff_rows = td_expandRepeatTracksStr(ctx.allocator, rows_res, avail_inner_h, row_gap_px, &ctx.owned_grid, oof_both_y && !td_containsAutoFitCall(rows_res)) catch rows_res;
             const parsed_rows = taffy.parseGridTemplateTracks(eff_rows) catch null;
             if (pr := parsed_rows) {
                 exp_row_tracks = pr.track_len;
@@ -3427,13 +3438,35 @@ fn td_applyReplacedMeasurement(
             && ((style.align_self == .Stretch)
                 || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch)));
 
+        // CSS Box Sizing §4.1: `box-sizing: border-box` only affects definite `width`/`height`,
+        // not `auto`. For text-like `<input>`, `measureFormControl` returns intrinsic content-box
+        // dimensions, so when synthesizing `size` for `auto` under `box-sizing: border-box` we must
+        // include resolved padding+border so outer dimensions match `content-box`.
+        const is_text_like_input = td_eqlIgnoreCaseAscii(tag, "input")
+            && !td_eqlIgnoreCaseAscii(input_type, "checkbox")
+            && !td_eqlIgnoreCaseAscii(input_type, "radio")
+            && !td_eqlIgnoreCaseAscii(input_type, "button")
+            && !td_eqlIgnoreCaseAscii(input_type, "submit")
+            && !td_eqlIgnoreCaseAscii(input_type, "reset")
+            && !td_eqlIgnoreCaseAscii(input_type, "image");
+        const fc_pb_w: f32 = if (is_text_like_input && style.box_sizing == .BorderBox)
+            (style.padding.left.resolveOrZero(parent_avail_w) + style.padding.right.resolveOrZero(parent_avail_w)
+                + style.border.left.resolveOrZero(parent_avail_w) + style.border.right.resolveOrZero(parent_avail_w))
+        else
+            0.0;
+        const fc_pb_h: f32 = if (is_text_like_input && style.box_sizing == .BorderBox)
+            (style.padding.top.resolveOrZero(parent_avail_w) + style.padding.bottom.resolveOrZero(parent_avail_w)
+                + style.border.top.resolveOrZero(parent_avail_w) + style.border.bottom.resolveOrZero(parent_avail_w))
+        else
+            0.0;
+
         if (style.size.width.isAuto()) {
             if (stretch_grid_w) {
                 if (style.min_size.width.isAuto() && final_w > 0.0) {
                     style.min_size.width = taffy.Dimension.length(final_w);
                 }
             } else {
-                style.size.width = taffy.Dimension.length(if (final_w > 0.0) final_w else 0.0);
+                style.size.width = taffy.Dimension.length((if (final_w > 0.0) final_w else 0.0) + fc_pb_w);
             }
         }
         if (style.size.height.isAuto()) {
@@ -3442,7 +3475,7 @@ fn td_applyReplacedMeasurement(
                     style.min_size.height = taffy.Dimension.length(final_h);
                 }
             } else {
-                style.size.height = taffy.Dimension.length(if (final_h > 0.0) final_h else 0.0);
+                style.size.height = taffy.Dimension.length((if (final_h > 0.0) final_h else 0.0) + fc_pb_h);
             }
         }
         // CSS Flexbox §4.5: Automatic minimum size for replaced form-control flex items
@@ -8348,6 +8381,29 @@ fn td_buildTaffySubtree(
         child_exp_row_lines = exp_lines.rows;
         child_col_names = style.grid_template_column_names;
         child_row_names = style.grid_template_row_names;
+        // CSS Grid §7.2.3.2: For a block-level `width: auto` grid container with `repeat(auto-fill|auto-fit)`
+        // and `max-width` exceeding the available space from its containing block, auto-repeat count
+        // must respect the actual available width (not an unreachable `max-width`).
+        if (!is_inline_grid && !node.style.position.isOutOfFlow()
+            && style.size.width.isAuto()
+            && td_hasAutoRepeatTrack(style.grid_template_columns)
+            && std.math.isFinite(parent_avail_w))
+        {
+            if (max_w_raw := style.max_size.width.resolve(parent_avail_w)) {
+                if (std.math.isFinite(max_w_raw)) {
+                    const mar_lr = style.margin.left.resolveOrZero(parent_avail_w) + style.margin.right.resolveOrZero(parent_avail_w);
+                    const pb_lr = style.padding.left.resolveOrZero(parent_avail_w) + style.padding.right.resolveOrZero(parent_avail_w)
+                        + style.border.left.resolveOrZero(parent_avail_w) + style.border.right.resolveOrZero(parent_avail_w);
+                    const avail_outer = @max(0.0, parent_avail_w - mar_lr);
+                    const avail_for_max = if (style.box_sizing == .BorderBox) avail_outer else @max(0.0, avail_outer - pb_lr);
+                    const min_w_floor = style.min_size.width.resolve(parent_avail_w) ?? 0.0;
+                    const clamped_max = @max(avail_for_max, min_w_floor);
+                    if (max_w_raw > clamped_max) {
+                        style.max_size.width = taffy.Dimension.length(clamped_max);
+                    }
+                }
+            }
+        }
         if (style.size.width.isAuto() && style.min_size.width.isAuto() && td_hasAutoRepeatTrack(style.grid_template_columns)) {
             if (ar := style.aspect_ratio) {
                 if (std.math.isFinite(ar) && ar > 0.0) {
@@ -9777,11 +9833,26 @@ fn td_buildTaffySubtree(
             // Include `position: fixed` boxes in `child_taffy_ids` (mirrored as `.Absolute` in
             // Taffy style) so Taffy excludes them from normal flow while still computing their
             // static position for `top`/`left`/`right`/`bottom: auto` during projection.
-            const c_is_collapsed_text = (c_node.kind == .Text
+            let c_is_collapsed_text = (c_node.kind == .Text
                 && (c_node.text_slice.len == 0
                     || (td_isWhitespaceOnly(c_node.text_slice)
                         && td_nodeIsCollapsibleWs(ctx, c_node)
-                        && (td_isAtIfcStart(ctx, child_id) || td_isAtIfcEnd(ctx, child_id) || td_prevInIfcEndsWithWhitespace(ctx, child_id)))));
+                        && (is_flex_or_grid || td_isAtIfcStart(ctx, child_id) || td_isAtIfcEnd(ctx, child_id) || td_prevInIfcEndsWithWhitespace(ctx, child_id)))));
+            if (!c_is_collapsed_text && is_flex_or_grid && c_node.is_anonymous && c_node.dom_node == NULL_NODE && c_node.first_child != NULL_BOX_ID) {
+                let all_coll_ws = true;
+                let ac_id = c_node.first_child;
+                while (ac_id != NULL_BOX_ID && @as(usize, ac_id) < ctx.box_tree.nodes.items.len) {
+                    const ac_node = &ctx.box_tree.nodes.items[@as(usize, ac_id)];
+                    if (!(ac_node.kind == .Text && (ac_node.text_slice.len == 0 || (td_isWhitespaceOnly(ac_node.text_slice) && td_nodeIsCollapsibleWs(ctx, ac_node))))) {
+                        all_coll_ws = false;
+                        break;
+                    }
+                    ac_id = ac_node.next_sibling;
+                }
+                if (all_coll_ws) {
+                    c_is_collapsed_text = true;
+                }
+            }
             if (!c_is_collapsed_text) {
                 const parent_ws = node.style.parley_style.white_space;
                 const preserves_nl = parent_ws == .Pre || parent_ws == .PreWrap || parent_ws == .PreLine;

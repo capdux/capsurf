@@ -3438,6 +3438,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\      var baseTimeOrigin = (basePerf && typeof basePerf.timeOrigin === "number") ? basePerf.timeOrigin : Date.now();
             \\      var framePerf = Object.create(basePerf || Object.prototype);
             \\      Object.defineProperty(framePerf, "timeOrigin", { value: baseTimeOrigin + startPerfNow, enumerable: true, configurable: true });
+            \\      Object.defineProperty(framePerf, "__capsurf_startPerfNow", { value: startPerfNow, enumerable: false, configurable: true });
             \\      framePerf.now = function now() {
             \\        var cur = (basePerf && typeof basePerf.now === "function") ? basePerf.now() : 0;
             \\        var diff = cur - startPerfNow;
@@ -4052,7 +4053,12 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  var frameScrollendTimer = null;
             \\  function FrameFunction() {
             \\    var fn = Function.apply(null, arguments);
-            \\    try { Object.defineProperty(fn, "__capsurf_realm", { value: contentWindow, configurable: true, writable: true }); } catch (e) {}
+            \\    if (typeof fn === "function") {
+            \\      try { Object.defineProperty(fn, "__capsurf_realm", { value: contentWindow, configurable: true, writable: true }); } catch (e) {}
+            \\      if (typeof g.__capsurf_setCallbackRealm === "function") {
+            \\        try { g.__capsurf_setCallbackRealm(fn, contentWindow); } catch (e2) {}
+            \\      }
+            \\    }
             \\    return fn;
             \\  }
             \\  FrameFunction.prototype = Function.prototype;

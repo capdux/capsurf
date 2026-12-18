@@ -688,6 +688,26 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      unreached_func: function(msg) {\n" ++
     "        return t.step_func(function() { assert_unreached(msg); });\n" ++
     "      },\n" ++
+    "      step_wait_func: function(cond, func, description, timeout, interval) {\n" ++
+    "        if (timeout === undefined) timeout = 3000;\n" ++
+    "        if (interval === undefined) interval = 50;\n" ++
+    "        var deadline = Date.now() + timeout;\n" ++
+    "        var test_this = t;\n" ++
+    "        function poll() {\n" ++
+    "          Promise.resolve().then(function() { return cond(); }).then(function(res) {\n" ++
+    "            if (res) { test_this.step(function() { if (func) func(); }); }\n" ++
+    "            else if (Date.now() >= deadline) { test_this.step(function() { assert_true(false, description || 'Timed out waiting on condition'); }); }\n" ++
+    "            else { setTimeout(poll, interval); }\n" ++
+    "          }, test_this.unreached_func('step_wait_func'));\n" ++
+    "        }\n" ++
+    "        poll();\n" ++
+    "      },\n" ++
+    "      step_wait_func_done: function(cond, func, description, timeout, interval) {\n" ++
+    "        t.step_wait_func(cond, function() { if (func) func(); t.done(); }, description, timeout, interval);\n" ++
+    "      },\n" ++
+    "      step_wait: function(cond, description, timeout, interval) {\n" ++
+    "        return new Promise(function(resolve) { t.step_wait_func(cond, resolve, description, timeout, interval); });\n" ++
+    "      },\n" ++
     "      done: function() {\n" ++
     "        if (t._done) return;\n" ++
     "        t._done = true;\n" ++
@@ -1149,13 +1169,25 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      })\n" ++
     "    );\n" ++
     "  }\n" ++
-    "  function promise_rejects_dom(testObj, type, promise, description) {\n" ++
+    "  function promise_rejects_dom(testObj, type, promiseOrCtor, descOrPromise, maybeDesc) {\n" ++
+    "    var ctor = null;\n" ++
+    "    var promise = promiseOrCtor;\n" ++
+    "    var description = descOrPromise;\n" ++
+    "    if (typeof promiseOrCtor === 'function') {\n" ++
+    "      ctor = promiseOrCtor;\n" ++
+    "      promise = descOrPromise;\n" ++
+    "      description = maybeDesc;\n" ++
+    "    }\n" ++
     "    return promise.then(\n" ++
     "      _wrapStep(testObj, function() {\n" ++
     "        _fail((description ? description + ': ' : '') + 'Should have rejected with ' + type);\n" ++
     "      }),\n" ++
     "      _wrapStep(testObj, function(e) {\n" ++
-    "        assert_throws_dom(type, function() { throw e; }, description);\n" ++
+    "        if (ctor) {\n" ++
+    "          assert_throws_dom(type, ctor, function() { throw e; }, description);\n" ++
+    "        } else {\n" ++
+    "          assert_throws_dom(type, function() { throw e; }, description);\n" ++
+    "        }\n" ++
     "      })\n" ++
     "    );\n" ++
     "  }\n" ++
