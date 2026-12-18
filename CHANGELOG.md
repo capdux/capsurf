@@ -567,3 +567,7 @@
 - `src/js/impl/element_core_impl.cp`：新增 `orig_set_attribute_ns`（配对 GC mark/finalizer），同步 `xml:lang` 的 XML 命名空间回原生 DOM → **`lang-xmllang-01.html` (1/1 PASS)**。
 - `src/eval/wpt_native_runner.cp`、`src/css/cascade.cp`：新增 `wptApplyContentLanguageFromHeaders` 规范过滤 `.headers` `Content-Language`（单值无逗号且不覆盖 `<meta>`）→ **`the-lang-attribute-003.html` (1/1 PASS)**；并接入动态 `__capsurf_form_value` 临时属性供 `<textarea dir="auto">` 首强方向计算。全量 146/146 `global-attributes/` 验收 0 回归（**143/146 = 97.9%**）。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,819 / 11,795 = 91.73%`**（`FAIL = 976`，`subtests PASS = 1,654,761`）。
+
+## Phase 1835 (2026-12-18) — `/css/cssom-view/` +5 PASS (`93/103 = 90.3%`) (+5 PASS, +21 subtests, 0 reg -> 10,824/11,795 = 91.77%, FAIL = 971)
+- `src/js/impl/window_lifecycle_doc_impl.cp`、`src/js/impl/window_tail_globals_impl.cp`：`scrollTo`/`scroll`/`scrollBy` 非法参数返回 rejected Promise；RTL `scrollLeft` 左侧滚动条与 `vertical-lr` 正轴上限；stuck `position: sticky` `scrollIntoView` 短路；`matchMedia` 规范序列化与 iframe 活跃 MQL rAF 变更事件 → **`element-scroll-arguments.html` (12/12)**、**`window-scroll-arguments.html` (12/12)**、**`offsetTopLeft-empty-inline-offset.html` (6/6)**、**`scrollIntoView-inline-image.html` (1/1)**、**`scrollIntoView-stuck.tentative.html` (1/1)**（+5 PASS），`matchMedia` 8/10 (+2)、`scrollLeftTop` 5/6 (+1)，0 新增回归。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,824 / 11,795 = 91.77%`**（`FAIL = 971`，`subtests PASS = 1,654,782`）。

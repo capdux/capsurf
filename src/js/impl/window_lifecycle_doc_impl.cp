@@ -1222,11 +1222,25 @@ fn wldApplyScrollTo(ctx: *JSContext, g: JSValue, raw_x: f64, raw_y: f64) {
     }
 }
 
+fn wldPromiseReject(ctx: *JSContext, g: JSValue, err_val: JSValue): JSValue {
+    const p_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Promise") };
+    defer JS_FreeValue(ctx, p_ctor);
+    const rej_fn = unsafe { JS_GetPropertyStr(ctx, p_ctor, "reject") };
+    defer JS_FreeValue(ctx, rej_fn);
+    if (!JS_IsFunction(ctx, rej_fn)) return jsException();
+    let args: [1]JSValue = [err_val];
+    return unsafe { JS_Call(ctx, rej_fn, p_ctor, 1, @ptrCast(&args[0])) };
+}
+
 @c fn qjs_wld_scroll_to(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    if (!wldValidateScrollArgs(ctx, argc, argv)) return jsException();
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    if (!wldValidateScrollArgs(ctx, argc, argv)) {
+        const exc = JS_GetException(ctx);
+        defer JS_FreeValue(ctx, exc);
+        return wldPromiseReject(ctx, g, exc);
+    }
     const cur_x = wldGetPropF64(ctx, g, "scrollX", 0.0);
     const cur_y = wldGetPropF64(ctx, g, "scrollY", 0.0);
     const xy = wldParseScrollXYWithDefaults(ctx, argc, argv, cur_x, cur_y);
@@ -1236,9 +1250,13 @@ fn wldApplyScrollTo(ctx: *JSContext, g: JSValue, raw_x: f64, raw_y: f64) {
 
 @c fn qjs_wld_scroll_by(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    if (!wldValidateScrollArgs(ctx, argc, argv)) return jsException();
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    if (!wldValidateScrollArgs(ctx, argc, argv)) {
+        const exc = JS_GetException(ctx);
+        defer JS_FreeValue(ctx, exc);
+        return wldPromiseReject(ctx, g, exc);
+    }
     const dxy = wldParseScrollXYWithDefaults(ctx, argc, argv, 0.0, 0.0);
     const cur_x = wldGetPropF64(ctx, g, "scrollX", 0.0);
     const cur_y = wldGetPropF64(ctx, g, "scrollY", 0.0);

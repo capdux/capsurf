@@ -427,3 +427,7 @@
 ### Phase 1834 (2026-12-18): `global-attributes` `143/146 (97.9%)` (`10,819/11,795 = 91.73%`, `FAIL = 976`)
 - **Global Attributes (`element_core_impl.cp`, `wpt_native_runner.cp`, `cascade.cp`)**：补齐 3 参 `orig_set_attribute_ns` 拿下 `lang-xmllang-01.html`，`wptApplyContentLanguageFromHeaders` 拿下 `the-lang-attribute-003.html`，全量 146/146 零回归。
 - **早止损**：Phase 1834B 导致 `multitest?1-1000` 超时且无 PASS 增益，已立即回退 `editing_modelcontext_impl.cp` 保持零回归，Phase 1835 起切入全新高杠杆目录 `/quirks/` 与 `/css/cssom-view/`。
+
+### Phase 1835 (2026-12-18): `/css/cssom-view/` `93/103 (90.3%)` (`10,824/11,795 = 91.77%`, `FAIL = 971`)
+- **CSSOM-View (`window_lifecycle_doc_impl.cp`, `window_tail_globals_impl.cp`)**：`scrollTo`/`scrollBy` 非法参数 Promise 拒绝、stuck `sticky` `scrollIntoView` 短路、RTL `scrollLeft` 与 `matchMedia` 序列化，拿下 `/css/cssom-view/` +5 PASS (+21 subtests)，0 新增回归。
+- **早止损**：Phase 1835B (`cascade.cp` + `taffy_driver.cp`) 引入 7 处 `/quirks/` 回归，已整批回退保持 `main` 全程零新增回归。
