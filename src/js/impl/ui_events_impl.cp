@@ -508,6 +508,8 @@ struct MouseEventData {
     shift_key: bool,
     alt_key: bool,
     meta_key: bool,
+    modifier_alt_graph: bool,
+    modifier_caps_lock: bool,
     related_target: JSValue,
 }
 
@@ -541,6 +543,8 @@ fn initMouseEventData(ctx: *JSContext, m: *MouseEventData, opts: JSValue, ok: *b
     m.shift_key = readPropBool(ctx, opts, "shiftKey", ok);
     m.alt_key = readPropBool(ctx, opts, "altKey", ok);
     m.meta_key = readPropBool(ctx, opts, "metaKey", ok);
+    m.modifier_alt_graph = readPropBool(ctx, opts, "modifierAltGraph", ok);
+    m.modifier_caps_lock = readPropBool(ctx, opts, "modifierCapsLock", ok);
     m.related_target = readPropOrNull(ctx, opts, "relatedTarget", ok);
 
     if (opts.tag == JS_TAG_OBJECT) {
@@ -900,7 +904,7 @@ fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, i
     return JS_DupValue(ctx, d.related_target);
 }
 
-fn checkModifierName(ctx: *JSContext, name_val: JSValue, alt: bool, ctrl: bool, shift: bool, meta: bool): bool {
+fn checkModifierName(ctx: *JSContext, name_val: JSValue, alt: bool, ctrl: bool, shift: bool, meta: bool, alt_graph: bool, caps_lock: bool): bool {
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, name_val, 0);
     if (ptr == null) return false;
@@ -910,6 +914,8 @@ fn checkModifierName(ctx: *JSContext, name_val: JSValue, alt: bool, ctrl: bool, 
     if (std.mem.eql(u8, s, "Control")) return ctrl;
     if (std.mem.eql(u8, s, "Shift")) return shift;
     if (std.mem.eql(u8, s, "Meta")) return meta;
+    if (std.mem.eql(u8, s, "AltGraph")) return alt_graph;
+    if (std.mem.eql(u8, s, "CapsLock")) return caps_lock;
     if (std.mem.eql(u8, s, "Accel")) return ctrl || meta;
     return false;
 }
@@ -919,7 +925,7 @@ fn checkModifierName(ctx: *JSContext, name_val: JSValue, alt: bool, ctrl: bool, 
     if (ptr == null) return jsException();
     const d = unsafe { @as(*MouseEventData, @ptrCast(ptr.?)) };
     if (argc < 1) return jsBool(false);
-    return jsBool(checkModifierName(ctx, unsafe { argv[0] }, d.alt_key, d.ctrl_key, d.shift_key, d.meta_key));
+    return jsBool(checkModifierName(ctx, unsafe { argv[0] }, d.alt_key, d.ctrl_key, d.shift_key, d.meta_key, d.modifier_alt_graph, d.modifier_caps_lock));
 }
 
 @c fn qjs_mouseevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -975,6 +981,8 @@ struct KeyboardEventData {
     shift_key: bool,
     alt_key: bool,
     meta_key: bool,
+    modifier_alt_graph: bool,
+    modifier_caps_lock: bool,
 }
 
 fn deriveKeyLocation(code: []const u8): f64 {
@@ -1047,6 +1055,8 @@ fn deriveKeyLocation(code: []const u8): f64 {
     data.shift_key = readPropBool(ctx, opts, "shiftKey", &ok);
     data.alt_key = readPropBool(ctx, opts, "altKey", &ok);
     data.meta_key = readPropBool(ctx, opts, "metaKey", &ok);
+    data.modifier_alt_graph = readPropBool(ctx, opts, "modifierAltGraph", &ok);
+    data.modifier_caps_lock = readPropBool(ctx, opts, "modifierCapsLock", &ok);
     data.ui.which = data.which;
 
     if (!ok) {
@@ -1163,12 +1173,13 @@ fn deriveKeyLocation(code: []const u8): f64 {
     if (ptr == null) return jsException();
     const d = unsafe { @as(*KeyboardEventData, @ptrCast(ptr.?)) };
     if (argc < 1) return jsBool(false);
-    return jsBool(checkModifierName(ctx, unsafe { argv[0] }, d.alt_key, d.ctrl_key, d.shift_key, d.meta_key));
+    return jsBool(checkModifierName(ctx, unsafe { argv[0] }, d.alt_key, d.ctrl_key, d.shift_key, d.meta_key, d.modifier_alt_graph, d.modifier_caps_lock));
 }
 
 @c fn qjs_keyboardevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_keyboardevent_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'initKeyboardEvent' on 'KeyboardEvent': 1 argument required, but only 0 present.");
     if (isEventDispatching(ctx, this_val)) return jsUndefined();
     const init_ui = unsafe { JS_GetPropertyStr(ctx, this_val, "initUIEvent") };
     defer JS_FreeValue(ctx, init_ui);
@@ -1602,6 +1613,7 @@ struct CompositionEventData {
 @c fn qjs_compositionevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_compositionevent_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'initCompositionEvent' on 'CompositionEvent': 1 argument required, but only 0 present.");
     if (isEventDispatching(ctx, this_val)) return jsUndefined();
     const init_ui = unsafe { JS_GetPropertyStr(ctx, this_val, "initUIEvent") };
     defer JS_FreeValue(ctx, init_ui);
@@ -1709,6 +1721,7 @@ struct TextEventData {
 @c fn qjs_textevent_init(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_textevent_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) return webidlThrowTypeError(ctx, "Failed to execute 'initTextEvent' on 'TextEvent': 1 argument required, but only 0 present.");
     if (isEventDispatching(ctx, this_val)) return jsUndefined();
     const init_ui = unsafe { JS_GetPropertyStr(ctx, this_val, "initUIEvent") };
     defer JS_FreeValue(ctx, init_ui);

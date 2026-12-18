@@ -11653,7 +11653,349 @@ fn wrapNodeWithStyleOverride(ctx: *JSContext, doc: JSValue, node: JSValue, cmd: 
     }
 }
 
-fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []const u8, st: JSValue, style_with_css: bool): bool {
+fn itIsAsciiSpace(ch: u8): bool {
+    return ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n';
+}
+
+fn itNodeHasVisibleContent(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator, depth: usize): bool {
+    if (!jsIsObj(node) || depth >= 16) return false;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+    if (nt == 3) {
+        const dv = getPropCStr(ctx, node, "data");
+        let s: []u8 = [];
+        if (!jsIsUndefined(dv) && !jsIsNull(dv)) {
+            if (sv := valueToSlice(ctx, dv, alloc)) s = sv;
+        }
+        JS_FreeValue(ctx, dv);
+        defer if (s.len > 0) alloc.free(s);
+        let i: usize = 0;
+        while (i < s.len) : (i += 1) {
+            if (!itIsAsciiSpace(s[i])) return true;
+        }
+        return false;
+    }
+    if (nt == 1) {
+        const tag = getNodeTagLower(ctx, node, alloc);
+        defer if (tag.len > 0) alloc.free(tag);
+        if (std.mem.eql(u8, tag, "br")) return false;
+        if (delIsVoidLeafTag(ctx, node, alloc)) return true;
+        let kids = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &kids);
+        collectNodeChildren(ctx, node, &kids);
+        let i: usize = 0;
+        while (i < kids.items.len) : (i += 1) {
+            if (itNodeHasVisibleContent(ctx, kids.items[i], alloc, depth + 1)) return true;
+        }
+        return false;
+    }
+    return false;
+}
+
+fn itHasVisibleBeforeInBlock(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    let cur = JS_DupValue(ctx, node);
+    let depth: usize = 0;
+    while (jsIsObj(cur) && depth < 16) : (depth += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        let sib = getPropCStr(ctx, cur, "previousSibling");
+        let guard: usize = 0;
+        while (jsIsObj(sib) && guard < 256) : (guard += 1) {
+            if (getPropInt(ctx, sib, "nodeType", 0) == 1) {
+                if (isBlockNodeForEditing(ctx, sib)) {
+                    JS_FreeValue(ctx, sib);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+                const tag = getNodeTagLower(ctx, sib, alloc);
+                const is_br = std.mem.eql(u8, tag, "br");
+                if (tag.len > 0) alloc.free(tag);
+                if (is_br) {
+                    JS_FreeValue(ctx, sib);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+            }
+            if (itNodeHasVisibleContent(ctx, sib, alloc, 0)) {
+                JS_FreeValue(ctx, sib);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            const prev = getPropCStr(ctx, sib, "previousSibling");
+            JS_FreeValue(ctx, sib);
+            sib = prev;
+        }
+        JS_FreeValue(ctx, sib);
+        const p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+        if (!jsIsObj(cur) || (jsIsObj(host) && jsStrictEq(cur, host)) || isBlockNodeForEditing(ctx, cur)) break;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn itHasVisibleAfterInBlock(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    let cur = JS_DupValue(ctx, node);
+    let depth: usize = 0;
+    while (jsIsObj(cur) && depth < 16) : (depth += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        let sib = getPropCStr(ctx, cur, "nextSibling");
+        let guard: usize = 0;
+        while (jsIsObj(sib) && guard < 256) : (guard += 1) {
+            if (getPropInt(ctx, sib, "nodeType", 0) == 1) {
+                if (isBlockNodeForEditing(ctx, sib)) {
+                    JS_FreeValue(ctx, sib);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+                const tag = getNodeTagLower(ctx, sib, alloc);
+                const is_br = std.mem.eql(u8, tag, "br");
+                if (tag.len > 0) alloc.free(tag);
+                if (is_br) {
+                    JS_FreeValue(ctx, sib);
+                    JS_FreeValue(ctx, cur);
+                    return false;
+                }
+            }
+            if (itNodeHasVisibleContent(ctx, sib, alloc, 0)) {
+                JS_FreeValue(ctx, sib);
+                JS_FreeValue(ctx, cur);
+                return true;
+            }
+            const nxt = getPropCStr(ctx, sib, "nextSibling");
+            JS_FreeValue(ctx, sib);
+            sib = nxt;
+        }
+        JS_FreeValue(ctx, sib);
+        const p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+        if (!jsIsObj(cur) || (jsIsObj(host) && jsStrictEq(cur, host)) || isBlockNodeForEditing(ctx, cur)) break;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn itCountCollapsedSpaces(s: []const u8, has_nbsp: *bool): usize {
+    let cnt: usize = 0;
+    let prev_ascii = false;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == ' ') {
+            if (!prev_ascii) {
+                cnt += 1;
+                prev_ascii = true;
+            }
+            i += 1;
+        } else if (i + 1 < s.len && s[i] == 0xC2 && s[i + 1] == 0xA0) {
+            cnt += 1;
+            prev_ascii = false;
+            has_nbsp.* = true;
+            i += 2;
+        } else {
+            prev_ascii = false;
+            i += 1;
+        }
+    }
+    return cnt;
+}
+
+fn itCanonicalizeInsertedSpace(
+    ctx: *JSContext,
+    tn: JSValue,
+    host: JSValue,
+    full_buf: []const u8,
+    ins_byte_start: usize,
+    ins_byte_end: usize,
+    alloc: std.mem.Allocator,
+): i32 {
+    // Expand [run_start, run_end) across contiguous ' ' and U+00A0 (\xC2\xA0)
+    let run_start = ins_byte_start;
+    while (run_start > 0) {
+        if (full_buf[run_start - 1] == ' ') {
+            run_start -= 1;
+        } else if (run_start >= 2 && full_buf[run_start - 2] == 0xC2 && full_buf[run_start - 1] == 0xA0) {
+            run_start -= 2;
+        } else {
+            break;
+        }
+    }
+    let run_end = ins_byte_end;
+    while (run_end < full_buf.len) {
+        if (full_buf[run_end] == ' ') {
+            run_end += 1;
+        } else if (run_end + 1 < full_buf.len && full_buf[run_end] == 0xC2 && full_buf[run_end + 1] == 0xA0) {
+            run_end += 2;
+        } else {
+            break;
+        }
+    }
+
+    const nb_start = (run_start == 0) && !itHasVisibleBeforeInBlock(ctx, tn, host, alloc);
+    const nb_end = (run_end == full_buf.len) && !itHasVisibleAfterInBlock(ctx, tn, host, alloc);
+
+    let before_has_nbsp = false;
+    let after_has_nbsp = false;
+    let before_cnt = itCountCollapsedSpaces(full_buf[run_start..ins_byte_start], &before_has_nbsp);
+    let after_cnt = itCountCollapsedSpaces(full_buf[ins_byte_end..run_end], &after_has_nbsp);
+
+    // Collapse invisible leading/trailing ASCII spaces at block boundaries
+    if (nb_start && !before_has_nbsp) {
+        before_cnt = 0;
+        if (!after_has_nbsp) after_cnt = 0;
+    }
+    if (nb_end && !after_has_nbsp) {
+        after_cnt = 0;
+        if (!before_has_nbsp) before_cnt = 0;
+    }
+
+    const ins_cnt: usize = 1;
+    const total_n = before_cnt + ins_cnt + after_cnt;
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    defer out.deinit(alloc);
+    out.appendSlice(alloc, full_buf[0..run_start]) catch return utf16LenOfUtf8(full_buf[0..ins_byte_end]);
+
+    if (total_n == 1) {
+        if (nb_start || nb_end) {
+            out.appendSlice(alloc, "\xC2\xA0") catch {};
+        } else {
+            out.append(alloc, ' ') catch {};
+        }
+    } else if (total_n >= 2) {
+        let rem = total_n;
+        if (nb_start) {
+            out.appendSlice(alloc, "\xC2\xA0") catch {};
+            rem -= 1;
+        }
+        const body_n = if (nb_end && rem > 0) rem - 1 else rem;
+        let k: usize = 0;
+        while (k < body_n) : (k += 1) {
+            if ((k & 1) == 0) {
+                out.append(alloc, ' ') catch {};
+            } else {
+                out.appendSlice(alloc, "\xC2\xA0") catch {};
+            }
+        }
+        if (nb_end) {
+            out.appendSlice(alloc, "\xC2\xA0") catch {};
+        }
+    }
+
+    out.appendSlice(alloc, full_buf[run_end..full_buf.len]) catch {};
+    unsafe { * = JS_SetPropertyStr(ctx, tn, "data", jsNewString(ctx, out.items)); }
+    return utf16LenOfUtf8(full_buf[0..run_start]) + @as(i32, @intCast(before_cnt + ins_cnt));
+}
+
+fn itSplitParagraphAtRange(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []const u8, alloc: std.mem.Allocator) {
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    const ct_fn = getPropCStr(ctx, doc, "createTextNode");
+    defer JS_FreeValue(ctx, ce_fn);
+    defer JS_FreeValue(ctx, ct_fn);
+    if (!JS_IsFunction(ctx, ce_fn) || !JS_IsFunction(ctx, ct_fn)) return;
+
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    defer JS_FreeValue(ctx, sc);
+    const host = getEditingHost(ctx, sc);
+    defer JS_FreeValue(ctx, host);
+    if (!jsIsObj(host)) return;
+
+    const sc_nt = getPropInt(ctx, sc, "nodeType", 0);
+    const p = getPropCStr(ctx, sc, "parentNode");
+    defer JS_FreeValue(ctx, p);
+
+    if (sc_nt == 3 && jsIsObj(p) && jsStrictEq(p, host)) {
+        const dv = getPropCStr(ctx, sc, "data");
+        let full_s: []u8 = [];
+        if (!jsIsUndefined(dv) && !jsIsNull(dv)) {
+            if (sv := valueToSlice(ctx, dv, alloc)) full_s = sv;
+        }
+        JS_FreeValue(ctx, dv);
+        defer if (full_s.len > 0) alloc.free(full_s);
+
+        const utf16_len = utf16LenOfUtf8(full_s);
+        const c_so = if (so < 0) @as(i32, 0) else if (so > utf16_len) utf16_len else so;
+        const u_so = utf16OffsetToUtf8Byte(full_s, c_so);
+        const before_s = full_s[0..u_so];
+        const after_s = full_s[u_so..full_s.len];
+
+        const sep_j1 = jsNewString(ctx, default_sep);
+        let a1: [1]JSValue = [sep_j1];
+        const blk1 = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&a1[0])) };
+        JS_FreeValue(ctx, sep_j1);
+        if (jsIsException(blk1)) {
+            * = JS_GetException(ctx);
+            return;
+        }
+        defer JS_FreeValue(ctx, blk1);
+
+        const sep_j2 = jsNewString(ctx, default_sep);
+        let a2: [1]JSValue = [sep_j2];
+        const blk2 = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&a2[0])) };
+        JS_FreeValue(ctx, sep_j2);
+        if (jsIsException(blk2)) {
+            * = JS_GetException(ctx);
+            return;
+        }
+        defer JS_FreeValue(ctx, blk2);
+
+        const ins_fn = getPropCStr(ctx, host, "insertBefore");
+        defer JS_FreeValue(ctx, ins_fn);
+        if (!JS_IsFunction(ctx, ins_fn)) return;
+
+        let ia1: [2]JSValue = [blk1, sc];
+        const ir1 = unsafe { JS_Call(ctx, ins_fn, host, 2, @ptrCast(&ia1[0])) };
+        if (jsIsException(ir1)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir1);
+        let ia2: [2]JSValue = [blk2, sc];
+        const ir2 = unsafe { JS_Call(ctx, ins_fn, host, 2, @ptrCast(&ia2[0])) };
+        if (jsIsException(ir2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir2);
+
+        if (before_s.len > 0) {
+            const bj = jsNewString(ctx, before_s);
+            let ba: [1]JSValue = [bj];
+            const bn = unsafe { JS_Call(ctx, ct_fn, doc, 1, @ptrCast(&ba[0])) };
+            JS_FreeValue(ctx, bj);
+            if (!jsIsException(bn)) {
+                delAppendChild(ctx, blk1, bn);
+                JS_FreeValue(ctx, bn);
+            } else * = JS_GetException(ctx);
+        } else {
+            const br1 = lbCreateBr(ctx, doc, ce_fn);
+            if (jsIsObj(br1)) {
+                delAppendChild(ctx, blk1, br1);
+                JS_FreeValue(ctx, br1);
+            }
+        }
+
+        let focus_node = jsNull();
+        defer JS_FreeValue(ctx, focus_node);
+        if (after_s.len > 0) {
+            const aj = jsNewString(ctx, after_s);
+            let aa: [1]JSValue = [aj];
+            const an = unsafe { JS_Call(ctx, ct_fn, doc, 1, @ptrCast(&aa[0])) };
+            JS_FreeValue(ctx, aj);
+            if (!jsIsException(an)) {
+                delAppendChild(ctx, blk2, an);
+                focus_node = an;
+            } else * = JS_GetException(ctx);
+        } else {
+            const br2 = lbCreateBr(ctx, doc, ce_fn);
+            if (jsIsObj(br2)) {
+                delAppendChild(ctx, blk2, br2);
+                JS_FreeValue(ctx, br2);
+            }
+        }
+
+        delRemoveChild(ctx, host, sc);
+        if (jsIsObj(focus_node)) {
+            setRangeEndpoints(ctx, range, focus_node, 0, focus_node, 0);
+        } else {
+            setRangeEndpoints(ctx, range, blk2, 0, blk2, 0);
+        }
+    }
+}
+
+fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []const u8, st: JSValue, style_with_css: bool, default_sep: []const u8): bool {
     const alloc = std.heap.c_allocator;
     const sc0 = getPropCStr(ctx, range, "startContainer");
     const ec0 = getPropCStr(ctx, range, "endContainer");
@@ -11663,6 +12005,30 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
     JS_FreeValue(ctx, sc0);
     JS_FreeValue(ctx, ec0);
     if (non_collapsed) callRangeDeleteContents(ctx, range);
+
+    // Handle '\n' in normal/nowrap white-space by splitting into paragraphs
+    if (std.mem.indexOfScalar(u8, text_val, '\n') != null) {
+        const sc_nl = getPropCStr(ctx, range, "startContainer");
+        const ws_nl = lbGetWhiteSpaceMode(ctx, sc_nl, alloc);
+        JS_FreeValue(ctx, sc_nl);
+        if (ws_nl == 0) {
+            let pos: usize = 0;
+            while (pos <= text_val.len) {
+                const nl_opt = std.mem.indexOfScalarPos(u8, text_val, pos, '\n');
+                let seg_end: usize = text_val.len;
+                if (nl_i := nl_opt) {
+                    seg_end = nl_i;
+                }
+                if (seg_end > pos) {
+                    * = performInsertText(ctx, doc, range, text_val[pos..seg_end], st, style_with_css, default_sep);
+                }
+                if (nl_opt == null) break;
+                itSplitParagraphAtRange(ctx, doc, range, default_sep, alloc);
+                pos = seg_end + 1;
+            }
+            return true;
+        }
+    }
 
     const ov_fn = getValueOverrideSlice(ctx, st, "fontname", alloc);
     const ov_fs = getValueOverrideSlice(ctx, st, "fontsize", alloc);
@@ -11674,9 +12040,50 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
     defer if (ov_bg != null) alloc.free(ov_bg.?);
     const has_overrides = ov_fn != null || ov_fs != null || ov_fg != null || ov_bg != null;
 
+    // If range is in an Element, remove empty-block placeholder <br> or step into adjacent Text node
+    {
+        const sc_pre = getPropCStr(ctx, range, "startContainer");
+        const so_pre = getPropInt(ctx, range, "startOffset", 0);
+        if (jsIsObj(sc_pre) && getPropInt(ctx, sc_pre, "nodeType", 0) == 1 && text_val.len > 0) {
+            const cnt_pre = delGetChildCount(ctx, sc_pre);
+            if (cnt_pre == 1 && so_pre == 0) {
+                const only_ch = delGetChildAt(ctx, sc_pre, 0);
+                if (jsIsObj(only_ch) && getPropInt(ctx, only_ch, "nodeType", 0) == 1) {
+                    const tag_ch = getNodeTagLower(ctx, only_ch, alloc);
+                    const is_br_ch = std.mem.eql(u8, tag_ch, "br");
+                    if (tag_ch.len > 0) alloc.free(tag_ch);
+                    if (is_br_ch) {
+                        delRemoveChild(ctx, sc_pre, only_ch);
+                    }
+                }
+                JS_FreeValue(ctx, only_ch);
+            }
+            if (!has_overrides) {
+                if (so_pre > 0) {
+                    const prev_ch = delGetChildAt(ctx, sc_pre, so_pre - 1);
+                    if (jsIsObj(prev_ch) && getPropInt(ctx, prev_ch, "nodeType", 0) == 3 && isNodeEditable(ctx, prev_ch)) {
+                        const plen = getNodeTextLen(ctx, prev_ch);
+                        setRangeEndpoints(ctx, range, prev_ch, plen, prev_ch, plen);
+                    }
+                    JS_FreeValue(ctx, prev_ch);
+                } else {
+                    const next_ch = delGetChildAt(ctx, sc_pre, 0);
+                    if (jsIsObj(next_ch) && getPropInt(ctx, next_ch, "nodeType", 0) == 3 && isNodeEditable(ctx, next_ch)) {
+                        setRangeEndpoints(ctx, range, next_ch, 0, next_ch, 0);
+                    }
+                    JS_FreeValue(ctx, next_ch);
+                }
+            }
+        }
+        JS_FreeValue(ctx, sc_pre);
+    }
+
     const sc = getPropCStr(ctx, range, "startContainer");
     defer JS_FreeValue(ctx, sc);
     const so = getPropInt(ctx, range, "startOffset", 0);
+    const host_it = getEditingHost(ctx, sc);
+    defer JS_FreeValue(ctx, host_it);
+    const ws_it = lbGetWhiteSpaceMode(ctx, sc, alloc);
 
     if (getPropInt(ctx, sc, "nodeType", 0) == 3) {
         const data_v = getPropCStr(ctx, sc, "data");
@@ -11686,9 +12093,9 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
         }
         JS_FreeValue(ctx, data_v);
         defer if (full_s.len > 0) alloc.free(full_s);
-        const flen = @as(i32, @intCast(full_s.len));
-        const c_so = if (so < 0) @as(i32, 0) else if (so > flen) flen else so;
-        const u_so = @as(usize, @intCast(c_so));
+        const utf16_len = utf16LenOfUtf8(full_s);
+        const c_so = if (so < 0) @as(i32, 0) else if (so > utf16_len) utf16_len else so;
+        const u_so = utf16OffsetToUtf8Byte(full_s, c_so);
 
         if (has_overrides && text_val.len > 0) {
             const parent = getPropCStr(ctx, sc, "parentNode");
@@ -11759,22 +12166,13 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
         buf.appendSlice(alloc, full_s[0..u_so]) catch return true;
         buf.appendSlice(alloc, text_val) catch return true;
         buf.appendSlice(alloc, full_s[u_so..full_s.len]) catch return true;
-        unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, buf.items)); }
-        const new_off = c_so + @as(i32, @intCast(text_val.len));
-        const ss_fn = getPropCStr(ctx, range, "setStart");
-        const se_fn = getPropCStr(ctx, range, "setEnd");
-        defer JS_FreeValue(ctx, ss_fn);
-        defer JS_FreeValue(ctx, se_fn);
-        if (JS_IsFunction(ctx, ss_fn)) {
-            let sa: [2]JSValue = [sc, jsInt(new_off)];
-            const sr = unsafe { JS_Call(ctx, ss_fn, range, 2, @ptrCast(&sa[0])) };
-            if (jsIsException(sr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, sr);
+        let new_off = c_so + utf16LenOfUtf8(text_val);
+        if ((ws_it == 0 || ws_it == 2) && std.mem.eql(u8, text_val, " ")) {
+            new_off = itCanonicalizeInsertedSpace(ctx, sc, host_it, buf.items, u_so, u_so + 1, alloc);
+        } else {
+            unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, buf.items)); }
         }
-        if (JS_IsFunction(ctx, se_fn)) {
-            let ea: [2]JSValue = [sc, jsInt(new_off)];
-            const er = unsafe { JS_Call(ctx, se_fn, range, 2, @ptrCast(&ea[0])) };
-            if (jsIsException(er)) * = JS_GetException(ctx) else JS_FreeValue(ctx, er);
-        }
+        setRangeEndpoints(ctx, range, sc, new_off, sc, new_off);
         return true;
     }
 
@@ -11791,6 +12189,19 @@ fn performInsertText(ctx: *JSContext, doc: JSValue, range: JSValue, text_val: []
             let ia: [1]JSValue = [tn];
             const ir = unsafe { JS_Call(ctx, in_fn, range, 1, @ptrCast(&ia[0])) };
             if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+            if ((ws_it == 0 || ws_it == 2) && std.mem.eql(u8, text_val, " ")) {
+                const new_off = itCanonicalizeInsertedSpace(ctx, tn, host_it, text_val, 0, 1, alloc);
+                if (has_overrides) {
+                    if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
+                    if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
+                    if (ov_fg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "forecolor", ov_fg.?, style_with_css);
+                    if (ov_bg != null) wrapNodeWithStyleOverride(ctx, doc, tn, "backcolor", ov_bg.?, style_with_css);
+                    clearAllValueOverrides(ctx, st);
+                }
+                setRangeEndpoints(ctx, range, tn, new_off, tn, new_off);
+                JS_FreeValue(ctx, tn);
+                return true;
+            }
             if (has_overrides && text_val.len > 0) {
                 if (ov_fn != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontname", ov_fn.?, style_with_css);
                 if (ov_fs != null) wrapNodeWithStyleOverride(ctx, doc, tn, "fontsize", ov_fs.?, style_with_css);
@@ -12302,14 +12713,33 @@ fn lbFindNearestBlockInHost(ctx: *JSContext, node: JSValue, host: JSValue): JSVa
     return jsNull();
 }
 
-fn lbIsEmptyInlineElem(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
-    if (!jsIsObj(node)) return false;
+fn lbIsEmptyInlineElemDepth(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator, depth: usize): bool {
+    if (!jsIsObj(node) || depth >= 16) return false;
     if (jsIsObj(host) && jsStrictEq(node, host)) return false;
     if (getPropInt(ctx, node, "nodeType", 0) != 1) return false;
     if (isBlockNodeForEditing(ctx, node)) return false;
     if (delIsVoidLeafTag(ctx, node, alloc)) return false;
     if (!isNodeEditable(ctx, node)) return false;
-    return delGetChildCount(ctx, node) == 0;
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &kids);
+    collectNodeChildren(ctx, node, &kids);
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        const ch = kids.items[i];
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 3) {
+            if (getNodeTextLen(ctx, ch) > 0) return false;
+        } else if (nt == 1) {
+            if (!lbIsEmptyInlineElemDepth(ctx, ch, host, alloc, depth + 1)) return false;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn lbIsEmptyInlineElem(ctx: *JSContext, node: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    return lbIsEmptyInlineElemDepth(ctx, node, host, alloc, 0);
 }
 
 fn lbPruneEmptyInlinesAroundRange(ctx: *JSContext, range: JSValue, host: JSValue, alloc: std.mem.Allocator) {
@@ -12330,7 +12760,37 @@ fn lbPruneEmptyInlinesAroundRange(ctx: *JSContext, range: JSValue, host: JSValue
     while (pass < 16) : (pass += 1) {
         const sc = getPropCStr(ctx, range, "startContainer");
         const so = getPropInt(ctx, range, "startOffset", 0);
-        if (!jsIsObj(sc) || getPropInt(ctx, sc, "nodeType", 0) != 1) {
+        if (!jsIsObj(sc)) {
+            JS_FreeValue(ctx, sc);
+            break;
+        }
+        const sc_nt = getPropInt(ctx, sc, "nodeType", 0);
+        if (sc_nt == 3) {
+            let removed_adj = false;
+            const p_t = getPropCStr(ctx, sc, "parentNode");
+            if (jsIsObj(p_t)) {
+                if (so == 0) {
+                    const ps = getPropCStr(ctx, sc, "previousSibling");
+                    if (lbIsEmptyInlineElem(ctx, ps, host, alloc)) {
+                        delRemoveChild(ctx, p_t, ps);
+                        removed_adj = true;
+                    }
+                    JS_FreeValue(ctx, ps);
+                } else if (so >= getNodeTextLen(ctx, sc)) {
+                    const ns = getPropCStr(ctx, sc, "nextSibling");
+                    if (lbIsEmptyInlineElem(ctx, ns, host, alloc)) {
+                        delRemoveChild(ctx, p_t, ns);
+                        removed_adj = true;
+                    }
+                    JS_FreeValue(ctx, ns);
+                }
+            }
+            JS_FreeValue(ctx, p_t);
+            JS_FreeValue(ctx, sc);
+            if (!removed_adj) break;
+            continue;
+        }
+        if (sc_nt != 1) {
             JS_FreeValue(ctx, sc);
             break;
         }
@@ -12350,6 +12810,13 @@ fn lbPruneEmptyInlinesAroundRange(ctx: *JSContext, range: JSValue, host: JSValue
         }
         freeJSValueList(ctx, &kids);
         if (!changed && lbIsEmptyInlineElem(ctx, sc, host, alloc)) {
+            let skids = std.ArrayListUnmanaged(JSValue).empty;
+            defer freeJSValueList(ctx, &skids);
+            collectNodeChildren(ctx, sc, &skids);
+            let ski: usize = 0;
+            while (ski < skids.items.len) : (ski += 1) {
+                delRemoveChild(ctx, sc, skids.items[ski]);
+            }
             delPruneEmptyInlineAncestors(ctx, range, sc, host);
             JS_FreeValue(ctx, sc);
             changed = true;
@@ -12418,7 +12885,7 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
     const host0 = getEditingHost(ctx, sc0);
     defer JS_FreeValue(ctx, host0);
 
-    if (lbHasRawTextAncestor(ctx, sc0, host0, alloc)) return false;
+    if (lbHasRawTextAncestor(ctx, sc0, host0, alloc)) return true;
 
     const non_collapsed = !jsStrictEq(sc0, ec0) || so0 != eo0;
     if (non_collapsed) {
@@ -12430,6 +12897,10 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
         const is_tbl_sel = diff_cells || lbIsTableContainerNode(ctx, sc0, alloc) || lbIsTableContainerNode(ctx, ec0, alloc);
 
         if (is_tbl_sel) {
+            const sc0_parent = getPropCStr(ctx, sc0, "parentNode");
+            defer JS_FreeValue(ctx, sc0_parent);
+            const sc0_idx = if (jsIsObj(sc0_parent)) delGetIndexInParent(ctx, sc0, sc0_parent) else @as(i32, 0);
+
             let texts = std.ArrayListUnmanaged(JSValue).empty;
             defer freeJSValueList(ctx, &texts);
             collectRangeTextNodes(ctx, range, &texts);
@@ -12518,6 +12989,18 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
                 } else {
                     setRangeEndpoints(ctx, range, sc_cell, 0, sc_cell, 0);
                 }
+            } else if (!lbIsTableContainerNode(ctx, sc0, alloc)) {
+                if (listIsInSubtree(ctx, host0, sc0)) {
+                    const clen = hrGetNodeLen(ctx, sc0);
+                    const cso = if (so0 > clen) clen else so0;
+                    setRangeEndpoints(ctx, range, sc0, cso, sc0, cso);
+                } else if (jsIsObj(sc0_parent) && listIsInSubtree(ctx, host0, sc0_parent) && !lbIsTableContainerNode(ctx, sc0_parent, alloc)) {
+                    const pcnt = delGetChildCount(ctx, sc0_parent);
+                    const cidx = if (sc0_idx > pcnt) pcnt else if (sc0_idx < 0) @as(i32, 0) else sc0_idx;
+                    setRangeEndpoints(ctx, range, sc0_parent, cidx, sc0_parent, cidx);
+                } else {
+                    return true;
+                }
             } else {
                 // Selection started on table/tbody/tr outside any cell: do not insert <br> into table container
                 return true;
@@ -12596,7 +13079,14 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
                 }
                 JS_FreeValue(ctx, nxt);
 
-                if (delGetChildCount(ctx, keep_inline) == 0) {
+                if (lbIsEmptyInlineElem(ctx, keep_inline, host0, alloc)) {
+                    let kkids = std.ArrayListUnmanaged(JSValue).empty;
+                    defer freeJSValueList(ctx, &kkids);
+                    collectNodeChildren(ctx, keep_inline, &kkids);
+                    let kki: usize = 0;
+                    while (kki < kkids.items.len) : (kki += 1) {
+                        delRemoveChild(ctx, keep_inline, kkids.items[kki]);
+                    }
                     setRangeEndpoints(ctx, range, keep_inline, 0, keep_inline, 0);
                 }
             } else if (jsIsObj(keep_inline_clone) && !listIsInSubtree(ctx, host0, keep_inline_orig)) {
@@ -14989,7 +15479,13 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         const swc_it_v = getPropCStr(ctx, st, "styleWithCSS");
         const swc_it = jsToBool(ctx, swc_it_v);
         JS_FreeValue(ctx, swc_it_v);
-        return jsBool(performInsertText(ctx, doc, range, text_s, st, swc_it));
+        const dps_it_v = getPropCStr(ctx, st, "defaultParagraphSeparator");
+        let dps_it: []u8 = [];
+        if (s := valueToLowerSlice(ctx, dps_it_v, alloc)) dps_it = s;
+        JS_FreeValue(ctx, dps_it_v);
+        defer if (dps_it.len > 0) alloc.free(dps_it);
+        const sep_it: []const u8 = if (std.mem.eql(u8, dps_it, "p")) "p" else "div";
+        return jsBool(performInsertText(ctx, doc, range, text_s, st, swc_it, sep_it));
     }
 
     if (std.mem.eql(u8, cmd, "insertlinebreak")) {

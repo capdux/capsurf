@@ -399,3 +399,7 @@
 ### Phase 1827 (2026-12-18): Milestone `10,790` (`91.48%`, `FAIL = 1,005`) — `the-iframe-element` 141/152 + `inserthtml`/`insertlinebreak` 临门一脚
 - **Iframe (`html_classes_batch3_impl.cp`, `window_tail_globals_impl.cp`, `html_image_iframe_impl.cp`)**：斩获 `cross-origin-to-whom`、`iframe_sandbox_allow_top_navigation-2`、`iframe_sandbox_window_open_download_allow_downloads`、`move-node-local-root-events-still-fire` (+4 PASS)。初测出现 3 处回归（`wtgIsCallerSandboxedForTopNav` 尾返回误拦 popup 导航，及 `<object>` 锚点 `!allowDownloads` 回落 `origClick`），两处 1 行修复后全部恢复 0 回归。
 - **Editing (`editing_modelcontext_impl.cp`)**：`inserthtml.html` 飙升至 1559/1565（+253，差 6 项）、`insertlinebreak?1-1000` 997/1000（差 3 项）、`?1001-last` 686/691（差 5 项），留待 Phase 1828 一举收割 3 满分击穿 `FAIL < 1,000`！
+
+### Phase 1828 (2026-12-18): HISTORIC `FAIL < 1,000` (`10,796/11,795 = 91.53%`, `FAIL = 999`)
+- **Editing (`editing_modelcontext_impl.cp`)**：`inserthtml`、`insertlinebreak` 双切片与 `inserttext?1-1000` 一举四连满分（`editing/run/` 跃升至 36/120），UTF-16/UTF-8 偏移转换与 W3C `canonicalSpaceSequence` 同步带动 `inserttext?1001-2000` 飙升至 959/1000 (+135)。
+- **UIEvents & DOM Core (`ui_events_impl.cp`, `node_dom_core_impl.cp`, `html_classes_batch2_impl.cp`)**：补全 `AltGraph`/`CapsLock` 与 WebIDL 参数/品牌校验，斩获 `uievents` +2 PASS 与 `dom/idlharness` +46 subtests，45/45 全量 31s 零回归。

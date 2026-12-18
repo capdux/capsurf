@@ -2283,7 +2283,11 @@ fn getShadowIncludingRoot(ctx: *JSContext, n: JSValue): JSValue {
 }
 
 @c fn qjs_ndc_move_before(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) {
+    if (!isGenuineNodeHelper(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const this_nt = getNodeType(ctx, this_val);
+    if (this_nt != ELEMENT_NODE && this_nt != DOCUMENT_NODE && this_nt != DOCUMENT_FRAGMENT_NODE) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     if (argc < 2) {
@@ -3078,6 +3082,12 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 // ============================================================================
 
 @c fn qjs_ndc_lookup_namespace_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isGenuineNodeHelper(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'lookupNamespaceURI' on 'Node': 1 argument required, but only 0 present.");
+    }
     const alloc = std.heap.c_allocator;
     let p_opt: ([]u8)? = null;
     if (argc >= 1) {
@@ -3216,6 +3226,12 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 }
 
 @c fn qjs_ndc_is_default_namespace(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isGenuineNodeHelper(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'isDefaultNamespace' on 'Node': 1 argument required, but only 0 present.");
+    }
     const alloc = std.heap.c_allocator;
     let ns_opt: ([]u8)? = null;
     if (argc >= 1) {
@@ -3251,7 +3267,12 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 }
 
 @c fn qjs_ndc_lookup_prefix(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    if (argc < 1) return jsNull();
+    if (!isGenuineNodeHelper(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'lookupPrefix' on 'Node': 1 argument required, but only 0 present.");
+    }
     const arg0 = unsafe { argv[0] };
     if (jsIsNull(arg0) || jsIsUndefined(arg0)) return jsNull();
     const alloc = std.heap.c_allocator;
@@ -3694,7 +3715,9 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
         const df_ctor = JS_GetPropertyStr(ctx, global, "DocumentFragment");
         if (df_ctor.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, df_ctor)) {
             const dfp = JS_GetPropertyStr(ctx, df_ctor, "prototype");
-            if (dfp.tag == JS_TAG_OBJECT) * = JS_SetPropertyStr(ctx, dfp, "moveBefore", JS_DupValue(ctx, move_before_fn));
+            if (dfp.tag == JS_TAG_OBJECT) {
+                * = JS_DefinePropertyValueStr(ctx, dfp, "moveBefore", JS_DupValue(ctx, move_before_fn), JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE);
+            }
             JS_FreeValue(ctx, dfp);
         }
         JS_FreeValue(ctx, df_ctor);
@@ -3815,7 +3838,9 @@ pub fn registerNodeDomCore(ctx: *JSContext, global: JSValue) {
     const mb_fn = JS_GetPropertyStr(ctx, global, "__capsurf_moveBeforeFn");
     if ((df_ctor2.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, df_ctor2)) && JS_IsFunction(ctx, mb_fn)) {
         const dfp2 = JS_GetPropertyStr(ctx, df_ctor2, "prototype");
-        if (dfp2.tag == JS_TAG_OBJECT) * = JS_SetPropertyStr(ctx, dfp2, "moveBefore", JS_DupValue(ctx, mb_fn));
+        if (dfp2.tag == JS_TAG_OBJECT) {
+            * = JS_DefinePropertyValueStr(ctx, dfp2, "moveBefore", JS_DupValue(ctx, mb_fn), JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE);
+        }
         JS_FreeValue(ctx, dfp2);
     }
     JS_FreeValue(ctx, mb_fn);
