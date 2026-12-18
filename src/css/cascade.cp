@@ -20510,12 +20510,30 @@ pub struct Cascade {
         return if (saw_unknown) CqEval.Unknown else CqEval.False;
     }
 
+    static fn isCqIdentChar(c: u8): bool {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    }
+
+    static fn hasRandomCallInCq(s: []const u8): bool {
+        let i: usize = 0;
+        while (i + 7 <= s.len) : (i += 1) {
+            if (i == 0 || !Cascade.isCqIdentChar(s[i - 1])) {
+                if (std.ascii.eqlIgnoreCase(s[i .. i + 7], "random(")) return true;
+                if (i + 12 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 12], "random-item(")) return true;
+            }
+        }
+        return false;
+    }
+
     static fn evalSingleContainerClause3(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
         const trimmed = std.mem.trim(u8, clause_raw, " \t\r\n");
         const s = Cascade.stripOuterContainerParens(trimmed);
         if (s.len == 0) return CqEval.False;
         if (s.len < trimmed.len && Cascade.hasTopLevelContainerCombinator(s)) {
             return Cascade.evalContainerCondition3(s, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
+        }
+        if (Cascade.hasRandomCallInCq(s)) {
+            return CqEval.Unknown;
         }
         if (s.len >= 10 && std.ascii.startsWithIgnoreCase(s, "anchored(") && s[s.len - 1] == ')') {
             return Cascade.evalAnchoredOrClause3(s[9 .. s.len - 1]);

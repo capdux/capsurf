@@ -4982,13 +4982,174 @@ fn rwEvalAtMediaCondForFunc(st: *VarResolverState, cond_raw: []const u8): bool {
     return false;
 }
 
+const RwCqEval = enum {
+    True,
+    False,
+    Unknown,
+};
+
+fn rwCqIsKwAt(s: []const u8, pos: usize, kw: []const u8): bool {
+    if (pos + kw.len > s.len) return false;
+    if (!rwEqlIgnoreCase(s[pos .. pos + kw.len], kw)) return false;
+    const before_ok = (pos == 0) || rwIsWs(s[pos - 1]) || s[pos - 1] == ')';
+    const after_ok = (pos + kw.len == s.len) || rwIsWs(s[pos + kw.len]) || s[pos + kw.len] == '(';
+    return before_ok && after_ok;
+}
+
+fn rwEvalAtContainerAtom3(st: *VarResolverState, raw_in: []const u8, cw: f64, ch_v: f64, found_c: bool): RwCqEval {
+    let s = rwTrim(raw_in);
+    if (s.len == 0) return RwCqEval.False;
+    if (s.len >= 4 && rwEqlIgnoreCase(s[0..3], "not") && (rwIsWs(s[3]) || s[3] == '(')) {
+        const sub = rwEvalAtContainerAtom3(st, rwTrim(s[3..]), cw, ch_v, found_c);
+        if (sub == RwCqEval.True) return RwCqEval.False;
+        if (sub == RwCqEval.False) return RwCqEval.True;
+        return RwCqEval.Unknown;
+    }
+    const stripped = rwStripOuterParens(s);
+    if (stripped.len < s.len) {
+        return rwEvalAtContainerOr3(st, stripped, cw, ch_v, found_c);
+    }
+    if (s.len >= 10 && rwStartsWithIgnoreCase(s, "anchored(") && s[s.len - 1] == ')') {
+        return RwCqEval.Unknown;
+    }
+    if (rwIndexOfIgnoreCase(s, "random(") != null) {
+        return RwCqEval.Unknown;
+    }
+    if (rwIndexOfIgnoreCase(s, "style(") != null) {
+        if (s.len >= 7 && rwStartsWithIgnoreCase(s, "style(") && s[s.len - 1] == ')') {
+            const inner_s = rwTrim(s[6 .. s.len - 1]);
+            if (inner_s.len >= 9 && rwStartsWithIgnoreCase(inner_s, "anchored(")) {
+                return RwCqEval.Unknown;
+            }
+        }
+        let dummy_t = false;
+        return if (rwEvalIfCondition(st, s, 0, &dummy_t)) RwCqEval.True else RwCqEval.False;
+    }
+    if (!found_c) return RwCqEval.False;
+    // Simple width / height comparisons: width > 50px, min-width: 50px, height >= 50px, width = 100px
+    if (c_pos := std.mem.indexOfScalar(u8, s, ':')) {
+        const k = rwToLowerAlloc(st.alloc, rwTrim(s[0..c_pos]));
+        const v_s = rwTrim(s[c_pos + 1 ..]);
+        const v_px = rwEvalCssLengthExpr(st.ctx, st.global_obj, v_s, 16.0, 16.0, null) orelse return RwCqEval.Unknown;
+        if (std.mem.eql(u8, k, "width") || std.mem.eql(u8, k, "inline-size")) return if (@abs(cw - v_px) < 0.01) RwCqEval.True else RwCqEval.False;
+        if (std.mem.eql(u8, k, "min-width") || std.mem.eql(u8, k, "min-inline-size")) return if (cw >= v_px) RwCqEval.True else RwCqEval.False;
+        if (std.mem.eql(u8, k, "max-width") || std.mem.eql(u8, k, "max-inline-size")) return if (cw <= v_px) RwCqEval.True else RwCqEval.False;
+        if (std.mem.eql(u8, k, "height") || std.mem.eql(u8, k, "block-size")) return if (@abs(ch_v - v_px) < 0.01) RwCqEval.True else RwCqEval.False;
+        if (std.mem.eql(u8, k, "min-height") || std.mem.eql(u8, k, "min-block-size")) return if (ch_v >= v_px) RwCqEval.True else RwCqEval.False;
+        if (std.mem.eql(u8, k, "max-height") || std.mem.eql(u8, k, "max-block-size")) return if (ch_v <= v_px) RwCqEval.True else RwCqEval.False;
+        return RwCqEval.Unknown;
+    }
+    // Range operator: width > 50px, width >= 100px, width < 200px, height <= 50px
+    let op_pos: usize = 0;
+    let op_len: usize = 0;
+    let op_k: u8 = 0; // 1:>=, 2:<=, 3:>, 4:<, 5:=
+    let oi: usize = 0;
+    while (oi < s.len) : (oi += 1) {
+        if (oi + 1 < s.len && s[oi] == '>' && s[oi + 1] == '=') { op_pos = oi; op_len = 2; op_k = 1; break; }
+        if (oi + 1 < s.len && s[oi] == '<' && s[oi + 1] == '=') { op_pos = oi; op_len = 2; op_k = 2; break; }
+        if (s[oi] == '>') { op_pos = oi; op_len = 1; op_k = 3; break; }
+        if (s[oi] == '<') { op_pos = oi; op_len = 1; op_k = 4; break; }
+        if (s[oi] == '=') { op_pos = oi; op_len = 1; op_k = 5; break; }
+    }
+    if (op_k != 0) {
+        const lhs = rwToLowerAlloc(st.alloc, rwTrim(s[0..op_pos]));
+        const rhs = rwTrim(s[op_pos + op_len ..]);
+        const v_px = rwEvalCssLengthExpr(st.ctx, st.global_obj, rhs, 16.0, 16.0, null) orelse return RwCqEval.Unknown;
+        const dim = if (std.mem.eql(u8, lhs, "width") || std.mem.eql(u8, lhs, "inline-size")) cw
+            else if (std.mem.eql(u8, lhs, "height") || std.mem.eql(u8, lhs, "block-size")) ch_v
+            else return RwCqEval.Unknown;
+        let matched = false;
+        if (op_k == 1) matched = dim >= v_px
+        else if (op_k == 2) matched = dim <= v_px
+        else if (op_k == 3) matched = dim > v_px
+        else if (op_k == 4) matched = dim < v_px
+        else if (op_k == 5) matched = @abs(dim - v_px) < 0.01;
+        return if (matched) RwCqEval.True else RwCqEval.False;
+    }
+    return RwCqEval.Unknown;
+}
+
+fn rwEvalAtContainerAnd3(st: *VarResolverState, s_in: []const u8, cw: f64, ch_v: f64, found_c: bool): RwCqEval {
+    const s = rwTrim(s_in);
+    if (s.len == 0) return RwCqEval.False;
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let depth: i32 = 0;
+    let in_q: u8 = 0;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (depth == 0 && rwCqIsKwAt(s, pos, "and")) {
+            const seg = rwTrim(s[seg_start..pos]);
+            if (seg.len == 0) return RwCqEval.False;
+            const r = rwEvalAtContainerAtom3(st, seg, cw, ch_v, found_c);
+            if (r == RwCqEval.False) return RwCqEval.False;
+            if (r == RwCqEval.Unknown) saw_unknown = true;
+            pos += 3;
+            seg_start = pos;
+            continue;
+        }
+    }
+    const tail = rwTrim(s[seg_start..]);
+    if (tail.len == 0) return RwCqEval.False;
+    const tr = rwEvalAtContainerAtom3(st, tail, cw, ch_v, found_c);
+    if (tr == RwCqEval.False) return RwCqEval.False;
+    if (tr == RwCqEval.Unknown) saw_unknown = true;
+    return if (saw_unknown) RwCqEval.Unknown else RwCqEval.True;
+}
+
+fn rwEvalAtContainerOr3(st: *VarResolverState, cond_raw: []const u8, cw: f64, ch_v: f64, found_c: bool): RwCqEval {
+    const s = rwTrim(cond_raw);
+    if (s.len == 0) return RwCqEval.False;
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let depth: i32 = 0;
+    let in_q: u8 = 0;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (depth == 0 && (ch == ',' || rwCqIsKwAt(s, pos, "or"))) {
+            const seg = rwTrim(s[seg_start..pos]);
+            if (seg.len > 0) {
+                const r = rwEvalAtContainerAnd3(st, seg, cw, ch_v, found_c);
+                if (r == RwCqEval.True) return RwCqEval.True;
+                if (r == RwCqEval.Unknown) saw_unknown = true;
+            }
+            if (ch != ',') pos += 2 else pos += 1;
+            seg_start = pos;
+            continue;
+        }
+    }
+    const tail = rwTrim(s[seg_start..]);
+    if (tail.len > 0) {
+        const tr = rwEvalAtContainerAnd3(st, tail, cw, ch_v, found_c);
+        if (tr == RwCqEval.True) return RwCqEval.True;
+        if (tr == RwCqEval.Unknown) saw_unknown = true;
+    }
+    return if (saw_unknown) RwCqEval.Unknown else RwCqEval.False;
+}
+
 fn rwEvalAtContainerCondForFunc(st: *VarResolverState, cond_raw: []const u8): bool {
     const cond = rwTrim(cond_raw);
     if (cond.len == 0) return false;
-    if (rwIndexOfIgnoreCase(cond, "style(") != null) {
-        let dummy_t = false;
-        return rwEvalIfCondition(st, cond, 0, &dummy_t);
-    }
     // Find nearest container ancestor with container-type != normal
     let cw: f64 = 0.0;
     let ch_v: f64 = 0.0;
@@ -5016,51 +5177,7 @@ fn rwEvalAtContainerCondForFunc(st: *VarResolverState, cond_raw: []const u8): bo
         }
         JS_FreeValue(st.ctx, cur);
     }
-    if (!found_c) return false;
-    let inner = rwStripOuterParens(cond);
-    if (rwStartsWithIgnoreCase(inner, "not")) {
-        const rest_n = rwTrim(inner[3..]);
-        return !rwEvalAtContainerCondForFunc(st, rest_n);
-    }
-    // Simple width / height comparisons: width > 50px, min-width: 50px, height >= 50px, width = 100px
-    if (c_pos := std.mem.indexOfScalar(u8, inner, ':')) {
-        const k = rwToLowerAlloc(st.alloc, rwTrim(inner[0..c_pos]));
-        const v_s = rwTrim(inner[c_pos + 1 ..]);
-        const v_px = rwEvalCssLengthExpr(st.ctx, st.global_obj, v_s, 16.0, 16.0, null) orelse return false;
-        if (std.mem.eql(u8, k, "width") || std.mem.eql(u8, k, "inline-size")) return @abs(cw - v_px) < 0.01;
-        if (std.mem.eql(u8, k, "min-width") || std.mem.eql(u8, k, "min-inline-size")) return cw >= v_px;
-        if (std.mem.eql(u8, k, "max-width") || std.mem.eql(u8, k, "max-inline-size")) return cw <= v_px;
-        if (std.mem.eql(u8, k, "height") || std.mem.eql(u8, k, "block-size")) return @abs(ch_v - v_px) < 0.01;
-        if (std.mem.eql(u8, k, "min-height") || std.mem.eql(u8, k, "min-block-size")) return ch_v >= v_px;
-        if (std.mem.eql(u8, k, "max-height") || std.mem.eql(u8, k, "max-block-size")) return ch_v <= v_px;
-    } else {
-        // Range operator: width > 50px, width >= 100px, width < 200px, height <= 50px
-        let op_pos: usize = 0;
-        let op_len: usize = 0;
-        let op_k: u8 = 0; // 1:>=, 2:<=, 3:>, 4:<, 5:=
-        let oi: usize = 0;
-        while (oi < inner.len) : (oi += 1) {
-            if (oi + 1 < inner.len && inner[oi] == '>' && inner[oi + 1] == '=') { op_pos = oi; op_len = 2; op_k = 1; break; }
-            if (oi + 1 < inner.len && inner[oi] == '<' && inner[oi + 1] == '=') { op_pos = oi; op_len = 2; op_k = 2; break; }
-            if (inner[oi] == '>') { op_pos = oi; op_len = 1; op_k = 3; break; }
-            if (inner[oi] == '<') { op_pos = oi; op_len = 1; op_k = 4; break; }
-            if (inner[oi] == '=') { op_pos = oi; op_len = 1; op_k = 5; break; }
-        }
-        if (op_k != 0) {
-            const lhs = rwToLowerAlloc(st.alloc, rwTrim(inner[0..op_pos]));
-            const rhs = rwTrim(inner[op_pos + op_len ..]);
-            const v_px = rwEvalCssLengthExpr(st.ctx, st.global_obj, rhs, 16.0, 16.0, null) orelse return false;
-            const dim = if (std.mem.eql(u8, lhs, "width") || std.mem.eql(u8, lhs, "inline-size")) cw
-                else if (std.mem.eql(u8, lhs, "height") || std.mem.eql(u8, lhs, "block-size")) ch_v
-                else return false;
-            if (op_k == 1) return dim >= v_px;
-            if (op_k == 2) return dim <= v_px;
-            if (op_k == 3) return dim > v_px;
-            if (op_k == 4) return dim < v_px;
-            if (op_k == 5) return @abs(dim - v_px) < 0.01;
-        }
-    }
-    return false;
+    return rwEvalAtContainerOr3(st, cond, cw, ch_v, found_c) == RwCqEval.True;
 }
 
 fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8) {

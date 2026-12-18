@@ -948,6 +948,81 @@ fn td_resolveDefiniteGridColAreaWidth(
     return total;
 }
 
+/// Resolves the exact column grid area width for a multi-track spanning item in a definite-width
+/// grid whose columns are all either flexible (`fr`) or definite (`Length`/`Percent`).
+/// Avoids Taffy's `batch.is_flex` using `min_content_contribution` instead of `minimum_contribution`
+/// (CSS Grid §11.5.1 Step 2.4) when the grid container has a definite width.
+fn td_resolveDefiniteFrGridColAreaWidth(
+    style: *const taffy.Style,
+    c_gp: MoliGridItemPlacement?,
+    cur_avail_w: f32,
+): f32? {
+    if (style.size.width.isAuto() || !std.math.isFinite(cur_avail_w) || cur_avail_w < 0.0) return null;
+    const cols = style.grid_template_columns;
+    const total_tracks = td_countStaticTrackList(cols);
+    if (total_tracks < 2) return null;
+
+    let sum_fr: f32 = 0.0;
+    let sum_fixed: f32 = 0.0;
+    let ti: usize = 0;
+    while (ti < total_tracks) : (ti += 1) {
+        const tf = td_expandedTrackAt(cols, ti) ?? return null;
+        if (fr_val := td_trackFlexFactor(tf)) {
+            if (!std.math.isFinite(fr_val) || fr_val < 0.0) return null;
+            sum_fr += fr_val;
+        } else if (fix_val := td_resolveDefiniteSingleTrack(tf, cur_avail_w)) {
+            if (!std.math.isFinite(fix_val) || fix_val < 0.0) return null;
+            sum_fixed += fix_val;
+        } else {
+            return null;
+        }
+    }
+    if (sum_fr <= 0.0) return null;
+
+    const gp = c_gp ?? return null;
+    let start_idx: usize = 0;
+    let end_idx: usize = 0;
+    if (gp.col_start > 0) {
+        start_idx = @intCast(gp.col_start - 1);
+        if (gp.col_end > gp.col_start) {
+            end_idx = @intCast(gp.col_end - 1);
+        } else if (gp.col_span > 1) {
+            end_idx = start_idx + @as(usize, @intCast(gp.col_span));
+        } else {
+            return null;
+        }
+    } else if (gp.col_end > 0 && gp.col_span > 1) {
+        const e: usize = @intCast(gp.col_end - 1);
+        const sp: usize = @intCast(gp.col_span);
+        if (e < sp) return null;
+        start_idx = e - sp;
+        end_idx = e;
+    } else {
+        return null;
+    }
+    if (end_idx <= start_idx + 1 || end_idx > total_tracks) return null;
+
+    const gap_w = style.gap.width.resolveOrZero(cur_avail_w);
+    const total_gaps = gap_w * @as(f32, @floatFromInt(total_tracks - 1));
+    const free = @max(0.0, cur_avail_w - sum_fixed - total_gaps);
+    const fr_unit = if (sum_fr >= 1.0) (free / sum_fr) else free;
+
+    let total: f32 = 0.0;
+    let ci: usize = start_idx;
+    while (ci < end_idx) : (ci += 1) {
+        const tf = td_expandedTrackAt(cols, ci) ?? return null;
+        if (fr_val := td_trackFlexFactor(tf)) {
+            total += fr_val * fr_unit;
+        } else if (fix_val := td_resolveDefiniteSingleTrack(tf, cur_avail_w)) {
+            total += fix_val;
+        } else {
+            return null;
+        }
+    }
+    total += gap_w * @as(f32, @floatFromInt(end_idx - start_idx - 1));
+    return total;
+}
+
 fn td_trackHasFixedZeroMax(tf: taffy.TrackSizingFunction): bool {
     return tf.kind == .MinMax && tf.min_kind == .Auto && tf.max_kind == .Length && tf.max_value == 0.0;
 }
@@ -1530,6 +1605,58 @@ fn td_gridItemSpansMultiWithFlex(
         }
     }
     return false;
+}
+
+/// CSS Grid §11.5.1 Step 2.4: Returns true if an item spans >1 track on `tracks`,
+/// crosses at least one flexible (`fr`) track, and no spanned track has an intrinsic
+/// (`min-content` / `max-content`) min-sizing function. Under a `min-content` container
+/// constraint, such an item contributes only its minimum contribution to flexible tracks.
+fn td_gridItemSpansFlexWithAutoMin(
+    tracks: []const taffy.TrackSizingFunction,
+    start_p: taffy.GridPlacement,
+    end_p: taffy.GridPlacement,
+): bool {
+    const total_tracks = td_countStaticTrackList(tracks);
+    if (total_tracks < 2) return false;
+    let start_idx: usize = 0;
+    let end_idx: usize = 0;
+    if (start_p.kind == .Line && start_p.value > 0) {
+        start_idx = @intCast(start_p.value - 1);
+        if (end_p.kind == .Line && end_p.value > start_p.value) {
+            end_idx = @intCast(end_p.value - 1);
+        } else if (end_p.kind == .Span && end_p.value > 1) {
+            end_idx = start_idx + @as(usize, @intCast(end_p.value));
+        } else {
+            return false;
+        }
+    } else if ((start_p.kind == .Span && start_p.value > 1) || (end_p.kind == .Span && end_p.value > 1)) {
+        let ti: usize = 0;
+        while (ti < total_tracks) : (ti += 1) {
+            const tf_opt = td_expandedTrackAt(tracks, ti);
+            if (tf := tf_opt) {
+                if (!td_trackIsFlexible(tf)) return false;
+                if (tf.kind == .MinMax && tf.min_kind != .Auto) return false;
+            } else {
+                return false;
+            }
+        }
+        return true;
+    } else {
+        return false;
+    }
+    if (end_idx <= start_idx + 1) return false;
+    const clamped_end = @min(end_idx, total_tracks);
+    let has_flex = false;
+    let ti: usize = start_idx;
+    while (ti < clamped_end) : (ti += 1) {
+        if (tf := td_expandedTrackAt(tracks, ti)) {
+            if (tf.kind == .MinMax && (tf.min_kind == .MinContent || tf.min_kind == .MaxContent)) {
+                return false;
+            }
+            if (td_trackIsFlexible(tf)) has_flex = true;
+        }
+    }
+    return has_flex;
 }
 
 fn td_trackHasPercent(tf: taffy.TrackSizingFunction): bool {
@@ -3009,7 +3136,11 @@ fn td_measureLeafText(
 
 fn td_nodeIsCollapsibleWs(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
     if (node.kind == .Text) {
-        return td_isCollapsibleWhiteSpace(node.style.parley_style.white_space);
+        const ws = node.style.parley_style.white_space;
+        if (ws == .PreLine && (std.mem.indexOfScalar(u8, node.text_slice, '\n') != null || std.mem.indexOfScalar(u8, node.text_slice, '\r') != null)) {
+            return false;
+        }
+        return td_isCollapsibleWhiteSpace(ws);
     }
     const owner_dom = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
     if (cv := td_getComputedValues(ctx.styles, owner_dom)) {
@@ -4988,6 +5119,22 @@ fn td_measureContentSize(
             }
             if (already_saved) continue;
             const c_style = ctx.taffy_tree.style(c_tid) catch continue;
+            if (!c_style.position.isOutOfFlow()
+                && c_style.display != .None
+                && c_style.size.width.isAuto()
+                && c_style.min_size.width.kind == .Length
+                && base_style.grid_template_columns.len >= 2
+                && td_tracksHaveFlexible(base_style.grid_template_columns)
+                && td_gridItemSpansFlexWithAutoMin(base_style.grid_template_columns, c_style.grid_column.start, c_style.grid_column.end))
+            {
+                saved_cs_tids[saved_cs_count] = c_tid;
+                saved_cs_styles[saved_cs_count] = c_style;
+                saved_cs_count += 1;
+                let tmp_c = c_style;
+                tmp_c.size.width = c_style.min_size.width;
+                td_setStylePreservingTracks(ctx, c_tid, tmp_c)?;
+                continue;
+            }
             if (!c_style.position.isOutOfFlow()
                 && c_style.display == .Flex
                 && (c_style.flex_direction == .Row || c_style.flex_direction == .RowReverse)
@@ -10389,6 +10536,7 @@ fn td_buildTaffySubtree(
             let child_avail_h: f32? = cur_avail_h;
             let child_quirk_avail_h: f32? = if (c_node.style.position.isOutOfFlow() || is_flex_or_grid) null else cur_quirk_avail_h;
             let child_grid_flags: u8 = if (cur_grid_is_vert) 128 else 0;
+            let multi_flex_fr_col_w: f32? = null;
             if (is_multicol_container && !c_node.style.position.isOutOfFlow()) {
                 if (mcol_is_vert) {
                     child_avail_h = mcol_col_inline;
@@ -10416,6 +10564,9 @@ fn td_buildTaffySubtree(
                     }
                     if (td_gridItemSpansMultiWithFlex(style.grid_template_columns, c_gp_opt, true)) {
                         child_grid_flags |= 16;
+                        if ((child_grid_flags & 1) == 0) {
+                            multi_flex_fr_col_w = td_resolveDefiniteFrGridColAreaWidth(&style, c_gp_opt, cur_avail_w);
+                        }
                     }
                 } else if (auto_col_w := td_resolveDefiniteSingleTrack(style.grid_auto_columns, if (std.math.isFinite(cur_avail_w)) cur_avail_w else null)) {
                     let col_span: usize = 1;
@@ -10529,6 +10680,34 @@ fn td_buildTaffySubtree(
                 child_quirk_avail_h,
                 depth + 1,
             )?;
+            if (fr_w := multi_flex_fr_col_w) {
+                if (!c_node.style.position.isOutOfFlow() && c_node.kind != .Replaced) {
+                    if (fg_style_val := ctx.taffy_tree.style(c_tid) catch null) {
+                        let fg_style = fg_style_val;
+                        const p_ji = if (has_gp) gp_val.justify_items_kind else .Normal;
+                        const eff_j_stretch_fg = (fg_style.justify_self == .Stretch)
+                            || (fg_style.justify_self == .Auto && (p_ji == .Normal || p_ji == .Auto || p_ji == .Stretch));
+                        if (eff_j_stretch_fg
+                            && fg_style.size.width.isAuto()
+                            && fg_style.min_size.width.kind == .Length
+                            && fg_style.min_size.width.value == 0.0
+                            && fg_style.overflow.x == .Visible
+                            && !fg_style.margin.left.isAuto()
+                            && !fg_style.margin.right.isAuto())
+                        {
+                            const c_ml = fg_style.margin.left.resolveOrZero(fr_w);
+                            const c_mr = fg_style.margin.right.resolveOrZero(fr_w);
+                            const c_pb_w: f32 = if (fg_style.box_sizing == .ContentBox)
+                                (fg_style.padding.left.resolveOrZero(fr_w) + fg_style.padding.right.resolveOrZero(fr_w)
+                                    + fg_style.border.left.resolveOrZero(fr_w) + fg_style.border.right.resolveOrZero(fr_w))
+                            else
+                                0.0;
+                            fg_style.size.width = taffy.Dimension.length(@max(0.0, fr_w - c_ml - c_mr - c_pb_w));
+                            td_setStylePreservingTracks(ctx, c_tid, fg_style)?;
+                        }
+                    }
+                }
+            }
             if (is_multicol_container && !c_node.style.position.isOutOfFlow() && c_node.style.taffy_style.float == .None && c_node.kind != .Text) {
                 if (mc_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                     let mc_style = mc_style_val;
@@ -10749,10 +10928,11 @@ fn td_buildTaffySubtree(
         - (if (has_before_pseudo && (before_text.len > 0 || is_flex_or_grid)) @as(usize, 1) else @as(usize, 0))
         - (if (has_after_pseudo && (after_text.len > 0 || is_flex_or_grid)) @as(usize, 1) else @as(usize, 0));
     if ((style.display == .Block
-            && ((node.establishes_ifc && (non_pseudo_inflow_count > 1 || has_inline_el_child || before_inline_len > 0 || after_inline_len > 0))
+            && ((node.establishes_ifc && (non_pseudo_inflow_count > 1 || has_inline_el_child || before_inline_len > 0 || after_inline_len > 0 || has_br_child))
+                || ((parent_in_grid || parent_is_flex) && node.kind == .Block && !has_block_el_child && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child))
                 || ((before_inline_len > 0 || after_inline_len > 0)
                     && (node.establishes_ifc || node.style.display == .InlineBlock || (inflow_child_count > 1 && !has_block_el_child)))))
-        || (node.style.display == .Inline && node.kind != .Replaced && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child)))
+        || (node.style.display == .Inline && node.kind != .Replaced && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child || has_br_child)))
     {
         // Floated children of an IFC-converted flex container are laid out out-of-flow in `td_projectSubtree`
         // rather than participating as flex items in the inline row.
@@ -11840,7 +12020,7 @@ fn td_buildTaffySubtree(
                     }
                     const w_av = if (style.size.width.kind == .Length)
                         TAvail.definite(style.size.width.value)
-                    else if (std.math.isFinite(cur_avail_w))
+                    else if (!indef_w && std.math.isFinite(cur_avail_w))
                         TAvail.definite(cur_avail_w)
                     else
                         TAvail.maxContent();

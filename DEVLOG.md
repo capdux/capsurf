@@ -844,3 +844,12 @@
 ### Phase 1895 (2026-12-19)
 - **目标**：支持 `wcrEvalContainerQuery` `random()` 未知求值与跨文档收养节点包装器/旧父节点缓存清理。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,055 / 11,795 = 93.7%`（`FAIL = 740`，Subtests PASS `1,652,827`）**。
+
+### Phase 1896–1899 (2026-12-19)
+- **目标**：收口 Quirks 模式保留换行与跨文档收养、网格收缩包裹与 Step 7 百分比尺寸、三值 `@container` 求值及跨全局 `EventTarget` 原型识别。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：`td_nodeIsCollapsibleWs` 在 `.PreLine` 下保留 `\n`/`\r`，`has_br_child` 进入行内盒计算（`line-height-preserved-segment-break.html` **1/1 PASS**）；`need_pct_rows` 增加 `!indef_w`（`grid-percent-cols-spanned-shrinkwrap-001.html` **PASS**）。
+  - `src/js/impl/index_doc_ext_impl.cp`：`deDocRemoveFromParentCache` 清理旧父节点 `_children` 与 `children_wm`（`classname-query-after-sibling-adoption.html` **1/1 PASS**）。
+  - `src/css/cascade.cp`、`window_css_rawmap_impl.cp`、`cssom_computed_impl.cp`：统一三值 `@container` 求值。
+  - `src/js/impl/html_image_iframe_impl.cp` & `cap_modules/taffy/src/grid.cp`：补齐跨全局 `EventTarget` `_isEventTarget` 与 Step 7 `(area_w, area_h)` 百分比重算。
+- **验证**：10/10 冒烟与靶点全 PASS（1098ms），0 回归；总通过率突破 **`93.8%` -> `11,059 / 11,795`（`FAIL = 736`，Subtests PASS `1,652,830`）**。

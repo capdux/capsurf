@@ -3287,21 +3287,31 @@ fn cmEvalCmp(lhs: f64, kind: u8, rhs: f64): bool {
     return false;
 }
 
-fn cmEvalContainerAtom(raw_in: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): bool {
-    let s = cmTrim(raw_in);
-    if (s.len == 0) return false;
-    if (cmStartsWithIgnoreCase(s, "not")) {
-        const after = cmTrim(s[3..]);
-        if (after.len > 0 && after[0] == '(') {
-            return !cmEvalContainerCond(after, cw, ch, has_block, font_px, vw, vh);
-        }
-    }
+enum CmCqEval {
+    False,
+    True,
+    Unknown,
+}
+
+fn cmStripOuterParens(raw: []const u8): []const u8 {
+    let s = cmTrim(raw);
     while (s.len >= 2 && s[0] == '(' && s[s.len - 1] == ')') {
         let depth: i32 = 0;
+        let in_q: u8 = 0;
         let matching = true;
         let i: usize = 0;
         while (i < s.len) : (i += 1) {
-            if (s[i] == '(') depth += 1 else if (s[i] == ')') depth -= 1;
+            const ch = s[i];
+            if (in_q != 0) {
+                if (ch == '\\' && i + 1 < s.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+                continue;
+            }
+            if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+            if (ch == '(') {
+                depth += 1;
+            } else if (ch == ')') {
+                depth -= 1;
+            }
             if (depth == 0 && i + 1 < s.len) {
                 matching = false;
                 break;
@@ -3310,28 +3320,351 @@ fn cmEvalContainerAtom(raw_in: []const u8, cw: f64, ch: f64, has_block: bool, fo
         if (!matching) break;
         s = cmTrim(s[1 .. s.len - 1]);
     }
-    if (s.len == 0) return false;
-    if (cmIndexOfIgnoreCase(s, " and ") != null || cmIndexOfIgnoreCase(s, " or ") != null || cmIndexOfIgnoreCase(s, ")and(") != null || cmIndexOfIgnoreCase(s, ")or(") != null) {
-        return cmEvalContainerCond(s, cw, ch, has_block, font_px, vw, vh);
+    return s;
+}
+
+fn cmHasRandomCall(s: []const u8): bool {
+    return cmIndexOfIgnoreCase(s, "random(") != null || cmIndexOfIgnoreCase(s, "random-item(") != null;
+}
+
+fn cmIsValidPositionAreaKw(kw: []const u8): bool {
+    const kws: [29][]const u8 = [
+        "left", "center", "right", "span-left", "span-right",
+        "x-start", "x-end", "span-x-start", "span-x-end",
+        "top", "bottom", "span-top", "span-bottom",
+        "y-start", "y-end", "span-y-start", "span-y-end",
+        "block-start", "block-end", "span-block-start", "span-block-end",
+        "inline-start", "inline-end", "span-inline-start", "span-inline-end",
+        "self-block-start", "self-block-end", "self-inline-start", "self-inline-end",
+    ];
+    for (k of kws) {
+        if (cmEqlIgnoreCase(kw, k)) return true;
+    }
+    return cmEqlIgnoreCase(kw, "start") ||
+        cmEqlIgnoreCase(kw, "end") ||
+        cmEqlIgnoreCase(kw, "span-start") ||
+        cmEqlIgnoreCase(kw, "span-end") ||
+        cmEqlIgnoreCase(kw, "self-start") ||
+        cmEqlIgnoreCase(kw, "self-end") ||
+        cmEqlIgnoreCase(kw, "span-self-start") ||
+        cmEqlIgnoreCase(kw, "span-self-end") ||
+        cmEqlIgnoreCase(kw, "span-all") ||
+        cmEqlIgnoreCase(kw, "span-self-block-start") ||
+        cmEqlIgnoreCase(kw, "span-self-block-end") ||
+        cmEqlIgnoreCase(kw, "span-self-inline-start") ||
+        cmEqlIgnoreCase(kw, "span-self-inline-end") ||
+        cmEqlIgnoreCase(kw, "any");
+}
+
+fn cmTryTacticBit(kw: []const u8): u8 {
+    if (cmEqlIgnoreCase(kw, "flip-block")) return 1;
+    if (cmEqlIgnoreCase(kw, "flip-inline")) return 2;
+    if (cmEqlIgnoreCase(kw, "flip-start")) return 4;
+    if (cmEqlIgnoreCase(kw, "flip-x")) return 8;
+    if (cmEqlIgnoreCase(kw, "flip-y")) return 16;
+    return 0;
+}
+
+fn cmIsValidDashedIdent(tok: []const u8): bool {
+    if (tok.len <= 2 || tok[0] != '-' || tok[1] != '-') return false;
+    let i: usize = 2;
+    while (i < tok.len) : (i += 1) {
+        const c = tok[i];
+        const ok = (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '-' ||
+            c == '_' ||
+            c >= 0x80;
+        if (!ok) return false;
+    }
+    return true;
+}
+
+fn cmIsValidAnchoredFallbackValue(raw: []const u8): bool {
+    let it = std.mem.tokenizeAny(u8, raw, " \t\r\n");
+    let toks: [8][]const u8 = [""; 8];
+    let count: usize = 0;
+    while (tok := it.next()) {
+        if (count >= 8) return false;
+        toks[count] = tok;
+        count += 1;
+    }
+    if (count == 0) return false;
+    if (count == 1) {
+        const t1 = toks[0];
+        return cmEqlIgnoreCase(t1, "none") ||
+            cmTryTacticBit(t1) != 0 ||
+            cmIsValidDashedIdent(t1) ||
+            cmIsValidPositionAreaKw(t1);
+    }
+    let dashed_cnt: usize = 0;
+    let tactic_mask: u8 = 0;
+    let all_try = true;
+    let ti: usize = 0;
+    while (ti < count) : (ti += 1) {
+        const tok = toks[ti];
+        const bit = cmTryTacticBit(tok);
+        if (bit != 0) {
+            if ((tactic_mask & bit) != 0) {
+                all_try = false;
+                break;
+            }
+            tactic_mask |= bit;
+        } else if (cmIsValidDashedIdent(tok)) {
+            if (dashed_cnt >= 1) {
+                all_try = false;
+                break;
+            }
+            dashed_cnt += 1;
+        } else {
+            all_try = false;
+            break;
+        }
+    }
+    if (all_try) return true;
+    if (count == 2) {
+        const t1 = toks[0];
+        const t2 = toks[1];
+        if (cmEqlIgnoreCase(t1, "none") || cmEqlIgnoreCase(t2, "none")) return false;
+        return cmIsValidPositionAreaKw(t1) && cmIsValidPositionAreaKw(t2);
+    }
+    return false;
+}
+
+fn cmHasTopLevelCqCombinator(cond_raw: []const u8): bool {
+    const s = cmTrim(cond_raw);
+    if (s.len >= 4 && cmEqlIgnoreCase(s[0..3], "not") && (cmIsWs(s[3]) || s[3] == '(')) {
+        return true;
+    }
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') { d += 1; continue; }
+        if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0) {
+                if (i + 3 <= s.len && cmEqlIgnoreCase(s[i + 1 .. i + 3], "or") && (i + 3 == s.len || cmIsWs(s[i + 3]) || s[i + 3] == '(')) return true;
+                if (i + 4 <= s.len && cmEqlIgnoreCase(s[i + 1 .. i + 4], "and") && (i + 4 == s.len || cmIsWs(s[i + 4]) || s[i + 4] == '(')) return true;
+            }
+            continue;
+        }
+        if (d == 0 && cmIsWs(ch)) {
+            if (i + 4 <= s.len && cmEqlIgnoreCase(s[i + 1 .. i + 3], "or") && (cmIsWs(s[i + 3]) || s[i + 3] == '(')) return true;
+            if (i + 5 <= s.len && cmEqlIgnoreCase(s[i + 1 .. i + 4], "and") && (cmIsWs(s[i + 4]) || s[i + 4] == '(')) return true;
+        }
+    }
+    return false;
+}
+
+fn cmEvalAnchoredFeature3(clause_raw: []const u8): CmCqEval {
+    const s = cmStripOuterParens(clause_raw);
+    if (s.len == 0) return CmCqEval.Unknown;
+    if (cmHasTopLevelCqCombinator(s)) {
+        return cmEvalAnchoredOrClause3(s);
+    }
+    if (cmEqlIgnoreCase(s, "fallback")) {
+        return CmCqEval.False;
+    }
+    if (colon := std.mem.indexOfScalar(u8, s, ':')) {
+        const feat = cmTrim(s[0..colon]);
+        const val = cmTrim(s[colon + 1 ..]);
+        if (cmEqlIgnoreCase(feat, "fallback")) {
+            return if (cmIsValidAnchoredFallbackValue(val)) CmCqEval.False else CmCqEval.Unknown;
+        }
+        return CmCqEval.Unknown;
+    }
+    return CmCqEval.Unknown;
+}
+
+fn cmEvalAnchoredAndClause3(cond_raw: []const u8): CmCqEval {
+    const s = cmTrim(cond_raw);
+    if (s.len == 0) return CmCqEval.Unknown;
+    if (s.len >= 4 && cmEqlIgnoreCase(s[0..3], "not") && (cmIsWs(s[3]) || s[3] == '(')) {
+        const sub = cmEvalAnchoredAndClause3(s[3..]);
+        if (sub == CmCqEval.True) return CmCqEval.False;
+        if (sub == CmCqEval.False) return CmCqEval.True;
+        return CmCqEval.Unknown;
+    }
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let any_clause = false;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0 && pos + 4 <= s.len &&
+                cmEqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                (pos + 4 == s.len || cmIsWs(s[pos + 4]) || s[pos + 4] == '('))
+            {
+                const seg = cmTrim(s[seg_start .. pos + 1]);
+                if (seg.len > 0) {
+                    any_clause = true;
+                    const r = cmEvalAnchoredFeature3(seg);
+                    if (r == CmCqEval.False) return CmCqEval.False;
+                    if (r == CmCqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 4;
+                pos += 3;
+            }
+        } else if (d == 0 && pos + 5 <= s.len &&
+            cmIsWs(ch) &&
+            cmEqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+            (cmIsWs(s[pos + 4]) || s[pos + 4] == '('))
+        {
+            const seg = cmTrim(s[seg_start..pos]);
+            if (seg.len > 0) {
+                any_clause = true;
+                const r = cmEvalAnchoredFeature3(seg);
+                if (r == CmCqEval.False) return CmCqEval.False;
+                if (r == CmCqEval.Unknown) saw_unknown = true;
+            }
+            seg_start = pos + 4;
+            pos += 3;
+        }
+    }
+    const tail = cmTrim(s[seg_start..]);
+    if (tail.len > 0) {
+        any_clause = true;
+        const r = cmEvalAnchoredFeature3(tail);
+        if (r == CmCqEval.False) return CmCqEval.False;
+        if (r == CmCqEval.Unknown) saw_unknown = true;
+    }
+    if (!any_clause) return CmCqEval.Unknown;
+    return if (saw_unknown) CmCqEval.Unknown else CmCqEval.True;
+}
+
+fn cmEvalAnchoredOrClause3(cond_raw: []const u8): CmCqEval {
+    const s = cmTrim(cond_raw);
+    if (s.len == 0) return CmCqEval.Unknown;
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0 && pos + 3 <= s.len &&
+                cmEqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                (pos + 3 == s.len || cmIsWs(s[pos + 3]) || s[pos + 3] == '('))
+            {
+                const seg = cmTrim(s[seg_start .. pos + 1]);
+                if (seg.len > 0) {
+                    const r = cmEvalAnchoredAndClause3(seg);
+                    if (r == CmCqEval.True) return CmCqEval.True;
+                    if (r == CmCqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 3;
+                pos += 2;
+            }
+        } else if (d == 0 && pos + 4 <= s.len &&
+            cmIsWs(ch) &&
+            cmEqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+            (cmIsWs(s[pos + 3]) || s[pos + 3] == '('))
+        {
+            const seg = cmTrim(s[seg_start..pos]);
+            if (seg.len > 0) {
+                const r = cmEvalAnchoredAndClause3(seg);
+                if (r == CmCqEval.True) return CmCqEval.True;
+                if (r == CmCqEval.Unknown) saw_unknown = true;
+            }
+            seg_start = pos + 3;
+            pos += 2;
+        }
+    }
+    const tail = cmTrim(s[seg_start..]);
+    if (tail.len > 0) {
+        const r = cmEvalAnchoredAndClause3(tail);
+        if (r == CmCqEval.True) return CmCqEval.True;
+        if (r == CmCqEval.Unknown) saw_unknown = true;
+    }
+    return if (saw_unknown) CmCqEval.Unknown else CmCqEval.False;
+}
+
+fn cmEvalContainerAtom3(raw_in: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): CmCqEval {
+    const trimmed = cmTrim(raw_in);
+    if (trimmed.len == 0) return CmCqEval.False;
+    if (trimmed.len >= 4 && cmEqlIgnoreCase(trimmed[0..3], "not") && (cmIsWs(trimmed[3]) || trimmed[3] == '(')) {
+        const sub = cmEvalContainerAtom3(cmTrim(trimmed[3..]), cw, ch, has_block, font_px, vw, vh);
+        if (sub == CmCqEval.True) return CmCqEval.False;
+        if (sub == CmCqEval.False) return CmCqEval.True;
+        return CmCqEval.Unknown;
+    }
+    const s = cmStripOuterParens(trimmed);
+    if (s.len == 0) return CmCqEval.False;
+    if (s.len < trimmed.len) {
+        return cmEvalContainerCond3(s, cw, ch, has_block, font_px, vw, vh);
+    }
+    if (cmHasRandomCall(s)) {
+        return CmCqEval.Unknown;
+    }
+    if (s.len >= 10 && cmStartsWithIgnoreCase(s, "anchored(") && s[s.len - 1] == ')') {
+        return cmEvalAnchoredOrClause3(s[9 .. s.len - 1]);
+    }
+    if (s.len >= 7 && cmStartsWithIgnoreCase(s, "style(") && s[s.len - 1] == ')') {
+        return CmCqEval.Unknown;
     }
 
     if (colon := std.mem.indexOfScalar(u8, s, ':')) {
         const prop = cmTrim(s[0..colon]);
         const val_s = cmTrim(s[colon + 1 ..]);
-        const rhs = cmParseContainerLenPx(val_s, font_px, vw, vh) orelse return false;
-        if (cmEqlIgnoreCase(prop, "min-width") || cmEqlIgnoreCase(prop, "min-inline-size")) return cw >= rhs;
-        if (cmEqlIgnoreCase(prop, "max-width") || cmEqlIgnoreCase(prop, "max-inline-size")) return cw <= rhs;
-        if (cmEqlIgnoreCase(prop, "width") || cmEqlIgnoreCase(prop, "inline-size")) return @abs(cw - rhs) < 0.01;
-        if (cmEqlIgnoreCase(prop, "min-height") || cmEqlIgnoreCase(prop, "min-block-size")) return has_block && ch >= rhs;
-        if (cmEqlIgnoreCase(prop, "max-height") || cmEqlIgnoreCase(prop, "max-block-size")) return has_block && ch <= rhs;
-        if (cmEqlIgnoreCase(prop, "height") || cmEqlIgnoreCase(prop, "block-size")) return has_block && @abs(ch - rhs) < 0.01;
-        return false;
+        const rhs_opt = cmParseContainerLenPx(val_s, font_px, vw, vh);
+        if (rhs_opt == null) return CmCqEval.Unknown;
+        const rhs = rhs_opt.?;
+        if (cmEqlIgnoreCase(prop, "min-width") || cmEqlIgnoreCase(prop, "min-inline-size")) {
+            return if (cw >= rhs) CmCqEval.True else CmCqEval.False;
+        }
+        if (cmEqlIgnoreCase(prop, "max-width") || cmEqlIgnoreCase(prop, "max-inline-size")) {
+            return if (cw <= rhs) CmCqEval.True else CmCqEval.False;
+        }
+        if (cmEqlIgnoreCase(prop, "width") || cmEqlIgnoreCase(prop, "inline-size")) {
+            return if (@abs(cw - rhs) < 0.01) CmCqEval.True else CmCqEval.False;
+        }
+        if (cmEqlIgnoreCase(prop, "min-height") || cmEqlIgnoreCase(prop, "min-block-size")) {
+            if (!has_block) return CmCqEval.Unknown;
+            return if (ch >= rhs) CmCqEval.True else CmCqEval.False;
+        }
+        if (cmEqlIgnoreCase(prop, "max-height") || cmEqlIgnoreCase(prop, "max-block-size")) {
+            if (!has_block) return CmCqEval.Unknown;
+            return if (ch <= rhs) CmCqEval.True else CmCqEval.False;
+        }
+        if (cmEqlIgnoreCase(prop, "height") || cmEqlIgnoreCase(prop, "block-size")) {
+            if (!has_block) return CmCqEval.Unknown;
+            return if (@abs(ch - rhs) < 0.01) CmCqEval.True else CmCqEval.False;
+        }
+        return CmCqEval.Unknown;
     }
 
     let op1_pos: usize = 0;
     let op1_len: usize = 0;
     let op1_kind: u8 = 0;
-    if (!cmFindNextCmpOp(s, &op1_pos, &op1_len, &op1_kind)) return false;
+    if (!cmFindNextCmpOp(s, &op1_pos, &op1_len, &op1_kind)) return CmCqEval.Unknown;
     const lhs_s = cmTrim(s[0..op1_pos]);
     const rest_s = cmTrim(s[op1_pos + op1_len ..]);
     let op2_pos: usize = 0;
@@ -3344,34 +3677,40 @@ fn cmEvalContainerAtom(raw_in: []const u8, cw: f64, ch: f64, has_block: bool, fo
         if (cmEqlIgnoreCase(mid_s, "width") || cmEqlIgnoreCase(mid_s, "inline-size")) {
             pval = cw;
         } else if (cmEqlIgnoreCase(mid_s, "height") || cmEqlIgnoreCase(mid_s, "block-size")) {
-            if (!has_block) return false;
+            if (!has_block) return CmCqEval.Unknown;
             pval = ch;
         } else {
-            return false;
+            return CmCqEval.Unknown;
         }
-        const v1 = cmParseContainerLenPx(lhs_s, font_px, vw, vh) orelse return false;
-        const v2 = cmParseContainerLenPx(rhs_s, font_px, vw, vh) orelse return false;
-        return cmEvalCmp(v1, op1_kind, pval) && cmEvalCmp(pval, op2_kind, v2);
+        const v1_opt = cmParseContainerLenPx(lhs_s, font_px, vw, vh);
+        if (v1_opt == null) return CmCqEval.Unknown;
+        const v2_opt = cmParseContainerLenPx(rhs_s, font_px, vw, vh);
+        if (v2_opt == null) return CmCqEval.Unknown;
+        return if (cmEvalCmp(v1_opt.?, op1_kind, pval) && cmEvalCmp(pval, op2_kind, v2_opt.?)) CmCqEval.True else CmCqEval.False;
     }
     if (cmEqlIgnoreCase(lhs_s, "width") || cmEqlIgnoreCase(lhs_s, "inline-size")) {
-        const rhs = cmParseContainerLenPx(rest_s, font_px, vw, vh) orelse return false;
-        return cmEvalCmp(cw, op1_kind, rhs);
+        const rhs_opt = cmParseContainerLenPx(rest_s, font_px, vw, vh);
+        if (rhs_opt == null) return CmCqEval.Unknown;
+        return if (cmEvalCmp(cw, op1_kind, rhs_opt.?)) CmCqEval.True else CmCqEval.False;
     }
     if (cmEqlIgnoreCase(lhs_s, "height") || cmEqlIgnoreCase(lhs_s, "block-size")) {
-        if (!has_block) return false;
-        const rhs = cmParseContainerLenPx(rest_s, font_px, vw, vh) orelse return false;
-        return cmEvalCmp(ch, op1_kind, rhs);
+        if (!has_block) return CmCqEval.Unknown;
+        const rhs_opt = cmParseContainerLenPx(rest_s, font_px, vw, vh);
+        if (rhs_opt == null) return CmCqEval.Unknown;
+        return if (cmEvalCmp(ch, op1_kind, rhs_opt.?)) CmCqEval.True else CmCqEval.False;
     }
     if (cmEqlIgnoreCase(rest_s, "width") || cmEqlIgnoreCase(rest_s, "inline-size")) {
-        const lhs = cmParseContainerLenPx(lhs_s, font_px, vw, vh) orelse return false;
-        return cmEvalCmp(lhs, op1_kind, cw);
+        const lhs_opt = cmParseContainerLenPx(lhs_s, font_px, vw, vh);
+        if (lhs_opt == null) return CmCqEval.Unknown;
+        return if (cmEvalCmp(lhs_opt.?, op1_kind, cw)) CmCqEval.True else CmCqEval.False;
     }
     if (cmEqlIgnoreCase(rest_s, "height") || cmEqlIgnoreCase(rest_s, "block-size")) {
-        if (!has_block) return false;
-        const lhs = cmParseContainerLenPx(lhs_s, font_px, vw, vh) orelse return false;
-        return cmEvalCmp(lhs, op1_kind, ch);
+        if (!has_block) return CmCqEval.Unknown;
+        const lhs_opt = cmParseContainerLenPx(lhs_s, font_px, vw, vh);
+        if (lhs_opt == null) return CmCqEval.Unknown;
+        return if (cmEvalCmp(lhs_opt.?, op1_kind, ch)) CmCqEval.True else CmCqEval.False;
     }
-    return false;
+    return CmCqEval.Unknown;
 }
 
 fn cmIsContainerKwAt(s: []const u8, pos: usize, kw: []const u8): bool {
@@ -3382,50 +3721,94 @@ fn cmIsContainerKwAt(s: []const u8, pos: usize, kw: []const u8): bool {
     return before_ok && after_ok;
 }
 
-fn cmEvalContainerAnd(s_in: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): bool {
+fn cmEvalContainerAnd3(s_in: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): CmCqEval {
     const s = cmTrim(s_in);
-    if (s.len == 0) return false;
+    if (s.len == 0) return CmCqEval.False;
     let pos: usize = 0;
     let seg_start: usize = 0;
     let depth: i32 = 0;
+    let in_q: u8 = 0;
+    let any_clause = false;
+    let saw_unknown = false;
     while (pos < s.len) : (pos += 1) {
-        if (s[pos] == '(') {
+        const c = s[pos];
+        if (in_q != 0) {
+            if (c == '\\' && pos + 1 < s.len) { pos += 1; } else if (c == in_q) { in_q = 0; }
+            continue;
+        }
+        if (c == '"' || c == '\'') { in_q = c; continue; }
+        if (c == '(') {
             depth += 1;
-        } else if (s[pos] == ')') {
+        } else if (c == ')') {
             if (depth > 0) depth -= 1;
         } else if (depth == 0 && cmIsContainerKwAt(s, pos, "and")) {
             const seg = cmTrim(s[seg_start..pos]);
-            if (seg.len == 0 || !cmEvalContainerAtom(seg, cw, ch, has_block, font_px, vw, vh)) return false;
-            pos += 3;
-            seg_start = pos;
+            if (seg.len == 0) return CmCqEval.False;
+            any_clause = true;
+            const r = cmEvalContainerAtom3(seg, cw, ch, has_block, font_px, vw, vh);
+            if (r == CmCqEval.False) return CmCqEval.False;
+            if (r == CmCqEval.Unknown) saw_unknown = true;
+            seg_start = pos + 3;
+            pos += 2;
             continue;
         }
     }
     const tail = cmTrim(s[seg_start..]);
-    return tail.len > 0 && cmEvalContainerAtom(tail, cw, ch, has_block, font_px, vw, vh);
+    if (tail.len == 0) return CmCqEval.False;
+    any_clause = true;
+    const tr = cmEvalContainerAtom3(tail, cw, ch, has_block, font_px, vw, vh);
+    if (tr == CmCqEval.False) return CmCqEval.False;
+    if (tr == CmCqEval.Unknown) saw_unknown = true;
+    if (!any_clause) return CmCqEval.False;
+    return if (saw_unknown) CmCqEval.Unknown else CmCqEval.True;
 }
 
-fn cmEvalContainerCond(cond_raw: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): bool {
+fn cmEvalContainerCond3(cond_raw: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): CmCqEval {
     const s = cmTrim(cond_raw);
-    if (s.len == 0) return false;
+    if (s.len == 0) return CmCqEval.False;
     let pos: usize = 0;
     let seg_start: usize = 0;
     let depth: i32 = 0;
+    let in_q: u8 = 0;
+    let saw_unknown = false;
     while (pos < s.len) : (pos += 1) {
-        if (s[pos] == '(') {
+        const c = s[pos];
+        if (in_q != 0) {
+            if (c == '\\' && pos + 1 < s.len) { pos += 1; } else if (c == in_q) { in_q = 0; }
+            continue;
+        }
+        if (c == '"' || c == '\'') { in_q = c; continue; }
+        if (c == '(') {
             depth += 1;
-        } else if (s[pos] == ')') {
+        } else if (c == ')') {
             if (depth > 0) depth -= 1;
-        } else if (depth == 0 && (s[pos] == ',' || cmIsContainerKwAt(s, pos, "or"))) {
+        } else if (depth == 0 && (c == ',' || cmIsContainerKwAt(s, pos, "or"))) {
             const seg = cmTrim(s[seg_start..pos]);
-            if (seg.len > 0 && cmEvalContainerAnd(seg, cw, ch, has_block, font_px, vw, vh)) return true;
-            if (s[pos] != ',') pos += 2 else pos += 1;
-            seg_start = pos;
+            if (seg.len > 0) {
+                const r = cmEvalContainerAnd3(seg, cw, ch, has_block, font_px, vw, vh);
+                if (r == CmCqEval.True) return CmCqEval.True;
+                if (r == CmCqEval.Unknown) saw_unknown = true;
+            }
+            if (c != ',') {
+                seg_start = pos + 2;
+                pos += 1;
+            } else {
+                seg_start = pos + 1;
+            }
             continue;
         }
     }
     const tail = cmTrim(s[seg_start..]);
-    return tail.len > 0 && cmEvalContainerAnd(tail, cw, ch, has_block, font_px, vw, vh);
+    if (tail.len > 0) {
+        const tr = cmEvalContainerAnd3(tail, cw, ch, has_block, font_px, vw, vh);
+        if (tr == CmCqEval.True) return CmCqEval.True;
+        if (tr == CmCqEval.Unknown) saw_unknown = true;
+    }
+    return if (saw_unknown) CmCqEval.Unknown else CmCqEval.False;
+}
+
+fn cmEvalContainerCond(cond_raw: []const u8, cw: f64, ch: f64, has_block: bool, font_px: f64, vw: f64, vh: f64): bool {
+    return cmEvalContainerCond3(cond_raw, cw, ch, has_block, font_px, vw, vh) == CmCqEval.True;
 }
 
 fn cmContainerNameMatches(cname_list: []const u8, target_name: []const u8): bool {

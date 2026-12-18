@@ -988,3 +988,15 @@
   - Added `wcrHasRandomCall` to return `WcrCqEval.Unknown` for `random()`/`random-item()` inside `@container` queries.
 - `src/js/dom_binding.cp`:
   - Fixed `cloneCrossDocSubtree` & `adoptCrossDocChild` to `JS_DeleteProperty` stale `__capsurf_wrappers`/`__capsurf_weak_wrappers` keys and invalidate old parent `_children` cache.
+
+## Phase 1896–1899 (2026-12-19) — **93.8% (`11,059 / 11,795`, `FAIL = 736`, `+4 PASS`, `+3 subtests`, 0 reg)**
+- `src/layout/taffy_driver.cp` & `src/js/impl/index_doc_ext_impl.cp`:
+  - Preserved `.PreLine` `\n`/`\r` segment breaks in `td_nodeIsCollapsibleWs` and `has_br_child` (`quirks/line-height-preserved-segment-break.html` **0/1 → 1/1 PASS**, `quirks/line-height-trailing-collapsable-whitespace.html` **PASS**).
+  - Cleared old parent `_children` and `children_wm` caches in `deDocRemoveFromParentCache` (`quirks/classname-query-after-sibling-adoption.html` **0/1 → 1/1 PASS**).
+  - Guarded `need_pct_rows` Pass-1 shrinkwrap width with `!indef_w` (`css/css-grid/layout-algorithm/grid-percent-cols-spanned-shrinkwrap-001.html` **PASS**), added `td_resolveDefiniteFrGridColAreaWidth` and Grid/Flex inline child IFC handling.
+- `src/css/cascade.cp`, `src/js/impl/window_css_rawmap_impl.cp`, `src/js/impl/cssom_computed_impl.cp`:
+  - Upgraded `@container` evaluation (`evalSingleContainerClause3`, `rwEvalAtContainerCondForFunc`, `cmEvalContainerCond3`) to 3-valued logic (`True`/`False`/`Unknown`) covering `anchored(...)` and `random()`/`random-item()`.
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - Marked `win.EventTarget.prototype._isEventTarget = true` in `iiDecorateIframeWindow` to allow cross-global `new w2.EventTarget()` invocations.
+- `cap_modules/taffy/src/grid.cp`:
+  - Re-resolved grid item percentage sizes against actual `(area_w, area_h)` in Step 7 layout.

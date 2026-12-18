@@ -3784,6 +3784,23 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
         JS_FreeValue(ctx, r);
     }
     JS_FreeValue(ctx, helper);
+
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, win, "EventTarget") };
+    if (iiIsObjectOrFunction(et_ctor)) {
+        const et_proto = unsafe { JS_GetPropertyStr(ctx, et_ctor, "prototype") };
+        if (iiIsObjectOrFunction(et_proto)) {
+            const g_et = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+            const g_et_proto = if (iiIsObjectOrFunction(g_et)) unsafe { JS_GetPropertyStr(ctx, g_et, "prototype") } else jsUndefined();
+            const is_same = et_proto.tag == JS_TAG_OBJECT && g_et_proto.tag == JS_TAG_OBJECT && et_proto.u.uint64 == g_et_proto.u.uint64;
+            if (!is_same) {
+                unsafe { * = JS_DefinePropertyValueStr(ctx, et_proto, "_isEventTarget", jsBool(true), JS_PROP_CONFIGURABLE); }
+            }
+            JS_FreeValue(ctx, g_et_proto);
+            JS_FreeValue(ctx, g_et);
+        }
+        JS_FreeValue(ctx, et_proto);
+    }
+    JS_FreeValue(ctx, et_ctor);
 }
 
 fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opts: JSValue): JSValue {
