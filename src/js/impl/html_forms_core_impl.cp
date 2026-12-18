@@ -4261,6 +4261,23 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
 
 @c fn qjs_ta_select(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    defer JS_FreeValue(ctx, doc);
+    let need_focus = true;
+    if (fcIsObj(doc)) {
+        const ae = unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") };
+        if (fcIsSameElement(ctx, ae, this_val)) need_focus = false;
+        JS_FreeValue(ctx, ae);
+    }
+    if (need_focus) {
+        const focus_opts = JS_NewObject(ctx);
+        fcSetProp(ctx, focus_opts, "preventScroll", jsBool(true));
+        const res = fcCallMethod1(ctx, this_val, "focus", focus_opts);
+        JS_FreeValue(ctx, focus_opts);
+        JS_FreeValue(ctx, res);
+    }
     const v = unsafe { JS_GetPropertyStr(ctx, this_val, "value") };
     defer JS_FreeValue(ctx, v);
     const len = fcGetPropU32(ctx, v, "length");

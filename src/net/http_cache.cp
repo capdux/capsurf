@@ -1607,6 +1607,14 @@ pub struct RichHttpCache {
             if (e.last_modified.len > 0) _.allocator.free(e.last_modified);
             e.last_modified = _.allocator.dupe(u8, lm) catch "";
         }
+        if (v := hcFindHeaderKV(new_hdrs.items, "vary")) {
+            if (e.vary.len > 0) _.allocator.free(e.vary);
+            e.vary = _.allocator.dupe(u8, v) catch "";
+        }
+        if (nvs := hcFindHeaderKV(new_hdrs.items, "no-vary-search")) {
+            if (e.no_vary_search.len > 0) _.allocator.free(e.no_vary_search);
+            e.no_vary_search = _.allocator.dupe(u8, nvs) catch "";
+        }
 
         let cc = CacheControl{};
         if (cc_raw := hcFindHeaderKV(e.headers.items, "cache-control")) {

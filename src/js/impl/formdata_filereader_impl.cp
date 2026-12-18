@@ -533,6 +533,53 @@ fn fdSameJsObj(a: JSValue, b: JSValue): bool {
     return unsafe { a.u.uint64 == b.u.uint64 && a.tag == b.tag };
 }
 
+fn fdGetAttrUSVSlice(ctx: *JSContext, el: JSValue, attr_name: []const u8): ([]u8)? {
+    const get_attr = unsafe { JS_GetPropertyStr(ctx, el, "getAttribute") };
+    if (JS_IsFunction(ctx, get_attr)) {
+        const aname = ffNewJsStr(ctx, attr_name);
+        let args: [1]JSValue = [aname];
+        const res = unsafe { JS_Call(ctx, get_attr, el, 1, @ptrCast(&args)) };
+        JS_FreeValue(ctx, aname);
+        JS_FreeValue(ctx, get_attr);
+        if (jsIsException(res)) {
+            ffClearPendingException(ctx);
+            return null;
+        }
+        defer JS_FreeValue(ctx, res);
+        if (jsIsNull(res) || jsIsUndefined(res)) return null;
+        return ffToUSVSlice(ctx, res);
+    }
+    JS_FreeValue(ctx, get_attr);
+    return null;
+}
+
+fn fdAppendDirnameIfPresent(ctx: *JSContext, global: JSValue, data: *FormDataData, el: JSValue) {
+    if (dname := fdGetAttrUSVSlice(ctx, el, "dirname")) {
+        defer ffFreeSlice(dname);
+        if (dname.len == 0) return;
+
+        let is_rtl = false;
+        const dir_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_getNodeDirectionality") };
+        if (JS_IsFunction(ctx, dir_fn)) {
+            let args: [1]JSValue = [el];
+            const dres = unsafe { JS_Call(ctx, dir_fn, global, 1, @ptrCast(&args)) };
+            if (!jsIsException(dres)) {
+                if (dslice := ffToUSVSlice(ctx, dres)) {
+                    is_rtl = ffEqAsciiIgnoreCase(dslice, "rtl");
+                    ffFreeSlice(dslice);
+                }
+                JS_FreeValue(ctx, dres);
+            } else {
+                ffClearPendingException(ctx);
+            }
+        }
+        JS_FreeValue(ctx, dir_fn);
+
+        const dir_val: []const u8 = if (is_rtl) "rtl" else "ltr";
+        * = fdAppendStrPair(ctx, data, dname, dir_val);
+    }
+}
+
 fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, form: JSValue, submitter: JSValue): bool {
     * = fd_obj;
     const tag_slice = ffGetPropUSVSlice(ctx, form, "tagName") ?? return true;
@@ -754,6 +801,9 @@ fn fdPopulateFromForm(ctx: *JSContext, fd_obj: JSValue, data: *FormDataData, for
                             const cval = unsafe { JS_GetPropertyStr(ctx, c, "value") };
                             * = fdAppendSlice(ctx, data, cname, cval);
                             JS_FreeValue(ctx, cval);
+                        }
+                        if (ffEqAsciiIgnoreCase(ctag, "input") || ffEqAsciiIgnoreCase(ctag, "textarea")) {
+                            fdAppendDirnameIfPresent(ctx, global, data, c);
                         }
                     }
                 }

@@ -822,3 +822,10 @@
   - Added `td_collectAnyFlexTracksInfo` & `td_resolveIndefiniteFlexAxis` (CSS Grid §11.7 mixed `fr` indefinite track sizing & `sum_fr < 1.0` container shrink).
 - `src/js/impl/editing_modelcontext_impl.cp` & `src/js/impl/window_css_gcs_impl.cp`:
   - Unified multi-value `text-decoration` attribute parsing/merging & `bold` numeric weight fallback, and ignored `"about:blank"` in `gcsResolveUrlBaseHref`.
+
+## Phase 1873 (2026-12-18) — **93.6% (`11,035 / 11,795`, `FAIL = 760`, `+3 PASS`, `+14 subtests`, 0 reg)**
+- `src/eval/wpt_native_runner.cp` & `src/net/http_cache.cp`:
+  - Relaxed `max_sleep_ms` to `25000` for `fetch/http-cache/` multi-`pause()` tests and refreshed `vary`/`no-vary-search` in `RichHttpCache.apply304` (`/fetch/http-cache/304-update.any.html` **3/5 → 5/5 PASS**, `/fetch/http-cache/cc-request.any.html` **1/12 → 12/12 PASS**).
+- `src/js/impl/html_forms_core_impl.cp` & `src/js/impl/formdata_filereader_impl.cp`:
+  - Focused `HTMLTextAreaElement` in `qjs_ta_select` and added `dirname` directionality entries in `fdPopulateFromForm`.
+- Verified `css/css-grid/layout-algorithm/flex-sizing-rows-indefinite-height-002.html` **1/1 PASS**.

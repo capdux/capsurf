@@ -692,3 +692,10 @@
   - `src/layout/taffy_driver.cp`：`td_resolveIndefiniteFlexAxis` 支持混合/任意 `sum_fr` 弹性轨道与 `<1.0` 回缩。
   - `src/js/impl/editing_modelcontext_impl.cp` & `window_css_gcs_impl.cp`：多值 `text-decoration` 统一与 `gcsResolveUrlBaseHref` 排除 `"about:blank"`。
 - **验证**：4/4 冒烟 0 回退；总计 **`+1 PASS, +1 subtest -> 11,032 / 11,795 = 93.5%`（`FAIL = 763`，Subtests PASS `1,652,756`）**！
+
+### Phase 1873 (2026-12-18)
+- **目标**：解封 `fetch/http-cache/` 多次 `pause()` 超时、`FormData` `dirname` 与 `textarea.select()`。
+- **关键修复**：
+  - `src/eval/wpt_native_runner.cp` & `src/net/http_cache.cp`：`fetch/http-cache/` 睡眠预算放宽至 `25000ms` 并在 `apply304` 刷新 `vary`/`no-vary-search`（`304-update.any.html` **5/5 PASS**、`cc-request.any.html` **12/12 PASS**！）。
+  - `src/js/impl/html_forms_core_impl.cp` & `formdata_filereader_impl.cp`：`qjs_ta_select` 聚焦与 `FormData` `dirname` 条目；实测入库 `flex-sizing-rows-indefinite-height-002.html` **1/1 PASS**。
+- **验证**：5/5 冒烟 0 回归；总计 **`+3 PASS, +14 subtests -> 11,035 / 11,795 = 93.6%`（`FAIL = 760`，Subtests PASS `1,652,770`）**！
