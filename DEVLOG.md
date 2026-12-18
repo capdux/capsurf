@@ -853,3 +853,11 @@
   - `src/css/cascade.cp`、`window_css_rawmap_impl.cp`、`cssom_computed_impl.cp`：统一三值 `@container` 求值。
   - `src/js/impl/html_image_iframe_impl.cp` & `cap_modules/taffy/src/grid.cp`：补齐跨全局 `EventTarget` `_isEventTarget` 与 Step 7 `(area_w, area_h)` 百分比重算。
 - **验证**：10/10 冒烟与靶点全 PASS（1098ms），0 回归；总通过率突破 **`93.8%` -> `11,059 / 11,795`（`FAIL = 736`，Subtests PASS `1,652,830`）**。
+
+### Phase 1900 (2026-12-19)
+- **目标**：实现水平多行 IFC 流式重排与分段 inline CB 定位、iframe `contentWindow` 独立原型隔离与 `ShadowRoot` 兄弟计数修复。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：新增 `td_hifcSeedInlineStartFrag` + `td_layoutHorizontalMultiLineIfc`（`position-absolute-in-inline-004.html` **1/1 PASS**）。
+  - `src/js/impl/html_image_iframe_impl.cp`：为每个 iframe `rawContentWindow` 分配独立 `winProto` 消除全局 `Object.prototype` 污染。
+  - `src/js/impl/window_css_rawmap_impl.cp`：`rwComputeSiblingStats` 对 `ShadowRoot` 走 `childNodes`。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,060 / 11,795 = 93.8%`（`FAIL = 735`，Subtests PASS `1,652,831`）**。

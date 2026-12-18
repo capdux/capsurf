@@ -1000,3 +1000,11 @@
   - Marked `win.EventTarget.prototype._isEventTarget = true` in `iiDecorateIframeWindow` to allow cross-global `new w2.EventTarget()` invocations.
 - `cap_modules/taffy/src/grid.cp`:
   - Re-resolved grid item percentage sizes against actual `(area_w, area_h)` in Step 7 layout.
+
+## Phase 1900 (2026-12-19) — **93.8% (`11,060 / 11,795`, `FAIL = 735`, `+1 PASS`, 0 reg)**
+- `src/layout/taffy_driver.cp`:
+  - Added `td_hifcSeedInlineStartFrag` and `td_layoutHorizontalMultiLineIfc` for horizontal multi-line IFC word wrapping, `<br>` breaking, and fragmented `position: relative` inline containing-block abspos repositioning; updated vertical multi-line IFC `width: auto` shrinking and `InlineSplitContinuation` baseline alignment (`css/css-position/position-absolute-in-inline-004.html` **0/1 → 1/1 PASS**, `005.html` diff reduced `25674 → 4800`).
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - Assigned an independent `winProto` (`Object.create(...)`) with `Symbol.toStringTag = "Window"` and Proxy `getPrototypeOf` trap to each iframe `rawContentWindow`, isolating `Object.getPrototypeOf(win)` across iframes.
+- `src/js/impl/window_css_rawmap_impl.cp`:
+  - Updated `rwComputeSiblingStats` to traverse `childNodes` for `ShadowRoot` (`nodeType == 11`) parents instead of `_children`.

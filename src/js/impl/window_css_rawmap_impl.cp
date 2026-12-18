@@ -1863,18 +1863,21 @@ fn rwComputeSiblingStats(ctx: *JSContext, element: JSValue): RwSiblingStats {
     if (!rwIsValidObj(parent)) return RwSiblingStats{ idx: 1.0, cnt: 1.0 };
     let idx: usize = 0;
     let cnt: usize = 0;
-    const ch_arr = rwGetPropStr(ctx, parent, "_children");
-    defer JS_FreeValue(ctx, ch_arr);
-    if (rwIsValidObj(ch_arr)) {
-        const ch_len = rwGetArrayLen(ctx, ch_arr);
-        let i: u32 = 0;
-        while (i < ch_len) : (i += 1) {
-            const child = JS_GetPropertyUint32(ctx, ch_arr, i);
-            if (rwIsValidObj(child) && rwGetIntProp(ctx, child, "nodeType", 0) == 1) {
-                cnt += 1;
-                if (rwSameJsValue(child, element)) idx = cnt;
+    const parent_nt = rwGetIntProp(ctx, parent, "nodeType", 0);
+    if (parent_nt != 11) {
+        const ch_arr = rwGetPropStr(ctx, parent, "_children");
+        defer JS_FreeValue(ctx, ch_arr);
+        if (rwIsValidObj(ch_arr)) {
+            const ch_len = rwGetArrayLen(ctx, ch_arr);
+            let i: u32 = 0;
+            while (i < ch_len) : (i += 1) {
+                const child = JS_GetPropertyUint32(ctx, ch_arr, i);
+                if (rwIsValidObj(child) && rwGetIntProp(ctx, child, "nodeType", 0) == 1) {
+                    cnt += 1;
+                    if (rwSameJsValue(child, element)) idx = cnt;
+                }
+                JS_FreeValue(ctx, child);
             }
-            JS_FreeValue(ctx, child);
         }
     }
     if (cnt == 0) {

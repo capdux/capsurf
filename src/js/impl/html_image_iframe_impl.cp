@@ -4925,6 +4925,22 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      return !evt.defaultPrevented;
             \\    }
             \\  };
+            \\  var winProto = Object.create(
+            \\    (typeof rawContentWindow.Window === "function" && rawContentWindow.Window.prototype)
+            \\      ? rawContentWindow.Window.prototype
+            \\      : Object.prototype
+            \\  );
+            \\  if (typeof Symbol === "function" && Symbol.toStringTag) {
+            \\    try {
+            \\      Object.defineProperty(winProto, Symbol.toStringTag, {
+            \\        value: "Window",
+            \\        writable: false,
+            \\        enumerable: false,
+            \\        configurable: true
+            \\      });
+            \\    } catch (e) {}
+            \\  }
+            \\  Object.setPrototypeOf(rawContentWindow, winProto);
             \\  var contentWindow = (typeof Proxy === "function") ? new Proxy(rawContentWindow, {
             \\    get: function (target, prop, receiver) {
             \\      if (typeof prop === "string" && (prop === "0" || /^[1-9]\d*$/.test(prop))) {
@@ -4953,18 +4969,11 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        }
             \\      }
             \\      return Reflect.get(target, prop, receiver);
+            \\    },
+            \\    getPrototypeOf: function (target) {
+            \\      return Object.getPrototypeOf(target);
             \\    }
             \\  }) : rawContentWindow;
-            \\  if (typeof Symbol === "function" && Symbol.toStringTag) {
-            \\    try {
-            \\      Object.defineProperty(rawContentWindow, Symbol.toStringTag, {
-            \\        value: "Window",
-            \\        writable: false,
-            \\        enumerable: false,
-            \\        configurable: true
-            \\      });
-            \\    } catch (e) {}
-            \\  }
             \\  Object.defineProperty(contentWindow, "event", {
             \\    get: function () { return frameCurrentEvent; },
             \\    set: function (v) { frameCurrentEvent = v; },
