@@ -3619,31 +3619,34 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\      } catch (e) {}
             \\    }
             \\  }
-            \\  var scripts = [];
-            \\  function collect(node) {
-            \\    if (!node) return;
-            \\    if (node.nodeType === 1) {
-            \\      var tag = String(node.tagName || node.localName || "").toLowerCase();
-            \\      if (tag === "template") return;
-            \\      if (tag === "script") { scripts.push(node); return; }
-            \\    }
-            \\    var kids = node._children || node.childNodes || [];
-            \\    for (var i = 0; i < kids.length; i++) collect(kids[i]);
-            \\  }
-            \\  collect(doc);
-            \\  if (scripts.length === 0 && typeof doc.querySelectorAll === "function") {
-            \\    try {
-            \\      var qsaScripts = doc.querySelectorAll("script");
-            \\      for (var qi = 0; qi < qsaScripts.length; qi++) {
-            \\        var qs = qsaScripts[qi];
-            \\        if (!qs) continue;
-            \\        var inTpl = false;
-            \\        for (var qp = qs.parentNode; qp; qp = qp.parentNode) {
-            \\          if (qp.nodeType === 1 && String(qp.tagName || qp.localName || "").toLowerCase() === "template") { inTpl = true; break; }
-            \\        }
-            \\        if (!inTpl) scripts.push(qs);
+            \\  var scripts = (opts && Array.isArray(opts.scripts)) ? opts.scripts.slice() : [];
+            \\  var syncInline = Boolean(opts && opts.syncInline);
+            \\  if (scripts.length === 0) {
+            \\    function collect(node) {
+            \\      if (!node) return;
+            \\      if (node.nodeType === 1) {
+            \\        var tag = String(node.tagName || node.localName || "").toLowerCase();
+            \\        if (tag === "template") return;
+            \\        if (tag === "script") { scripts.push(node); return; }
             \\      }
-            \\    } catch (e) {}
+            \\      var kids = node._children || node.childNodes || [];
+            \\      for (var i = 0; i < kids.length; i++) collect(kids[i]);
+            \\    }
+            \\    collect(doc);
+            \\    if (scripts.length === 0 && typeof doc.querySelectorAll === "function") {
+            \\      try {
+            \\        var qsaScripts = doc.querySelectorAll("script");
+            \\        for (var qi = 0; qi < qsaScripts.length; qi++) {
+            \\          var qs = qsaScripts[qi];
+            \\          if (!qs) continue;
+            \\          var inTpl = false;
+            \\          for (var qp = qs.parentNode; qp; qp = qp.parentNode) {
+            \\            if (qp.nodeType === 1 && String(qp.tagName || qp.localName || "").toLowerCase() === "template") { inTpl = true; break; }
+            \\          }
+            \\          if (!inTpl) scripts.push(qs);
+            \\        }
+            \\      } catch (e) {}
+            \\    }
             \\  }
             \\  if (scripts.length === 0) return Promise.resolve();
             \\  var policies = [];
@@ -3860,7 +3863,11 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          if (allowed2 === null || allowed2 === undefined) return;
             \\        }
             \\        var inlineUrl = docUrl + "#inline-" + idx;
-            \\        chain = chain.then(function () { runCode(code, isModule, inlineUrl); });
+            \\        if (syncInline) {
+            \\          runCode(code, isModule, inlineUrl);
+            \\        } else {
+            \\          chain = chain.then(function () { runCode(code, isModule, inlineUrl); });
+            \\        }
             \\      }
             \\    })(i);
             \\  }
@@ -4237,7 +4244,24 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    var proxy = new Proxy(rawTargetWin, {
             \\      get: function (t, prop) {
             \\        if (prop === "__capsurf_raw_win") return t;
+            \\        var stack = g.__capsurf_active_window_stack;
+            \\        var callerWin = (Array.isArray(stack) && stack.length > 0) ? stack[stack.length - 1] : null;
+            \\        if (callerWin && isSameOriginDomainWin(callerWin, rawTargetWin)) {
+            \\          var rv = t[prop];
+            \\          return typeof rv === "function" ? rv.bind(t) : rv;
+            \\        }
             \\        if (prop === "window" || prop === "self" || prop === "frames") return proxy;
+            \\        if (typeof prop === "string" && (prop === "0" || /^[1-9]\d*$/.test(prop))) {
+            \\          var fidx = parseInt(prop, 10);
+            \\          var flen = Number(t.length) || 0;
+            \\          if (fidx >= 0 && fidx < flen) {
+            \\            var childWin = t[prop];
+            \\            if (!childWin) return undefined;
+            \\            if (callerWin && !isSameOriginDomainWin(callerWin, childWin)) return wrapCrossOriginWin(childWin);
+            \\            return childWin;
+            \\          }
+            \\          return undefined;
+            \\        }
             \\        if (prop === "location") {
             \\          var rawLoc = t.location;
             \\          if (!rawLoc || typeof rawLoc !== "object") return rawLoc;
@@ -4295,11 +4319,12 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    return proxy;
             \\  }
             \\  function shouldWrapParentForCaller() {
-            \\    if (!isOpaqueSandboxedFrame()) return false;
             \\    var stack = g.__capsurf_active_window_stack;
             \\    if (!Array.isArray(stack) || stack.length === 0) return false;
             \\    var caller = stack[stack.length - 1];
-            \\    return caller === contentWindow;
+            \\    if (caller !== contentWindow) return false;
+            \\    if (isOpaqueSandboxedFrame()) return true;
+            \\    return Boolean(parentWin && !isSameOriginDomainWin(contentWindow, parentWin));
             \\  }
             \\  function isIframeAttached() {
             \\    if (!iframeEl || contentWindow._detached || rawContentWindow._detached) return false;
@@ -7118,6 +7143,102 @@ fn iiInstallElementInnerHtmlIframeHook(ctx: *JSContext) {
         \\        enumerable: innerDesc.enumerable !== false
         \\      });
         \\    }
+        \\  }
+        \\  function notifyDisconnectedIframes(node) {
+        \\    if (!node || node.nodeType !== 1) return;
+        \\    var fn = globalThis.__capsurf_on_iframe_disconnected;
+        \\    if (typeof fn !== "function") return;
+        \\    var tag = String(node.tagName || node.localName || "").toLowerCase();
+        \\    if (tag === "iframe" || tag === "frame") {
+        \\      if (node._contentWindow) {
+        \\        try { fn(node); } catch (_) {}
+        \\      }
+        \\    } else if (typeof node.querySelectorAll === "function") {
+        \\      try {
+        \\        var list = node.querySelectorAll("iframe, frame");
+        \\        for (var i = 0; i < list.length; i++) {
+        \\          if (list[i] && list[i]._contentWindow) {
+        \\            try { fn(list[i]); } catch (_) {}
+        \\          }
+        \\        }
+        \\      } catch (_) {}
+        \\    }
+        \\  }
+        \\  function collectIframeInsertedScripts(parent, child, out) {
+        \\    if (!parent || !child || !parent.isConnected) return;
+        \\    var od = parent.ownerDocument || (parent.nodeType === 9 ? parent : null);
+        \\    if (!od || !od._iframeElement || !od.defaultView || od.defaultView === globalThis) return;
+        \\    function visit(n) {
+        \\      if (!n) return;
+        \\      if (n.nodeType === 1) {
+        \\        var tag = String(n.tagName || n.localName || "").toLowerCase();
+        \\        if (tag === "script" && !n._alreadyStarted) {
+        \\          n._alreadyStarted = true;
+        \\          out.push(n);
+        \\          return;
+        \\        }
+        \\      }
+        \\      var kids = n._children || n.childNodes || [];
+        \\      for (var i = 0; i < kids.length; i++) visit(kids[i]);
+        \\    }
+        \\    visit(child);
+        \\  }
+        \\  function wrapInsertMethod(proto, name) {
+        \\    if (!proto || typeof proto[name] !== "function" || proto[name].__capsurf_iframe_ins_hooked) return;
+        \\    var orig = proto[name];
+        \\    var wrapped = function (child) {
+        \\      var pendingScripts = [];
+        \\      collectIframeInsertedScripts(this, child, pendingScripts);
+        \\      var res = orig.apply(this, arguments);
+        \\      if (pendingScripts.length > 0 && typeof globalThis.__capsurf_executeIframeInlineScripts === "function") {
+        \\        var od = this.ownerDocument || (this.nodeType === 9 ? this : null);
+        \\        var runList = [];
+        \\        for (var i = 0; i < pendingScripts.length; i++) {
+        \\          if (pendingScripts[i].isConnected) runList.push(pendingScripts[i]);
+        \\        }
+        \\        if (runList.length > 0 && od && od.defaultView) {
+        \\          try { globalThis.__capsurf_executeIframeInlineScripts(od.defaultView, od, { scripts: runList, syncInline: true }); } catch (_) {}
+        \\        }
+        \\      }
+        \\      return res;
+        \\    };
+        \\    try { wrapped.__capsurf_iframe_ins_hooked = true; } catch (_) {}
+        \\    proto[name] = wrapped;
+        \\  }
+        \\  function wrapRemoveChildMethod(proto) {
+        \\    if (!proto || typeof proto.removeChild !== "function" || proto.removeChild.__capsurf_iframe_rm_hooked) return;
+        \\    var orig = proto.removeChild;
+        \\    var wrapped = function (child) {
+        \\      var wasConn = Boolean(this && this.isConnected && child && child.nodeType === 1);
+        \\      var res = orig.apply(this, arguments);
+        \\      if (wasConn) notifyDisconnectedIframes(child);
+        \\      return res;
+        \\    };
+        \\    try { wrapped.__capsurf_iframe_rm_hooked = true; } catch (_) {}
+        \\    proto.removeChild = wrapped;
+        \\  }
+        \\  function wrapRemoveMethod(proto) {
+        \\    if (!proto || typeof proto.remove !== "function" || proto.remove.__capsurf_iframe_rm_hooked) return;
+        \\    var orig = proto.remove;
+        \\    var wrapped = function () {
+        \\      var wasConn = Boolean(this && this.isConnected && this.nodeType === 1);
+        \\      var res = orig.apply(this, arguments);
+        \\      if (wasConn) notifyDisconnectedIframes(this);
+        \\      return res;
+        \\    };
+        \\    try { wrapped.__capsurf_iframe_rm_hooked = true; } catch (_) {}
+        \\    proto.remove = wrapped;
+        \\  }
+        \\  if (typeof Node !== "undefined" && Node.prototype) {
+        \\    wrapInsertMethod(Node.prototype, "appendChild");
+        \\    wrapInsertMethod(Node.prototype, "insertBefore");
+        \\    wrapRemoveChildMethod(Node.prototype);
+        \\  }
+        \\  if (typeof Element !== "undefined" && Element.prototype) {
+        \\    wrapInsertMethod(Element.prototype, "appendChild");
+        \\    wrapInsertMethod(Element.prototype, "insertBefore");
+        \\    wrapRemoveChildMethod(Element.prototype);
+        \\    wrapRemoveMethod(Element.prototype);
         \\  }
         \\})()
     ;

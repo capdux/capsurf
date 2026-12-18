@@ -292,6 +292,8 @@ pub struct MoliGridItemPlacement {
     after_content: []const u8 = "",
     has_before_content: bool = false,
     has_after_content: bool = false,
+    before_display: stylo.DisplayKind = .Inline,
+    after_display: stylo.DisplayKind = .Inline,
     content_url: []const u8 = "",
     is_ahem: bool = false,
     is_monospace: bool = false,
@@ -8463,6 +8465,8 @@ fn td_buildTaffySubtree(
     let after_text: []const u8 = "";
     let has_before_pseudo: bool = false;
     let has_after_pseudo: bool = false;
+    let before_display: stylo.DisplayKind = .Inline;
+    let after_display: stylo.DisplayKind = .Inline;
     let has_gp: bool = false;
     let gp_val: MoliGridItemPlacement = MoliGridItemPlacement{};
     if (node.dom_node != NULL_NODE) {
@@ -8683,8 +8687,10 @@ fn td_buildTaffySubtree(
         if (!node.is_anonymous && node.kind != .Replaced && node.kind != .Text && node.kind != .GeneratedContent && node.kind != .ListMarker) {
             before_text = gp.before_content;
             after_text = gp.after_content;
-            has_before_pseudo = gp.has_before_content || gp.before_content.len > 0;
-            has_after_pseudo = gp.has_after_content || gp.after_content.len > 0;
+            before_display = gp.before_display;
+            after_display = gp.after_display;
+            has_before_pseudo = (before_display != .None) && (gp.has_before_content || gp.before_content.len > 0);
+            has_after_pseudo = (after_display != .None) && (gp.has_after_content || gp.after_content.len > 0);
         }
         if (gp.grid_area_raw.len > 0) {
             const area_trim = td_trimAscii(gp.grid_area_raw);
@@ -9800,6 +9806,17 @@ fn td_buildTaffySubtree(
         mcol_col_inline = @max(0.0, (mcol_container_inline - (mcol_n_f - 1.0) * mcol_gap) / mcol_n_f);
     }
 
+    const before_is_block: bool = (before_display == .Block
+        || before_display == .ListItem
+        || before_display == .Flex
+        || before_display == .Grid
+        || before_display == .Table);
+    const after_is_block: bool = (after_display == .Block
+        || after_display == .ListItem
+        || after_display == .Flex
+        || after_display == .Grid
+        || after_display == .Table);
+
     if (depth < MAX_DRIVER_DEPTH && node.kind != .Replaced) {
         if (has_before_pseudo && (before_text.len > 0 || is_flex_or_grid)) {
             const b_tid = td_createPseudoTextLeaf(ctx, node, before_text, cur_avail_w)?;
@@ -9807,8 +9824,11 @@ fn td_buildTaffySubtree(
             child_box_ids.append(ctx.allocator, NULL_BOX_ID)?;
             child_orders.append(ctx.allocator, 0)?;
             child_is_br.append(ctx.allocator, false)?;
-            child_is_text.append(ctx.allocator, true)?;
+            child_is_text.append(ctx.allocator, !before_is_block)?;
             child_is_box_only.append(ctx.allocator, false)?;
+            if (before_is_block) {
+                has_block_el_child = true;
+            }
             inflow_child_count += 1;
         }
         let child_id = node.first_child;
@@ -10057,8 +10077,11 @@ fn td_buildTaffySubtree(
             child_box_ids.append(ctx.allocator, NULL_BOX_ID)?;
             child_orders.append(ctx.allocator, 0)?;
             child_is_br.append(ctx.allocator, false)?;
-            child_is_text.append(ctx.allocator, true)?;
+            child_is_text.append(ctx.allocator, !after_is_block)?;
             child_is_box_only.append(ctx.allocator, false)?;
+            if (after_is_block) {
+                has_block_el_child = true;
+            }
             inflow_child_count += 1;
         }
         if (is_flex_or_grid && child_taffy_ids.items.len > 1) {
@@ -10124,6 +10147,7 @@ fn td_buildTaffySubtree(
         && !is_vert_wm
         && !node.establishes_ifc
         && has_before_pseudo
+        && !before_is_block
         && before_text.len > 0
         && child_taffy_ids.items.len >= 2
         && child_box_ids.items[0] == NULL_BOX_ID
@@ -10169,9 +10193,14 @@ fn td_buildTaffySubtree(
     }
 
     let is_ifc_wrap_block: bool = false;
+    const before_inline_len: usize = if (before_is_block) 0 else before_text.len;
+    const after_inline_len: usize = if (after_is_block) 0 else after_text.len;
+    const non_pseudo_inflow_count: usize = inflow_child_count
+        - (if (has_before_pseudo && (before_text.len > 0 || is_flex_or_grid)) @as(usize, 1) else @as(usize, 0))
+        - (if (has_after_pseudo && (after_text.len > 0 || is_flex_or_grid)) @as(usize, 1) else @as(usize, 0));
     if ((style.display == .Block
-            && ((node.establishes_ifc && (inflow_child_count > 1 || has_inline_el_child))
-                || ((before_text.len > 0 || after_text.len > 0)
+            && ((node.establishes_ifc && (non_pseudo_inflow_count > 1 || has_inline_el_child || before_inline_len > 0 || after_inline_len > 0))
+                || ((before_inline_len > 0 || after_inline_len > 0)
                     && (node.establishes_ifc || node.style.display == .InlineBlock || (inflow_child_count > 1 && !has_block_el_child)))))
         || (node.style.display == .Inline && node.kind != .Replaced && inflow_child_count > 0 && (inflow_child_count > 1 || has_inline_el_child)))
     {
@@ -10201,10 +10230,10 @@ fn td_buildTaffySubtree(
         child_is_box_only.items.len = w_idx;
 
         td_applyIfcChildVerticalAlign(ctx, node, cur_avail_w, child_box_ids.items, child_taffy_ids.items)?;
-        if (before_text.len > 0 && child_taffy_ids.items.len > 0 && child_box_ids.items[0] == NULL_BOX_ID) {
+        if (!before_is_block && before_text.len > 0 && child_taffy_ids.items.len > 0 && child_box_ids.items[0] == NULL_BOX_ID) {
             td_applyPseudoLeafVerticalAlign(ctx, node, child_taffy_ids.items[0], before_text, cur_avail_w)?;
         }
-        if (after_text.len > 0 && child_taffy_ids.items.len > 0) {
+        if (!after_is_block && after_text.len > 0 && child_taffy_ids.items.len > 0) {
             const last_idx = child_taffy_ids.items.len - 1;
             if (child_box_ids.items[last_idx] == NULL_BOX_ID) {
                 td_applyPseudoLeafVerticalAlign(ctx, node, child_taffy_ids.items[last_idx], after_text, cur_avail_w)?;

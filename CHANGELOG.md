@@ -652,3 +652,8 @@
   - Handled `malformed-http-response.asis` `origin_clean = false`, `constructor_doc` fallback invalidation for `adoptedStyleSheets`, and `1/64px` quantization in `_attrResolvedWidth` (`/css/cssom/` **118/122 → 119/122, +1 PASS** `stylesheet-same-origin.sub.html`; `attr-all-types.html` `177/179 → 178/179`).
 - `src/css/cascade.cp`, `src/render/painter.cp`:
   - Deferred `padding-inline-*`/`padding-block-*` logical resolution to `finalizeBorders` and added `::before::marker` / `::after::marker` & `display: list-item` pseudo marker painting foundation (0 reg).
+
+## Phase 1850 (2026-12-18) — **92.75% (`10,940 / 11,795`, `FAIL = 855`, `+4 PASS`, 0 reg)**
+- `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: Propagated `before_display`/`after_display` via `MoliGridItemPlacement` and added block-level pseudo-element layout stacking (`css/css-lists/nested-marker-styling.html` PASS).
+- `src/js/impl/element_style_dir_impl.cp`, `src/js/impl/css_style_decl_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`: Cleared stale `_styleCascadeText` on empty `commitStyleUpdate`, refreshed `sdSetStyleAttrBaseURL` on `url(` inline style updates, prevented shorthand folding across mismatched CSS-wide keywords, and strengthened `gcsIsConnected` across ShadowRoot host chains (`/css/cssom/` **119/122 → 120/122 = 98.4%, +1 PASS** `css-style-attr-decl-block.html` 7/7).
+- `src/js/impl/html_image_iframe_impl.cp`: Hooked `removeChild`/`remove` iframe disconnect propagation and `shouldWrapParentForCaller` / `wrapCrossOriginWin` cross-origin `document.domain` + indexed `frames` proxy (`/html/browsers/windows/nested-browsing-contexts/` **+2 PASS** `window-parent-null.html` 2/2, `window-top-null.html` 2/2).

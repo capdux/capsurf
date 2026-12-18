@@ -1440,15 +1440,27 @@ fn tryFoldShorthand(
     require_contiguous: bool,
 ): bool {
     let pri: ([]const u8)? = null;
+    let first_wide: ([]const u8)? = null;
+    let has_non_wide = false;
     for (lh of lhs) {
         const e = map.get(lh) ?? return false;
         if (e.pending_var.len > 0 || hasVarCall(e.value)) return false;
+        if (isCssWideKeyword(e.value)) {
+            if (fw := first_wide) {
+                if (!std.ascii.eqlIgnoreCase(fw, e.value)) return false;
+            } else {
+                first_wide = e.value;
+            }
+        } else {
+            has_non_wide = true;
+        }
         if (p := pri) {
             if (!std.mem.eql(u8, p, e.priority)) return false;
         } else {
             pri = e.priority;
         }
     }
+    if (first_wide != null && has_non_wide) return false;
     const val = callSerializeShorthandMap(ctx, alloc, global_obj, sh_name, lhs, map) ?? return false;
     if (val.len == 0) return false;
     let first_key = lhs[0];

@@ -517,3 +517,11 @@
   - `src/js/impl/cssom_rules_impl.cp` + `window_css_used_p1_impl.cp`：修复 `malformed-http-response.asis` `SecurityError`（`stylesheet-same-origin.sub.html` 7/7 PASS）、构造样式表跨 TreeScope 失效及 `_attrResolvedWidth` 1/64px 量化（`attr-all-types.html` 177→178/179）。
   - `src/css/cascade.cp` + `painter.cp`：逻辑 padding 延迟到 `finalizeBorders` 解析并补齐 `::before::marker`/`::after::marker` 基础设施（62/62 冒烟 0 回归）。
 - **验证**：62/62 冒烟 + 44/44 目标 100% 0 回归；总计 **`+7 PASS, +17 subtests -> 10,936 / 11,795 = 92.72%`（`FAIL = 859`）**。
+
+### Phase 1850 (2026-12-18)
+- **目标**：3 路高回报收割（`::before`/`::after` `list-item` 换行 + `/css/cssom/` 最终冲刺 + `nested-browsing-contexts/` 临门一脚）。
+- **关键修复**：
+  - `src/layout/moli_adapter.cp` + `taffy_driver.cp`：透传 `before_display`/`after_display` 并支撑块级/列表项伪元素垂直堆叠（`nested-marker-styling.html` 1/1 PASS）。
+  - `src/js/impl/element_style_dir_impl.cp` + `css_style_decl_impl.cp` + `window_css_gcs_impl.cp`：清理残留 `_styleCascadeText`、动态刷新 `url(` 内联样式 base URL、禁止跨 CSS-wide keyword 折叠 shorthand、增强 ShadowRoot 脱离文档判定（`css-style-attr-decl-block.html` 7/7 PASS，`/css/cssom/` 达 `120/122 = 98.4%`）。
+  - `src/js/impl/html_image_iframe_impl.cp`：补齐 `removeChild`/`remove` 断连通知与跨源 `parent`/`top` 代理（`window-parent-null.html` 2/2、`window-top-null.html` 2/2）。
+- **验证**：51/51 冒烟 + 31/31 目标 0 回归；总计 **`+4 PASS -> 10,940 / 11,795 = 92.75%`（`FAIL = 855`）**。

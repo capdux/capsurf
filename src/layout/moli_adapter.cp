@@ -1153,6 +1153,8 @@ pub fn computeMoliProjectedBoxesWithSticky(
             after_content: if (styles[si].has_after_content && styles[si].after_content_len > 0) styles[si].getAfterContent() else "",
             has_before_content: styles[si].has_before_content,
             has_after_content: styles[si].has_after_content,
+            before_display: if (bd := styles[si].before_display) ma_mapDisplay(bd) else stylo.DisplayKind.Inline,
+            after_display: if (ad := styles[si].after_display) ma_mapDisplay(ad) else stylo.DisplayKind.Inline,
             content_url: cs.content_url,
             is_ahem: (cs.hasFontFamily("ahem") || cs.webfont.is_ahem),
             is_monospace: cs.hasFontFamily("monospace"),

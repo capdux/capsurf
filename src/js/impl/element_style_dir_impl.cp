@@ -386,6 +386,38 @@ fn commitStyleUpdate(ctx: *JSContext, el: JSValue, css_text: JSValue, display_no
     }
     if (cascade_text.tag == JS_TAG_STRING && JS_ToBool(ctx, cascade_text) > 0) {
         * = JS_SetPropertyStr(ctx, el, "_styleCascadeText", JS_DupValue(ctx, cascade_text));
+    } else {
+        * = JS_SetPropertyStr(ctx, el, "_styleCascadeText", jsUndefined());
+    }
+}
+
+fn containsUrlCallCI(s: []const u8): bool {
+    if (s.len < 4) return false;
+    let i: usize = 0;
+    while (i + 4 <= s.len) : (i += 1) {
+        if ((s[i] == 'u' || s[i] == 'U') &&
+            (s[i + 1] == 'r' || s[i + 1] == 'R') &&
+            (s[i + 2] == 'l' || s[i + 2] == 'L') &&
+            s[i + 3] == '(')
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn maybeUpdateStyleAttrBaseUrlForVal(ctx: *JSContext, element: JSValue, val_str: JSValue) {
+    if (!isTruthyObj(element)) return;
+    let vlen: usize = 0;
+    const vptr = JS_ToCStringLen2(ctx, &vlen, val_str, 0);
+    if (vptr == null) return;
+    const has_url = containsUrlCallCI(unsafe { vptr.?[0..vlen] });
+    JS_FreeCString(ctx, vptr);
+    if (has_url) {
+        const base_url = getStyleBaseURL(ctx, element);
+        sdSetStyleAttrBaseURL(ctx, element, base_url);
+        JS_FreeValue(ctx, base_url);
+        * = JS_SetPropertyStr(ctx, element, "_liveComputedCache", jsUndefined());
     }
 }
 
@@ -452,6 +484,8 @@ fn callGlobalHelper(ctx: *JSContext, name: [*:0]const u8, argc: i32, argv: [*]co
     const prio_arg = if (argc > 2) unsafe { argv[2] } else jsUndefined();
     const prio_str = if (jsIsNull(prio_arg) || jsIsUndefined(prio_arg)) jsNewString(ctx, "") else toJsStringVal(ctx, prio_arg);
     defer JS_FreeValue(ctx, prio_str);
+
+    maybeUpdateStyleAttrBaseUrlForVal(ctx, element, val_str);
 
     let args: [5]JSValue = [raw, p_str, val_str, prio_str, jsBool(false)];
     const res = callGlobalHelper(ctx, "__capsurf_style_set_prop", 5, &args);
@@ -762,6 +796,8 @@ fn reflectHasProp(ctx: *JSContext, state: *ElementStyleDirState, target: JSValue
     defer JS_FreeValue(ctx, val_str);
     const empty_prio = jsNewString(ctx, "");
     defer JS_FreeValue(ctx, empty_prio);
+
+    maybeUpdateStyleAttrBaseUrlForVal(ctx, element, val_str);
 
     let args: [5]JSValue = [raw, prop, val_str, empty_prio, jsBool(true)];
     const res = callGlobalHelper(ctx, "__capsurf_style_set_prop", 5, &args);

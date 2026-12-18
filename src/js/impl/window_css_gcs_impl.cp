@@ -600,9 +600,36 @@ fn gcsGetNid(ctx: *JSContext, el: JSValue): i32 {
 fn gcsIsConnected(ctx: *JSContext, el: JSValue): bool {
     if (!gcsIsObj(el)) return true;
     const v = JS_GetPropertyStr(ctx, el, "isConnected");
-    defer JS_FreeValue(ctx, v);
-    if (v.tag == JS_TAG_BOOL) return JS_ToBool(ctx, v) != 0;
-    return true;
+    const has_bool = v.tag == JS_TAG_BOOL;
+    const b = if (has_bool) JS_ToBool(ctx, v) != 0 else true;
+    JS_FreeValue(ctx, v);
+    if (has_bool && !b) return false;
+    if (gcsGetNodeType(ctx, el) == 0) return b;
+    let curr = JS_DupValue(ctx, el);
+    let guard: i32 = 0;
+    while (gcsIsObj(curr) && guard < 10000) : (guard += 1) {
+        const nt = gcsGetNodeType(ctx, curr);
+        if (nt == 9) {
+            JS_FreeValue(ctx, curr);
+            return true;
+        }
+        if (nt == 11) {
+            const host = JS_GetPropertyStr(ctx, curr, "host");
+            if (gcsIsObj(host)) {
+                JS_FreeValue(ctx, curr);
+                curr = host;
+                continue;
+            }
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, curr);
+            return false;
+        }
+        const next = JS_GetPropertyStr(ctx, curr, "parentNode");
+        JS_FreeValue(ctx, curr);
+        curr = next;
+    }
+    JS_FreeValue(ctx, curr);
+    return false;
 }
 
 fn gcsGetArrayLen(ctx: *JSContext, arr: JSValue): usize {
