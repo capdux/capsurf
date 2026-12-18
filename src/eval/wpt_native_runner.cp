@@ -31,6 +31,10 @@ import {
     JS_ToInt32,
     JS_ToFloat64,
     JS_IsArray,
+    JS_IsFunction,
+    JS_Call,
+    JS_GetArrayBuffer,
+    JS_GetTypedArrayBuffer,
     JS_ParseJSON,
     JS_JSONStringify,
     JS_NewCFunction2,
@@ -76,6 +80,8 @@ import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hoo
     fn JS_SetModuleLoaderFunc2(rt: *JSRuntime, module_normalize: *!?, module_loader: *!?, module_check_attrs: *!?, opaque_ptr: *!?);
     fn JS_GetModuleNamespace(ctx: *JSContext, m: *JSModuleDef): JSValue;
     fn JS_SetModuleExport(ctx: *JSContext, m: *JSModuleDef, export_name: [*c]const u8, val: JSValue): i32;
+    fn JS_GetScriptOrModuleName(ctx: *JSContext, n_stack_levels: i32): u32;
+    fn JS_FreeAtom(ctx: *JSContext, v: u32);
 }
 
 @tls let g_wpt_fixture_root: []const u8 = "";
@@ -4478,7 +4484,7 @@ struct WptWorkerArg {
 }
 
 fn wptWorkerMain(arg: WptWorkerArg) {
-    const allocator = std.heap.page_allocator;
+    const allocator = std.heap.c_allocator;
     const runner = WptNativeRunner{};
     let local = WptBatchSummary{};
     let i = arg.start_idx;
@@ -5557,15 +5563,291 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
         }
         if (p + 1 == js.len && js[p] == '}') return 0;
     }
-    * = JS_ThrowSyntaxError(raw_ctx, "Unsupported import attribute");
+    const caller_atom = JS_GetScriptOrModuleName(raw_ctx, 0);
+    if (caller_atom != 0) {
+        JS_FreeAtom(raw_ctx, caller_atom);
+        * = JS_ThrowTypeError(raw_ctx, "Unsupported import attribute");
+    } else {
+        * = JS_ThrowSyntaxError(raw_ctx, "Unsupported import attribute");
+    }
     return -1;
+}
+
+fn wptIsHttpTokenChar(c: u8): bool {
+    if (c <= 0x20 || c >= 0x7F) return false;
+    return switch (c) {
+        '(', ')', '<', '>', '@', ',', ';', ':', '\\', '"', '/', '[', ']', '?', '=', '{', '}' => false,
+        else => true,
+    };
+}
+
+fn wptIsValidJsonMimeType(ct: []const u8): bool {
+    let essence = ct;
+    if (semi := std.mem.indexOfScalar(u8, essence, ';')) {
+        essence = essence[0..semi];
+    }
+    essence = std.mem.trim(u8, essence, " \t\r\n");
+    const slash = std.mem.indexOfScalar(u8, essence, '/') ?? return false;
+    if (slash == 0 || slash + 1 >= essence.len) return false;
+    const mtype = essence[0..slash];
+    const msub = essence[slash + 1 ..];
+    for (c of mtype) {
+        if (!wptIsHttpTokenChar(c)) return false;
+    }
+    for (c of msub) {
+        if (!wptIsHttpTokenChar(c)) return false;
+    }
+    if ((std.ascii.eqlIgnoreCase(mtype, "application") || std.ascii.eqlIgnoreCase(mtype, "text")) &&
+        std.ascii.eqlIgnoreCase(msub, "json"))
+    {
+        return true;
+    }
+    if (msub.len > 5 && std.ascii.endsWithIgnoreCase(msub, "+json")) return true;
+    return false;
+}
+
+fn wptIsJsMimeType(ct: []const u8): bool {
+    let essence = ct;
+    if (semi := std.mem.indexOfScalar(u8, essence, ';')) {
+        essence = essence[0..semi];
+    }
+    essence = std.mem.trim(u8, essence, " \t\r\n");
+    return std.ascii.eqlIgnoreCase(essence, "application/javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "application/ecmascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/ecmascript") ||
+        std.ascii.eqlIgnoreCase(essence, "application/x-javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/x-javascript") ||
+        std.ascii.eqlIgnoreCase(essence, "application/x-ecmascript") ||
+        std.ascii.eqlIgnoreCase(essence, "text/x-ecmascript");
+}
+
+fn wptExtractPipeContentTypeAlloc(alloc: std.mem.Allocator, raw_url: []const u8): ([]u8)? {
+    const q_idx = std.mem.indexOfScalar(u8, raw_url, '?') ?? return null;
+    const after = raw_url[q_idx + 1 ..];
+    const query = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
+    const pipe_val = wptQueryParamAlloc(alloc, query, "pipe") ?? return null;
+    defer alloc.free(pipe_val);
+    let found: ([]u8)? = null;
+    let pit = std.mem.splitScalar(u8, pipe_val, '|');
+    while (seg_raw := pit.next()) {
+        const seg = std.mem.trim(u8, seg_raw, " \t");
+        if (std.mem.startsWith(u8, seg, "header(") && std.mem.endsWith(u8, seg, ")")) {
+            const inner = seg[7 .. seg.len - 1];
+            if (comma := std.mem.indexOfScalar(u8, inner, ',')) {
+                const hk = std.mem.trim(u8, inner[0..comma], " \t");
+                if (std.ascii.eqlIgnoreCase(hk, "content-type")) {
+                    let hv = inner[comma + 1 ..];
+                    if (std.mem.endsWith(u8, hv, ",True") || std.mem.endsWith(u8, hv, ",true")) {
+                        hv = hv[0 .. hv.len - 5];
+                    } else if (std.mem.endsWith(u8, hv, ",False") || std.mem.endsWith(u8, hv, ",false")) {
+                        hv = hv[0 .. hv.len - 6];
+                    }
+                    hv = std.mem.trim(u8, hv, " \t");
+                    let hv_buf = std.ArrayListUnmanaged(u8).empty;
+                    let hi: usize = 0;
+                    while (hi < hv.len) : (hi += 1) {
+                        if (hv[hi] == '\\' && hi + 1 < hv.len) {
+                            hi += 1;
+                            hv_buf.append(alloc, hv[hi]) catch {};
+                        } else {
+                            hv_buf.append(alloc, hv[hi]) catch {};
+                        }
+                    }
+                    if (prev := found) alloc.free(prev);
+                    found = hv_buf.toOwnedSlice(alloc) catch null;
+                }
+            }
+        }
+    }
+    return found;
+}
+
+struct WptServeMockResult {
+    handled: bool,
+    status: u16,
+    network_error: bool,
+    ct_buf: [128]u8,
+    ct_len: usize,
+    body_buf: [128]u8,
+    body_len: usize,
+}
+
+fn wptMakeServeMockResult(): WptServeMockResult {
+    return WptServeMockResult{
+        handled: false,
+        status: 200,
+        network_error: false,
+        ct_buf: [0; 128],
+        ct_len: 0,
+        body_buf: [0; 128],
+        body_len: 0,
+    };
+}
+
+fn wptSetMockCt(res: *WptServeMockResult, s: []const u8) {
+    const n = @min(s.len, res.ct_buf.len);
+    @memcpy(res.ct_buf[0..n], s[0..n]);
+    res.ct_len = n;
+}
+
+fn wptSetMockBody(res: *WptServeMockResult, s: []const u8) {
+    const n = @min(s.len, res.body_buf.len);
+    @memcpy(res.body_buf[0..n], s[0..n]);
+    res.body_len = n;
+}
+
+fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, query: []const u8): WptServeMockResult {
+    let res = wptMakeServeMockResult();
+    if (std.mem.endsWith(u8, path_no_q, "/serve-custom-response.py")) {
+        res.handled = true;
+        const key_opt = wptQueryParamAlloc(alloc, query, "key");
+        if (key_opt == null) {
+            res.status = 400;
+            wptSetMockCt(&res, "text/plain");
+            wptSetMockBody(&res, "Missing key");
+            return res;
+        }
+        const key_val = key_opt.?;
+        defer alloc.free(key_val);
+        let stash_key_buf: [256]u8 = undefined;
+        const stash_key = std.fmt.bufPrint(&stash_key_buf, "scr:{s}", .{key_val}) catch return res;
+
+        let code: u16 = 200;
+        let net_err = false;
+        let run_count: u32 = 0;
+        let ct_buf: [128]u8 = undefined;
+        let ct_len: usize = 0;
+        const def_ct = "application/javascript";
+        @memcpy(ct_buf[0..def_ct.len], def_ct);
+        ct_len = def_ct.len;
+
+        if (prev := wptStashPeekStr(stash_key)) {
+            let it = std.mem.splitScalar(u8, prev, '|');
+            if (p0 := it.next()) code = std.fmt.parseInt(u16, p0, 10) catch 200;
+            if (p1 := it.next()) net_err = std.mem.eql(u8, p1, "1");
+            if (p2 := it.next()) run_count = std.fmt.parseInt(u32, p2, 10) catch 0;
+            if (p3 := it.next()) {
+                const n = @min(p3.len, ct_buf.len);
+                @memcpy(ct_buf[0..n], p3[0..n]);
+                ct_len = n;
+            }
+        }
+
+        const action_opt = wptQueryParamAlloc(alloc, query, "action");
+        defer if (av := action_opt) alloc.free(av);
+        if (act := action_opt) {
+            if (std.mem.eql(u8, act, "stat")) {
+                wptSetMockCt(&res, "text/plain");
+                const cnt_s = std.fmt.bufPrint(&res.body_buf, "{d}", .{run_count}) catch "0";
+                res.body_len = cnt_s.len;
+                return res;
+            }
+            if (std.mem.eql(u8, act, "reset-stat")) {
+                run_count = 0;
+                let state_buf: [256]u8 = undefined;
+                const state_s = std.fmt.bufPrint(&state_buf, "{d}|{s}|{d}|{s}", .{ code, if (net_err) "1" else "0", run_count, ct_buf[0..ct_len] }) catch "";
+                wptStashSetStr(alloc, stash_key, state_s);
+                wptSetMockCt(&res, "text/plain");
+                wptSetMockBody(&res, "OK");
+                return res;
+            }
+            if (std.mem.eql(u8, act, "set")) {
+                if (cs := wptQueryParamAlloc(alloc, query, "code")) {
+                    defer alloc.free(cs);
+                    code = std.fmt.parseInt(u16, cs, 10) catch code;
+                }
+                if (cts := wptQueryParamAlloc(alloc, query, "content-type")) {
+                    defer alloc.free(cts);
+                    const n = @min(cts.len, ct_buf.len);
+                    @memcpy(ct_buf[0..n], cts[0..n]);
+                    ct_len = n;
+                }
+                if (nes := wptQueryParamAlloc(alloc, query, "network-error")) {
+                    defer alloc.free(nes);
+                    net_err = std.ascii.eqlIgnoreCase(nes, "true");
+                }
+                let state_buf: [256]u8 = undefined;
+                const state_s = std.fmt.bufPrint(&state_buf, "{d}|{s}|{d}|{s}", .{ code, if (net_err) "1" else "0", run_count, ct_buf[0..ct_len] }) catch "";
+                wptStashSetStr(alloc, stash_key, state_s);
+                wptSetMockCt(&res, "text/plain");
+                wptSetMockBody(&res, "OK");
+                return res;
+            }
+        }
+
+        run_count += 1;
+        let state_buf: [256]u8 = undefined;
+        const state_s = std.fmt.bufPrint(&state_buf, "{d}|{s}|{d}|{s}", .{ code, if (net_err) "1" else "0", run_count, ct_buf[0..ct_len] }) catch "";
+        wptStashSetStr(alloc, stash_key, state_s);
+
+        if (net_err) {
+            res.network_error = true;
+            return res;
+        }
+        res.status = code;
+        const ct_s = ct_buf[0..ct_len];
+        wptSetMockCt(&res, ct_s);
+        if (std.mem.eql(u8, ct_s, "application/javascript")) {
+            wptSetMockBody(&res, "export default 'hello';");
+        } else if (std.mem.eql(u8, ct_s, "application/json")) {
+            wptSetMockBody(&res, "{\"hello\": \"world\"}");
+        } else if (std.mem.eql(u8, ct_s, "text/css")) {
+            wptSetMockBody(&res, "#test { background-color: rgb(0, 255, 0); }");
+        } else {
+            wptSetMockBody(&res, "42");
+        }
+        return res;
+    }
+
+    if (std.mem.endsWith(u8, path_no_q, "/serve-text-then-js.py") || std.mem.endsWith(u8, path_no_q, "/serve-js-then-text.py")) {
+        const is_text_first = std.mem.endsWith(u8, path_no_q, "/serve-text-then-js.py");
+        res.handled = true;
+        const key_opt = wptQueryParamAlloc(alloc, query, "key");
+        if (key_opt == null) {
+            res.status = 400;
+            wptSetMockCt(&res, "text/plain");
+            wptSetMockBody(&res, "Not enough parameters");
+            return res;
+        }
+        const key_val = key_opt.?;
+        defer alloc.free(key_val);
+        let stash_key_buf: [256]u8 = undefined;
+        const prefix = if (is_text_first) "stj:" else "sjt:";
+        const stash_key = std.fmt.bufPrint(&stash_key_buf, "{s}{s}", .{ prefix, key_val }) catch return res;
+        let run_count: u32 = 0;
+        if (prev := wptStashPeekStr(stash_key)) {
+            run_count = std.fmt.parseInt(u32, prev, 10) catch 0;
+        }
+        let next_buf: [16]u8 = undefined;
+        const next_s = std.fmt.bufPrint(&next_buf, "{d}", .{run_count + 1}) catch "1";
+        wptStashSetStr(alloc, stash_key, next_s);
+
+        const serve_text = (is_text_first && run_count == 0) || (!is_text_first && run_count != 0);
+        if (serve_text) {
+            wptSetMockCt(&res, "text/plain");
+            wptSetMockBody(&res, "hello");
+        } else {
+            wptSetMockCt(&res, "application/javascript");
+            wptSetMockBody(&res, "export default 'world';");
+        }
+        return res;
+    }
+
+    return res;
 }
 
 @c fn wptNativeModuleLoader2(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?, attributes: JSValue): (*JSModuleDef)? {
     * = opaque_ptr;
-    if (g_wpt_fixture_root.len == 0) return null;
+    if (g_wpt_fixture_root.len == 0) {
+        * = JS_ThrowTypeError(raw_ctx, "Module loader not initialized");
+        return null;
+    }
     const raw_name = std.mem.span(module_name);
-    if (raw_name.len == 0) return null;
+    if (raw_name.len == 0) {
+        * = JS_ThrowTypeError(raw_ctx, "Empty module specifier");
+        return null;
+    }
 
     let mod_type_buf: [64]u8 = undefined;
     let mod_type_len: usize = 0;
@@ -5593,30 +5875,156 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
     }
     const mod_type = mod_type_buf[0..mod_type_len];
 
-    if (g_wpt_csp_count > 0 && std.mem.indexOf(u8, raw_name, "://") != null) {
-        let pi: usize = 0;
-        while (pi < g_wpt_csp_count) : (pi += 1) {
-            if (!isExternalScriptAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), raw_name, "", false, false)) {
+    const allocator = std.heap.c_allocator;
+    let raw_code_owned: ([]u8)? = null;
+    defer if (rco := raw_code_owned) allocator.free(rco);
+    let raw_code: []const u8 = "";
+    let is_wasm = false;
+    let is_json_or_txt_ext = false;
+    let resp_ct_owned: ([]u8)? = null;
+    defer if (rcto := resp_ct_owned) allocator.free(rcto);
+    let resp_ct: []const u8 = "";
+    let has_resp_ct = false;
+
+    if (std.mem.startsWith(u8, raw_name, "blob:")) {
+        const lookup_url = if (h_idx := std.mem.indexOfScalar(u8, raw_name, '#')) raw_name[0..h_idx] else raw_name;
+        const global = JS_GetGlobalObject(raw_ctx);
+        defer JS_FreeValue(raw_ctx, global);
+        const reg = unsafe { JS_GetPropertyStr(raw_ctx, global, "__capsurf_blob_registry") };
+        defer JS_FreeValue(raw_ctx, reg);
+        if (jsIsUndefined(reg) || jsIsNull(reg)) {
+            * = JS_ThrowTypeError(raw_ctx, "Blob URL registry unavailable");
+            return null;
+        }
+        const get_fn = unsafe { JS_GetPropertyStr(raw_ctx, reg, "get") };
+        defer JS_FreeValue(raw_ctx, get_fn);
+        if (!JS_IsFunction(raw_ctx, get_fn)) {
+            * = JS_ThrowTypeError(raw_ctx, "Blob URL registry invalid");
+            return null;
+        }
+        let arg_url = JS_NewStringLen(raw_ctx, lookup_url.ptr, lookup_url.len);
+        defer JS_FreeValue(raw_ctx, arg_url);
+        let argv_arr: [1]JSValue = [arg_url];
+        const blob_val = JS_Call(raw_ctx, get_fn, reg, 1, unsafe { @ptrCast(&argv_arr[0]) });
+        defer JS_FreeValue(raw_ctx, blob_val);
+        if (jsIsException(blob_val) || jsIsUndefined(blob_val) || jsIsNull(blob_val)) {
+            * = JS_ThrowTypeError(raw_ctx, "Failed to load blob URL module");
+            return null;
+        }
+        const bt_val = unsafe { JS_GetPropertyStr(raw_ctx, blob_val, "type") };
+        defer JS_FreeValue(raw_ctx, bt_val);
+        if (!jsIsUndefined(bt_val) && !jsIsNull(bt_val)) {
+            let bt_len: usize = 0;
+            const bt_ptr = JS_ToCStringLen2(raw_ctx, &bt_len, bt_val, 0);
+            if (bt_ptr != null) {
+                defer JS_FreeCString(raw_ctx, bt_ptr);
+                const bt_s = unsafe { bt_ptr.?[0..bt_len] };
+                if (bt_s.len > 0) {
+                    resp_ct_owned = allocator.dupe(u8, bt_s) catch null;
+                    if (rcto := resp_ct_owned) {
+                        resp_ct = rcto;
+                        has_resp_ct = true;
+                    }
+                }
+            }
+        }
+        const bytes_val = unsafe { JS_GetPropertyStr(raw_ctx, blob_val, "_bytes") };
+        defer JS_FreeValue(raw_ctx, bytes_val);
+        if (jsIsException(bytes_val) || jsIsUndefined(bytes_val) || jsIsNull(bytes_val)) {
+            * = JS_ThrowTypeError(raw_ctx, "Failed to read blob bytes");
+            return null;
+        }
+        let byte_off: usize = 0;
+        let byte_len: usize = 0;
+        let bpe: usize = 0;
+        const ab = JS_GetTypedArrayBuffer(raw_ctx, bytes_val, &byte_off, &byte_len, &bpe);
+        if (jsIsException(ab)) {
+            * = JS_ThrowTypeError(raw_ctx, "Failed to read blob buffer");
+            return null;
+        }
+        defer JS_FreeValue(raw_ctx, ab);
+        let full_len: usize = 0;
+        if (ab_ptr := JS_GetArrayBuffer(raw_ctx, &full_len, ab)) {
+            if (byte_off + byte_len <= full_len) {
+                const slice_src = unsafe { ab_ptr[byte_off .. byte_off + byte_len] };
+                raw_code_owned = allocator.dupe(u8, slice_src) catch {
+                    * = JS_ThrowTypeError(raw_ctx, "Out of memory");
+                    return null;
+                };
+                raw_code = raw_code_owned.?;
+            }
+        }
+    } else {
+        if (g_wpt_csp_count > 0 && std.mem.indexOf(u8, raw_name, "://") != null) {
+            let pi: usize = 0;
+            while (pi < g_wpt_csp_count) : (pi += 1) {
+                if (!isExternalScriptAllowed(&g_wpt_csp_policies[pi], wptDocOrigin(), raw_name, "", false, false)) {
+                    * = JS_ThrowTypeError(raw_ctx, "Blocked by CSP");
+                    return null;
+                }
+            }
+        }
+
+        const path_opt = wptStripWptOriginPrefix(raw_name);
+        if (path_opt == null) {
+            * = JS_ThrowTypeError(raw_ctx, "Failed to resolve module URL");
+            return null;
+        }
+        const path_after_origin = path_opt.?;
+        let rel = wptStripQueryAndHash(path_after_origin);
+        while (rel.len > 0 && rel[0] == '/') {
+            rel = rel[1..];
+        }
+        if (rel.len == 0) {
+            * = JS_ThrowTypeError(raw_ctx, "Empty module path");
+            return null;
+        }
+        is_wasm = std.mem.endsWith(u8, rel, ".wasm");
+        is_json_or_txt_ext = std.mem.endsWith(u8, rel, ".json") || std.mem.endsWith(u8, rel, ".txt");
+
+        let query_s: []const u8 = "";
+        if (q_idx := std.mem.indexOfScalar(u8, path_after_origin, '?')) {
+            const after = path_after_origin[q_idx + 1 ..];
+            query_s = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
+        }
+        const mock_res = wptHandleScriptModulePy(allocator, rel, query_s);
+        if (mock_res.handled) {
+            if (mock_res.network_error || mock_res.status >= 400) {
+                * = JS_ThrowTypeError(raw_ctx, "Module fetch failed");
                 return null;
+            }
+            raw_code_owned = allocator.dupe(u8, mock_res.body_buf[0..mock_res.body_len]) catch {
+                * = JS_ThrowTypeError(raw_ctx, "Out of memory");
+                return null;
+            };
+            raw_code = raw_code_owned.?;
+            if (mock_res.ct_len > 0) {
+                resp_ct_owned = allocator.dupe(u8, mock_res.ct_buf[0..mock_res.ct_len]) catch null;
+                if (rcto := resp_ct_owned) {
+                    resp_ct = rcto;
+                    has_resp_ct = true;
+                }
+            }
+        } else {
+            const full_path = wptJoinPath(allocator, g_wpt_fixture_root, rel) catch {
+                * = JS_ThrowTypeError(raw_ctx, "Failed to resolve module path");
+                return null;
+            };
+            defer allocator.free(full_path);
+            raw_code_owned = wptReadFileAlloc(allocator, full_path) catch {
+                * = JS_ThrowTypeError(raw_ctx, "Failed to load module file");
+                return null;
+            };
+            raw_code = raw_code_owned.?;
+            if (pipe_ct := wptExtractPipeContentTypeAlloc(allocator, raw_name)) {
+                resp_ct_owned = pipe_ct;
+                resp_ct = pipe_ct;
+                has_resp_ct = true;
             }
         }
     }
 
-    const path_opt = wptStripWptOriginPrefix(raw_name);
-    if (path_opt == null) return null;
-    const path_after_origin = path_opt.?;
-    let rel = wptStripQueryAndHash(path_after_origin);
-    while (rel.len > 0 && rel[0] == '/') {
-        rel = rel[1..];
-    }
-    if (rel.len == 0) return null;
-    const allocator = std.heap.page_allocator;
-    const full_path = wptJoinPath(allocator, g_wpt_fixture_root, rel) catch return null;
-    defer allocator.free(full_path);
-    const raw_code = wptReadFileAlloc(allocator, full_path) catch return null;
-    defer allocator.free(raw_code);
-
-    if (std.mem.endsWith(u8, rel, ".wasm")) {
+    if (is_wasm) {
         const is_source_phase = std.mem.indexOf(u8, raw_name, "__cap_source_phase=1") != null;
         const wcode = if (is_source_phase)
             (wptBuildWasmSourceJsAlloc(allocator, raw_code) catch return null)
@@ -5649,6 +6057,10 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
     defer if (sc := sub_code) allocator.free(sc);
 
     if (has_type_attr && std.mem.eql(u8, mod_type, "json")) {
+        if (has_resp_ct && !wptIsValidJsonMimeType(resp_ct)) {
+            * = JS_ThrowTypeError(raw_ctx, "Invalid JSON module MIME type");
+            return null;
+        }
         if (code.len >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF) {
             code = code[3..];
         }
@@ -5694,9 +6106,15 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
         return tm;
     }
 
-    if (!has_type_attr && (std.mem.endsWith(u8, rel, ".json") || std.mem.endsWith(u8, rel, ".txt"))) {
-        * = JS_ThrowTypeError(raw_ctx, "Module requires an import type attribute");
-        return null;
+    if (!has_type_attr) {
+        if (has_resp_ct && !wptIsJsMimeType(resp_ct)) {
+            * = JS_ThrowTypeError(raw_ctx, "Module requires an import type attribute");
+            return null;
+        }
+        if (!has_resp_ct && is_json_or_txt_ext) {
+            * = JS_ThrowTypeError(raw_ctx, "Module requires an import type attribute");
+            return null;
+        }
     }
 
     let rw_code: ([]u8)? = wptRewriteImportSourceAlloc(allocator, code, raw_name);
@@ -6529,6 +6947,19 @@ fn wptDispatchRawHttpRequest(
     if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {
         const after = raw_url[q_idx + 1 ..];
         query = if (h_idx := std.mem.indexOfScalar(u8, after, '#')) after[0..h_idx] else after;
+    }
+
+    const script_mock = wptHandleScriptModulePy(alloc, path_no_q, query);
+    if (script_mock.handled) {
+        if (script_mock.network_error) return jsNull();
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        wptAppendJsonHdr(alloc, &hdr_buf, "access-control-allow-origin", "*");
+        wptAppendJsonHdr(alloc, &hdr_buf, "cache-control", "no-store");
+        if (script_mock.ct_len > 0) {
+            wptAppendJsonHdr(alloc, &hdr_buf, "content-type", script_mock.ct_buf[0..script_mock.ct_len]);
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, script_mock.status, if (script_mock.status == 404) "Not Found" else "OK", raw_url, hdr_buf.items, script_mock.body_buf[0..script_mock.body_len]);
     }
 
     // /common/dispatcher/dispatcher.py

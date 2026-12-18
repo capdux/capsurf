@@ -749,3 +749,11 @@
   - Added `URL` validation in `wptNativeImportMetaResolve`, upgraded to `JS_SetModuleLoaderFunc2` with `wptNativeCheckImportAttrs` & `wptNativeModuleLoader2` (supporting JSON & Text modules with BOM/UTF-8 validation), and preserved `<script type="module">` compile-time error dispatch (`import-meta-object/resolve/url` **3/3**, `import-attributes/*` **+3**, `json-module/non-object` **5/5**, `text-module/charset-bom` **3/3**, `ignore-content-type` **106/106**, `ignore-extension` **PASS**, `dynamic-import/microtasks/*` **+2**).
 - `src/js/impl/html_image_iframe_impl.cp`:
   - Fixed async callback `shouldWrapParentForCaller()` bypass and added 9 `HTMLIFrameElement.prototype` IDL reflections (`width`, `height`, `align`, `scrolling`, `frameBorder`, `marginHeight`, `marginWidth`, `longDesc`, `allowFullscreen`); verified `sandbox_025.htm` **1/1 PASS**.
+
+## Phase 1864 (2026-12-18) — **MILESTONE `11,000+`! 93.3% (`11,004 / 11,795`, `FAIL = 791`, `+5 PASS`, `+261 subtests`, 0 reg)**
+- `src/eval/wpt_native_runner.cp`:
+  - Distinguished dynamic `import()` (`TypeError`) vs static `import` (`SyntaxError`) via `JS_GetScriptOrModuleName`, added `?pipe=header(Content-Type,...)` validation for JSON modules, implemented `/serve-custom-response.py` & `/serve-text-then-js.py` / `/serve-js-then-text.py` mock endpoints (`std.heap.c_allocator` unified stash), and added `blob:` URL dynamic import (`dynamic-import-with-attributes-argument` **3/3 PASS**, `json-module/invalid-content-type` **100/100 PASS**, `text-module/repeated-imports` **7/7 PASS**, `blob-url` `0→5/6`, `microtasks/basic` `1→2/3`).
+- `src/js/impl/url_impl.cp`:
+  - Allowed ASCII `xn--` labels under `beStrict = false`, added RFC 5892 CONTEXTJ (`U+200C`/`U+200D`) + `U+2027` + UTS #46 mappings + Bidi label check (`url/toascii.window.html` `631→775/784` `+144`).
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Added native `ModelContext.prototype.ontoolchange`, WebIDL `registerTool.length = 1` / `EventTarget` inheritance / `Document` brand check, microtask `MutationObserver` registration, and `__capsurf_raw_win` unwrapping (`duplicate-tool-name` **2/2 PASS**, `toolchange-on-name-change` **1/1 PASS**, `webmcp/idlharness` `16→18/20`).

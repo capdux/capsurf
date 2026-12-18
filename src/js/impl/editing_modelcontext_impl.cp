@@ -108,6 +108,8 @@ struct ToolEntry {
 
 struct ModelContextData {
     tools: std.ArrayListUnmanaged(ToolEntry);
+    ontoolchange_fn: JSValue;
+    ontoolchange_wrapper: JSValue;
 }
 
 struct McToolCandidate {
@@ -372,6 +374,8 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
     const alloc = std.heap.c_allocator;
     let data = alloc.create(ModelContextData) catch return null;
     data.tools = std.ArrayListUnmanaged(ToolEntry).empty;
+    data.ontoolchange_fn = jsNull();
+    data.ontoolchange_wrapper = jsNull();
     * = JS_SetOpaque(obj, data);
     return data;
 }
@@ -386,6 +390,8 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
             JS_FreeValueRT(rt, data.tools.items[i].tool_val);
         }
         data.tools.deinit(alloc);
+        JS_FreeValueRT(rt, data.ontoolchange_fn);
+        JS_FreeValueRT(rt, data.ontoolchange_wrapper);
         alloc.destroy(data);
     }
 }
@@ -397,6 +403,8 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
         while (i < data.tools.items.len) : (i += 1) {
             JS_MarkValue(rt, data.tools.items[i].tool_val, mark_func);
         }
+        JS_MarkValue(rt, data.ontoolchange_fn, mark_func);
+        JS_MarkValue(rt, data.ontoolchange_wrapper, mark_func);
     }
 }
 
@@ -423,6 +431,8 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
         return jsException();
     };
     data.tools = std.ArrayListUnmanaged(ToolEntry).empty;
+    data.ontoolchange_fn = jsNull();
+    data.ontoolchange_wrapper = jsNull();
     * = JS_SetOpaque(obj, data);
     unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "_isEventTarget", jsBool(true), JS_PROP_CONFIGURABLE); }
     return obj;
@@ -570,13 +580,29 @@ fn mcIsDocDetached(ctx: *JSContext, doc: JSValue): bool {
 }
 
 fn mcGetTopWindow(ctx: *JSContext, win: JSValue): JSValue {
-    let cur = if (jsIsObj(win)) JS_DupValue(ctx, win) else jsUndefined();
+    let cur = jsUndefined();
+    if (jsIsObj(win)) {
+        const raw_w = getPropCStr(ctx, win, "__capsurf_raw_win");
+        if (jsIsObj(raw_w)) {
+            cur = raw_w;
+        } else {
+            JS_FreeValue(ctx, raw_w);
+            cur = JS_DupValue(ctx, win);
+        }
+    }
     if (!jsIsObj(cur)) {
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
         const w = getPropCStr(ctx, g, "window");
         if (jsIsObj(w)) {
-            cur = w;
+            const raw_w = getPropCStr(ctx, w, "__capsurf_raw_win");
+            if (jsIsObj(raw_w)) {
+                JS_FreeValue(ctx, w);
+                cur = raw_w;
+            } else {
+                JS_FreeValue(ctx, raw_w);
+                cur = w;
+            }
         } else {
             JS_FreeValue(ctx, w);
             cur = JS_DupValue(ctx, g);
@@ -585,12 +611,20 @@ fn mcGetTopWindow(ctx: *JSContext, win: JSValue): JSValue {
     let depth: i32 = 0;
     while (depth < 32) : (depth += 1) {
         const p = getPropCStr(ctx, cur, "parent");
-        if (!jsIsObj(p) || jsStrictEq(p, cur)) {
+        if (!jsIsObj(p)) {
             JS_FreeValue(ctx, p);
             break;
         }
+        const p_raw = getPropCStr(ctx, p, "__capsurf_raw_win");
+        const p_eff = if (jsIsObj(p_raw)) p_raw else JS_DupValue(ctx, p);
+        if (!jsIsObj(p_raw)) JS_FreeValue(ctx, p_raw);
+        JS_FreeValue(ctx, p);
+        if (!jsIsObj(p_eff) || jsStrictEq(p_eff, cur)) {
+            JS_FreeValue(ctx, p_eff);
+            break;
+        }
         JS_FreeValue(ctx, cur);
-        cur = p;
+        cur = p_eff;
     }
     return cur;
 }
@@ -2439,6 +2473,29 @@ fn getOrCreateDocModelContextInternal(ctx: *JSContext, doc: JSValue): JSValue {
 @c fn qjs_doc_get_model_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (!jsIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const nt = getPropCStr(ctx, this_val, "nodeType");
+    if (jsIsException(nt)) {
+        * = JS_GetException(ctx);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let nt_val: i32 = 0;
+    const has_nt = nt.tag == JS_TAG_INT && JS_ToInt32(ctx, &nt_val, nt) == 0;
+    JS_FreeValue(ctx, nt);
+    if (!has_nt || nt_val != 9) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const obs_fn = getPropCStr(ctx, g, "__capsurf_ensureDeclObserved");
+    defer JS_FreeValue(ctx, obs_fn);
+    if (JS_IsFunction(ctx, obs_fn)) {
+        let obs_args: [1]JSValue = [this_val];
+        const or_res = unsafe { JS_Call(ctx, obs_fn, jsUndefined(), 1, @ptrCast(&obs_args[0])) };
+        if (jsIsException(or_res)) * = JS_GetException(ctx) else JS_FreeValue(ctx, or_res);
+    }
     return getOrCreateDocModelContextInternal(ctx, this_val);
 }
 
@@ -18658,6 +18715,94 @@ fn installEditingCommandsOnTarget(ctx: *JSContext, target: JSValue) {
     return jsBool(true);
 }
 
+@c fn qjs_mc_get_ontoolchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!jsIsObj(this_val) || JS_GetOpaque(this_val, g_modelcontext_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsNull();
+    if (JS_IsFunction(ctx, data.ontoolchange_fn)) {
+        return JS_DupValue(ctx, data.ontoolchange_fn);
+    }
+    return jsNull();
+}
+
+@c fn qjs_mc_ontoolchange_dispatch(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = magic;
+    const fn_val = unsafe { func_data[0] };
+    if (!JS_IsFunction(ctx, fn_val)) return jsUndefined();
+    const arg0 = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let call_args: [1]JSValue = [arg0];
+    return unsafe { JS_Call(ctx, fn_val, this_val, 1, @ptrCast(&call_args[0])) };
+}
+
+@c fn qjs_mc_set_ontoolchange(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!jsIsObj(this_val) || JS_GetOpaque(this_val, g_modelcontext_class_id) == null) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const data = getOrInitModelContextData(ctx, this_val) orelse return jsUndefined();
+
+    if (JS_IsFunction(ctx, data.ontoolchange_wrapper)) {
+        const rem_fn = getPropCStr(ctx, this_val, "removeEventListener");
+        defer JS_FreeValue(ctx, rem_fn);
+        if (JS_IsFunction(ctx, rem_fn)) {
+            const ev_str = jsNewString(ctx, "toolchange");
+            defer JS_FreeValue(ctx, ev_str);
+            let rem_args: [2]JSValue = [ev_str, data.ontoolchange_wrapper];
+            const rr = unsafe { JS_Call(ctx, rem_fn, this_val, 2, @ptrCast(&rem_args[0])) };
+            if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+        }
+    }
+    JS_FreeValue(ctx, data.ontoolchange_fn);
+    JS_FreeValue(ctx, data.ontoolchange_wrapper);
+    data.ontoolchange_fn = jsNull();
+    data.ontoolchange_wrapper = jsNull();
+
+    const val = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    if (JS_IsFunction(ctx, val)) {
+        let fn_data: [1]JSValue = [val];
+        const wrapper = unsafe { JS_NewCFunctionData2(ctx, qjs_mc_ontoolchange_dispatch, "ontoolchange", 1, 0, 1, @ptrCast(&fn_data[0])) };
+        if (!jsIsException(wrapper)) {
+            data.ontoolchange_fn = JS_DupValue(ctx, val);
+            data.ontoolchange_wrapper = wrapper;
+            const add_fn = getPropCStr(ctx, this_val, "addEventListener");
+            defer JS_FreeValue(ctx, add_fn);
+            if (JS_IsFunction(ctx, add_fn)) {
+                const ev_str = jsNewString(ctx, "toolchange");
+                defer JS_FreeValue(ctx, ev_str);
+                let add_args: [2]JSValue = [ev_str, wrapper];
+                const ar = unsafe { JS_Call(ctx, add_fn, this_val, 2, @ptrCast(&add_args[0])) };
+                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+            }
+        } else {
+            * = JS_GetException(ctx);
+        }
+    }
+
+    const doc = mcGetDoc(ctx, this_val);
+    defer JS_FreeValue(ctx, doc);
+    if (jsIsObj(doc)) {
+        const g = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g);
+        const obs_fn = getPropCStr(ctx, g, "__capsurf_ensureDeclObserved");
+        defer JS_FreeValue(ctx, obs_fn);
+        if (JS_IsFunction(ctx, obs_fn)) {
+            let obs_args: [1]JSValue = [doc];
+            const or_res = unsafe { JS_Call(ctx, obs_fn, jsUndefined(), 1, @ptrCast(&obs_args[0])) };
+            if (jsIsException(or_res)) * = JS_GetException(ctx) else JS_FreeValue(ctx, or_res);
+        }
+    }
+    return jsUndefined();
+}
+
 @c fn qjs_mc_remove_decl_tool(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return jsBool(false);
     const alloc = std.heap.c_allocator;
@@ -18678,35 +18823,10 @@ const DECLARATIVE_WEBMCP_BOOTSTRAP_JS: []const u8 =
     \\
     \\  const activeToolForms = new WeakSet();
     \\  const activeToolSubmits = new WeakSet();
-    \\  const onToolChangeMap = new WeakMap();
     \\  const observedDocs = new WeakSet();
     \\  const docTrackedForms = new WeakMap();
     \\
-    \\  // 1. ModelContext.prototype.ontoolchange IDL event handler
-    \\  if (globalThis.ModelContext && globalThis.ModelContext.prototype) {
-    \\    Object.defineProperty(globalThis.ModelContext.prototype, 'ontoolchange', {
-    \\      get() {
-    \\        const rec = onToolChangeMap.get(this);
-    \\        return rec ? rec.fn : null;
-    \\      },
-    \\      set(v) {
-    \\        const prev = onToolChangeMap.get(this);
-    \\        if (prev) {
-    \\          try { this.removeEventListener('toolchange', prev.wrapper); } catch (_) {}
-    \\          onToolChangeMap.delete(this);
-    \\        }
-    \\        if (typeof v === 'function') {
-    \\          const wrapper = (e) => v.call(this, e);
-    \\          onToolChangeMap.set(this, { fn: v, wrapper });
-    \\          try { this.addEventListener('toolchange', wrapper); } catch (_) {}
-    \\        }
-    \\      },
-    \\      enumerable: true,
-    \\      configurable: true,
-    \\    });
-    \\  }
-    \\
-    \\  // 2. Pseudo-classes :tool-form-active and :tool-submit-active in Element.prototype.matches
+    \\  // 1. Pseudo-classes :tool-form-active and :tool-submit-active in Element.prototype.matches
     \\  if (globalThis.Element && globalThis.Element.prototype && typeof globalThis.Element.prototype.matches === 'function') {
     \\    const origMatches = globalThis.Element.prototype.matches;
     \\    globalThis.Element.prototype.matches = function matches(selector) {
@@ -19098,9 +19218,15 @@ const DECLARATIVE_WEBMCP_BOOTSTRAP_JS: []const u8 =
     \\  }
     \\
     \\  globalThis.__capsurf_syncDeclarativeForms = syncDocDeclarativeForms;
+    \\  globalThis.__capsurf_ensureDeclObserved = observeDoc;
     \\
     \\  if (globalThis.document) {
     \\    try { syncDocDeclarativeForms(globalThis.document); } catch (_) {}
+    \\    if (typeof Promise === 'function') {
+    \\      Promise.resolve().then(() => {
+    \\        try { syncDocDeclarativeForms(globalThis.document); } catch (_) {}
+    \\      });
+    \\    }
     \\    if (typeof globalThis.document.addEventListener === 'function') {
     \\      globalThis.document.addEventListener('DOMContentLoaded', () => {
     \\        try { syncDocDeclarativeForms(globalThis.document); } catch (_) {}
@@ -19140,10 +19266,11 @@ pub fn registerEditingModelContext(ctx: *JSContext, global: JSValue) {
     if (jsIsObj(et_proto)) {
         * = JS_SetPrototype(ctx, mc_proto, et_proto);
     }
-    webidlDefineMethod(ctx, mc_proto, "registerTool", qjs_mc_register_tool, 2);
+    webidlDefineMethod(ctx, mc_proto, "registerTool", qjs_mc_register_tool, 1);
     webidlDefineMethod(ctx, mc_proto, "unregisterTool", qjs_mc_unregister_tool, 1);
     webidlDefineMethod(ctx, mc_proto, "getTools", qjs_mc_get_tools, 0);
     webidlDefineMethod(ctx, mc_proto, "executeTool", qjs_mc_execute_tool, 3);
+    webidlDefineGetterSetter(ctx, mc_proto, "ontoolchange", qjs_mc_get_ontoolchange, qjs_mc_set_ontoolchange);
     {
         const f_sync = unsafe { JS_NewCFunction2(ctx, qjs_mc_sync_decl_tool, "__capsurf_syncDeclTool", 6, JS_CFUNC_generic, 0) };
         unsafe { * = JS_DefinePropertyValueStr(ctx, mc_proto, "__capsurf_syncDeclTool", f_sync, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE); }
@@ -19155,6 +19282,9 @@ pub fn registerEditingModelContext(ctx: *JSContext, global: JSValue) {
 
     const mc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_modelcontext_ctor, "ModelContext", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, mc_ctor, mc_proto);
+    if (jsIsObj(et_ctor)) {
+        * = JS_SetPrototype(ctx, mc_ctor, et_ctor);
+    }
     JS_FreeValue(ctx, mc_proto);
 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global, "ModelContext", JS_DupValue(ctx, mc_ctor), JS_PROP_C_W_E); }

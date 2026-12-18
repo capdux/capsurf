@@ -620,3 +620,11 @@
   - `src/eval/wpt_native_runner.cp`：升级 `JS_SetModuleLoaderFunc2` 支持 `import attributes`、JSON/Text 模块、BOM/UTF-8 校验及 `import.meta.resolve` URL 校验（单轮狂揽 `import-meta-*`、`import-attributes/*`、`text-module/*`、`json-module/*`、`dynamic-import/microtasks/*` 共 **+12 PASS**）。
   - `src/js/impl/html_image_iframe_impl.cp`：修复 `shouldWrapParentForCaller()` 异步回调沙箱绕过并补齐 `HTMLIFrameElement` 9 项 IDL 反射；实测刷新 `sandbox_025.htm` **1/1 PASS**。
 - **验证**：6/6 冒烟 0 回退；总计 **`+13 PASS, +142 subtests -> 10,999 / 11,795 = 93.3%`（`FAIL = 796 (<800!)`，Subtests PASS `1,651,358`）**！
+
+### Phase 1864 (2026-12-18) — **MILESTONE `11,000+` (`11,004 / 11,795 = 93.3%`)**
+- **目标**：3 路齐发正式跨越 `11,000+` WPT PASS 大关！
+- **关键修复**：
+  - `src/eval/wpt_native_runner.cp`：动态/静态 `import attributes` 错误类型区分、JSON 模块 `Content-Type` 校验、`serve-custom-response.py` / `serve-text-then-js.py` 桩端点（统一 `c_allocator`）与 `blob:` 动态导入（`dynamic-import-with-attributes-argument` **3/3**、`invalid-content-type` **100/100**、`text-module/repeated-imports` **7/7**、`blob-url` `0→5/6`）。
+  - `src/js/impl/url_impl.cp`：放行 `beStrict=false` `xn--` 标签并补齐 RFC 5892 CONTEXTJ / UTS #46 / Bidi 校验（`toascii.window.html` `631→775/784` `+144`）。
+  - `src/js/impl/editing_modelcontext_impl.cp`：原生 `ontoolchange`、WebIDL 规范补全与微任务 `MutationObserver` 挂载（`duplicate-tool-name` **2/2**、`toolchange-on-name-change` **1/1**、`webmcp/idlharness` `16→18/20`）。
+- **验证**：4/4 冒烟 0 回归；总计 **`+5 PASS, +261 subtests -> 11,004 / 11,795 = 93.3%`（`FAIL = 791`，Subtests PASS `1,651,619`）**！

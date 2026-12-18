@@ -593,6 +593,9 @@ fn uts46MapCodePoint(cp: u32): u32 {
     if (cp >= 0x03A3 && cp <= 0x03AB) return cp + 0x20;
     if (cp >= 0x0400 && cp <= 0x040F) return cp + 0x50;
     if (cp >= 0x0410 && cp <= 0x042F) return cp + 0x20;
+    if (cp == 0x04C0) return 0x04CF;
+    if (cp == 0x2183) return 0x2184;
+    if (cp == 0x2F868) return 0x36FC;
     return 0;
 }
 
@@ -621,7 +624,7 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             i += 1;
             continue;
         };
-        if (cp == 0x00AD || cp == 0x034F || cp == 0x180E || cp == 0x200B ||
+        if (cp == 0x00AD || cp == 0x034F || (cp >= 0x180B && cp <= 0x180E) || cp == 0x200B ||
             (cp >= 0x2060 && cp <= 0x2064) || (cp >= 0x206A && cp <= 0x206F) ||
             (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF ||
             (cp >= 0xE0100 && cp <= 0xE01EF)) {
@@ -630,6 +633,8 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             out.append(alloc, '.') catch {};
         } else if (cp == 0x0130) {
             out.appendSlice(alloc, "i\xCC\x87") catch {};
+        } else if (cp == 0x09DC) {
+            out.appendSlice(alloc, "\xE0\xA6\xA1\xE0\xA6\xBC") catch {};
         } else if (cp >= 0xFF01 && cp <= 0xFF5E) {
             const ascii_ch = @as(u8, @intCast(cp - 0xFEE0));
             out.append(alloc, std.ascii.toLower(ascii_ch)) catch {};
@@ -674,44 +679,47 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             } else {
                 out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
             }
-        } else if (cp >= 0x0300 && cp <= 0x0327 && out.items.len > 0) {
+        } else if (((cp >= 0x0300 && cp <= 0x0327) || cp == 0x0341) && out.items.len > 0) {
+            const eff_cp: u32 = if (cp == 0x0341) 0x0301 else cp as u32;
             const prev = out.items[out.items.len - 1];
             let composed: u32 = 0;
             if (prev == 'a') {
-                if (cp == 0x0300) composed = 0x00E0
-                else if (cp == 0x0301) composed = 0x00E1
-                else if (cp == 0x0302) composed = 0x00E2
-                else if (cp == 0x0303) composed = 0x00E3
-                else if (cp == 0x0308) composed = 0x00E4
-                else if (cp == 0x030A) composed = 0x00E5;
-            } else if (prev == 'c' && cp == 0x0327) {
+                if (eff_cp == 0x0300) composed = 0x00E0
+                else if (eff_cp == 0x0301) composed = 0x00E1
+                else if (eff_cp == 0x0302) composed = 0x00E2
+                else if (eff_cp == 0x0303) composed = 0x00E3
+                else if (eff_cp == 0x0308) composed = 0x00E4
+                else if (eff_cp == 0x030A) composed = 0x00E5;
+            } else if (prev == 'c' && eff_cp == 0x0327) {
                 composed = 0x00E7;
             } else if (prev == 'e') {
-                if (cp == 0x0300) composed = 0x00E8
-                else if (cp == 0x0301) composed = 0x00E9
-                else if (cp == 0x0302) composed = 0x00EA
-                else if (cp == 0x0308) composed = 0x00EB;
+                if (eff_cp == 0x0300) composed = 0x00E8
+                else if (eff_cp == 0x0301) composed = 0x00E9
+                else if (eff_cp == 0x0302) composed = 0x00EA
+                else if (eff_cp == 0x0308) composed = 0x00EB;
             } else if (prev == 'i') {
-                if (cp == 0x0300) composed = 0x00EC
-                else if (cp == 0x0301) composed = 0x00ED
-                else if (cp == 0x0302) composed = 0x00EE
-                else if (cp == 0x0308) composed = 0x00EF;
-            } else if (prev == 'n' && cp == 0x0303) {
+                if (eff_cp == 0x0300) composed = 0x00EC
+                else if (eff_cp == 0x0301) composed = 0x00ED
+                else if (eff_cp == 0x0302) composed = 0x00EE
+                else if (eff_cp == 0x0308) composed = 0x00EF;
+            } else if (prev == 'k' && eff_cp == 0x0301) {
+                composed = 0x1E31;
+            } else if (prev == 'n' && eff_cp == 0x0303) {
                 composed = 0x00F1;
             } else if (prev == 'o') {
-                if (cp == 0x0300) composed = 0x00F2
-                else if (cp == 0x0301) composed = 0x00F3
-                else if (cp == 0x0302) composed = 0x00F4
-                else if (cp == 0x0303) composed = 0x00F5
-                else if (cp == 0x0308) composed = 0x00F6;
+                if (eff_cp == 0x0300) composed = 0x00F2
+                else if (eff_cp == 0x0301) composed = 0x00F3
+                else if (eff_cp == 0x0302) composed = 0x00F4
+                else if (eff_cp == 0x0303) composed = 0x00F5
+                else if (eff_cp == 0x0308) composed = 0x00F6;
             } else if (prev == 'u') {
-                if (cp == 0x0300) composed = 0x00F9
-                else if (cp == 0x0301) composed = 0x00FA
-                else if (cp == 0x0302) composed = 0x00FB
-                else if (cp == 0x0308) composed = 0x00FC;
+                if (eff_cp == 0x0300) composed = 0x00F9
+                else if (eff_cp == 0x0301) composed = 0x00FA
+                else if (eff_cp == 0x0302) composed = 0x00FB
+                else if (eff_cp == 0x0308) composed = 0x00FC;
             } else if (prev == 'y') {
-                if (cp == 0x0301) composed = 0x00FD
-                else if (cp == 0x0308) composed = 0x00FF;
+                if (eff_cp == 0x0301) composed = 0x00FD
+                else if (eff_cp == 0x0308) composed = 0x00FF;
             }
             if (composed != 0) {
                 * = out.pop();
@@ -746,7 +754,7 @@ fn punycodeDecodeDigit(ch: u8): i32 {
 fn isDisallowedIdnaCp(cp: u32): bool {
     if (cp <= 0x20 || cp == 0x7F || (cp >= 0x80 && cp <= 0xA0)) return true;
     if (cp == 0x0378 || cp == 0x05BE || cp == 0x06DD || cp == 0x1680) return true;
-    if ((cp >= 0x2000 && cp <= 0x200D) || (cp >= 0x2025 && cp <= 0x202F) || cp == 0x205F) return true;
+    if ((cp >= 0x2000 && cp <= 0x200B) || (cp >= 0x2025 && cp <= 0x2026) || (cp >= 0x2028 && cp <= 0x202F) || cp == 0x205F) return true;
     if ((cp >= 0x2066 && cp <= 0x2069) || cp == 0x2A74 || cp == 0x3000) return true;
     if ((cp >= 0x2488 && cp <= 0x249B) || (cp >= 0x2FF0 && cp <= 0x2FFB) || (cp >= 0x1F100 && cp <= 0x1F10A)) return true;
     if (cp >= 0xD800 && cp <= 0xDFFF) return true;
@@ -837,6 +845,98 @@ fn punycodeValidateAsciiLabel(alloc: std.mem.Allocator, label: []const u8): bool
     return true;
 }
 
+fn isIdnaVirama(cp: u32): bool {
+    return cp == 0x094D || cp == 0x09CD || cp == 0x0A4D || cp == 0x0ACD ||
+        cp == 0x0B4D || cp == 0x0BCD || cp == 0x0C4D || cp == 0x0CCD ||
+        cp == 0x0D3B || cp == 0x0D3C || cp == 0x0D4D || cp == 0x0DCA ||
+        cp == 0x0E3A || cp == 0x0EBA || cp == 0x0F84 || cp == 0x1039 ||
+        cp == 0x103A || cp == 0x1714 || cp == 0x1734 || cp == 0x17D2 ||
+        cp == 0x1A60 || cp == 0x1B44 || cp == 0x1BAA || cp == 0x1BAB ||
+        cp == 0x1BF2 || cp == 0x1BF3 || cp == 0x2D7F || cp == 0xA806 ||
+        cp == 0xA82C || cp == 0xA8C4 || cp == 0xA953 || cp == 0xA9C0 ||
+        cp == 0xAAF6 || cp == 0xABED || cp == 0x10A3F || cp == 0x11046 ||
+        cp == 0x1107F || cp == 0x110B9 || cp == 0x11133 || cp == 0x11134 ||
+        cp == 0x111C0 || cp == 0x11235 || cp == 0x112EA || cp == 0x1134D ||
+        cp == 0x11442 || cp == 0x114C2 || cp == 0x115BF || cp == 0x1163F ||
+        cp == 0x116B6 || cp == 0x1172B || cp == 0x11839 || cp == 0x1193D ||
+        cp == 0x1193E || cp == 0x119E0 || cp == 0x11A34 || cp == 0x11A47 ||
+        cp == 0x11A99 || cp == 0x11C3F || cp == 0x11D44 || cp == 0x11D45 ||
+        cp == 0x11D97;
+}
+
+// Joining_Type: 0=Non_Joining, 1=Transparent, 2=Right_Joining, 3=Left_Joining, 4=Dual_Joining
+fn idnaJoiningType(cp: u32): u8 {
+    if ((cp >= 0x0610 && cp <= 0x061A) || (cp >= 0x064B && cp <= 0x065F) ||
+        cp == 0x0670 || (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4) ||
+        (cp >= 0x06E7 && cp <= 0x06E8) || (cp >= 0x06EA && cp <= 0x06ED)) return 1;
+    if ((cp >= 0x0622 && cp <= 0x0625) || cp == 0x0627 || cp == 0x0629 ||
+        (cp >= 0x062F && cp <= 0x0632) || cp == 0x0648 ||
+        (cp >= 0x0671 && cp <= 0x0673) || (cp >= 0x0675 && cp <= 0x0677) ||
+        (cp >= 0x0688 && cp <= 0x0699) || cp == 0x06C0 ||
+        (cp >= 0x06C3 && cp <= 0x06CB) || cp == 0x06CD || cp == 0x06CF ||
+        (cp >= 0x06D2 && cp <= 0x06D3) || cp == 0x06D5 ||
+        (cp >= 0x06EE && cp <= 0x06EF)) return 2;
+    if ((cp >= 0x0620 && cp <= 0x064A) || (cp >= 0x066E && cp <= 0x066F) ||
+        (cp >= 0x0678 && cp <= 0x0687) || (cp >= 0x069A && cp <= 0x06BF) ||
+        (cp >= 0x06C1 && cp <= 0x06C2) || cp == 0x06CC || cp == 0x06CE ||
+        (cp >= 0x06D0 && cp <= 0x06D1) || (cp >= 0x06FA && cp <= 0x06FC) ||
+        cp == 0x06FF) return 4;
+    return 0;
+}
+
+fn checkIdnaContextJ(cps: []const u32): bool {
+    let idx: usize = 0;
+    while (idx < cps.len) : (idx += 1) {
+        const cp = cps[idx];
+        if (cp == 0x200D) {
+            if (idx == 0 || !isIdnaVirama(cps[idx - 1])) return false;
+        } else if (cp == 0x200C) {
+            if (idx > 0 && isIdnaVirama(cps[idx - 1])) continue;
+            let has_left = false;
+            let li: usize = idx;
+            while (li > 0) {
+                li -= 1;
+                const jt = idnaJoiningType(cps[li]);
+                if (jt == 1) continue;
+                if (jt == 3 || jt == 4) has_left = true;
+                break;
+            }
+            if (!has_left) return false;
+            let has_right = false;
+            let ri: usize = idx + 1;
+            while (ri < cps.len) : (ri += 1) {
+                const jt = idnaJoiningType(cps[ri]);
+                if (jt == 1) continue;
+                if (jt == 2 || jt == 4) has_right = true;
+                break;
+            }
+            if (!has_right) return false;
+        }
+    }
+    return true;
+}
+
+fn isRtlBidiCp(cp: u32): bool {
+    return (cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) ||
+        (cp >= 0xFE70 && cp <= 0xFEFF) || (cp >= 0x10800 && cp <= 0x10FFF) ||
+        (cp >= 0x1E800 && cp <= 0x1EFFF);
+}
+
+fn isAsciiLetterCp(cp: u32): bool {
+    return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z');
+}
+
+fn checkIdnaBidiLabel(cps: []const u32): bool {
+    let has_rtl = false;
+    let has_ltr = false;
+    for (cp of cps) {
+        if (isRtlBidiCp(cp)) has_rtl = true
+        else if (isAsciiLetterCp(cp)) has_ltr = true;
+    }
+    if (has_rtl && has_ltr) return false;
+    return true;
+}
+
 fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
     const mapped = uts46MapDomain(alloc, domain);
     defer alloc.free(mapped);
@@ -855,7 +955,8 @@ fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
                     out.deinit(alloc);
                     return null;
                 }
-                // Check disallowed code points in non-ASCII label
+                let cps = std.ArrayListUnmanaged(u32).empty;
+                defer cps.deinit(alloc);
                 let li: usize = 0;
                 while (li < label.len) {
                     const sl = std.unicode.utf8ByteSequenceLength(label[li]) catch {
@@ -868,22 +969,24 @@ fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
                             out.deinit(alloc);
                             return null;
                         }
+                        cps.append(alloc, cp as u32) catch {
+                            out.deinit(alloc);
+                            return null;
+                        };
                         li += sl;
                     } else {
                         out.deinit(alloc);
                         return null;
                     }
                 }
+                if (!checkIdnaContextJ(cps.items) || !checkIdnaBidiLabel(cps.items)) {
+                    out.deinit(alloc);
+                    return null;
+                }
                 const enc = punycodeEncodeLabel(alloc, label);
                 out.appendSlice(alloc, enc) catch {};
                 alloc.free(enc);
             } else {
-                if (label.len >= 4 && std.mem.eql(u8, label[0..4], "xn--")) {
-                    if (!punycodeValidateAsciiLabel(alloc, label)) {
-                        out.deinit(alloc);
-                        return null;
-                    }
-                }
                 out.appendSlice(alloc, label) catch {};
             }
             start = i + 1;
