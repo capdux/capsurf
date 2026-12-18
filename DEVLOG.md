@@ -757,3 +757,11 @@
   - `src/js/impl/fetch_core_impl.cp` & `src/eval/wpt_native_runner.cp`：`fcHeadersListToJSObject` 放行 `__capsurf_credentials` 并在 runner `fetch` 包装层补注，打通 `RichHttpCache` 匿名/凭证严格分区（`fetch/http-cache/credentials.tentative.any.html` **2/2 PASS**）。
   - `src/js/impl/window_css_rawmap_impl.cp`：在 `hit_base_cache`/`hit_full_cache` 保留 `_linkVarSheetHref` 并过滤 `"about:blank"` base URI。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,040 / 11,795 = 93.6%`（`FAIL = 755`，Subtests PASS `1,652,787`）**。
+
+### Phase 1882 (2026-12-19)
+- **目标**：修复 `<pre>` 多文本节点换行排布、`@container anchored(...)` 三值逻辑、`HTMLObjectElement` 404 回退与 `execCommand` 包装器初始化顺序。
+- **关键修复**：
+  - `src/layout/box_builder.cp`：在 `normalizeMixedBlockContainer` 中按 `\n` 结尾文本节点将 `pre`/`pre-wrap`/`pre-line` 多子节点拆分为块流匿名行盒，打通 `CSSStyleSheet-constructable-concat.html`（**1/1 PASS**）。
+  - `src/css/cascade.cp`：新增 `ContainerType.Anchored` 与 `evalAnchoredOrClause3` 三值逻辑。
+  - `src/js/impl/html_element_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`：补齐 `HTMLObjectElement` 404 探测与 `execCommand` 初始化重包保护。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,041 / 11,795 = 93.6%`（`FAIL = 754`，Subtests PASS `1,652,789`）**。

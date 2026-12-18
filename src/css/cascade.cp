@@ -3861,13 +3861,11 @@ enum CqEval {
 }
 
 fn isValidPositionAreaKw(kw: []const u8): bool {
-    const kws: [37][]const u8 = [
+    const kws: [29][]const u8 = [
         "left", "center", "right", "span-left", "span-right",
         "x-start", "x-end", "span-x-start", "span-x-end",
-        "x-self-start", "x-self-end", "span-x-self-start", "span-x-self-end",
         "top", "bottom", "span-top", "span-bottom",
         "y-start", "y-end", "span-y-start", "span-y-end",
-        "y-self-start", "y-self-end", "span-y-self-start", "span-y-self-end",
         "block-start", "block-end", "span-block-start", "span-block-end",
         "inline-start", "inline-end", "span-inline-start", "span-inline-end",
         "self-block-start", "self-block-end", "self-inline-start", "self-inline-end",
@@ -3891,35 +3889,97 @@ fn isValidPositionAreaKw(kw: []const u8): bool {
         std.ascii.eqlIgnoreCase(kw, "any");
 }
 
+fn tryTacticBit(kw: []const u8): u8 {
+    if (std.ascii.eqlIgnoreCase(kw, "flip-block")) return 1;
+    if (std.ascii.eqlIgnoreCase(kw, "flip-inline")) return 2;
+    if (std.ascii.eqlIgnoreCase(kw, "flip-start")) return 4;
+    if (std.ascii.eqlIgnoreCase(kw, "flip-x")) return 8;
+    if (std.ascii.eqlIgnoreCase(kw, "flip-y")) return 16;
+    return 0;
+}
+
+fn isValidDashedIdent(tok: []const u8): bool {
+    if (tok.len <= 2 || tok[0] != '-' || tok[1] != '-') return false;
+    let i: usize = 2;
+    while (i < tok.len) : (i += 1) {
+        const c = tok[i];
+        const ok = (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '-' ||
+            c == '_' ||
+            c >= 0x80;
+        if (!ok) return false;
+    }
+    return true;
+}
+
 fn isValidAnchoredFallbackValue(raw: []const u8): bool {
     let it = std.mem.tokenizeAny(u8, raw, " \t\r\n");
-    const t1_opt = it.next();
-    if (t1_opt == null) return false;
-    const t1 = t1_opt.?;
-    const t2_opt = it.next();
-    if (t2_opt == null) {
+    let toks: [8][]const u8 = [""; 8];
+    let count: usize = 0;
+    while (tok := it.next()) {
+        if (count >= 8) return false;
+        toks[count] = tok;
+        count += 1;
+    }
+    if (count == 0) return false;
+    if (count == 1) {
+        const t1 = toks[0];
         return std.ascii.eqlIgnoreCase(t1, "none") ||
-            std.ascii.eqlIgnoreCase(t1, "flip-block") ||
-            std.ascii.eqlIgnoreCase(t1, "flip-inline") ||
-            std.ascii.eqlIgnoreCase(t1, "flip-start") ||
+            tryTacticBit(t1) != 0 ||
+            isValidDashedIdent(t1) ||
             isValidPositionAreaKw(t1);
     }
-    const t2 = t2_opt.?;
-    if (it.next() != null) return false;
-    if (std.ascii.eqlIgnoreCase(t1, "none") || std.ascii.eqlIgnoreCase(t2, "none")) return false;
-    return isValidPositionAreaKw(t1) && isValidPositionAreaKw(t2);
+
+    // Check `[ <dashed-ident> || <try-tactic> ]`
+    let dashed_cnt: usize = 0;
+    let tactic_mask: u8 = 0;
+    let all_try = true;
+    let ti: usize = 0;
+    while (ti < count) : (ti += 1) {
+        const tok = toks[ti];
+        const bit = tryTacticBit(tok);
+        if (bit != 0) {
+            if ((tactic_mask & bit) != 0) {
+                all_try = false;
+                break;
+            }
+            tactic_mask |= bit;
+        } else if (isValidDashedIdent(tok)) {
+            if (dashed_cnt >= 1) {
+                all_try = false;
+                break;
+            }
+            dashed_cnt += 1;
+        } else {
+            all_try = false;
+            break;
+        }
+    }
+    if (all_try) return true;
+
+    if (count == 2) {
+        const t1 = toks[0];
+        const t2 = toks[1];
+        if (std.ascii.eqlIgnoreCase(t1, "none") || std.ascii.eqlIgnoreCase(t2, "none")) return false;
+        return isValidPositionAreaKw(t1) && isValidPositionAreaKw(t2);
+    }
+    return false;
 }
 
 pub enum ContainerType {
     Normal,
     Size,
     InlineSize,
+    Anchored,
 
     static fn parse(raw: []const u8): ContainerType? {
         const s = std.mem.trim(u8, raw, " \t\r\n");
         if (std.ascii.eqlIgnoreCase(s, "normal")) return ContainerType.Normal;
         if (std.ascii.eqlIgnoreCase(s, "size")) return ContainerType.Size;
         if (std.ascii.eqlIgnoreCase(s, "inline-size")) return ContainerType.InlineSize;
+        if (std.ascii.eqlIgnoreCase(s, "anchored")) return ContainerType.Anchored;
         return null;
     }
 
@@ -3928,6 +3988,7 @@ pub enum ContainerType {
             .Normal => "normal",
             .Size => "size",
             .InlineSize => "inline-size",
+            .Anchored => "anchored",
         };
     }
 }
@@ -20110,7 +20171,7 @@ pub struct Cascade {
             }
         }
 
-        if (container_style.container_type == ContainerType.Normal) return false;
+        if (container_style.container_type != ContainerType.Size && container_style.container_type != ContainerType.InlineSize) return false;
 
         // Colon syntax: min-width: 500px, max-width: 800px, width: 500px, aspect-ratio: 16/9, orientation: landscape
         if (colon := std.mem.indexOfScalar(u8, s, ':')) {
@@ -20320,6 +20381,135 @@ pub struct Cascade {
         return tail.len > 0 && Cascade.evalContainerAndClause(tail, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
     }
 
+    static fn evalAnchoredFeature3(clause_raw: []const u8): CqEval {
+        const s = Cascade.stripOuterContainerParens(std.mem.trim(u8, clause_raw, " \t\r\n"));
+        if (s.len == 0) return CqEval.Unknown;
+        if (Cascade.hasTopLevelContainerCombinator(s)) {
+            return Cascade.evalAnchoredOrClause3(s);
+        }
+        if (std.ascii.eqlIgnoreCase(s, "fallback")) {
+            return CqEval.False;
+        }
+        if (colon := std.mem.indexOfScalar(u8, s, ':')) {
+            const feat = std.mem.trim(u8, s[0..colon], " \t\r\n");
+            const val = std.mem.trim(u8, s[colon + 1 ..], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(feat, "fallback")) {
+                return if (isValidAnchoredFallbackValue(val)) CqEval.False else CqEval.Unknown;
+            }
+            return CqEval.Unknown;
+        }
+        return CqEval.Unknown;
+    }
+
+    static fn evalAnchoredAndClause3(cond_raw: []const u8): CqEval {
+        const s = std.mem.trim(u8, cond_raw, " \t\r\n");
+        if (s.len == 0) return CqEval.Unknown;
+        if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[0..3], "not") && (s[3] == ' ' || s[3] == '\t' || s[3] == '\r' || s[3] == '\n' || s[3] == '(')) {
+            const sub = Cascade.evalAnchoredAndClause3(s[3..]);
+            if (sub == CqEval.True) return CqEval.False;
+            if (sub == CqEval.False) return CqEval.True;
+            return CqEval.Unknown;
+        }
+        let pos: usize = 0;
+        let seg_start: usize = 0;
+        let depth: i32 = 0;
+        let any_clause = false;
+        let saw_unknown = false;
+        while (pos < s.len) : (pos += 1) {
+            if (s[pos] == '(') {
+                depth += 1;
+            } else if (s[pos] == ')') {
+                if (depth > 0) depth -= 1;
+                if (depth == 0 && pos + 4 <= s.len &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                    (pos + 4 == s.len || s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '('))
+                {
+                    const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
+                    if (seg.len > 0) {
+                        any_clause = true;
+                        const r = Cascade.evalAnchoredFeature3(seg);
+                        if (r == CqEval.False) return CqEval.False;
+                        if (r == CqEval.Unknown) saw_unknown = true;
+                    }
+                    seg_start = pos + 4;
+                    pos += 3;
+                }
+            } else if (depth == 0 && pos + 5 <= s.len &&
+                (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
+                std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                (s[pos + 4] == ' ' || s[pos + 4] == '\t' || s[pos + 4] == '\r' || s[pos + 4] == '\n' || s[pos + 4] == '('))
+            {
+                const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
+                if (seg.len > 0) {
+                    any_clause = true;
+                    const r = Cascade.evalAnchoredFeature3(seg);
+                    if (r == CqEval.False) return CqEval.False;
+                    if (r == CqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 4;
+                pos += 3;
+            }
+        }
+        const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
+        if (tail.len > 0) {
+            any_clause = true;
+            const r = Cascade.evalAnchoredFeature3(tail);
+            if (r == CqEval.False) return CqEval.False;
+            if (r == CqEval.Unknown) saw_unknown = true;
+        }
+        if (!any_clause) return CqEval.Unknown;
+        return if (saw_unknown) CqEval.Unknown else CqEval.True;
+    }
+
+    static fn evalAnchoredOrClause3(cond_raw: []const u8): CqEval {
+        const s = std.mem.trim(u8, cond_raw, " \t\r\n");
+        if (s.len == 0) return CqEval.Unknown;
+        let pos: usize = 0;
+        let seg_start: usize = 0;
+        let depth: i32 = 0;
+        let saw_unknown = false;
+        while (pos < s.len) : (pos += 1) {
+            if (s[pos] == '(') {
+                depth += 1;
+            } else if (s[pos] == ')') {
+                if (depth > 0) depth -= 1;
+                if (depth == 0 && pos + 3 <= s.len &&
+                    std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                    (pos + 3 == s.len || s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '('))
+                {
+                    const seg = std.mem.trim(u8, s[seg_start .. pos + 1], " \t\r\n");
+                    if (seg.len > 0) {
+                        const r = Cascade.evalAnchoredAndClause3(seg);
+                        if (r == CqEval.True) return CqEval.True;
+                        if (r == CqEval.Unknown) saw_unknown = true;
+                    }
+                    seg_start = pos + 3;
+                    pos += 2;
+                }
+            } else if (depth == 0 && pos + 4 <= s.len &&
+                (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\r' || s[pos] == '\n') &&
+                std.ascii.eqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                (s[pos + 3] == ' ' || s[pos + 3] == '\t' || s[pos + 3] == '\r' || s[pos + 3] == '\n' || s[pos + 3] == '('))
+            {
+                const seg = std.mem.trim(u8, s[seg_start..pos], " \t\r\n");
+                if (seg.len > 0) {
+                    const r = Cascade.evalAnchoredAndClause3(seg);
+                    if (r == CqEval.True) return CqEval.True;
+                    if (r == CqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 3;
+                pos += 2;
+            }
+        }
+        const tail = std.mem.trim(u8, s[seg_start..], " \t\r\n");
+        if (tail.len > 0) {
+            const r = Cascade.evalAnchoredAndClause3(tail);
+            if (r == CqEval.True) return CqEval.True;
+            if (r == CqEval.Unknown) saw_unknown = true;
+        }
+        return if (saw_unknown) CqEval.Unknown else CqEval.False;
+    }
+
     static fn evalSingleContainerClause3(clause_raw: []const u8, container_style: *const ComputedStyle, cw: f32, ch: f32, has_block: bool, container_font_px: f32, root_font_px: f32, root_lh_px: f32): CqEval {
         const trimmed = std.mem.trim(u8, clause_raw, " \t\r\n");
         const s = Cascade.stripOuterContainerParens(trimmed);
@@ -20328,15 +20518,13 @@ pub struct Cascade {
             return Cascade.evalContainerCondition3(s, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px);
         }
         if (s.len >= 10 && std.ascii.startsWithIgnoreCase(s, "anchored(") && s[s.len - 1] == ')') {
-            const inner = std.mem.trim(u8, s[9 .. s.len - 1], " \t\r\n");
-            if (colon := std.mem.indexOfScalar(u8, inner, ':')) {
-                const feat = std.mem.trim(u8, inner[0..colon], " \t\r\n");
-                const val = std.mem.trim(u8, inner[colon + 1 ..], " \t\r\n");
-                if (std.ascii.eqlIgnoreCase(feat, "fallback")) {
-                    return if (isValidAnchoredFallbackValue(val)) CqEval.False else CqEval.Unknown;
-                }
+            return Cascade.evalAnchoredOrClause3(s[9 .. s.len - 1]);
+        }
+        if (s.len >= 7 && std.ascii.startsWithIgnoreCase(s, "style(") && s[s.len - 1] == ')') {
+            const inner = std.mem.trim(u8, s[6 .. s.len - 1], " \t\r\n");
+            if (inner.len >= 9 && std.ascii.startsWithIgnoreCase(inner, "anchored(")) {
+                return CqEval.Unknown;
             }
-            return CqEval.False;
         }
         return if (Cascade.evalSingleContainerClause(clause_raw, container_style, cw, ch, has_block, container_font_px, root_font_px, root_lh_px)) CqEval.True else CqEval.False;
     }

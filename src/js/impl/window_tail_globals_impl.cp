@@ -11310,10 +11310,25 @@ fn wtgTdMutateContentEditable(
                         const ec = unsafe { JS_GetPropertyStr(ctx, rng, "endContainer") };
                         defer JS_FreeValue(ctx, sc);
                         defer JS_FreeValue(ctx, ec);
+                        let rng_in_el = wtgSameObj(el, sc);
+                        if (!rng_in_el && wtgIsObj(sc)) {
+                            const c_fn = unsafe { JS_GetPropertyStr(ctx, el, "contains") };
+                            if (JS_IsFunction(ctx, c_fn)) {
+                                const cargs: [1]JSValue = [sc];
+                                const cr = unsafe { JS_Call(ctx, c_fn, el, 1, @ptrCast(&cargs[0])) };
+                                if (jsIsException(cr)) {
+                                    wtgClearExc(ctx);
+                                } else {
+                                    rng_in_el = jsToBool(ctx, cr);
+                                    JS_FreeValue(ctx, cr);
+                                }
+                            }
+                            JS_FreeValue(ctx, c_fn);
+                        }
                         const so_i = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, rng, "startOffset", 0.0)));
                         const eo_i = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, rng, "endOffset", 0.0)));
                         const sc_nt = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, sc, "nodeType", 0.0)));
-                        if (sc_nt == 3 && wtgSameObj(sc, ec)) {
+                        if (rng_in_el && sc_nt == 3 && wtgSameObj(sc, ec)) {
                             const dv = unsafe { JS_GetPropertyStr(ctx, sc, "data") };
                             const cur = wtgToSlice(ctx, alloc, dv);
                             JS_FreeValue(ctx, dv);
@@ -11374,7 +11389,7 @@ fn wtgTdMutateContentEditable(
                                 return true;
                             }
                             return false;
-                        } else if (!is_backspace && !is_delete && ins.len > 0) {
+                        } else if (rng_in_el && !is_backspace && !is_delete && ins.len > 0) {
                             const ctn_fn = unsafe { JS_GetPropertyStr(ctx, edoc, "createTextNode") };
                             defer JS_FreeValue(ctx, ctn_fn);
                             if (JS_IsFunction(ctx, ctn_fn)) {
@@ -14835,6 +14850,38 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
     return unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) };
 }
 
+fn wtgWrapExecCommandOnTarget(ctx: *JSContext, global: JSValue, target: JSValue) {
+    if (!wtgIsObj(target)) return;
+    const orig_ec = unsafe { JS_GetPropertyStr(ctx, target, "execCommand") };
+    if (JS_IsFunction(ctx, orig_ec)) {
+        if (!wtgTdGetBoolProp(ctx, orig_ec, "__capsurf_exec_command_wrapped")) {
+            let ec_d: [1]JSValue = [orig_ec];
+            const wrapped_ec = JS_NewCFunctionData2(ctx, wtgDocExecCommandWrapper, "execCommand", 1, 0, 1, unsafe { @ptrCast(&ec_d[0]) });
+            wtgMarkNative(ctx, global, wrapped_ec, "execCommand");
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, wrapped_ec, "__capsurf_exec_command_wrapped", jsBool(true), 0);
+                * = JS_DefinePropertyValueStr(ctx, target, "execCommand", wrapped_ec, JS_PROP_C_W_E);
+            }
+        }
+    }
+    JS_FreeValue(ctx, orig_ec);
+}
+
+@c fn wtgInstallEditingCommandsWrapper(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    const res = if (JS_IsFunction(ctx, orig_fn))
+        unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) }
+    else
+        jsUndefined();
+    if (!jsIsException(res) && argc >= 1 && wtgIsObj(unsafe { argv[0] })) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        wtgWrapExecCommandOnTarget(ctx, global, unsafe { argv[0] });
+    }
+    return res;
+}
+
 fn installDocumentEventAndEditFixes(ctx: *JSContext, global: JSValue) {
     const doc_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Document") };
     if (wtgIsObj(doc_ctor)) {
@@ -14849,14 +14896,7 @@ fn installDocumentEventAndEditFixes(ctx: *JSContext, global: JSValue) {
             }
             JS_FreeValue(ctx, orig_ce);
 
-            const orig_ec = unsafe { JS_GetPropertyStr(ctx, doc_proto, "execCommand") };
-            if (JS_IsFunction(ctx, orig_ec)) {
-                let ec_d: [1]JSValue = [orig_ec];
-                const wrapped_ec = JS_NewCFunctionData2(ctx, wtgDocExecCommandWrapper, "execCommand", 1, 0, 1, unsafe { @ptrCast(&ec_d[0]) });
-                wtgMarkNative(ctx, global, wrapped_ec, "execCommand");
-                unsafe { * = JS_DefinePropertyValueStr(ctx, doc_proto, "execCommand", wrapped_ec, JS_PROP_C_W_E); }
-            }
-            JS_FreeValue(ctx, orig_ec);
+            wtgWrapExecCommandOnTarget(ctx, global, doc_proto);
         }
         JS_FreeValue(ctx, doc_proto);
     }
@@ -14880,18 +14920,26 @@ fn installDocumentEventAndEditFixes(ctx: *JSContext, global: JSValue) {
 
         const ec_desc = wtgGetOwnPropDesc(ctx, global, doc_obj, "execCommand");
         if (wtgIsObj(ec_desc)) {
-            const orig_ec = unsafe { JS_GetPropertyStr(ctx, doc_obj, "execCommand") };
-            if (JS_IsFunction(ctx, orig_ec)) {
-                let ec_d: [1]JSValue = [orig_ec];
-                const wrapped_ec = JS_NewCFunctionData2(ctx, wtgDocExecCommandWrapper, "execCommand", 1, 0, 1, unsafe { @ptrCast(&ec_d[0]) });
-                wtgMarkNative(ctx, global, wrapped_ec, "execCommand");
-                unsafe { * = JS_DefinePropertyValueStr(ctx, doc_obj, "execCommand", wrapped_ec, JS_PROP_C_W_E); }
-            }
-            JS_FreeValue(ctx, orig_ec);
+            wtgWrapExecCommandOnTarget(ctx, global, doc_obj);
         }
         JS_FreeValue(ctx, ec_desc);
     }
     JS_FreeValue(ctx, doc_obj);
+
+    // Wrap __capsurf_installEditingCommands so later callers (e.g. __capsurf_install_index_doc_ext)
+    // do not clobber wtgDocExecCommandWrapper with the raw qjs_edit_exec_command.
+    const orig_iec = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_installEditingCommands") };
+    if (JS_IsFunction(ctx, orig_iec)) {
+        if (!wtgTdGetBoolProp(ctx, orig_iec, "__capsurf_exec_command_wrapped")) {
+            let iec_d: [1]JSValue = [orig_iec];
+            const wrapped_iec = JS_NewCFunctionData2(ctx, wtgInstallEditingCommandsWrapper, "__capsurf_installEditingCommands", 1, 0, 1, unsafe { @ptrCast(&iec_d[0]) });
+            unsafe {
+                * = JS_DefinePropertyValueStr(ctx, wrapped_iec, "__capsurf_exec_command_wrapped", jsBool(true), 0);
+                * = JS_DefinePropertyValueStr(ctx, global, "__capsurf_installEditingCommands", wrapped_iec, JS_PROP_C_W_E);
+            }
+        }
+    }
+    JS_FreeValue(ctx, orig_iec);
 }
 
 fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {

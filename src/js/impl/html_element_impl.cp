@@ -71,6 +71,7 @@ import {
     jsIsUndefined,
     jsIsException,
     JS_ToFloat64,
+    JS_ParseJSON,
 } from "../qjs_engine.cp";
 import {
     webidlRegisterDescriptor,
@@ -5023,6 +5024,257 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
     return jsUndefined();
 }
 
+fn heObjAsciiStartsWithIgnoreCase(s: []const u8, prefix: []const u8): bool {
+    if (s.len < prefix.len) return false;
+    return std.ascii.eqlIgnoreCase(s[0..prefix.len], prefix);
+}
+
+fn heObjIsNestedBCDocMime(raw: []const u8): bool {
+    const trimmed = heTrimAscii(raw);
+    if (trimmed.len == 0) return false;
+    const semi = std.mem.indexOfScalar(u8, trimmed, ';') ?? trimmed.len;
+    const mime = heTrimAscii(trimmed[0..semi]);
+    return std.ascii.eqlIgnoreCase(mime, "text/html") ||
+        std.ascii.eqlIgnoreCase(mime, "application/xhtml+xml") ||
+        std.ascii.eqlIgnoreCase(mime, "text/plain") ||
+        std.ascii.eqlIgnoreCase(mime, "text/xml") ||
+        std.ascii.eqlIgnoreCase(mime, "application/xml") ||
+        std.ascii.eqlIgnoreCase(mime, "image/svg+xml");
+}
+
+fn heObjIsCrossDomainDoc(ctx: *JSContext, elem: JSValue, target_doc: JSValue): bool {
+    const owner_doc = unsafe { JS_GetPropertyStr(ctx, elem, "ownerDocument") };
+    defer JS_FreeValue(ctx, owner_doc);
+    if (owner_doc.tag != JS_TAG_OBJECT) return false;
+    const od_set_v = unsafe { JS_GetPropertyStr(ctx, owner_doc, "_capsurf_domain_set") };
+    const wd_set_v = unsafe { JS_GetPropertyStr(ctx, target_doc, "_capsurf_domain_set") };
+    const od_set = JS_ToBool(ctx, od_set_v) > 0;
+    const wd_set = JS_ToBool(ctx, wd_set_v) > 0;
+    JS_FreeValue(ctx, od_set_v);
+    JS_FreeValue(ctx, wd_set_v);
+    if (od_set != wd_set) return true;
+    if (od_set && wd_set) {
+        const od_dv = unsafe { JS_GetPropertyStr(ctx, owner_doc, "_capsurf_domain") };
+        defer JS_FreeValue(ctx, od_dv);
+        const wd_dv = unsafe { JS_GetPropertyStr(ctx, target_doc, "_capsurf_domain") };
+        defer JS_FreeValue(ctx, wd_dv);
+        if (od_dv.tag != JS_TAG_STRING || wd_dv.tag != JS_TAG_STRING) return true;
+        let od_len: usize = 0;
+        let wd_len: usize = 0;
+        const od_c = JS_ToCStringLen2(ctx, &od_len, od_dv, 0);
+        if (od_c == null) return true;
+        defer JS_FreeCString(ctx, od_c);
+        const wd_c = JS_ToCStringLen2(ctx, &wd_len, wd_dv, 0);
+        if (wd_c == null) return true;
+        defer JS_FreeCString(ctx, wd_c);
+        if (!std.mem.eql(u8, unsafe { od_c.?[0..od_len] }, unsafe { wd_c.?[0..wd_len] })) return true;
+    }
+    return false;
+}
+
+fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const u8, has_type_attr: bool): bool {
+    const trimmed = heTrimAscii(raw_data);
+    if (trimmed.len == 0) return false;
+    if (heObjAsciiStartsWithIgnoreCase(trimmed, "data:") ||
+        heObjAsciiStartsWithIgnoreCase(trimmed, "about:") ||
+        heObjAsciiStartsWithIgnoreCase(trimmed, "blob:") ||
+        heObjAsciiStartsWithIgnoreCase(trimmed, "javascript:"))
+    {
+        return true;
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sync_xhr") };
+    defer JS_FreeValue(ctx, sync_fn);
+    if (!JS_IsFunction(ctx, sync_fn)) return true;
+
+    let url_js = unsafe { JS_GetPropertyStr(ctx, this_val, "data") };
+    if (jsIsException(url_js)) {
+        heClearExc(ctx);
+        url_js = jsNewString(ctx, trimmed);
+    } else if (url_js.tag != JS_TAG_STRING) {
+        JS_FreeValue(ctx, url_js);
+        url_js = jsNewString(ctx, trimmed);
+    } else {
+        let u_len: usize = 0;
+        const u_c = JS_ToCStringLen2(ctx, &u_len, url_js, 0);
+        if (u_c == null || u_len == 0) {
+            if (u_c != null) JS_FreeCString(ctx, u_c);
+            JS_FreeValue(ctx, url_js);
+            url_js = jsNewString(ctx, trimmed);
+        } else {
+            JS_FreeCString(ctx, u_c);
+        }
+    }
+    defer JS_FreeValue(ctx, url_js);
+
+    const method_js = jsNewString(ctx, "GET");
+    defer JS_FreeValue(ctx, method_js);
+    const body_js = jsNewString(ctx, "");
+    defer JS_FreeValue(ctx, body_js);
+    const ct_js = jsNewString(ctx, "");
+    defer JS_FreeValue(ctx, ct_js);
+    const hdr_js = jsNewString(ctx, "{}");
+    defer JS_FreeValue(ctx, hdr_js);
+
+    let s_args: [5]JSValue = [url_js, method_js, body_js, ct_js, hdr_js];
+    const raw_res = unsafe { JS_Call(ctx, sync_fn, g, 5, @ptrCast(&s_args[0])) };
+    if (jsIsException(raw_res)) {
+        heClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, raw_res);
+    if (jsIsNull(raw_res) || jsIsUndefined(raw_res) || raw_res.tag != JS_TAG_STRING) return false;
+
+    let res_len: usize = 0;
+    const res_c = JS_ToCStringLen2(ctx, &res_len, raw_res, 0);
+    if (res_c == null) return false;
+    defer JS_FreeCString(ctx, res_c);
+
+    const parsed = unsafe { JS_ParseJSON(ctx, res_c.?, res_len, "<object_sync_xhr>") };
+    if (jsIsException(parsed)) {
+        heClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, parsed);
+    if (parsed.tag != JS_TAG_OBJECT) return false;
+
+    const st_val = unsafe { JS_GetPropertyStr(ctx, parsed, "status") };
+    if (jsIsException(st_val)) {
+        heClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, st_val);
+    let st_i32: i32 = 0;
+    if (JS_ToInt32(ctx, &st_i32, st_val) < 0) {
+        heClearExc(ctx);
+        return false;
+    }
+    if (st_i32 <= 0 || st_i32 >= 400) return false;
+
+    if (!has_type_attr) {
+        const hdrs_v = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
+        defer JS_FreeValue(ctx, hdrs_v);
+        if (hdrs_v.tag == JS_TAG_OBJECT) {
+            let ct_v = unsafe { JS_GetPropertyStr(ctx, hdrs_v, "content-type") };
+            if (ct_v.tag != JS_TAG_STRING) {
+                JS_FreeValue(ctx, ct_v);
+                ct_v = unsafe { JS_GetPropertyStr(ctx, hdrs_v, "Content-Type") };
+            }
+            defer JS_FreeValue(ctx, ct_v);
+            if (ct_v.tag == JS_TAG_STRING) {
+                let rct_len: usize = 0;
+                const rct_c = JS_ToCStringLen2(ctx, &rct_len, ct_v, 0);
+                if (rct_c != null) {
+                    defer JS_FreeCString(ctx, rct_c);
+                    const rct_s = heTrimAscii(unsafe { rct_c.?[0..rct_len] });
+                    if (rct_s.len > 0 && !heObjIsNestedBCDocMime(rct_s)) return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
+
+@c fn qjs_he_object_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
+    if (cached.tag == JS_TAG_OBJECT) {
+        return cached;
+    }
+    JS_FreeValue(ctx, cached);
+
+    const conn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
+    const is_conn = JS_ToBool(ctx, conn_v) > 0;
+    JS_FreeValue(ctx, conn_v);
+    if (!is_conn) return jsNull();
+
+    const data_v = heElGetAttr(ctx, this_val, "data");
+    defer JS_FreeValue(ctx, data_v);
+    if (data_v.tag != JS_TAG_STRING) return jsNull();
+    let data_len: usize = 0;
+    const data_c = JS_ToCStringLen2(ctx, &data_len, data_v, 0);
+    if (data_c == null) return jsNull();
+    defer JS_FreeCString(ctx, data_c);
+    const data_s = heTrimAscii(unsafe { data_c.?[0..data_len] });
+    if (data_s.len == 0) return jsNull();
+
+    let type_ok = true;
+    let has_type_attr = false;
+    const type_v = heElGetAttr(ctx, this_val, "type");
+    defer JS_FreeValue(ctx, type_v);
+    if (type_v.tag == JS_TAG_STRING) {
+        let type_len: usize = 0;
+        const type_c = JS_ToCStringLen2(ctx, &type_len, type_v, 0);
+        if (type_c != null) {
+            defer JS_FreeCString(ctx, type_c);
+            const type_s = heTrimAscii(unsafe { type_c.?[0..type_len] });
+            if (type_s.len > 0) {
+                has_type_attr = true;
+                type_ok = heObjIsNestedBCDocMime(type_s);
+            }
+        }
+    }
+    if (!type_ok) return jsNull();
+
+    if (!heObjCheckDataLoadable(ctx, this_val, data_s, has_type_attr)) {
+        return jsNull();
+    }
+
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_getOrCreateIframeWindow") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return jsNull();
+    let args: [1]JSValue = [this_val];
+    const cw = unsafe { JS_Call(ctx, get_fn, g, 1, @ptrCast(&args[0])) };
+    if (jsIsException(cw)) {
+        heClearExc(ctx);
+        return jsNull();
+    }
+    return cw;
+}
+
+@c fn qjs_he_object_content_document_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (this_val.tag != JS_TAG_OBJECT) return jsNull();
+    const cached_doc = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentDocument") };
+    if (cached_doc.tag == JS_TAG_OBJECT) {
+        if (heObjIsCrossDomainDoc(ctx, this_val, cached_doc)) {
+            JS_FreeValue(ctx, cached_doc);
+            return jsNull();
+        }
+        return cached_doc;
+    }
+    JS_FreeValue(ctx, cached_doc);
+    const cw = qjs_he_object_content_window_get(ctx, this_val, argc, argv);
+    defer JS_FreeValue(ctx, cw);
+    if (cw.tag != JS_TAG_OBJECT) return jsNull();
+    const doc = unsafe { JS_GetPropertyStr(ctx, cw, "document") };
+    if (jsIsException(doc)) {
+        heClearExc(ctx);
+        return jsNull();
+    }
+    if (doc.tag == JS_TAG_OBJECT) {
+        if (heObjIsCrossDomainDoc(ctx, this_val, doc)) {
+            JS_FreeValue(ctx, doc);
+            return jsNull();
+        }
+        return doc;
+    }
+    JS_FreeValue(ctx, doc);
+    return jsNull();
+}
+
+@c fn qjs_he_object_get_svg_document(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return qjs_he_object_content_document_get(ctx, this_val, argc, argv);
+}
+
 pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     // 0. Expose deferred re-entry hook so boot bridges can install HTMLElement.prototype
     //    methods/getters (click, focus, blur, dataset, etc.) after HTMLElement is created.
@@ -5130,4 +5382,17 @@ pub fn registerHtmlElementCore(ctx: *JSContext, global: JSValue) {
     heDefineMethodIfMissing(ctx, proto, "showPopover", qjs_he_show_popover, 0);
     heDefineMethodIfMissing(ctx, proto, "hidePopover", qjs_he_hide_popover, 0);
     heDefineMethodIfMissing(ctx, proto, "togglePopover", qjs_he_toggle_popover, 1);
+
+    // Override HTMLObjectElement contentWindow/contentDocument/getSVGDocument to return null on 404/fallback
+    const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "HTMLObjectElement") };
+    if (isObjectOrFunction(obj_ctor)) {
+        const obj_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "prototype") };
+        if (isObjectOrFunction(obj_proto)) {
+            heDefineGetterSetterFlags(ctx, obj_proto, "contentWindow", qjs_he_object_content_window_get, null, JS_PROP_CONFIGURABLE);
+            heDefineGetterSetterFlags(ctx, obj_proto, "contentDocument", qjs_he_object_content_document_get, null, JS_PROP_CONFIGURABLE);
+            webidlDefineMethod(ctx, obj_proto, "getSVGDocument", qjs_he_object_get_svg_document, 0);
+        }
+        JS_FreeValue(ctx, obj_proto);
+    }
+    JS_FreeValue(ctx, obj_ctor);
 }

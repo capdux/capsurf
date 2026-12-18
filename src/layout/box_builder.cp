@@ -757,8 +757,57 @@ struct BoxBuilderCtx {
 
         if (!has_block) {
             if (has_inline) {
-                _.tree.attachChildrenSlice(parent_box, children);
                 const is_inline_flow = parent_display.isInlineFlow();
+                const ws = parent_cv.inherited_text.white_space;
+                const preserves_newlines = (ws == .Pre || ws == .PreWrap || ws == .PreLine);
+                if (!is_inline_flow && preserves_newlines && children.len > 1) {
+                    let has_newline_break: bool = false;
+                    let nbi: usize = 0;
+                    while (nbi + 1 < children.len) : (nbi += 1) {
+                        const nbc = children[nbi];
+                        if (_.tree.isValid(nbc)) {
+                            const nb_node = &_.tree.nodes.items[@as(usize, nbc)];
+                            if (nb_node.kind == .Text && nb_node.text_slice.len > 0 && nb_node.text_slice[nb_node.text_slice.len - 1] == '\n') {
+                                has_newline_break = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (has_newline_break) {
+                        let line_blocks = std.ArrayListUnmanaged(u32).empty;
+                        defer line_blocks.deinit(_.allocator);
+                        let line_run = std.ArrayListUnmanaged(u32).empty;
+                        defer line_run.deinit(_.allocator);
+                        let li: usize = 0;
+                        while (li < children.len) : (li += 1) {
+                            const lcid = children[li];
+                            line_run.append(_.allocator, lcid)?;
+                            if (li + 1 < children.len && _.tree.isValid(lcid)) {
+                                if (*tb := _.tree.getBoxMut(lcid)) {
+                                    if (tb.kind == .Text && tb.text_slice.len > 0 && tb.text_slice[tb.text_slice.len - 1] == '\n') {
+                                        if (tb.text_slice.len > 1) {
+                                            tb.text_slice = tb.text_slice[0 .. tb.text_slice.len - 1];
+                                            if (tb.text_slice.len > 1 && tb.text_slice[tb.text_slice.len - 1] == '\r') {
+                                                tb.text_slice = tb.text_slice[0 .. tb.text_slice.len - 1];
+                                            }
+                                        } else {
+                                            tb.text_slice = " ";
+                                        }
+                                        _.flushInlineRun(owner_dom, parent_cv, .MixedFlowInlineRun, false, &line_blocks, &line_run)?;
+                                    }
+                                }
+                            }
+                        }
+                        _.flushInlineRun(owner_dom, parent_cv, .MixedFlowInlineRun, false, &line_blocks, &line_run)?;
+                        _.tree.attachChildrenSlice(parent_box, line_blocks.items);
+                        if (*p := _.tree.getBoxMut(parent_box)) {
+                            p.establishes_ifc = false;
+                            p.formatting_context = .Block;
+                        }
+                        return;
+                    }
+                }
+                _.tree.attachChildrenSlice(parent_box, children);
                 if (*p := _.tree.getBoxMut(parent_box)) {
                     p.establishes_ifc = !is_inline_flow;
                     p.formatting_context = if (is_inline_flow) .None else .Inline;
@@ -780,7 +829,7 @@ struct BoxBuilderCtx {
                 }
             }
             _.tree.attachChildrenSlice(parent_box, filtered.items);
-            if (*p := _.tree.getBoxMut(parent_box)) {
+            if (p := _.tree.getBoxMut(parent_box)) {
                 p.establishes_ifc = false;
                 p.formatting_context = computeFormattingContext(p);
             }

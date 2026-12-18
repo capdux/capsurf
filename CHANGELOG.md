@@ -888,3 +888,13 @@
   - Allowed `__capsurf_credentials` in `fcHeadersListToJSObject` (`fetch_core_impl.cp`) and added `globalThis.__capsurfInjectCredsHdr` + `_wrappedFetchCe` credentials origin-check fallback in `wpt_native_runner.cp` (`fetch/http-cache/credentials.tentative.any.html` **0/2 → 2/2 PASS**).
 - `src/js/impl/window_css_rawmap_impl.cp`:
   - Preserved `_linkVarSheetHref` across `hit_base_cache`/`hit_full_cache` in `collectRawComputedMapImpl`, added case-insensitive `var(` detection + `href` attribute fallback in `collectElementOwnDeclarationsImpl`, and filtered `"about:blank"` base URIs in `resolveVarsInMapImpl`.
+
+## Phase 1882 (2026-12-19) — **93.6% (`11,041 / 11,795`, `FAIL = 754`, `+1 PASS`, `+1 subtest`, 0 reg)**
+- `src/layout/box_builder.cp`:
+  - Split multi-text-node `white-space: pre`/`pre-wrap`/`pre-line` inline runs on trailing `\n` boundaries into `AnonymousBlock` line boxes in `normalizeMixedBlockContainer` (`css/cssom/CSSStyleSheet-constructable-concat.html` **0/1 → 1/1 PASS**).
+- `src/css/cascade.cp`:
+  - Added `ContainerType.Anchored`, tightened `isValidPositionAreaKw` & `isValidAnchoredFallbackValue`, and implemented 3-valued `evalAnchoredFeature3` / `evalAnchoredAndClause3` / `evalAnchoredOrClause3` for `@container anchored(...)`.
+- `src/js/impl/html_element_impl.cp`:
+  - Added `heObjCheckDataLoadable` and overrode `HTMLObjectElement.prototype.contentWindow` / `contentDocument` / `getSVGDocument` in `registerHtmlElementCore` for failed/404 `data` fallback checks.
+- `src/js/impl/window_tail_globals_impl.cp`:
+  - Wrapped `global.__capsurf_installEditingCommands` via `wtgWrapExecCommandOnTarget` so `wtgDocExecCommandWrapper` persists after `__capsurf_install_index_doc_ext`, and guarded `wtgTdMutateContentEditable` with `el.contains(sc)`.
