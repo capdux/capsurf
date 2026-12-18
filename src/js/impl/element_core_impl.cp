@@ -78,6 +78,7 @@ struct ElementCoreState {
     wm_has: JSValue;
     orig_get_attribute: JSValue;
     orig_set_attribute: JSValue;
+    orig_set_attribute_ns: JSValue;
     orig_remove_attribute: JSValue;
     orig_has_attribute: JSValue;
 }
@@ -91,6 +92,7 @@ struct ElementCoreState {
         JS_FreeValueRT(rt, s.wm_has);
         JS_FreeValueRT(rt, s.orig_get_attribute);
         JS_FreeValueRT(rt, s.orig_set_attribute);
+        JS_FreeValueRT(rt, s.orig_set_attribute_ns);
         JS_FreeValueRT(rt, s.orig_remove_attribute);
         JS_FreeValueRT(rt, s.orig_has_attribute);
         std.heap.c_allocator.destroy(s);
@@ -106,6 +108,7 @@ struct ElementCoreState {
         JS_MarkValue(rt, s.wm_has, mark_func);
         JS_MarkValue(rt, s.orig_get_attribute, mark_func);
         JS_MarkValue(rt, s.orig_set_attribute, mark_func);
+        JS_MarkValue(rt, s.orig_set_attribute_ns, mark_func);
         JS_MarkValue(rt, s.orig_remove_attribute, mark_func);
         JS_MarkValue(rt, s.orig_has_attribute, mark_func);
     }
@@ -1434,7 +1437,12 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     }
 
     if (core := getCoreState(ctx)) {
-        if (JS_IsFunction(ctx, core.orig_set_attribute)) {
+        if (JS_IsFunction(ctx, core.orig_set_attribute_ns)) {
+            let call_args: [3]JSValue = [ns_js, qname_js, val_js];
+            const res = unsafe { JS_Call(ctx, core.orig_set_attribute_ns, this_val, 3, @ptrCast(&call_args[0])) };
+            if (jsIsException(res)) clearPendingException(ctx);
+            JS_FreeValue(ctx, res);
+        } else if (JS_IsFunction(ctx, core.orig_set_attribute)) {
             let call_args: [2]JSValue = [qname_js, val_js];
             const res = unsafe { JS_Call(ctx, core.orig_set_attribute, this_val, 2, @ptrCast(&call_args[0])) };
             if (jsIsException(res)) clearPendingException(ctx);
@@ -2904,6 +2912,9 @@ fn defineGetter(
         if (jsIsUndefined(core.orig_set_attribute)) {
             core.orig_set_attribute = JS_GetPropertyStr(ctx, proto, "setAttribute");
         }
+        if (jsIsUndefined(core.orig_set_attribute_ns)) {
+            core.orig_set_attribute_ns = JS_GetPropertyStr(ctx, proto, "setAttributeNS");
+        }
         if (jsIsUndefined(core.orig_remove_attribute)) {
             core.orig_remove_attribute = JS_GetPropertyStr(ctx, proto, "removeAttribute");
         }
@@ -2988,6 +2999,7 @@ pub fn registerElementCoreHelpers(ctx: *JSContext, rt: *JSRuntime, global_obj: J
             wm_has: JS_GetPropertyStr(ctx, wm_proto, "has"),
             orig_get_attribute: jsUndefined(),
             orig_set_attribute: jsUndefined(),
+            orig_set_attribute_ns: jsUndefined(),
             orig_remove_attribute: jsUndefined(),
             orig_has_attribute: jsUndefined(),
         };

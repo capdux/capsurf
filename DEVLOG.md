@@ -423,3 +423,7 @@
 ### Phase 1833 (2026-12-18): Mega-Wave +10 PASS (`10,817/11,795 = 91.71%`, `FAIL = 978`)
 - **Global Attributes (`cascade.cp`, `painter.cp`)**：`sanitizeInlineStyle` 修复 `style-01.html`；`painter.cp` Bidi 遍历将未覆写 display 的 `<slot>` 识别为 `display: contents` 跳过控制码并透传投射子节点，一次性横扫全部 8 个 `dir-shadow-26..37.html`（+9 PASS，0 回归）。
 - **Editing (`editing_modelcontext_impl.cp`)**：`delete?1-1000` 达成 1000/1000 全绿（`editing/run/` 突破 40/120）；boolean style overrides 保活推动 `multitest?1-1000` 跃升 +113 至 996/1000（仅差 4 项）。
+
+### Phase 1834 (2026-12-18): `global-attributes` `143/146 (97.9%)` (`10,819/11,795 = 91.73%`, `FAIL = 976`)
+- **Global Attributes (`element_core_impl.cp`, `wpt_native_runner.cp`, `cascade.cp`)**：补齐 3 参 `orig_set_attribute_ns` 拿下 `lang-xmllang-01.html`，`wptApplyContentLanguageFromHeaders` 拿下 `the-lang-attribute-003.html`，全量 146/146 零回归。
+- **早止损**：Phase 1834B 导致 `multitest?1-1000` 超时且无 PASS 增益，已立即回退 `editing_modelcontext_impl.cp` 保持零回归，Phase 1835 起切入全新高杠杆目录 `/quirks/` 与 `/css/cssom-view/`。

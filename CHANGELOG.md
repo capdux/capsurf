@@ -562,3 +562,8 @@
 - `src/css/cascade.cp`、`src/render/painter.cp`：新增 `sanitizeInlineStyle` 剥离内联 `style` 的 `/**/` 注释并折叠 `{...}` 块；`painter.cp` Bidi 遍历将未覆写 display 的 `<slot>` 视为 `display: contents` 透传投射子节点 → **`style-01.html` (1/1)** + **`dir-shadow-26/27/28/30/31/34/35/37.html` 8 连 PASS**（+9 PASS，`global-attributes/` 跃升至 **141/146 = 96.6%**，0 回归）。
 - `src/js/impl/editing_modelcontext_impl.cp`：绝杀 `delete?1-1000` 最后 2 项（行内 `<img>` 后 `<p>[]bar` 合并，**1000/1000 PASS**）；补齐 6 项 boolean style overrides 在 `performInsertText` 与跨 13 类编辑命令中的保活 → `multitest?1-1000` (883→**996/1000**, +113 仅差 4 项)，0 回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,817 / 11,795 = 91.71%`**（`FAIL = 978`，`subtests PASS = 1,654,759`）。
+
+## Phase 1834 (2026-12-18) — `global-attributes` +2 (`143/146 = 97.9%`!) (+2 PASS, 0 reg -> 10,819/11,795 = 91.73%, FAIL = 976)
+- `src/js/impl/element_core_impl.cp`：新增 `orig_set_attribute_ns`（配对 GC mark/finalizer），同步 `xml:lang` 的 XML 命名空间回原生 DOM → **`lang-xmllang-01.html` (1/1 PASS)**。
+- `src/eval/wpt_native_runner.cp`、`src/css/cascade.cp`：新增 `wptApplyContentLanguageFromHeaders` 规范过滤 `.headers` `Content-Language`（单值无逗号且不覆盖 `<meta>`）→ **`the-lang-attribute-003.html` (1/1 PASS)**；并接入动态 `__capsurf_form_value` 临时属性供 `<textarea dir="auto">` 首强方向计算。全量 146/146 `global-attributes/` 验收 0 回归（**143/146 = 97.9%**）。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,819 / 11,795 = 91.73%`**（`FAIL = 976`，`subtests PASS = 1,654,761`）。

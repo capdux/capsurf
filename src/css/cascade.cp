@@ -13,7 +13,18 @@ import { UaStylesheet } from "./ua_stylesheet.cp";
 import { UnicodeRange, CssFontFaceRule, WebfontStyleMetrics, parsePseudoContentValue, CssCounterStack, hasDynamicPseudoContent, resolvePseudoContentExpr } from "./font_face.cp";
 import { parseAttrExpr, evaluateCssAttr } from "./attr_evaluator.cp";
 import { BreakValue, BreakInsideValue, PageMarginRule, isValidUtf8, decodeLegacyCssToUtf8 } from "./paged_media.cp";
-import { Direction, UnicodeBidi, resolveFirstStrongDirection } from "./bidi.cp";
+import { Direction, UnicodeBidi, BidiClass, decodeUtf8Next, bidiClassOf, resolveFirstStrongDirection } from "./bidi.cp";
+
+fn cascadeFirstStrongInText(text: []const u8): Direction {
+    let i: usize = 0;
+    while (i < text.len) {
+        const cp = decodeUtf8Next(text, &i);
+        const cls = bidiClassOf(cp);
+        if (cls == BidiClass.L) return Direction.Ltr;
+        if (cls == BidiClass.R || cls == BidiClass.AL) return Direction.Rtl;
+    }
+    return Direction.Ltr;
+}
 import {
     CssColor,
     CssEasingFunction,
@@ -17026,7 +17037,15 @@ pub struct Cascade {
                     } else if (std.ascii.eqlIgnoreCase(ds, "auto")) {
                         style.is_dir_auto = true;
                         style.has_explicit_direction = true;
-                        style.direction = resolveFirstStrongDirection(doc, node_id_u32);
+                        if (node.hasTag("textarea") || node.hasTag("input")) {
+                            if (dyn_val := node.getAttribute("__capsurf_form_value")) {
+                                style.direction = cascadeFirstStrongInText(dyn_val);
+                            } else {
+                                style.direction = resolveFirstStrongDirection(doc, node_id_u32);
+                            }
+                        } else {
+                            style.direction = resolveFirstStrongDirection(doc, node_id_u32);
+                        }
                         if (node.hasTag("pre") || node.hasTag("textarea")) {
                             style.unicode_bidi = UnicodeBidi.Plaintext;
                         } else {

@@ -4075,6 +4075,73 @@ fn wptComputeStylesAndLayout(allocator: std.mem.Allocator, doc: *Document, sheet
     }
 }
 
+fn wptApplyContentLanguageFromHeaders(
+    allocator: std.mem.Allocator,
+    doc: *Document,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+) {
+    if (wpt_root.len == 0 || rel_path.len == 0) return;
+    let clean_rel = rel_path;
+    if (qpos := std.mem.indexOfScalar(u8, clean_rel, '?')) {
+        clean_rel = clean_rel[0..qpos];
+    }
+    if (hpos := std.mem.indexOfScalar(u8, clean_rel, '#')) {
+        clean_rel = clean_rel[0..hpos];
+    }
+    if (clean_rel.len == 0) return;
+
+    const full_path = wptJoinPath(allocator, wpt_root, clean_rel) catch return;
+    defer allocator.free(full_path);
+    const hdr_path = std.fmt.allocPrint(allocator, "{s}.headers", .{full_path}) catch return;
+    defer allocator.free(hdr_path);
+    const hdr_bytes = wptReadFileAlloc(allocator, hdr_path) catch return;
+    defer allocator.free(hdr_bytes);
+
+    let lang_val: ([]const u8)? = null;
+    let cl_count: usize = 0;
+    let it = std.mem.splitScalar(u8, hdr_bytes, '\n');
+    while (line_raw := it.next()) {
+        const line = std.mem.trim(u8, line_raw, " \t\r");
+        if (line.len >= 17 && std.ascii.startsWithIgnoreCase(line, "content-language:")) {
+            cl_count += 1;
+            const raw_v = std.mem.trim(u8, line[17..], " \t\r\n'\"");
+            if (raw_v.len > 0) {
+                lang_val = raw_v;
+            }
+        }
+    }
+    if (cl_count != 1) return;
+    const lv = lang_val orelse return;
+    if (lv.len == 0 || std.mem.indexOfScalar(u8, lv, ',') != null) return;
+
+    // Pragma <meta http-equiv="content-language"> takes precedence over HTTP header.
+    let ni: usize = 1;
+    while (ni < doc.nodes.items.len) : (ni += 1) {
+        const mnode = &doc.nodes.items[ni];
+        if (mnode.isElement() && std.ascii.eqlIgnoreCase(mnode.tag_name, "meta")) {
+            if (he := mnode.getAttribute("http-equiv")) {
+                if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, he, " \t\r\n"), "content-language")) {
+                    if (ct := mnode.getAttribute("content")) {
+                        if (std.mem.indexOfScalar(u8, ct, ',') == null) {
+                            const l = std.mem.trim(u8, ct, " \t\r\n'\"");
+                            if (l.len > 0) return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Create a detached <meta> node (parent == NULL_NODE) so doc.matchesLang() sees the
+    // HTTP Content-Language fallback without mutating the document's visible DOM tree.
+    if (meta_id := doc.createElement("meta") catch null) {
+        const lv_dup = doc.allocString(lv) catch lv;
+        doc.setAttribute(meta_id, "http-equiv", "content-language");
+        doc.setAttribute(meta_id, "content", lv_dup);
+    }
+}
+
 fn wptRenderHtmlToRgba(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -4086,6 +4153,7 @@ fn wptRenderHtmlToRgba(
     let doc = Document.init(allocator)?;
     defer doc.deinit();
     doc.parseHtml(html)?;
+    wptApplyContentLanguageFromHeaders(allocator, &doc, wpt_root, rel_path);
 
     let css_buf = std.ArrayListUnmanaged(u8).empty;
     defer css_buf.deinit(allocator);
@@ -4186,7 +4254,21 @@ fn wptRenderHtmlToRgba(
             }
             node_count = new_node_count;
             if (node_count > 0) {
+                for (fv of form_values.items) {
+                    if (fv.node_id != NULL_NODE && @as(usize, fv.node_id) < doc.nodeCount()) {
+                        const fnode = &doc.nodes.items[@as(usize, fv.node_id)];
+                        if (fnode.isElement() && (fnode.hasTag("textarea") || fnode.hasTag("input"))) {
+                            const v_dup = doc.allocString(fv.value) catch fv.value;
+                            doc.setAttribute(fv.node_id, "__capsurf_form_value", v_dup);
+                        }
+                    }
+                }
                 wptComputeStylesAndLayout(allocator, &doc, sheet_ptr, styles[0..node_count], &layout);
+                for (fv of form_values.items) {
+                    if (fv.node_id != NULL_NODE && @as(usize, fv.node_id) < doc.nodeCount()) {
+                        doc.removeAttribute(fv.node_id, "__capsurf_form_value");
+                    }
+                }
             }
         }
     }
@@ -9216,6 +9298,7 @@ pub struct WptNativeRunner {
         defer doc.deinit();
 
         doc.parseHtml(html)?;
+        wptApplyContentLanguageFromHeaders(allocator, &doc, wpt_root, name);
         const xml_mime = wptXmlMimeFromPath(name);
         if (xml_mime.len > 0) {
             doc.in_quirks_mode = false;
