@@ -1232,7 +1232,10 @@ fn parseStyleMap(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue,
         if (!is_split) continue;
         const part = raw[start..idx];
         start = idx + 1;
-        const p = std.mem.trim(u8, part, " \t\n\r\x0c");
+        let p = std.mem.trim(u8, part, " \t\n\r\x0c");
+        if (idx == raw.len && in_q == 0 && p.len > 0 && p[p.len - 1] == ';') {
+            p = std.mem.trim(u8, p[0 .. p.len - 1], " \t\n\r\x0c");
+        }
         if (p.len == 0) continue;
         const colon = std.mem.indexOfScalar(u8, p, ':') ?? continue;
         const raw_key = std.mem.trim(u8, p[0..colon], " \t\n\r\x0c");

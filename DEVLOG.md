@@ -884,3 +884,12 @@
   - `src/css/cascade.cp`：`font-size` 数学表达式调用 `evalCalcPxWithWritingMode` 原生求值（`calc-ch-ex-lang.html` & `calc-rem-lang.html` **1/1 PASS**）；`normalizeMediaPreludeBuf` 将 `@media` 负长度 calc 结果钳制为 `0.0`（`calc-in-media-queries-002.html` **1/1 PASS**）。
   - `src/css/attr_evaluator.cp`、`src/layout/taffy_driver.cp`、`src/render/painter.cp`：补齐 `parseAttrExpr` 括号平衡检查、`is_floated_ifc_wrap` shrink-to-fit 与竖排 `inside` 文本避让。
 - **验证**：7/7 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,073 / 11,795 = 93.9%`（`FAIL = 722`，Subtests PASS `1,652,847`）**。
+
+### Phase 1906 (2026-12-19)
+- **目标**：打通 `attr()` 未闭合括号内联样式清除、`calc(...)` 背景定位与渐变停靠点、Block-in-Inline 空内联包含块宽度与 `formatblock` indeterm 查询。
+- **关键修复**：
+  - `src/js/impl/css_style_decl_impl.cp`：`parseStyleMap` 在声明末尾且不在引号内时剥离尾随 `;`（`attr-all-types.html` **179/179 PASS**）。
+  - `src/css/cascade.cp`：新增 `evalCalcLinearPxPct` 与括号感知分词 `nextCssValueToken`，修复 `border-radius` 括号内 `/` 误切分、`ObjectPos` 与 `BgGradient` stop `calc(...)` 解析（`calc-background-position-1.html` & `calc-background-linear-gradient-1.html` **1/1 PASS**）。
+  - `src/layout/taffy_driver.cp`：`td_projectSubtree` 严格收窄 Block-in-Inline 空内联包含块 `abs_width`/`abs_height`（`position-absolute-dynamic-relayout-005/006.html` **1/1 PASS**）。
+  - `src/js/impl/editing_modelcontext_impl.cp`：`qjs_edit_query_command_indeterm` 新增 `"formatblock"` 选区块标签差异检测。
+- **验证**：6/6 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,078 / 11,795 = 93.9%`（`FAIL = 717`，Subtests PASS `1,652,851`）**。

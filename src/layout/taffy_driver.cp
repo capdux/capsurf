@@ -14734,11 +14734,23 @@ fn td_projectSubtree(
                 if (anc_is_cb) {
                     const anc_lbox_id = layout_tree.boxForDomNode(anc_dom_cb);
                     if (anc_lbox_id != NULL_BOX && @as(usize, anc_lbox_id) < layout_tree.boxes.items.len) {
-                        const apb = layout_tree.boxes.items[@as(usize, anc_lbox_id)].padding_box;
+                        const anc_lbox = layout_tree.boxes.items[@as(usize, anc_lbox_id)];
+                        const apb = anc_lbox.padding_box;
                         next_cb.abs_origin_x = apb.x;
                         next_cb.abs_origin_y = apb.y;
-                        next_cb.abs_width = apb.width;
-                        next_cb.abs_height = apb.height;
+                        if (anc_lbox.kind == .Inline && anc_lbox.first_child == NULL_BOX) {
+                            next_cb.abs_width = anc_lbox.padding.left + anc_lbox.padding.right;
+                            next_cb.abs_height = anc_lbox.padding.top + anc_lbox.padding.bottom;
+                        } else {
+                            next_cb.abs_width = apb.width;
+                            next_cb.abs_height = apb.height;
+                        }
+                        next_cb.abs_grid_tid = NULL_TAFFY_NODE;
+                    } else {
+                        next_cb.abs_origin_x = abs_x;
+                        next_cb.abs_origin_y = abs_y;
+                        next_cb.abs_width = 0.0;
+                        next_cb.abs_height = 0.0;
                         next_cb.abs_grid_tid = NULL_TAFFY_NODE;
                     }
                     break;

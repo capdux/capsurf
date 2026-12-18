@@ -1042,3 +1042,13 @@
   - Added `is_floated_ifc_wrap` to CSS shrink-to-fit width resolution in `td_buildTaffyNode`.
 - `src/render/painter.cp`:
   - Removed `!ps.writing_mode.isVertical()` gate on `list-style-position: inside` first-line text advance and aligned vertical marker natural ascent/line-height offsets.
+
+## Phase 1906 (2026-12-19)
+- `src/js/impl/css_style_decl_impl.cp`:
+  - Stripped trailing `;` at end of `parseStyleMap` (`idx == raw.len && in_q == 0`) so unclosed-paren values like `attr(data-foo type(<length> | <percentage>)` clear cleanly on `setProperty(..., null)` (`css/css-values/attr-all-types.html` **178/179 → 179/179 PASS**).
+- `src/css/cascade.cp`:
+  - Added `CalcLinearPxPct` / `evalCalcLinearPxPct` and paren-aware `nextCssValueToken` across `border-radius`, `ObjectPos.parseWithFont` (`background-position`), `BgGradient` (`linear-gradient` stops), and `background-size` (`calc-background-position-1.html` & `calc-background-linear-gradient-1.html` **0/1 → 1/1 PASS**).
+- `src/layout/taffy_driver.cp`:
+  - Restored empty inline containing block `abs_width`/`abs_height` (and fallback `0.0` when `anc_lbox_id == NULL_BOX`) for Block-in-Inline lifted nodes in `td_projectSubtree` (`position-absolute-dynamic-relayout-005.html` & `006.html` **0/1 → 1/1 PASS**).
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Added `"formatblock"` branch in `qjs_edit_query_command_indeterm` comparing `getNodeFormatBlockValue` across editable selection text nodes.

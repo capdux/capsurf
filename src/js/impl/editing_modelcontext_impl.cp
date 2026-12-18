@@ -17121,6 +17121,36 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
             }
         }
     }
+    if (std.mem.eql(u8, cmd, "formatblock")) {
+        const range = getActiveEditingRange(ctx, this_val);
+        defer JS_FreeValue(ctx, range);
+        if (!jsIsObj(range)) return jsBool(false);
+
+        let texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &texts);
+        collectRangeTextNodes(ctx, range, &texts);
+        if (texts.items.len < 2) return jsBool(false);
+
+        let first_val: []u8 = [];
+        defer if (first_val.len > 0) alloc.free(first_val);
+        let have_first = false;
+        let i: usize = 0;
+        while (i < texts.items.len) : (i += 1) {
+            const t = texts.items[i];
+            if (!isNodeEditable(ctx, t)) continue;
+            if (isInvisibleWhitespaceTextNode(ctx, t)) continue;
+            let cur_val: []u8 = [];
+            if (fb := getNodeFormatBlockValue(ctx, t, alloc)) cur_val = fb;
+            if (!have_first) {
+                first_val = cur_val;
+                have_first = true;
+            } else {
+                const diff = !std.mem.eql(u8, first_val, cur_val);
+                if (cur_val.len > 0) alloc.free(cur_val);
+                if (diff) return jsBool(true);
+            }
+        }
+    }
     return jsBool(false);
 }
 

@@ -3554,6 +3554,31 @@ pub enum BgSizeKeyword {
     Cover,
 }
 
+struct CalcLinearPxPct {
+    px: f32 = 0.0;
+    pct_ratio: f32 = 0.0;
+}
+
+fn evalCalcLinearPxPct(expr: []const u8, font_size_px: f32, root_font_px: f32): CalcLinearPxPct? {
+    const s = std.mem.trim(u8, expr, " \t\r\n");
+    if (s.len < 6) return null;
+    if (!std.ascii.startsWithIgnoreCase(s, "calc(") &&
+        !std.ascii.startsWithIgnoreCase(s, "min(") &&
+        !std.ascii.startsWithIgnoreCase(s, "max(") &&
+        !std.ascii.startsWithIgnoreCase(s, "clamp("))
+    {
+        return null;
+    }
+    const v0 = LengthPercentageOrAuto.evalCalcPx(s, 0.0, font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h) ?? return null;
+    const v100 = LengthPercentageOrAuto.evalCalcPx(s, 100.0, font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h) ?? return null;
+    if (std.math.isNan(v0) || std.math.isInf(v0) || std.math.isNan(v100) || std.math.isInf(v100)) {
+        return null;
+    }
+    const px_f: f32 = @floatCast(v0);
+    const pct_f: f32 = @floatCast((v100 - v0) / 100.0);
+    return CalcLinearPxPct { px: px_f, pct_ratio: pct_f };
+}
+
 pub struct ObjectPos {
     x_pct: f32 = 0.5;
     x_px: f32 = 0.0;
@@ -3621,6 +3646,19 @@ pub struct ObjectPos {
         return null;
     }
 
+    static fn parseOffsetPxAndPct(tok: []const u8, font_size_px: f32): CalcLinearPxPct? {
+        if (c := evalCalcLinearPxPct(tok, font_size_px, 16.0)) {
+            return c;
+        }
+        if (p := ObjectPos.parseOffsetPxOrPct(tok, font_size_px)) {
+            if (p.is_pct) {
+                return CalcLinearPxPct { px: 0.0, pct_ratio: p.val };
+            }
+            return CalcLinearPxPct { px: p.val, pct_ratio: 0.0 };
+        }
+        return null;
+    }
+
     static fn parse(raw: []const u8, default_pct: f32): ObjectPos {
         return ObjectPos.parseWithFont(raw, default_pct, 16.0);
     }
@@ -3629,8 +3667,8 @@ pub struct ObjectPos {
         let res = ObjectPos { x_pct: default_pct, x_px: 0.0, y_pct: default_pct, y_px: 0.0 };
         let toks: [4][]const u8 = ["", "", "", ""];
         let count: usize = 0;
-        let it = std.mem.tokenizeAny(u8, raw, " \t\r\n");
-        while (t := it.next()) {
+        let tok_pos: usize = 0;
+        while (t := nextCssValueToken(raw, &tok_pos)) {
             if (count < 4) {
                 toks[count] = t;
                 count += 1;
@@ -3645,9 +3683,11 @@ pub struct ObjectPos {
             else if (std.ascii.eqlIgnoreCase(t, "right")) { res.x_pct = 1.0; res.y_pct = 0.5; }
             else if (std.ascii.eqlIgnoreCase(t, "top")) { res.x_pct = 0.5; res.y_pct = 0.0; }
             else if (std.ascii.eqlIgnoreCase(t, "bottom")) { res.x_pct = 0.5; res.y_pct = 1.0; }
-            else if (p := ObjectPos.parseOffsetPxOrPct(t, font_size_px)) {
-                if (p.is_pct) { res.x_pct = p.val; res.x_px = 0.0; } else { res.x_pct = 0.0; res.x_px = p.val; }
-                res.y_pct = 0.5; res.y_px = 0.0;
+            else if (p := ObjectPos.parseOffsetPxAndPct(t, font_size_px)) {
+                res.x_pct = p.pct_ratio;
+                res.x_px = p.px;
+                res.y_pct = 0.5;
+                res.y_px = 0.0;
             }
             return res;
         }
@@ -3667,12 +3707,9 @@ pub struct ObjectPos {
                 let xp: f32 = if (is_right) 1.0 else 0.0;
                 let xpx: f32 = 0.0;
                 if (count >= 3 && i + 1 < count) {
-                    if (off := ObjectPos.parseOffsetPxOrPct(toks[i + 1], font_size_px)) {
-                        if (off.is_pct) {
-                            xp = if (is_right) (1.0 - off.val) else off.val;
-                        } else {
-                            xpx = if (is_right) (-off.val) else off.val;
-                        }
+                    if (off := ObjectPos.parseOffsetPxAndPct(toks[i + 1], font_size_px)) {
+                        xp = if (is_right) (1.0 - off.pct_ratio) else off.pct_ratio;
+                        xpx = if (is_right) (0.0 - off.px) else off.px;
                         i += 1;
                     }
                 }
@@ -3685,12 +3722,9 @@ pub struct ObjectPos {
                 let yp: f32 = if (is_bot) 1.0 else 0.0;
                 let ypx: f32 = 0.0;
                 if (count >= 3 && i + 1 < count) {
-                    if (off := ObjectPos.parseOffsetPxOrPct(toks[i + 1], font_size_px)) {
-                        if (off.is_pct) {
-                            yp = if (is_bot) (1.0 - off.val) else off.val;
-                        } else {
-                            ypx = if (is_bot) (-off.val) else off.val;
-                        }
+                    if (off := ObjectPos.parseOffsetPxAndPct(toks[i + 1], font_size_px)) {
+                        yp = if (is_bot) (1.0 - off.pct_ratio) else off.pct_ratio;
+                        ypx = if (is_bot) (0.0 - off.px) else off.px;
                         i += 1;
                     }
                 }
@@ -3704,12 +3738,14 @@ pub struct ObjectPos {
                 } else {
                     res.y_pct = 0.5; res.y_px = 0.0; has_y = true; center_on_y = true;
                 }
-            } else if (off := ObjectPos.parseOffsetPxOrPct(t, font_size_px)) {
+            } else if (off := ObjectPos.parseOffsetPxAndPct(t, font_size_px)) {
                 if (!has_x) {
-                    if (off.is_pct) { res.x_pct = off.val; res.x_px = 0.0; } else { res.x_pct = 0.0; res.x_px = off.val; }
+                    res.x_pct = off.pct_ratio;
+                    res.x_px = off.px;
                     has_x = true;
                 } else if (!has_y) {
-                    if (off.is_pct) { res.y_pct = off.val; res.y_px = 0.0; } else { res.y_pct = 0.0; res.y_px = off.val; }
+                    res.y_pct = off.pct_ratio;
+                    res.y_px = off.px;
                     has_y = true;
                 }
             }
@@ -4302,6 +4338,9 @@ pub struct BgGradientStop {
     pos_val: f32 = 0.0;
     is_px: bool = false;
     has_pos: bool = false;
+    has_calc: bool = false;
+    calc_px: f32 = 0.0;
+    calc_pct: f32 = 0.0;
 }
 
 fn parseGradColor(tok: []const u8): CssColor? {
@@ -4391,7 +4430,11 @@ pub struct BgGradient {
         while (si < _.stop_count) : (si += 1) {
             const st = _.stops[si];
             if (st.has_pos) {
-                resolved_pos[si] = if (st.is_px) st.pos_val else ((st.pos_val / 100.0) * axis_len);
+                if (st.has_calc) {
+                    resolved_pos[si] = st.calc_px + st.calc_pct * axis_len;
+                } else {
+                    resolved_pos[si] = if (st.is_px) st.pos_val else ((st.pos_val / 100.0) * axis_len);
+                }
             } else if (_.stop_count == 1) {
                 resolved_pos[si] = 0.0;
             } else {
@@ -4556,9 +4599,15 @@ pub struct BgGradient {
             let has_pos = false;
             let pos_val: f32 = 0.0;
             let is_px = false;
+            let has_calc = false;
+            let calc_px: f32 = 0.0;
+            let calc_pct: f32 = 0.0;
             let has_pos2 = false;
             let pos_val2: f32 = 0.0;
             let is_px2 = false;
+            let has_calc2 = false;
+            let calc_px2: f32 = 0.0;
+            let calc_pct2: f32 = 0.0;
 
             while (tok := nextCssValueToken(stop_str, &pos)) {
                 if (color_opt == null) {
@@ -4601,6 +4650,18 @@ pub struct BgGradient {
                         is_px2 = true;
                         has_pos2 = true;
                     }
+                } else if (c_lin := evalCalcLinearPxPct(tok, 16.0, 16.0)) {
+                    if (!has_pos) {
+                        has_calc = true;
+                        calc_px = c_lin.px;
+                        calc_pct = c_lin.pct_ratio;
+                        has_pos = true;
+                    } else if (!has_pos2) {
+                        has_calc2 = true;
+                        calc_px2 = c_lin.px;
+                        calc_pct2 = c_lin.pct_ratio;
+                        has_pos2 = true;
+                    }
                 }
             }
             if (c := color_opt) {
@@ -4609,6 +4670,9 @@ pub struct BgGradient {
                     pos_val: pos_val,
                     is_px: is_px,
                     has_pos: has_pos,
+                    has_calc: has_calc,
+                    calc_px: calc_px,
+                    calc_pct: calc_pct,
                 };
                 stop_idx += 1;
                 if (has_pos2 && stop_idx < 16) {
@@ -4617,6 +4681,9 @@ pub struct BgGradient {
                         pos_val: pos_val2,
                         is_px: is_px2,
                         has_pos: true,
+                        has_calc: has_calc2,
+                        calc_px: calc_px2,
+                        calc_pct: calc_pct2,
                     };
                     stop_idx += 1;
                 }
@@ -9013,14 +9080,27 @@ pub struct ComputedStyle {
             return;
         }
         if (std.ascii.eqlIgnoreCase(name, "border-radius")) {
-            // Take the horizontal radii part (before optional '/')
-            const slash_idx = std.mem.indexOfScalar(u8, val, '/');
-            const part = if (slash_idx != null) val[0..slash_idx.?] else val;
+            // Take the horizontal radii part (before optional top-level '/')
+            let slash_idx: usize? = null;
+            let s_depth: i32 = 0;
+            let s_i: usize = 0;
+            while (s_i < val.len) : (s_i += 1) {
+                const ch = val[s_i];
+                if (ch == '(') {
+                    s_depth += 1;
+                } else if (ch == ')' && s_depth > 0) {
+                    s_depth -= 1;
+                } else if (s_depth == 0 && ch == '/') {
+                    slash_idx = s_i;
+                    break;
+                }
+            }
+            const part = if (s_idx_h := slash_idx) val[0..s_idx_h] else val;
             let rads: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4];
             let cnt: usize = 0;
-            let it = std.mem.tokenizeAny(u8, part, " \t\r\n");
+            let tok_pos: usize = 0;
             while (cnt < 4) {
-                const tok_opt = it.next();
+                const tok_opt = nextCssValueToken(part, &tok_pos);
                 if (tok_opt == null) break;
                 if (lpa := LengthPercentageOrAuto.parse(tok_opt.?)) {
                     rads[cnt] = lpa;
@@ -9053,9 +9133,9 @@ pub struct ComputedStyle {
                     const part_y = val[s_idx + 1 ..];
                     let rads_y: [4]LengthPercentageOrAuto = [LengthPercentageOrAuto.zeroPx(); 4];
                     let cnt_y: usize = 0;
-                    let it_y = std.mem.tokenizeAny(u8, part_y, " \t\r\n");
+                    let tok_pos_y: usize = 0;
                     while (cnt_y < 4) {
-                        const tok_y = it_y.next();
+                        const tok_y = nextCssValueToken(part_y, &tok_pos_y);
                         if (tok_y == null) break;
                         if (lpa_y := LengthPercentageOrAuto.parse(tok_y.?)) {
                             rads_y[cnt_y] = lpa_y;
@@ -11919,8 +11999,8 @@ pub struct ComputedStyle {
                     _.bg_size_w_val = 0.0;
                     _.bg_size_h_kind = 0;
                     _.bg_size_h_val = 0.0;
-                    let sit = std.mem.tokenizeAny(u8, val, " \t\r\n");
-                    if (s0 := sit.next()) {
+                    let bs_pos: usize = 0;
+                    if (s0 := nextCssValueToken(val, &bs_pos)) {
                         if (std.ascii.eqlIgnoreCase(s0, "auto")) {
                             _.bg_size_w_kind = 0;
                         } else if (s0.len > 0 && s0[s0.len - 1] == '%') {
@@ -11939,9 +12019,22 @@ pub struct ComputedStyle {
                                     _.bg_gradient.tile_h = v0;
                                 }
                             }
+                        } else if (c0 := evalCalcLinearPxPct(s0, _.font_size_px, 16.0)) {
+                            if (c0.pct_ratio == 0.0) {
+                                const cv0 = @max(0.0, c0.px);
+                                _.bg_size_w_kind = 1;
+                                _.bg_size_w_val = cv0;
+                                if (cv0 > 0.0) {
+                                    _.bg_gradient.tile_w = cv0;
+                                    _.bg_gradient.tile_h = cv0;
+                                }
+                            } else if (c0.px == 0.0) {
+                                _.bg_size_w_kind = 2;
+                                _.bg_size_w_val = @max(0.0, c0.pct_ratio * 100.0);
+                            }
                         }
                     }
-                    if (s1 := sit.next()) {
+                    if (s1 := nextCssValueToken(val, &bs_pos)) {
                         if (std.ascii.eqlIgnoreCase(s1, "auto")) {
                             _.bg_size_h_kind = 0;
                         } else if (s1.len > 0 && s1[s1.len - 1] == '%') {
@@ -11958,6 +12051,18 @@ pub struct ComputedStyle {
                                 if (v1 > 0.0) {
                                     _.bg_gradient.tile_h = v1;
                                 }
+                            }
+                        } else if (c1 := evalCalcLinearPxPct(s1, _.font_size_px, 16.0)) {
+                            if (c1.pct_ratio == 0.0) {
+                                const cv1 = @max(0.0, c1.px);
+                                _.bg_size_h_kind = 1;
+                                _.bg_size_h_val = cv1;
+                                if (cv1 > 0.0) {
+                                    _.bg_gradient.tile_h = cv1;
+                                }
+                            } else if (c1.px == 0.0) {
+                                _.bg_size_h_kind = 2;
+                                _.bg_size_h_val = @max(0.0, c1.pct_ratio * 100.0);
                             }
                         }
                     }
@@ -13670,11 +13775,19 @@ fn parseCornerRadiusPair(
     out_y: *LengthPercentageOrAuto,
     out_has_y: *bool,
 ): bool {
-    let it = std.mem.tokenizeAny(u8, val, " \t\r\n/");
-    const t0 = it.next() ?? return false;
+    let pos: usize = 0;
+    let t0_opt = nextCssValueToken(val, &pos);
+    while (t0_opt != null && std.mem.eql(u8, t0_opt.?, "/")) {
+        t0_opt = nextCssValueToken(val, &pos);
+    }
+    const t0 = t0_opt ?? return false;
     const x_v = LengthPercentageOrAuto.parse(t0) ?? return false;
     out_x.* = x_v;
-    if (t1 := it.next()) {
+    let t1_opt = nextCssValueToken(val, &pos);
+    while (t1_opt != null && std.mem.eql(u8, t1_opt.?, "/")) {
+        t1_opt = nextCssValueToken(val, &pos);
+    }
+    if (t1 := t1_opt) {
         if (y_v := LengthPercentageOrAuto.parse(t1)) {
             out_y.* = y_v;
             out_has_y.* = true;
