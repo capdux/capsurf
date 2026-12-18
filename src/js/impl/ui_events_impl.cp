@@ -769,6 +769,77 @@ fn resolveOffsetBoxTarget(ctx: *JSContext, target: JSValue): JSValue {
     return cur;
 }
 
+fn tryFallbackLayoutBoxEdge(ctx: *JSContext, el: JSValue, is_x: bool): (f64)? {
+    const nid_v = unsafe { JS_GetPropertyStr(ctx, el, "_nid") };
+    if (jsIsException(nid_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return null;
+    }
+    defer JS_FreeValue(ctx, nid_v);
+    let nid: i32 = 0;
+    if (JS_ToInt32(ctx, &nid, nid_v) < 0 || nid <= 0) return null;
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const gbl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_get_layout_box") };
+    if (jsIsException(gbl)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return null;
+    }
+    defer JS_FreeValue(ctx, gbl);
+    if (!JS_IsFunction(ctx, gbl)) return null;
+
+    let args: [1]JSValue = [jsInt(nid)];
+    const box = unsafe { JS_Call(ctx, gbl, global, 1, @ptrCast(&args[0])) };
+    if (jsIsException(box)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return null;
+    }
+    defer JS_FreeValue(ctx, box);
+    if (box.tag != JS_TAG_OBJECT) return null;
+
+    const nb_v = unsafe { JS_GetPropertyStr(ctx, box, "noBox") };
+    if (jsIsException(nb_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        const is_no_box = jsToBool(ctx, nb_v);
+        JS_FreeValue(ctx, nb_v);
+        if (is_no_box) return null;
+    }
+
+    const bw_v = unsafe { JS_GetPropertyStr(ctx, box, "width") };
+    defer JS_FreeValue(ctx, bw_v);
+    const bh_v = unsafe { JS_GetPropertyStr(ctx, box, "height") };
+    defer JS_FreeValue(ctx, bh_v);
+    let bw: f64 = 0.0;
+    let bh: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &bw, bw_v) < 0 || std.math.isNan(bw)) bw = 0.0;
+    if (JS_ToFloat64(ctx, &bh, bh_v) < 0 || std.math.isNan(bh)) bh = 0.0;
+    if (bw <= 0.0 && bh <= 0.0) return null;
+
+    const coord_v = unsafe { JS_GetPropertyStr(ctx, box, if (is_x) "x" else "y") };
+    defer JS_FreeValue(ctx, coord_v);
+    let coord: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &coord, coord_v) < 0 || std.math.isNan(coord)) return null;
+
+    const sc_v = unsafe { JS_GetPropertyStr(ctx, global, if (is_x) "scrollX" else "scrollY") };
+    if (jsIsException(sc_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        defer JS_FreeValue(ctx, sc_v);
+        let sc: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &sc, sc_v) == 0 && !std.math.isNan(sc)) {
+            coord -= sc;
+        }
+    }
+    return coord;
+}
+
 fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, is_x: bool): (f64)? {
     const target = unsafe { JS_GetPropertyStr(ctx, this_val, "target") };
     if (jsIsException(target)) return null;
@@ -794,9 +865,28 @@ fn computeDynamicOffset(ctx: *JSContext, this_val: JSValue, client_coord: f64, i
 
     let rect_edge: f64 = 0.0;
     if (rect.tag == JS_TAG_OBJECT) {
-        const edge_val = unsafe { JS_GetPropertyStr(ctx, rect, if (is_x) "left" else "top") };
-        defer JS_FreeValue(ctx, edge_val);
-        * = JS_ToFloat64(ctx, &rect_edge, edge_val);
+        const left_v = unsafe { JS_GetPropertyStr(ctx, rect, "left") };
+        defer JS_FreeValue(ctx, left_v);
+        const top_v = unsafe { JS_GetPropertyStr(ctx, rect, "top") };
+        defer JS_FreeValue(ctx, top_v);
+        const w_v = unsafe { JS_GetPropertyStr(ctx, rect, "width") };
+        defer JS_FreeValue(ctx, w_v);
+        const h_v = unsafe { JS_GetPropertyStr(ctx, rect, "height") };
+        defer JS_FreeValue(ctx, h_v);
+        let rl: f64 = 0.0;
+        let rt: f64 = 0.0;
+        let rw: f64 = 0.0;
+        let rh: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &rl, left_v) < 0 || std.math.isNan(rl)) rl = 0.0;
+        if (JS_ToFloat64(ctx, &rt, top_v) < 0 || std.math.isNan(rt)) rt = 0.0;
+        if (JS_ToFloat64(ctx, &rw, w_v) < 0 || std.math.isNan(rw)) rw = 0.0;
+        if (JS_ToFloat64(ctx, &rh, h_v) < 0 || std.math.isNan(rh)) rh = 0.0;
+        rect_edge = if (is_x) rl else rt;
+        if (rl == 0.0 && rt == 0.0 && rw == 0.0 && rh == 0.0) {
+            if (fb_edge := tryFallbackLayoutBoxEdge(ctx, offset_target, is_x)) {
+                rect_edge = fb_edge;
+            }
+        }
     }
 
     const cl_val = unsafe { JS_GetPropertyStr(ctx, offset_target, if (is_x) "clientLeft" else "clientTop") };

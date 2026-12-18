@@ -4169,7 +4169,18 @@ fn heIsFocusableElement(ctx: *JSContext, el: JSValue): bool {
     const ice = unsafe { JS_GetPropertyStr(ctx, el, "isContentEditable") };
     const is_ce = JS_ToBool(ctx, ice) > 0;
     JS_FreeValue(ctx, ice);
-    if (is_ce) return true;
+    if (is_ce) {
+        const pe = unsafe { JS_GetPropertyStr(ctx, el, "parentElement") };
+        if (!isObjectOrFunction(pe)) {
+            JS_FreeValue(ctx, pe);
+            return true;
+        }
+        const p_ice = unsafe { JS_GetPropertyStr(ctx, pe, "isContentEditable") };
+        const parent_is_ce = JS_ToBool(ctx, p_ice) > 0;
+        JS_FreeValue(ctx, p_ice);
+        JS_FreeValue(ctx, pe);
+        if (!parent_is_ce) return true;
+    }
 
     const ce_attr = heElGetAttr(ctx, el, "contenteditable");
     if (!jsIsNull(ce_attr) && !jsIsUndefined(ce_attr)) {

@@ -925,3 +925,10 @@
   - Added `anchored(` and `scroll-state(` prefix recognition in `@container` rule parsing and `crNormalizeContainerQueryAlloc`.
 - `src/eval/wpt_native_runner.cp` & `src/js/impl/history_location_impl.cp`:
   - Parsed `.headers` / `<meta>` `Content-Security-Policy: sandbox` to set `_opaqueSandbox = true` and checked `_opaqueSandbox` in `qjs_window_get_origin`.
+
+## Phase 1887 (2026-12-19) — **93.7% (`11,049 / 11,795`, `FAIL = 746`, `+3 PASS`, `+4 subtests`, 0 reg)**
+- `src/js/impl/window_tail_globals_impl.cp` & `src/js/impl/html_element_impl.cp`:
+  - Checked `globalThis._opaqueSandbox` in `wtgOriginGet` (`webmcp/imperative/opaque-origin-tools.https.html` **2/4 → 4/4 PASS**).
+  - Restricted `isContentEditable` focusability in `wtgTdFindFocusableAncestor` and `heIsFocusableElement` to true editing hosts whose `parentElement` is not `isContentEditable` (`dom/events/no-focus-events-at-clicking-editable-content-in-link.html` **1/2 → 2/2 PASS**).
+- `src/js/impl/ui_events_impl.cp`:
+  - Added `tryFallbackLayoutBoxEdge` using `__capsurf_get_layout_box(nid)` in `computeDynamicOffset` when `getBoundingClientRect()` returns a zero rect for slotted elements inside closed shadow roots (`shadow-dom/MouseEvent-prototype-offsetX-offsetY.html` **2/3 → 3/3 PASS**).

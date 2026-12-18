@@ -8095,6 +8095,13 @@ fn wtgCreateDataPropOrThrow(ctx: *JSContext, global: JSValue, key_name: []const 
     if (!wtgCheckGlobalThis(ctx, global, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
+    const opaque_val = unsafe { JS_GetPropertyStr(ctx, global, "_opaqueSandbox") };
+    if (jsIsException(opaque_val)) {
+        wtgClearExc(ctx);
+    } else {
+        defer JS_FreeValue(ctx, opaque_val);
+        if (jsToBool(ctx, opaque_val)) return jsNewString(ctx, "null");
+    }
     const loc = unsafe { JS_GetPropertyStr(ctx, global, "location") };
     defer JS_FreeValue(ctx, loc);
     if (wtgIsObj(loc)) {
@@ -9706,8 +9713,16 @@ fn wtgTdFindFocusableAncestor(ctx: *JSContext, el: JSValue): JSValue {
                 }
             }
             JS_FreeValue(ctx, tag_v);
-            if (!is_focusable && (wtgTdHasAttr(ctx, cur, "tabindex") || wtgTdGetBoolProp(ctx, cur, "isContentEditable"))) {
-                is_focusable = true;
+            if (!is_focusable) {
+                if (wtgTdHasAttr(ctx, cur, "tabindex")) {
+                    is_focusable = true;
+                } else if (wtgTdGetBoolProp(ctx, cur, "isContentEditable")) {
+                    const pe = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+                    if (!wtgIsObj(pe) || !wtgTdGetBoolProp(ctx, pe, "isContentEditable")) {
+                        is_focusable = true;
+                    }
+                    JS_FreeValue(ctx, pe);
+                }
             }
             if (is_focusable) return cur;
         }
