@@ -739,3 +739,14 @@
   - `src/js/impl/element_ext_impl.cp`：新增 `extFindElementByIdInSubtree`/`extFindElementByIdInRoot` 兜底断连根节点的 `id` 查找。
   - `src/js/impl/window_hit_pointer_impl.cp`：`whpReportErrorFn` 增加重入保护与 `window.event` 恢复。
 - **验证**：`quirks/percentage-height-quirk-excludes-flex-grid-001` & `002` 全 PASS，7/7 核心布局/CSS 冒烟 PASS（`svg-image-root-filter.html` 为带 `<!doctype html>` 的既有多像素 SVG 滤镜失败，非 `in_quirks_mode` 分支引入）。
+
+### Phase 1879–1880 (2026-12-19)
+- **目标**：批量收口 XML 命名空间前缀元素匹配、`Blob`/`File` 孤立代理项 USVString、`FileReader` 事件时序、Quirks `table-cell` 图片宽度、HTTP 缓存凭证分区与跨全局异常/ShadowDOM 隔离。
+- **关键修复**：
+  - `src/dom/dom.cp` & `src/css/matcher.cp`：新增 `NodeData.extractLocalName` 剥离命名空间前缀后计算 `local_name_hash` 与 `.LocalName` 匹配，打通 `<html:custom-el-2>` 升级与 `shadow-dom/innerHTML-setter.xhtml`（**4/4 PASS**）。
+  - `src/js/impl/blob_file_impl.cp`：`Blob`/`File` 构造器字符串 part 与 `File.name` 统一走 USVString 孤立代理项单 `U+FFFD` 清理（`FileAPI/unicode.any.html` **4/4 PASS**）。
+  - `src/js/impl/formdata_filereader_impl.cp`：非空 Blob `"progress"` 改为宏任务调度（`filereader_events.any.html` **2/2 PASS**）。
+  - `src/layout/taffy_driver.cp`：实现 Quirks §3.7 `table-cell` 连续 `<img>` 最小宽度计算。
+  - `src/js/impl/fetch_core_impl.cp` & `src/net/http_cache.cp` & `src/net/http_loader.cp`：接通 `__capsurf_credentials` 分区、`no-store`/`only-if-cached` 头及 `eff_strip_credentials` Cookie 剥离。
+  - `src/js/impl/events_core_impl.cp`、`html_image_iframe_impl.cp`、`observable_impl.cp`、`cssom_cascade_impl.cp`：多全局 `onerror`/`ErrorEvent`、`isDetachedDoc` 与 Shadow DOM CSSOM 隔离加固。
+- **验证**：`FAST_BUILD_OK`（32s），`shadow-dom/innerHTML-setter.xhtml` (4/4)、`FileAPI/unicode.any.html` (4/4)、`FileAPI/reading-data-section/filereader_events.any.html` (2/2)、`quirks/percentage-height-quirk-excludes-flex-grid-002.html` (1/1) 全部 PASS；`stats.db` 更新至 **`11,039 / 11,795 = 93.6%`（`FAIL = 756`，Subtests PASS `1,652,785`）**。

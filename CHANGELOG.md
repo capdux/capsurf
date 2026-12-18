@@ -868,3 +868,17 @@
   - Added `extFindElementByIdInSubtree` / `extFindElementByIdInRoot` fallback when `getRootNode()` returns a disconnected `Element` or `DocumentFragment` without `getElementById`.
 - `src/js/impl/window_hit_pointer_impl.cp`:
   - Added `@tls let whp_in_report_error` reentrancy guard and preserved `global._currentEvent` / `win.event` across `whpReportErrorFn`.
+
+## Phase 1879–1880 (2026-12-19) — **93.6% (`11,039 / 11,795`, `FAIL = 756`, `+3 new PASS`, `+6 subtests`)**
+- `src/dom/dom.cp` & `src/css/matcher.cp`:
+  - Added `NodeData.extractLocalName` to strip namespace prefixes (`prefix:local`) when computing `local_name_hash`, `NodeData.hasTag`, and `Matcher` `.LocalName` matching (`shadow-dom/innerHTML-setter.xhtml` **3/4 → 4/4 PASS**).
+- `src/js/impl/blob_file_impl.cp`:
+  - Added `bfSanitizeUSVSlice`, `bfJsToUSVSlice`, and `bfAppendUSVPart` to replace unpaired CESU-8 surrogates with a single `U+FFFD` in `Blob`/`File` constructors (`FileAPI/unicode.any.html` **2/4 → 4/4 PASS**).
+- `src/js/impl/formdata_filereader_impl.cp`:
+  - Scheduled non-empty `FileReader` `"progress"` events via `frScheduleSetTimeoutZero` (`qjs_fr_progress_cb`) before `"load"` (`FileAPI/reading-data-section/filereader_events.any.html` **1/2 → 2/2 PASS**).
+- `src/layout/taffy_driver.cp`:
+  - Implemented WHATWG Quirks Mode §3.7 `table-cell` consecutive `<img>` minimum width calculation (`td_accumQuirksTableCellImgRun` / `td_applyQuirksTableCellImgMinWidth`).
+- `src/js/impl/fetch_core_impl.cp`, `src/net/http_cache.cp`, `src/net/http_loader.cp`:
+  - Split `"no-store"`/`"only-if-cached"` cache headers, injected/stripped internal `__capsurf_credentials` partition flag, and added `RichCacheEntry.has_credentials` partitioning + `eff_strip_credentials` Cookie guards.
+- `src/js/impl/events_core_impl.cp`, `src/js/impl/html_image_iframe_impl.cp`, `src/js/impl/observable_impl.cp`, `src/js/impl/cssom_cascade_impl.cp`:
+  - Relaxed `reportListenerError` depth to 8 with target-realm `ErrorEvent`, propagated `__capsurf_realm` + `preserveWinEv` in iframe `onerror`/`FrameFunction`, unwrapped `__capsurf_raw_win` in `isDetachedDoc`, and isolated Shadow DOM rules in `collectDocCascadeData`.

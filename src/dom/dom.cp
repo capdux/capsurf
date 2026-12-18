@@ -171,6 +171,15 @@ pub struct NodeData {
     disabled_state: bool? = null;
     source_line: u32 = 0;
 
+    static fn extractLocalName(tag: []const u8): []const u8 {
+        if (colon_idx := std.mem.indexOfScalar(u8, tag, ':')) {
+            if (colon_idx + 1 < tag.len) {
+                return tag[colon_idx + 1 .. tag.len];
+            }
+        }
+        return tag;
+    }
+
     static fn hashLowerAscii(s: []const u8): u32 {
         let h: u32 = 2166136261;
         let i: usize = 0;
@@ -195,7 +204,7 @@ pub struct NodeData {
         if (_.tag_name.len != tag.len) {
             return false;
         }
-        if (_.local_name_hash != NodeData.hashLowerAscii(tag)) {
+        if (_.local_name_hash != NodeData.hashLowerAscii(NodeData.extractLocalName(tag))) {
             return false;
         }
         return std.ascii.eqlIgnoreCase(_.tag_name, tag);
@@ -867,11 +876,12 @@ pub struct Document {
 
     fn createElement(*_, tag_name: []const u8): NodeId! {
         const new_id: NodeId = @intCast(_.nodes.items.len);
+        const local_name = NodeData.extractLocalName(tag_name);
         let node = NodeData {
             id: new_id,
             node_type: NodeType.Element,
             tag_name: tag_name,
-            local_name_hash: NodeData.hashLowerAscii(tag_name),
+            local_name_hash: NodeData.hashLowerAscii(local_name),
         };
         _.nodes.append(_.allocator, node)?;
         if (_.root_element == NULL_NODE) {

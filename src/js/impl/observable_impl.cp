@@ -116,8 +116,9 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\    try {
     \\      const w = realmWin || getCurrentRealmWindow();
     \\      if (!w) return false;
-    \\      if (w._detached || w._closed) return true;
-    \\      const fe = w._frameElement || (w.document && w.document._iframeElement) || w.frameElement;
+    \\      const rw = w.__capsurf_raw_win || w;
+    \\      if (w._detached || w._closed || rw._detached || rw._closed) return true;
+    \\      const fe = w._frameElement || rw._frameElement || (w.document && w.document._iframeElement) || w.frameElement;
     \\      if (fe && (fe._capsurf_disconnected || fe.isConnected === false)) return true;
     \\      if (w.document && w.document.defaultView === null) return true;
     \\      if (w !== globalThis && w.parent === null) return true;
@@ -253,7 +254,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      try {
     \\        td();
     \\      } catch (e) {
-    \\        if (!isDetachedDoc()) _reportError(e);
+    \\        if (!isDetachedDoc(st.realmWin)) _reportError(e, st.realmWin);
     \\      }
     \\    }
     \\    if (abortThrown) throw abortErr;
@@ -367,7 +368,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\        try {
     \\          teardown();
     \\        } catch (e) {
-    \\          if (!isDetachedDoc()) _reportError(e);
+    \\          if (!isDetachedDoc(st.realmWin)) _reportError(e, st.realmWin);
     \\        }
     \\      }
     \\    }

@@ -1717,7 +1717,7 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
 }
 
 fn reportListenerError(ctx: *JSContext, core: *EventsCoreState, e: JSValue, cb: JSValue) {
-    if (core.error_reporting_depth >= 1) return;
+    if (core.error_reporting_depth >= 8) return;
     core.error_reporting_depth += 1;
     defer core.error_reporting_depth -= 1;
 
@@ -1739,7 +1739,11 @@ fn reportListenerError(ctx: *JSContext, core: *EventsCoreState, e: JSValue, cb: 
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
-    const err_ev_ctor = getPropStr(ctx, global, "ErrorEvent");
+    let err_ev_ctor = getPropStr(ctx, win, "ErrorEvent");
+    if (!JS_IsFunction(ctx, err_ev_ctor)) {
+        JS_FreeValue(ctx, err_ev_ctor);
+        err_ev_ctor = getPropStr(ctx, global, "ErrorEvent");
+    }
     defer JS_FreeValue(ctx, err_ev_ctor);
     const win_dispatch = getPropStr(ctx, win, "dispatchEvent");
     defer JS_FreeValue(ctx, win_dispatch);

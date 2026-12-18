@@ -1115,6 +1115,15 @@ fn hcFindHeaderKV(items: []const RichHeaderKV, name: []const u8): ([]const u8)? 
     return null;
 }
 
+fn hcParseHasCredentials(req_hdrs: []const RichHeaderKV): bool {
+    if (v := hcFindHeaderKV(req_hdrs, "__capsurf_credentials")) {
+        const trimmed = std.mem.trim(u8, v, " \t\r\n");
+        if (std.mem.eql(u8, trimmed, "0")) return false;
+        if (std.mem.eql(u8, trimmed, "1")) return true;
+    }
+    return true;
+}
+
 fn hcSetHeaderKV(alloc: std.mem.Allocator, list: *std.ArrayListUnmanaged(RichHeaderKV), name: []const u8, value: []const u8) {
     let i: usize = 0;
     while (i < list.items.len) : (i += 1) {
@@ -1200,6 +1209,7 @@ pub struct RichCacheEntry {
     range_end: usize = 0,
     range_total: usize = 0,
     has_range_total: bool = false,
+    has_credentials: bool = true,
 
     fn currentAgeSecs(now_ms: u64): u64 {
         const elapsed_secs: u64 = if (now_ms > _.stored_at_ms) (now_ms - _.stored_at_ms) / 1000 else 0;
@@ -1401,12 +1411,15 @@ pub struct RichHttpCache {
         const range_hdr = hcFindHeaderKV(req_hdrs.items, "range");
         const range_spec_opt = if (range_hdr != null) parseByteRangeHeader(range_hdr.?) else null;
 
-        // Search most-recent matching entry first (URL exact or No-Vary-Search + Vary match)
+        const has_creds = hcParseHasCredentials(req_hdrs.items);
+
+        // Search most-recent matching entry first (credentials partition + URL exact or No-Vary-Search + Vary match)
         let found_idx: usize? = null;
         let idx = _.entries.items.len;
         while (idx > 0) {
             idx -= 1;
             let e = &_.entries.items[idx];
+            if (e.has_credentials != has_creds) continue;
             if (!urlsMatchNoVarySearch(_.allocator, e.url, url, e.no_vary_search)) continue;
             if (!e.matchesVary(req_hdrs.items)) continue;
             found_idx = idx;
@@ -1745,11 +1758,13 @@ pub struct RichHttpCache {
             }
         }
 
-        // Remove an existing entry ONLY if exact same URL AND same Vary variant
+        const has_creds = hcParseHasCredentials(req_hdrs.items);
+
+        // Remove an existing entry ONLY if same credentials partition AND exact same URL AND same Vary variant
         let i: usize = 0;
         while (i < _.entries.items.len) {
             const existing = &_.entries.items[i];
-            if (std.mem.eql(u8, existing.url, url) && existing.matchesVary(req_hdrs.items)) {
+            if (existing.has_credentials == has_creds && std.mem.eql(u8, existing.url, url) && existing.matchesVary(req_hdrs.items)) {
                 let removed = _.entries.orderedRemove(i);
                 _.freeEntry(&removed);
             } else {
@@ -1785,6 +1800,7 @@ pub struct RichHttpCache {
             range_end: range_end,
             range_total: range_total,
             has_range_total: has_range_total,
+            has_credentials: has_creds,
         };
         _.entries.append(_.allocator, entry) catch {};
     }

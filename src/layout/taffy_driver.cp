@@ -8572,6 +8572,92 @@ fn td_applyCollapsedTableBorders(
 /// first row consume the full available table width, remaining auto-width columns receive
 /// 0px width and their cells' horizontal padding (and separated borders) must not expand
 /// those 0-width columns past 0px.
+fn td_accumQuirksTableCellImgRun(
+    ctx: *TaffyDriverCtx,
+    parent_box_id: u32,
+    avail_w: f32,
+    cur_run: *f32,
+    max_run: *f32,
+    depth: u32,
+) {
+    if (depth >= 64) return;
+    const total = ctx.box_tree.nodes.items.len;
+    if (@as(usize, parent_box_id) >= total) return;
+    let c_id = ctx.box_tree.nodes.items[@as(usize, parent_box_id)].first_child;
+    let guard: u32 = 0;
+    while (c_id != NULL_BOX_ID && @as(usize, c_id) < total && guard < 65536) : (guard += 1) {
+        const c_node = &ctx.box_tree.nodes.items[@as(usize, c_id)];
+        if (c_node.style.display != .None
+            && !c_node.style.position.isOutOfFlow()
+            && c_node.style.taffy_style.float == .None)
+        {
+            if (c_node.kind == .Replaced) {
+                if (c_node.dom_node != NULL_NODE && td_eqlIgnoreCaseAscii(c_node.tag_name, "img")) {
+                    const c_tid = if (@as(usize, c_id) < ctx.box_to_taffy.items.len)
+                        ctx.box_to_taffy.items[@as(usize, c_id)]
+                    else
+                        NULL_TAFFY_NODE;
+                    if (c_tid != NULL_TAFFY_NODE) {
+                        if (cs := ctx.taffy_tree.style(c_tid) catch null) {
+                            if (cs.size.width.kind == .Length && std.math.isFinite(cs.size.width.value)) {
+                                let img_w = @max(0.0, cs.size.width.value);
+                                img_w += cs.margin.left.resolveOrZero(avail_w) + cs.margin.right.resolveOrZero(avail_w);
+                                if (cs.box_sizing == .ContentBox) {
+                                    img_w += cs.padding.left.resolveOrZero(avail_w) + cs.padding.right.resolveOrZero(avail_w)
+                                        + cs.border.left.resolveOrZero(avail_w) + cs.border.right.resolveOrZero(avail_w);
+                                }
+                                cur_run.* += img_w;
+                                if (cur_run.* > max_run.*) {
+                                    max_run.* = cur_run.*;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    cur_run.* = 0.0;
+                }
+            } else if (c_node.kind == .Text) {
+                if (c_node.text_slice.len > 0) {
+                    cur_run.* = 0.0;
+                }
+            } else if (c_node.style.display == .Inline && c_node.kind != .GeneratedContent) {
+                if (td_eqlIgnoreCaseAscii(c_node.tag_name, "wbr")) {
+                    cur_run.* = 0.0;
+                } else {
+                    td_accumQuirksTableCellImgRun(ctx, c_id, avail_w, cur_run, max_run, depth + 1);
+                }
+            } else {
+                cur_run.* = 0.0;
+            }
+        }
+        c_id = c_node.next_sibling;
+    }
+}
+
+fn td_applyQuirksTableCellImgMinWidth(
+    ctx: *TaffyDriverCtx,
+    cell_box_id: u32,
+    style: *taffy.Style,
+    avail_w: f32,
+) {
+    let cur_run: f32 = 0.0;
+    let max_run: f32 = 0.0;
+    td_accumQuirksTableCellImgRun(ctx, cell_box_id, avail_w, &cur_run, &max_run, 0);
+    if (max_run <= 0.0) return;
+
+    let target_min_w = max_run;
+    if (style.box_sizing == .BorderBox) {
+        const pb_w = style.padding.left.resolveOrZero(avail_w) + style.padding.right.resolveOrZero(avail_w)
+            + style.border.left.resolveOrZero(avail_w) + style.border.right.resolveOrZero(avail_w);
+        target_min_w += pb_w;
+    }
+    if (style.min_size.width.kind == .Length && std.math.isFinite(style.min_size.width.value)) {
+        style.min_size.width = taffy.Dimension.length(@max(style.min_size.width.value, target_min_w));
+    } else if (style.min_size.width.isAuto()) {
+        style.min_size.width = taffy.Dimension.length(target_min_w);
+    }
+}
+
 fn td_clampZeroWidthFixedTableCells(
     ctx: *TaffyDriverCtx,
     table_style: *taffy.Style,
@@ -11395,6 +11481,17 @@ fn td_buildTaffySubtree(
         const cell_row_tid = ctx.taffy_tree.newWithChildren(cell_row_style, child_taffy_ids.items)?;
         child_taffy_ids.clearRetainingCapacity();
         child_taffy_ids.append(ctx.allocator, cell_row_tid)?;
+    }
+
+    // WHATWG Quirks Mode §3.7: Table cell width calculation quirk.
+    // When a table cell has `width: auto` in quirks mode, contiguous runs of `<img>`
+    // elements whose containing block is the cell do not wrap for min-width calculation.
+    if (ctx.doc.in_quirks_mode
+        && style.display == .TableCell
+        && !is_vert_wm
+        && style.size.width.isAuto())
+    {
+        td_applyQuirksTableCellImgMinWidth(ctx, box_id, &style, parent_avail_w);
     }
 
     // Apply intrinsic leaf sizing for text, generated content, list markers, and replaced elements.

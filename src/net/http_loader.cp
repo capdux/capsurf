@@ -301,6 +301,58 @@ pub struct HttpLoader {
         return false;
     }
 
+    static fn isInternalHeader(name: []const u8): bool {
+        return std.ascii.eqlIgnoreCase(name, "__capsurf_keep_auth") ||
+            std.ascii.eqlIgnoreCase(name, "__capsurf_no_redirect") ||
+            std.ascii.eqlIgnoreCase(name, "__capsurf_credentials");
+    }
+
+    static fn hasCredentialsOmitted(raw_headers: []const u8): bool {
+        const trimmed = std.mem.trim(u8, raw_headers, " \t\r\n");
+        if (trimmed.len == 0 || std.mem.eql(u8, trimmed, "{}")) return false;
+        if (trimmed[0] == '{') {
+            let p: usize = 1;
+            while (p < trimmed.len) {
+                while (p < trimmed.len && (trimmed[p] == ' ' || trimmed[p] == ',' || trimmed[p] == '\t' || trimmed[p] == '\r' || trimmed[p] == '\n')) : (p += 1) {}
+                if (p >= trimmed.len || trimmed[p] == '}') break;
+                if (trimmed[p] != '"') break;
+                p += 1;
+                const k_start = p;
+                while (p < trimmed.len && trimmed[p] != '"') : (p += 1) {
+                    if (trimmed[p] == '\\' && p + 1 < trimmed.len) p += 1;
+                }
+                const key = trimmed[k_start..p];
+                if (p < trimmed.len && trimmed[p] == '"') p += 1;
+                while (p < trimmed.len && (trimmed[p] == ' ' || trimmed[p] == ':' || trimmed[p] == '\t')) : (p += 1) {}
+                if (p >= trimmed.len || trimmed[p] != '"') break;
+                p += 1;
+                const v_start = p;
+                while (p < trimmed.len && trimmed[p] != '"') : (p += 1) {
+                    if (trimmed[p] == '\\' && p + 1 < trimmed.len) p += 1;
+                }
+                const val = trimmed[v_start..p];
+                if (p < trimmed.len && trimmed[p] == '"') p += 1;
+                if (std.ascii.eqlIgnoreCase(key, "__capsurf_credentials")) {
+                    return std.mem.eql(u8, std.mem.trim(u8, val, " \t\r\n"), "0");
+                }
+            }
+            return false;
+        }
+        let it = std.mem.splitScalar(u8, trimmed, '\n');
+        while (raw_line := it.next()) {
+            const line = std.mem.trim(u8, raw_line, " \t\r");
+            if (line.len == 0) continue;
+            if (colon := std.mem.indexOfScalar(u8, line, ':')) {
+                const key = std.mem.trim(u8, line[0..colon], " \t");
+                if (std.ascii.eqlIgnoreCase(key, "__capsurf_credentials")) {
+                    const val = std.mem.trim(u8, line[colon + 1 ..], " \t");
+                    return std.mem.eql(u8, val, "0");
+                }
+            }
+        }
+        return false;
+    }
+
     static fn decodeChunkedInPlace(body: []u8): usize {
         let r: usize = 0;
         let w: usize = 0;
@@ -630,7 +682,7 @@ pub struct HttpLoader {
                 }
                 const val = trimmed_eh[v_start..p];
                 if (p < trimmed_eh.len && trimmed_eh[p] == '"') p += 1;
-                if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth") || std.ascii.eqlIgnoreCase(key, "__capsurf_no_redirect")) continue;
+                if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || HttpLoader.isInternalHeader(key)) continue;
                 if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key) && pos + key.len + val.len + 4 <= buf.len) {
                     const h_line = std.fmt.bufPrint(buf[pos..], "{s}: {s}\r\n", .{ key, val }) catch break;
                     pos += h_line.len;
@@ -643,7 +695,7 @@ pub struct HttpLoader {
                 if (line.len == 0) continue;
                 if (colon := std.mem.indexOfScalar(u8, line, ':')) {
                     const key = std.mem.trim(u8, line[0..colon], " \t");
-                    if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth") || std.ascii.eqlIgnoreCase(key, "__capsurf_no_redirect")) continue;
+                    if (key.len == 0 || std.ascii.eqlIgnoreCase(key, "cookie") || HttpLoader.isInternalHeader(key)) continue;
                     if (!HttpLoader.hasHeaderIgnoreCase(base_headers, key) && pos + line.len + 2 <= buf.len) {
                         @memcpy(buf[pos .. pos + line.len], line);
                         pos += line.len;
@@ -690,8 +742,7 @@ pub struct HttpLoader {
                 if (std.ascii.eqlIgnoreCase(name, "cookie") ||
                     std.ascii.eqlIgnoreCase(name, "host") ||
                     std.ascii.eqlIgnoreCase(name, "content-length") ||
-                    std.ascii.eqlIgnoreCase(name, "__capsurf_keep_auth") ||
-                    std.ascii.eqlIgnoreCase(name, "__capsurf_no_redirect"))
+                    HttpLoader.isInternalHeader(name))
                 {
                     continue;
                 }
@@ -1045,7 +1096,7 @@ pub struct HttpLoader {
         inherited_headers: []const u8,
         inherited_intercepted_headers: bool,
     ): (HttpLoaderResult)! {
-        let eff_strip_credentials = strip_credentials;
+        let eff_strip_credentials = strip_credentials || (redirect_depth == 0 && HttpLoader.hasCredentialsOmitted(session.extra_headers));
         const effective_type = if (resource_type.len > 0) resource_type else "Document";
         if (session.network_offline && (std.mem.startsWith(u8, url, "http://") || std.mem.startsWith(u8, url, "https://"))) {
             return error.InternetDisconnected;
@@ -1348,7 +1399,7 @@ pub struct HttpLoader {
                                     const resolved = HttpLoader.resolveRelativeUrl(url, loc_val, &next_buf);
                                     const next_url = session.allocator.dupe(u8, resolved) catch loc_val;
                                     const cross_origin = !HttpLoader.isSameOrigin(url, next_url);
-                                    const next_strip = strip_credentials || cross_origin;
+                                    const next_strip = eff_strip_credentials || cross_origin;
                                     let ref_buf: [512]u8 = undefined;
                                     const next_ref = HttpLoader.nextRedirectReferrer(referrer_url, url, next_url, &ref_buf);
                                     let next_method: []const u8 = fetch_method;
@@ -1570,7 +1621,7 @@ pub struct HttpLoader {
                     }
                     const val = trimmed_eh[v_start..p];
                     if (p < trimmed_eh.len && trimmed_eh[p] == '"') p += 1;
-                    if (std.ascii.eqlIgnoreCase(key, "cookie") || std.ascii.eqlIgnoreCase(key, "__capsurf_keep_auth") || std.ascii.eqlIgnoreCase(key, "__capsurf_no_redirect")) continue;
+                    if (std.ascii.eqlIgnoreCase(key, "cookie") || HttpLoader.isInternalHeader(key)) continue;
                     const is_cl = std.ascii.eqlIgnoreCase(key, "content-length");
                     if (is_cl && has_content_length) continue;
                     if (key.len > 0 && !HttpLoader.hasHeaderIgnoreCase(fetch_headers, key) && req_pos + key.len + val.len + 4 < req_buf.len) {
@@ -1580,16 +1631,24 @@ pub struct HttpLoader {
                     }
                 }
             } else if (std.mem.indexOf(u8, active_extra_headers, ":") != null) {
-                const add_len = @min(active_extra_headers.len, req_buf.len - req_pos - 2);
-                @memcpy(req_buf[req_pos .. req_pos + add_len], active_extra_headers[0..add_len]);
-                req_pos += add_len;
-                if (!std.mem.endsWith(u8, active_extra_headers, "\r\n")) {
-                    req_buf[req_pos] = '\r';
-                    req_buf[req_pos + 1] = '\n';
-                    req_pos += 2;
-                }
-                if (HttpLoader.hasHeaderIgnoreCase(active_extra_headers, "content-length")) {
-                    has_content_length = true;
+                let it = std.mem.splitScalar(u8, active_extra_headers, '\n');
+                while (raw_line := it.next()) {
+                    const line = std.mem.trim(u8, raw_line, " \t\r");
+                    if (line.len == 0) continue;
+                    if (colon := std.mem.indexOfScalar(u8, line, ':')) {
+                        const key = std.mem.trim(u8, line[0..colon], " \t");
+                        if (HttpLoader.isInternalHeader(key)) continue;
+                        if (std.ascii.eqlIgnoreCase(key, "content-length")) {
+                            has_content_length = true;
+                        }
+                    }
+                    if (req_pos + line.len + 2 < req_buf.len) {
+                        @memcpy(req_buf[req_pos .. req_pos + line.len], line);
+                        req_pos += line.len;
+                        req_buf[req_pos] = '\r';
+                        req_buf[req_pos + 1] = '\n';
+                        req_pos += 2;
+                    }
                 }
             }
         }
@@ -1607,7 +1666,7 @@ pub struct HttpLoader {
                 const colon_idx = std.mem.indexOfScalar(u8, trimmed_line, ':');
                 if (colon_idx != null) {
                     const hdr_name = std.mem.trim(u8, trimmed_line[0..colon_idx.?], " \t");
-                    if (std.ascii.eqlIgnoreCase(hdr_name, "cookie")) continue;
+                    if (std.ascii.eqlIgnoreCase(hdr_name, "cookie") || HttpLoader.isInternalHeader(hdr_name)) continue;
                 }
                 const add_len = @min(raw_line.len, req_buf.len - req_pos - 2);
                 if (add_len > 0) {
@@ -1640,7 +1699,7 @@ pub struct HttpLoader {
         const is_cors_preflight = std.ascii.eqlIgnoreCase(fetch_method, "OPTIONS") &&
             (HttpLoader.containsIgnoreCase(active_extra_headers, "access-control-request-method") ||
              HttpLoader.hasHeaderIgnoreCase(fetch_headers, "access-control-request-method"));
-        const cookie_hdr = if (is_cors_preflight) null else session.getActiveCookieJar().cookieHeaderForUrl(fetch_url, null, session.allocator);
+        const cookie_hdr = if (is_cors_preflight || eff_strip_credentials) null else session.getActiveCookieJar().cookieHeaderForUrl(fetch_url, null, session.allocator);
         if (cookie_hdr != null) {
             defer session.allocator.free(cookie_hdr.?);
             if (cookie_hdr.?.len > 0) {
@@ -1718,10 +1777,12 @@ pub struct HttpLoader {
         let line_it = std.mem.splitSequence(u8, headers_part, "\r\n");
         while (line := line_it.next()) {
             if (line.len >= 11 && std.ascii.eqlIgnoreCase(line[0..11], "Set-Cookie:")) {
-                const sc_val = std.mem.trim(u8, line[11..], " \t");
-                const sc_dupe = session.allocator.dupe(u8, sc_val) catch "";
-                if (sc_dupe.len > 0) {
-                    * = session.getActiveCookieJar().setFromHeader(url, sc_dupe, null);
+                if (!eff_strip_credentials) {
+                    const sc_val = std.mem.trim(u8, line[11..], " \t");
+                    const sc_dupe = session.allocator.dupe(u8, sc_val) catch "";
+                    if (sc_dupe.len > 0) {
+                        * = session.getActiveCookieJar().setFromHeader(url, sc_dupe, null);
+                    }
                 }
             } else if (line.len >= 13 && std.ascii.eqlIgnoreCase(line[0..13], "Content-Type:")) {
                 resp_content_type = std.mem.trim(u8, line[13..], " \t");
@@ -1751,7 +1812,7 @@ pub struct HttpLoader {
                     const resolved = HttpLoader.resolveRelativeUrl(url, loc_val, &next_buf);
                     const next_url = session.allocator.dupe(u8, resolved) catch loc_val;
                     const cross_origin = !HttpLoader.isSameOrigin(url, next_url);
-                    const next_strip = strip_credentials || cross_origin;
+                    const next_strip = eff_strip_credentials || cross_origin;
                     let ref_buf: [512]u8 = undefined;
                     const next_ref = HttpLoader.nextRedirectReferrer(referrer_url, url, next_url, &ref_buf);
                     let next_method: []const u8 = fetch_method;

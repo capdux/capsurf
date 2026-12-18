@@ -153,6 +153,88 @@ fn bfJsToSlice(ctx: *JSContext, val: JSValue): ([]u8)? {
     return bfAllocDupe(src);
 }
 
+fn bfIsCesu8SurrogateAt(s: []const u8, i: usize): bool {
+    return i + 2 < s.len && s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF;
+}
+
+fn bfIsCesu8SurrogatePairAt(s: []const u8, i: usize): bool {
+    return s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF;
+}
+
+fn bfHasCesu8Surrogate(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 2 < s.len) : (i += 1) {
+        if (bfIsCesu8SurrogateAt(s, i)) return true;
+    }
+    return false;
+}
+
+fn bfSanitizeUSVSlice(s: []const u8): ([]u8)? {
+    if (!bfHasCesu8Surrogate(s)) return bfAllocDupe(s);
+    const alloc = std.heap.c_allocator;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    errdefer out.deinit(alloc);
+    let i: usize = 0;
+    while (i < s.len) {
+        if (bfIsCesu8SurrogateAt(s, i)) {
+            if (bfIsCesu8SurrogatePairAt(s, i)) {
+                out.appendSlice(alloc, s[i .. i + 6]) catch return null;
+                i += 6;
+                continue;
+            }
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch return null;
+            i += 3;
+            continue;
+        }
+        out.append(alloc, s[i]) catch return null;
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch null;
+}
+
+fn bfJsToUSVSlice(ctx: *JSContext, val: JSValue): ([]u8)? {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const src = unsafe { ptr.?[0..len] };
+    return bfSanitizeUSVSlice(src);
+}
+
+fn bfAppendUSVPart(src: []const u8, native_endings: bool, out_list: *std.ArrayListUnmanaged(u8)): bool {
+    const alloc = std.heap.c_allocator;
+    if (!bfHasCesu8Surrogate(src)) {
+        if (native_endings) return bfNormalizeNativeEndings(src, out_list);
+        out_list.appendSlice(alloc, src) catch return false;
+        return true;
+    }
+    let i: usize = 0;
+    while (i < src.len) {
+        if (bfIsCesu8SurrogateAt(src, i)) {
+            if (bfIsCesu8SurrogatePairAt(src, i)) {
+                out_list.appendSlice(alloc, src[i .. i + 6]) catch return false;
+                i += 6;
+                continue;
+            }
+            out_list.appendSlice(alloc, "\xEF\xBF\xBD") catch return false;
+            i += 3;
+            continue;
+        }
+        if (native_endings && src[i] == '\r') {
+            out_list.append(alloc, '\n') catch return false;
+            if (i + 1 < src.len && src[i + 1] == '\n') {
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else {
+            out_list.append(alloc, src[i]) catch return false;
+            i += 1;
+        }
+    }
+    return true;
+}
+
 fn bfNormalizeBlobTypeAlloc(raw: []const u8): ([]u8)? {
     for (c of raw) {
         if (c < 0x20 || c > 0x7e) {
@@ -343,11 +425,7 @@ fn bfCollectAndEncodeParts(ctx: *JSContext, parts_val: JSValue, native_endings: 
             if (sptr == null) return null;
             defer JS_FreeCString(ctx, sptr);
             const slice = unsafe { sptr.?[0..slen] };
-            if (native_endings) {
-                if (!bfNormalizeNativeEndings(slice, &out)) return null;
-            } else {
-                out.appendSlice(alloc, slice) catch return null;
-            }
+            if (!bfAppendUSVPart(slice, native_endings, &out)) return null;
         } else if (bdata := bfGetBlobDataFromAny(part)) {
             if (bdata.bytes.len > 0) {
                 out.appendSlice(alloc, bdata.bytes) catch return null;
@@ -361,11 +439,7 @@ fn bfCollectAndEncodeParts(ctx: *JSContext, parts_val: JSValue, native_endings: 
                 if (sptr == null) return null;
                 defer JS_FreeCString(ctx, sptr);
                 const slice = unsafe { sptr.?[0..slen] };
-                if (native_endings) {
-                    if (!bfNormalizeNativeEndings(slice, &out)) return null;
-                } else {
-                    out.appendSlice(alloc, slice) catch return null;
-                }
+                if (!bfAppendUSVPart(slice, native_endings, &out)) return null;
             }
         }
     }
@@ -850,7 +924,7 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
     }
     const bytes = bytes_opt.?;
 
-    const file_name_opt = bfJsToSlice(ctx, name_val);
+    const file_name_opt = bfJsToUSVSlice(ctx, name_val);
     if (file_name_opt == null) {
         if (bytes.len > 0) std.heap.c_allocator.free(bytes);
         if (mime_type.len > 0) std.heap.c_allocator.free(mime_type);

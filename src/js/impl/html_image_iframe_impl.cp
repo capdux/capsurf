@@ -3726,7 +3726,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          var bareAssigns = [];
             \\          try {
             \\            var kwSet = new Set(["var", "let", "const", "function", "return", "throw", "if", "else", "for", "while", "do", "switch", "case", "break", "continue", "try", "catch", "finally", "with", "typeof", "void", "delete", "new", "in", "of", "instanceof", "await", "yield", "import", "export", "class", "extends", "true", "false", "null", "undefined"]);
-            \\            code.replace(/(?:^|[;\n\r{}])\s*([A-Za-z_$][\w$]*)\s*=(?!=|>)/g, function (_, n) {
+            \\            code.replace(/(?:^|[;\n\r{}])\s*(?:(?:window|self|globalThis)\.)?([A-Za-z_$][\w$]*)\s*=(?!=|>)/g, function (_, n) {
             \\              if (!kwSet.has(n) && bareAssigns.indexOf(n) === -1) bareAssigns.push(n);
             \\              return _;
             \\            });
@@ -3789,7 +3789,14 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          for (var vi2 = 0; vi2 < allTopVars.length; vi2++) {
             \\            var vVal = win[allTopVars[vi2]];
             \\            if (vVal && (typeof vVal === "function" || typeof vVal === "object")) {
-            \\              try { Object.defineProperty(vVal, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\              var hasOwnRealm = false;
+            \\              try { hasOwnRealm = Object.prototype.hasOwnProperty.call(vVal, "__capsurf_realm"); } catch (_) {}
+            \\              if (!hasOwnRealm) {
+            \\                try { Object.defineProperty(vVal, "__capsurf_realm", { value: win, configurable: true, writable: true }); } catch (_) {}
+            \\                if (typeof globalThis.__capsurf_setCallbackRealm === "function") {
+            \\                  try { globalThis.__capsurf_setCallbackRealm(vVal, win); } catch (_) {}
+            \\                }
+            \\              }
             \\            }
             \\          }
             \\          return;
@@ -4115,6 +4122,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\    return fn;
             \\  }
             \\  FrameFunction.prototype = Function.prototype;
+            \\  try { Object.setPrototypeOf(FrameFunction, Function); } catch (e) {}
             \\  function getWinDomainInfo(w) {
             \\    var cur = w;
             \\    var orig = "null";
@@ -4562,7 +4570,16 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      var getWinEv = g.__capsurf_getWindowEvent || function (w) { return w ? w.event : undefined; };
             \\      var setWinEv = g.__capsurf_setWindowEvent || function (w, ev) { if (w) { try { w.event = ev; } catch (_) {} } };
             \\      var getRealm = function (cb) {
-            \\        return (cb && (typeof cb === "function" || typeof cb === "object") && cb.__capsurf_realm) ? cb.__capsurf_realm : contentWindow;
+            \\        if (cb && (typeof cb === "function" || typeof cb === "object")) {
+            \\          if (cb.__capsurf_realm) return cb.__capsurf_realm;
+            \\          if (typeof g.__capsurf_getCallbackRealm === "function") {
+            \\            try {
+            \\              var r = g.__capsurf_getCallbackRealm(cb);
+            \\              if (r) return r;
+            \\            } catch (_) {}
+            \\          }
+            \\        }
+            \\        return contentWindow;
             \\      };
             \\      var reportFrameErr = function (e, cb) {
             \\        if (frameErrDepth >= 8) return;
@@ -4592,11 +4609,13 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\        var onFn = contentWindow["on" + evType];
             \\        if (typeof onFn === "function") {
             \\          var fnRealm = getRealm(onFn);
+            \\          var isWinOnError = (evType === "error" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent);
+            \\          var preserveWinEv = isWinOnError && frameErrDepth > 0 && (fnRealm === g || fnRealm === g.window);
             \\          var savedFnEv = getWinEv(fnRealm);
-            \\          setWinEv(fnRealm, evt);
+            \\          if (!preserveWinEv) setWinEv(fnRealm, evt);
             \\          try {
             \\            var ret;
-            \\            if (evType === "error" && typeof ErrorEvent === "function" && evt instanceof ErrorEvent) {
+            \\            if (isWinOnError) {
             \\              ret = onFn.call(contentWindow, evt.message, evt.filename, evt.lineno, evt.colno, evt.error);
             \\              if (ret === true && typeof evt.preventDefault === "function") evt.preventDefault();
             \\            } else {
@@ -4612,7 +4631,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\                evt.preventDefault();
             \\              }
             \\            }
-            \\          } catch (e) { reportFrameErr(e, onFn); } finally { setWinEv(fnRealm, savedFnEv); }
+            \\          } catch (e) { reportFrameErr(e, onFn); } finally { if (!preserveWinEv) setWinEv(fnRealm, savedFnEv); }
             \\          try { Object.defineProperty(evt, "_handledByOnProp", { value: true, configurable: true }); } catch (_hp) {}
             \\        }
             \\        for (var i = 0; i < snapshot.length; i++) {

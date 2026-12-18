@@ -1883,7 +1883,32 @@ fn walkShadowRootsForCascade(
             while (si < slen) : (si += 1) {
                 const st_el = JS_GetPropertyUint32(cctx.ctx, s_styles, @as(u32, @intCast(si)));
                 defer JS_FreeValue(cctx.ctx, st_el);
-                const txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+                let txt: []const u8 = "";
+                const sh = JS_GetPropertyStr(cctx.ctx, st_el, "_sheet");
+                defer JS_FreeValue(cctx.ctx, sh);
+                if (qjsIsValidObj(sh)) {
+                    const dis = JS_GetPropertyStr(cctx.ctx, sh, "disabled");
+                    const is_dis = !qjsIsNullOrUndef(dis) && JS_ToBool(cctx.ctx, dis) > 0;
+                    JS_FreeValue(cctx.ctx, dis);
+                    if (is_dis) continue;
+                    const mut_v = JS_GetPropertyStr(cctx.ctx, sh, "_hasCssomMutation");
+                    const has_mut = !qjsIsNullOrUndef(mut_v) && JS_ToBool(cctx.ctx, mut_v) > 0;
+                    JS_FreeValue(cctx.ctx, mut_v);
+                    const ct = JS_GetPropertyStr(cctx.ctx, sh, "_cascadeCssText");
+                    defer JS_FreeValue(cctx.ctx, ct);
+                    if (ct.tag == JS_TAG_STRING) {
+                        const ct_s = qjsToAllocStr(cctx.ctx, cctx.alloc, ct) ?? "";
+                        if (has_mut || ct_s.len > 0) {
+                            txt = ct_s;
+                        } else {
+                            txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+                        }
+                    } else {
+                        txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+                    }
+                } else {
+                    txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
+                }
                 const ns_map = newNsMap(cctx, data);
                 if (is_own_shadow) {
                     walkCascadeBlock(cctx, data, ws, txt, 1.0e9, "", ns_map);
@@ -2156,6 +2181,15 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
     JS_FreeValue(cctx.ctx, qsa_fn);
     if (!has_qsa) return data;
 
+    const el_root = qjsCallMethod0(cctx.ctx, el, "getRootNode");
+    defer JS_FreeValue(cctx.ctx, el_root);
+    let is_el_in_shadow = false;
+    if (qjsIsValidObj(el_root) && el_root.u.uint64 != doc.u.uint64) {
+        const host = JS_GetPropertyStr(cctx.ctx, el_root, "host");
+        is_el_in_shadow = !qjsIsNullOrUndef(host) && JS_ToBool(cctx.ctx, host) > 0;
+        JS_FreeValue(cctx.ctx, host);
+    }
+
     const j_style = jsNewString(cctx.ctx, "style, link");
     const styles = qjsCallMethod1(cctx.ctx, doc, "querySelectorAll", j_style);
     JS_FreeValue(cctx.ctx, j_style);
@@ -2209,7 +2243,11 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
                 }
                 const ns_map = newNsMap(cctx, &data);
                 ns_map.sheet_href = sh_href;
-                walkCascadeBlock(cctx, &data, &ws, txt, 1.0e9, "", ns_map);
+                if (is_el_in_shadow) {
+                    walkAtPropertyRulesOnly(cctx, &data, &ws, txt, ns_map);
+                } else {
+                    walkCascadeBlock(cctx, &data, &ws, txt, 1.0e9, "", ns_map);
+                }
                 continue;
             }
             let txt: []const u8 = "";
@@ -2239,20 +2277,15 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
                 txt = qjsGetStrProp(cctx.ctx, cctx.alloc, st_el, "textContent") ?? "";
             }
             const ns_map = newNsMap(cctx, &data);
-            walkCascadeBlock(cctx, &data, &ws, txt, 1.0e9, "", ns_map);
+            if (is_el_in_shadow) {
+                walkAtPropertyRulesOnly(cctx, &data, &ws, txt, ns_map);
+            } else {
+                walkCascadeBlock(cctx, &data, &ws, txt, 1.0e9, "", ns_map);
+            }
         }
     }
 
-    walkAdoptedStyleSheets(cctx, &data, &ws, doc, false);
-
-    const el_root = qjsCallMethod0(cctx.ctx, el, "getRootNode");
-    defer JS_FreeValue(cctx.ctx, el_root);
-    let is_el_in_shadow = false;
-    if (qjsIsValidObj(el_root) && el_root.u.uint64 != doc.u.uint64) {
-        const host = JS_GetPropertyStr(cctx.ctx, el_root, "host");
-        is_el_in_shadow = !qjsIsNullOrUndef(host) && JS_ToBool(cctx.ctx, host) > 0;
-        JS_FreeValue(cctx.ctx, host);
-    }
+    walkAdoptedStyleSheets(cctx, &data, &ws, doc, is_el_in_shadow);
 
     let visited: std.AutoHashMapUnmanaged(u64, u8) = .empty;
     walkShadowRootsForCascade(cctx, &data, &ws, doc, doc, el_root, is_el_in_shadow, &visited);

@@ -1634,6 +1634,28 @@ fn frEncodeDataURL(ctx: *JSContext, bytes: []const u8, blob: JSValue): JSValue {
     return ffNewJsStr(ctx, out[0..pos]);
 }
 
+@c fn qjs_fr_progress_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val; * = argc; * = argv; * = magic;
+    const fr_obj = unsafe { func_data[0] };
+    const gen_val = unsafe { func_data[1] };
+    const total_val = unsafe { func_data[2] };
+    const result_val = unsafe { func_data[3] };
+    if (frCheckGen(ctx, fr_obj, gen_val) == null) return jsUndefined();
+
+    let total_f: f64 = 0.0;
+    * = JS_ToFloat64(ctx, &total_f, total_val);
+    const total_len = @as(usize, @intFromFloat(total_f));
+    frFireEvent(ctx, fr_obj, "progress", true, total_len, total_len);
+
+    if (frCheckGen(ctx, fr_obj, gen_val) == null) return jsUndefined();
+
+    let ldata: [3]JSValue = [fr_obj, gen_val, result_val];
+    const load_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fr_load_cb, "loadCb", 0, 0, 3, @ptrCast(&ldata)) };
+    frScheduleSetTimeoutZero(ctx, load_cb);
+    JS_FreeValue(ctx, load_cb);
+    return jsUndefined();
+}
+
 @c fn qjs_fr_then_fulfilled_cb(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     const fr_obj = unsafe { func_data[0] };
@@ -1666,13 +1688,16 @@ fn frEncodeDataURL(ctx: *JSContext, bytes: []const u8, blob: JSValue): JSValue {
     defer JS_FreeValue(ctx, result);
 
     if (bytes.len > 0) {
-        frFireEvent(ctx, fr_obj, "progress", true, bytes.len, bytes.len);
+        let pdata: [4]JSValue = [fr_obj, gen_val, jsFloat(@as(f64, @floatFromInt(bytes.len))), result];
+        const prog_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fr_progress_cb, "progressCb", 0, 0, 4, @ptrCast(&pdata)) };
+        frScheduleSetTimeoutZero(ctx, prog_cb);
+        JS_FreeValue(ctx, prog_cb);
+    } else {
+        let ldata: [3]JSValue = [fr_obj, gen_val, result];
+        const load_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fr_load_cb, "loadCb", 0, 0, 3, @ptrCast(&ldata)) };
+        frScheduleLater(ctx, load_cb);
+        JS_FreeValue(ctx, load_cb);
     }
-
-    let ldata: [3]JSValue = [fr_obj, gen_val, result];
-    const load_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fr_load_cb, "loadCb", 0, 0, 3, @ptrCast(&ldata)) };
-    frScheduleLater(ctx, load_cb);
-    JS_FreeValue(ctx, load_cb);
     return jsUndefined();
 }
 

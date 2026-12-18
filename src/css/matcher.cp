@@ -1651,9 +1651,10 @@ pub struct Matcher {
             .LocalName => {
                 let u_buf: [128]u8 = [0; 128];
                 const u_tag = unescapeCssIdent(comp.ident, &u_buf);
-                if (node.tag_name.len != u_tag.len) return false;
+                const local_name = NodeData.extractLocalName(node.tag_name);
+                if (local_name.len != u_tag.len) return false;
                 if (node.local_name_hash != comp.ident_hash) return false;
-                return std.ascii.eqlIgnoreCase(node.tag_name, u_tag);
+                return std.ascii.eqlIgnoreCase(local_name, u_tag);
             },
             .Id => {
                 let u_buf: [128]u8 = [0; 128];

@@ -1438,7 +1438,12 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
 
     let added_cache_cc = false;
     let added_cache_pragma = false;
-    if (std.mem.eql(u8, st.cache_mode, "no-store") || std.mem.eql(u8, st.cache_mode, "reload")) {
+    if (std.mem.eql(u8, st.cache_mode, "no-store")) {
+        if (fcFindHeader(st.headers_list.items, "cache-control") == null) {
+            fcSetOrUpdateHeader(alloc, &st.headers_list, "cache-control", "no-store");
+            added_cache_cc = true;
+        }
+    } else if (std.mem.eql(u8, st.cache_mode, "reload")) {
         if (fcFindHeader(st.headers_list.items, "cache-control") == null) {
             fcSetOrUpdateHeader(alloc, &st.headers_list, "cache-control", "no-cache");
             added_cache_cc = true;
@@ -1450,6 +1455,11 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
     } else if (std.mem.eql(u8, st.cache_mode, "no-cache")) {
         if (fcFindHeader(st.headers_list.items, "cache-control") == null) {
             fcSetOrUpdateHeader(alloc, &st.headers_list, "cache-control", "max-age=0");
+            added_cache_cc = true;
+        }
+    } else if (std.mem.eql(u8, st.cache_mode, "only-if-cached")) {
+        if (fcFindHeader(st.headers_list.items, "cache-control") == null) {
+            fcSetOrUpdateHeader(alloc, &st.headers_list, "cache-control", "only-if-cached");
             added_cache_cc = true;
         }
     }
@@ -1471,7 +1481,16 @@ fn fcPrepareFetchStep(ctx: *JSContext, st: *FetchAsyncState, alloc: std.mem.Allo
         }
     }
 
+    let added_creds_hdr = false;
+    const eff_include_creds = std.mem.eql(u8, st.credentials, "include") ||
+        (std.mem.eql(u8, st.credentials, "same-origin") && is_same);
+    if (fcFindHeader(st.headers_list.items, "__capsurf_credentials") == null) {
+        fcSetOrUpdateHeader(alloc, &st.headers_list, "__capsurf_credentials", if (eff_include_creds) "1" else "0");
+        added_creds_hdr = true;
+    }
+
     const hdrs_json = fcStringifyHeadersJson(ctx, st.headers_list.items, alloc);
+    if (added_creds_hdr) fcRemoveHeader(alloc, &st.headers_list, "__capsurf_credentials");
     if (added_no_redirect) fcRemoveHeader(alloc, &st.headers_list, "__capsurf_no_redirect");
     if (added_cl) fcRemoveHeader(alloc, &st.headers_list, "content-length");
     if (added_cache_cc) fcRemoveHeader(alloc, &st.headers_list, "cache-control");
