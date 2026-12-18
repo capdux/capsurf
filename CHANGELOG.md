@@ -615,3 +615,10 @@
   - Async `test_driver.send_keys` with full `keydown`/`keypress`/`beforeinput`/`textInput`/`input`/`keyup` dispatch for `<input>`, `<textarea>`, and `contenteditable` + `execCommand("insertText")` form-control & `input` event support.
   - `/uievents/textInput/`: **0/7 → 6/7 PASS** (`backspace`, `basic`, `delete`, `delete-selection`, `enter-input`, `enter-textarea-contenteditable`; `api.html` 5/9 → 8/9; `inserttext.html?1-1000` 1000/1000 0 reg).
 - `src/js/impl/animations_css_impl.cp`: Compiler-compat `?? emptyMutU8()` fix for `[]u8` strictness.
+
+## Phase 1844 (2026-12-18) — **HISTORIC `10,900+` (`10,906 / 11,795 = 92.46%`, `FAIL = 889`, `+10 PASS`, 0 reg)**
+- `src/layout/taffy_driver.cp`, `src/render/painter.cp`:
+  - Fixed `td_layoutMulticolBoxes` column-full advance (`cur_pos >= col_block - 0.001`), vertical RTL pure-LTR inline-start alignment (`|| (dir_rtl && !flex_is_rtl)`), and added `td_layoutVerticalMultiLineIfc` for vertical multi-line IFC wrapping across nested `<span>` + fragmented `position: relative` inline containing blocks.
+  - Enabled multicol column-slice painting for in-flow `position: relative`/`sticky` children without stacking context in `paintNodeRecursive`.
+  - `/css/css-position/multicol/`: **0/8 → 8/8 = 100% DIRECTORY SLAM!**
+  - `/css/css-position/multicol/static-position/`: **0/8 → 2/8 (+2 PASS)** (`vlr-ltr-ltr-in-multicol`, `vrl-ltr-ltr-in-multicol`).

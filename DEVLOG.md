@@ -471,3 +471,11 @@
   - `src/js/impl/editing_modelcontext_impl.cp`：`execCommand("insertText")` 补齐 `<input>`/`<textarea>` 插入与 `input` 事件派发（不破坏 `inserttext.html?1-1000` 1000/1000）。
   - 注：1843B 的 `calc-size/animation` 改动因触发 2 个 `box-sizing` 回归与 3 处超时已干净回滚，仅保留 `animations_css_impl.cp` 纯编译期 `?? emptyMutU8()` 兼容修复。
 - **验证**：47/47 UIEvents + `inserttext.html?1-1000` 0 回归；总计 **`+6 PASS -> 10,896 / 11,795 = 92.38%`（`FAIL = 899`，历史性跌破 900！）**。
+
+### Phase 1844 (2026-12-18)
+- **目标**：攻坚 `/css/css-position/multicol/`（0/8）与 `/css/css-position/multicol/static-position/`（0/8），冲刺 **`10,900+`** 里程碑。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：`td_layoutMulticolBoxes` 修复列满换列；垂直写作模式 RTL 纯 LTR 行首对齐；新增 `td_layoutVerticalMultiLineIfc` 支撑垂直多行跨 `<span>` 折行与碎片化行内包含块（`position: relative`）内 `abspos` 重定位。
+  - `src/render/painter.cp`：multicol 容器内非 stacking context 的 `position: relative`/`sticky` 直接子元素补齐多列切片绘制与 `DeferredPaintItem` 裁剪/平移。
+  - 注：1844B（`editing_modelcontext_impl.cp`）因触发 5 个 `webmcp/declarative` `tool origin is opaque or invalid` 回归已干净回滚。
+- **验证**：132 文件回归门禁（`css-break`、`CSS2/bidi-text`、`css-multicol` 0 回归）；总计 **`+10 PASS -> 10,906 / 11,795 = 92.46%`（`FAIL = 889`，历史性突破 `10,900`！）**。

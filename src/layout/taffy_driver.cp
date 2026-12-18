@@ -10340,7 +10340,7 @@ fn td_buildTaffySubtree(
                             row_style.flex_wrap = .NoWrap;
                             row_style.align_items = .FlexStart;
                             row_style.flex_shrink = 0.0;
-                            if (multi_inline && ta != .Start && ta != .Justify) {
+                            if (multi_inline && ((ta != .Start && ta != .Justify) || (dir_rtl && !flex_is_rtl))) {
                                 if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
                                     row_style.justify_content = jc;
                                 }
@@ -10443,7 +10443,7 @@ fn td_buildTaffySubtree(
                 style.flex_direction = if (flex_is_rtl) .ColumnReverse else .Column;
                 style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
                 style.align_items = if (is_vrl_wm) .FlexEnd else .FlexStart;
-                if (multi_inline && ta != .Start && ta != .Justify) {
+                if (multi_inline && ((ta != .Start && ta != .Justify) || (dir_rtl && !flex_is_rtl))) {
                     if (jc := td_ifcRowJustifyContent(ta, dir_rtl, flex_is_rtl)) {
                         style.justify_content = jc;
                     }
@@ -14136,7 +14136,7 @@ fn td_projectSubtree(
         const max_fl_b = td_maxFloatedDescBottom(ctx, layout_tree, box_id, 0);
         if (max_fl_b > cur_bottom) {
             const grow = max_fl_b - cur_bottom;
-            const lb = &layout_tree.boxes.items[@as(usize, lbox_id)];
+            let lb = *layout_tree.boxes.items[@as(usize, lbox_id)];
             lb.content_box.height += grow;
             lb.padding_box.height += grow;
             lb.border_box.height += grow;
@@ -14224,7 +14224,7 @@ fn td_expandedTrackCount(
 fn td_rubyShiftLayoutSubtree(layout_tree: *MoliLayoutTree, box_id: u32, dx: f32, dy: f32) {
     if (box_id == NULL_BOX || @as(usize, box_id) >= layout_tree.boxes.items.len) return;
     if (dx == 0.0 && dy == 0.0) return;
-    const lb = &layout_tree.boxes.items[@as(usize, box_id)];
+    let lb = *layout_tree.boxes.items[@as(usize, box_id)];
     lb.border_box.x += dx;
     lb.border_box.y += dy;
     lb.padding_box.x += dx;
@@ -14304,6 +14304,619 @@ fn td_balanceAutoMulticolContainers(ctx: *TaffyDriverCtx): bool! {
     return changed;
 }
 
+struct VertIfcLeaf {
+    box_id: u32 = NULL_BOX,
+    dom_node: u32 = NULL_DOM_NODE,
+    style_dom: u32 = NULL_DOM_NODE,
+    parent_inline_idx: i32 = -1,
+    is_br: bool = false,
+    fsz: f32 = 16.0,
+    line_w: f32 = 16.0,
+    has_leading_ws: bool = false,
+    has_trailing_ws: bool = false,
+    word_count: u32 = 0,
+    first_word_h: f32 = 0.0,
+    start_line: u32 = 0,
+    end_line: u32 = 0,
+    start_inline: f32 = 0.0,
+    end_inline: f32 = 0.0,
+    first_inline_end: f32 = 0.0,
+    last_inline_end: f32 = 0.0,
+    is_multiline: bool = false,
+    placed: bool = false,
+}
+
+struct VertIfcInlineSpan {
+    box_id: u32 = NULL_BOX,
+    parent_inline_idx: i32 = -1,
+    is_rel_cb: bool = false,
+    has_frag: bool = false,
+    first_line: u32 = 0,
+    last_line: u32 = 0,
+    first_frag: LayoutRect = LayoutRect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+    last_frag: LayoutRect = LayoutRect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0 },
+    min_x: f32 = 0.0,
+    min_y: f32 = 0.0,
+    max_r: f32 = 0.0,
+    max_b: f32 = 0.0,
+}
+
+fn td_vifcIsAsciiWs(b: u8): bool {
+    return b == ' ' || b == '\t' || b == '\n' || b == '\r';
+}
+
+fn td_vifcCountWordGlyphs(text: []const u8, start_pos: usize, next_pos: *usize): u32 {
+    let ti = start_pos;
+    let glyphs: u32 = 0;
+    while (ti < text.len) {
+        const wb = text[ti];
+        if (td_vifcIsAsciiWs(wb)) break;
+        let cp: u32 = @as(u32, wb);
+        let step: usize = 1;
+        if (wb >= 0x80) {
+            if ((wb & 0xE0) == 0xC0 && ti + 1 < text.len && (text[ti + 1] & 0xC0) == 0x80) {
+                cp = (@as(u32, wb & 0x1F) << 6) | @as(u32, text[ti + 1] & 0x3F);
+                step = 2;
+            } else if ((wb & 0xF0) == 0xE0 && ti + 2 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80) {
+                cp = (@as(u32, wb & 0x0F) << 12) | (@as(u32, text[ti + 1] & 0x3F) << 6) | @as(u32, text[ti + 2] & 0x3F);
+                step = 3;
+            } else if ((wb & 0xF8) == 0xF0 && ti + 3 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80 && (text[ti + 3] & 0xC0) == 0x80) {
+                cp = (@as(u32, wb & 0x07) << 18) | (@as(u32, text[ti + 1] & 0x3F) << 12) | (@as(u32, text[ti + 2] & 0x3F) << 6) | @as(u32, text[ti + 3] & 0x3F);
+                step = 4;
+            }
+        }
+        ti += step;
+        if (cp == 0xFE0F || cp == 0xFE0E) continue;
+        glyphs += 1;
+    }
+    next_pos.* = ti;
+    return glyphs;
+}
+
+fn td_vifcUnionRect(a: LayoutRect, b: LayoutRect): LayoutRect {
+    const x0 = @min(a.x, b.x);
+    const y0 = @min(a.y, b.y);
+    const x1 = @max(a.right(), b.right());
+    const y1 = @max(a.bottom(), b.bottom());
+    return LayoutRect{
+        x: x0,
+        y: y0,
+        width: @max(0.0, x1 - x0),
+        height: @max(0.0, y1 - y0),
+    };
+}
+
+fn td_vifcCollectSubtree(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *const MoliLayoutTree,
+    parent_lbox_id: u32,
+    parent_inline_idx: i32,
+    style_dom: u32,
+    leaves: []VertIfcLeaf,
+    leaf_count: *usize,
+    inlines: []VertIfcInlineSpan,
+    inline_count: *usize,
+    total_inline_h: *f32,
+    has_inline_el: *bool,
+    depth: u32,
+): bool {
+    if (depth > 32 || !layout_tree.isValidBox(parent_lbox_id)) return true;
+    let cid = layout_tree.boxes.items[@as(usize, parent_lbox_id)].first_child;
+    let guard: u32 = 0;
+    while (layout_tree.isValidBox(cid) && guard < 4096) : (guard += 1) {
+        const cbox = layout_tree.boxes.items[@as(usize, cid)];
+        const next_c = cbox.next_sibling;
+        if (!cbox.is_out_of_flow && !cbox.is_fixed) {
+            let is_br = false;
+            if (cbox.dom_node != NULL_DOM_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+                is_br = ctx.doc.nodes.items[@as(usize, cbox.dom_node)].hasTag("br");
+            }
+            if (is_br) {
+                if (leaf_count.* >= leaves.len) return false;
+                leaves[leaf_count.*] = VertIfcLeaf{
+                    box_id: cid,
+                    dom_node: cbox.dom_node,
+                    style_dom: style_dom,
+                    parent_inline_idx: parent_inline_idx,
+                    is_br: true,
+                };
+                leaf_count.* += 1;
+            } else if (cbox.kind == .TextRun) {
+                if (cbox.dom_node == NULL_DOM_NODE || @as(usize, cbox.dom_node) >= ctx.doc.nodes.items.len) return false;
+                const txt = ctx.doc.nodes.items[@as(usize, cbox.dom_node)].text_content;
+                let fsz: f32 = 16.0;
+                let lw: f32 = 16.0;
+                if (lcv := td_getComputedValues(ctx.styles, style_dom)) {
+                    if (std.math.isFinite(lcv.inherited_font.font_size_px) && lcv.inherited_font.font_size_px > 0.0) {
+                        fsz = lcv.inherited_font.font_size_px;
+                    }
+                    if (!lcv.inherited_font.line_height_is_normal && std.math.isFinite(lcv.inherited_font.line_height_px) && lcv.inherited_font.line_height_px > 0.0) {
+                        lw = lcv.inherited_font.line_height_px;
+                    } else {
+                        lw = fsz;
+                    }
+                }
+                const has_lead = txt.len > 0 && td_vifcIsAsciiWs(txt[0]);
+                const has_trail = txt.len > 0 && td_vifcIsAsciiWs(txt[txt.len - 1]);
+                let wc: u32 = 0;
+                let first_wh: f32 = 0.0;
+                let ti: usize = 0;
+                while (ti < txt.len) {
+                    while (ti < txt.len && td_vifcIsAsciiWs(txt[ti])) : (ti += 1) {}
+                    if (ti >= txt.len) break;
+                    let next_ti: usize = ti;
+                    const g = td_vifcCountWordGlyphs(txt, ti, &next_ti);
+                    const wh = @as(f32, @floatFromInt(g)) * fsz;
+                    if (wc == 0) {
+                        first_wh = wh;
+                    } else {
+                        total_inline_h.* += fsz;
+                    }
+                    total_inline_h.* += wh;
+                    wc += 1;
+                    ti = next_ti;
+                }
+                if (leaf_count.* >= leaves.len) return false;
+                leaves[leaf_count.*] = VertIfcLeaf{
+                    box_id: cid,
+                    dom_node: cbox.dom_node,
+                    style_dom: style_dom,
+                    parent_inline_idx: parent_inline_idx,
+                    is_br: false,
+                    fsz: fsz,
+                    line_w: lw,
+                    has_leading_ws: has_lead,
+                    has_trailing_ws: has_trail,
+                    word_count: wc,
+                    first_word_h: first_wh,
+                };
+                leaf_count.* += 1;
+            } else if (cbox.kind == .Inline) {
+                has_inline_el.* = true;
+                if (inline_count.* >= inlines.len) return false;
+                const my_idx: i32 = @intCast(inline_count.*);
+                let is_rel = false;
+                const next_style_dom = if (cbox.dom_node != NULL_DOM_NODE) cbox.dom_node else style_dom;
+                if (cbox.dom_node != NULL_DOM_NODE) {
+                    if (icv := td_getComputedValues(ctx.styles, cbox.dom_node)) {
+                        is_rel = (icv.position.position == .Relative || icv.position.position == .Sticky);
+                    }
+                }
+                inlines[inline_count.*] = VertIfcInlineSpan{
+                    box_id: cid,
+                    parent_inline_idx: parent_inline_idx,
+                    is_rel_cb: is_rel,
+                };
+                inline_count.* += 1;
+                if (!td_vifcCollectSubtree(
+                    ctx,
+                    layout_tree,
+                    cid,
+                    my_idx,
+                    next_style_dom,
+                    leaves,
+                    leaf_count,
+                    inlines,
+                    inline_count,
+                    total_inline_h,
+                    has_inline_el,
+                    depth + 1,
+                )) return false;
+            } else {
+                return false;
+            }
+        }
+        if (next_c == cid) break;
+        cid = next_c;
+    }
+    return true;
+}
+
+fn td_vifcRepositionAbsDescendants(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    parent_lbox_id: u32,
+    cb_rect: LayoutRect,
+    depth: u32,
+) {
+    if (depth > 32 || !layout_tree.isValidBox(parent_lbox_id)) return;
+    let cid = layout_tree.boxes.items[@as(usize, parent_lbox_id)].first_child;
+    let guard: u32 = 0;
+    while (layout_tree.isValidBox(cid) && guard < 4096) : (guard += 1) {
+        const cbox = layout_tree.boxes.items[@as(usize, cid)];
+        const next_c = cbox.next_sibling;
+        if (cbox.is_out_of_flow && !cbox.is_fixed && cbox.dom_node != NULL_DOM_NODE) {
+            if (cv := td_getComputedValues(ctx.styles, cbox.dom_node)) {
+                const top_px = td_resolveDimValue(cv.position.top, cb_rect.height);
+                const right_px = td_resolveDimValue(cv.position.right, cb_rect.width);
+                const bottom_px = td_resolveDimValue(cv.position.bottom, cb_rect.height);
+                const left_px = td_resolveDimValue(cv.position.left, cb_rect.width);
+                const has_x_inset = (left_px != null || right_px != null);
+                const has_y_inset = (top_px != null || bottom_px != null);
+                if (has_x_inset || has_y_inset) {
+                    const old_bb = cbox.border_box;
+                    let new_w = old_bb.width;
+                    let new_h = old_bb.height;
+                    if (cv.box.width.kind == .Auto) {
+                        if (l := left_px) {
+                            if (r := right_px) {
+                                new_w = @max(0.0, cb_rect.width - l - r - cbox.margin.left - cbox.margin.right);
+                            }
+                        }
+                    }
+                    if (cv.box.height.kind == .Auto) {
+                        if (t := top_px) {
+                            if (b := bottom_px) {
+                                new_h = @max(0.0, cb_rect.height - t - b - cbox.margin.top - cbox.margin.bottom);
+                            }
+                        }
+                    }
+                    const new_x = if (has_x_inset)
+                        td_resolveOofAxisPos(
+                            cb_rect.x,
+                            cb_rect.width,
+                            old_bb.x,
+                            left_px,
+                            right_px,
+                            cv.mpb.margin_left.kind == .Auto,
+                            cv.mpb.margin_right.kind == .Auto,
+                            cbox.margin.left,
+                            cbox.margin.right,
+                            new_w,
+                        )
+                    else
+                        old_bb.x;
+                    const new_y = if (has_y_inset)
+                        td_resolveOofAxisPos(
+                            cb_rect.y,
+                            cb_rect.height,
+                            old_bb.y,
+                            top_px,
+                            bottom_px,
+                            cv.mpb.margin_top.kind == .Auto,
+                            cv.mpb.margin_bottom.kind == .Auto,
+                            cbox.margin.top,
+                            cbox.margin.bottom,
+                            new_h,
+                        )
+                    else
+                        old_bb.y;
+                    const dw = new_w - old_bb.width;
+                    const dh = new_h - old_bb.height;
+                    const dx = new_x - old_bb.x;
+                    const dy = new_y - old_bb.y;
+                    if (@abs(dw) > 0.01 || @abs(dh) > 0.01) {
+                        let mb = *layout_tree.boxes.items[@as(usize, cid)];
+                        mb.border_box.width = @max(0.0, mb.border_box.width + dw);
+                        mb.border_box.height = @max(0.0, mb.border_box.height + dh);
+                        mb.padding_box.width = @max(0.0, mb.padding_box.width + dw);
+                        mb.padding_box.height = @max(0.0, mb.padding_box.height + dh);
+                        mb.content_box.width = @max(0.0, mb.content_box.width + dw);
+                        mb.content_box.height = @max(0.0, mb.content_box.height + dh);
+                    }
+                    if (@abs(dx) > 0.01 || @abs(dy) > 0.01) {
+                        td_shiftSubtreeXY(layout_tree, cid, dx, dy, 0);
+                    }
+                }
+            }
+        } else if (!cbox.is_out_of_flow && !cbox.is_fixed && cbox.kind == .Inline) {
+            let child_establishes_cb = false;
+            if (cbox.dom_node != NULL_DOM_NODE) {
+                if (icv := td_getComputedValues(ctx.styles, cbox.dom_node)) {
+                    child_establishes_cb = (icv.position.position == .Relative || icv.position.position == .Sticky);
+                }
+            }
+            if (!child_establishes_cb) {
+                td_vifcRepositionAbsDescendants(ctx, layout_tree, cid, cb_rect, depth + 1);
+            }
+        }
+        if (next_c == cid) break;
+        cid = next_c;
+    }
+}
+
+/// Step 4a1: Flows multi-line vertical IFC block containers containing nested `display: inline`
+/// elements across vertical lines (preserving cross-span unbreakable words and RTL line alignment)
+/// and recomputes CSS Position 3 §2.1 fragmented inline containing blocks for abspos descendants.
+fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
+    const n_boxes = layout_tree.boxes.items.len;
+    let bi: usize = 1;
+    while (bi < n_boxes) : (bi += 1) {
+        const b_lbox = layout_tree.boxes.items[bi];
+        if (b_lbox.kind == .Inline || b_lbox.kind == .TextRun || b_lbox.kind == .Replaced) continue;
+        if (b_lbox.dom_node == NULL_DOM_NODE) continue;
+        const bcv = td_getComputedValues(ctx.styles, b_lbox.dom_node) ?? continue;
+        const wm = bcv.inherited_box.writing_mode;
+        if (wm != .VerticalLr && wm != .VerticalRl) continue;
+        const ws = bcv.inherited_text.white_space;
+        if (ws == .NoWrap || ws == .Pre) continue;
+
+        const b_cb = b_lbox.content_box;
+        if (b_cb.height <= 0.0 || b_cb.width <= 0.0) continue;
+
+        let leaves: [256]VertIfcLeaf = undefined;
+        let leaf_count: usize = 0;
+        let inlines: [64]VertIfcInlineSpan = undefined;
+        let inline_count: usize = 0;
+        let total_inline_h: f32 = 0.0;
+        let has_inline_el: bool = false;
+        if (!td_vifcCollectSubtree(
+            ctx,
+            layout_tree,
+            @intCast(bi),
+            -1,
+            b_lbox.dom_node,
+            leaves[0..256],
+            &leaf_count,
+            inlines[0..64],
+            &inline_count,
+            &total_inline_h,
+            &has_inline_el,
+            0,
+        )) continue;
+
+        if (!has_inline_el || leaf_count == 0 || total_inline_h <= b_cb.height + 0.5) continue;
+
+        const avail_inline = b_cb.height;
+        const is_vrl = (wm == .VerticalRl);
+        const block_is_rtl = (bcv.inherited_box.direction == .Rtl);
+        const block_ta = bcv.inherited_text.text_align;
+        let base_lw: f32 = if (std.math.isFinite(bcv.inherited_font.font_size_px) && bcv.inherited_font.font_size_px > 0.0)
+            bcv.inherited_font.font_size_px
+        else
+            16.0;
+        if (!bcv.inherited_font.line_height_is_normal && std.math.isFinite(bcv.inherited_font.line_height_px) && bcv.inherited_font.line_height_px > 0.0) {
+            base_lw = bcv.inherited_font.line_height_px;
+        }
+
+        let line_idx: u32 = 0;
+        let cur_inline: f32 = 0.0;
+        let pending_space: bool = false;
+        let line_used: [64]f32 = [0.0; 64];
+
+        let li: usize = 0;
+        while (li < leaf_count) : (li += 1) {
+            if (leaves[li].is_br) {
+                if (line_idx < 64 && cur_inline > line_used[@as(usize, line_idx)]) {
+                    line_used[@as(usize, line_idx)] = cur_inline;
+                }
+                line_idx += 1;
+                cur_inline = 0.0;
+                pending_space = false;
+                continue;
+            }
+            const txt = ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
+            if (leaves[li].word_count == 0) {
+                if (txt.len > 0 && cur_inline > 0.0) {
+                    pending_space = true;
+                }
+                continue;
+            }
+            const fsz = leaves[li].fsz;
+            if (leaves[li].word_count == 1) {
+                let sp_h: f32 = if (cur_inline > 0.0 && (pending_space || leaves[li].has_leading_ws)) fsz else 0.0;
+                let atomic_h: f32 = leaves[li].first_word_h;
+                if (!leaves[li].has_trailing_ws) {
+                    let lk: usize = li + 1;
+                    while (lk < leaf_count) : (lk += 1) {
+                        if (leaves[lk].is_br) break;
+                        if (leaves[lk].word_count == 0) {
+                            const ltxt = ctx.doc.nodes.items[@as(usize, leaves[lk].dom_node)].text_content;
+                            if (ltxt.len > 0) break;
+                            continue;
+                        }
+                        if (leaves[lk].has_leading_ws) break;
+                        atomic_h += leaves[lk].first_word_h;
+                        if (leaves[lk].word_count > 1 || leaves[lk].has_trailing_ws) break;
+                    }
+                }
+                if (cur_inline > 0.0 && cur_inline + sp_h + atomic_h > avail_inline + 0.5) {
+                    if (line_idx < 64 && cur_inline > line_used[@as(usize, line_idx)]) {
+                        line_used[@as(usize, line_idx)] = cur_inline;
+                    }
+                    line_idx += 1;
+                    cur_inline = 0.0;
+                    sp_h = 0.0;
+                }
+                const s_in = cur_inline + sp_h;
+                const e_in = s_in + leaves[li].first_word_h;
+                leaves[li].start_line = line_idx;
+                leaves[li].end_line = line_idx;
+                leaves[li].start_inline = s_in;
+                leaves[li].end_inline = e_in;
+                leaves[li].first_inline_end = e_in;
+                leaves[li].last_inline_end = e_in;
+                leaves[li].is_multiline = false;
+                leaves[li].placed = true;
+                cur_inline = e_in;
+                if (line_idx < 64 && cur_inline > line_used[@as(usize, line_idx)]) {
+                    line_used[@as(usize, line_idx)] = cur_inline;
+                }
+                pending_space = leaves[li].has_trailing_ws;
+            } else {
+                let sp_h: f32 = if (cur_inline > 0.0 && (pending_space || leaves[li].has_leading_ws)) fsz else 0.0;
+                if (cur_inline > 0.0 && cur_inline + sp_h + leaves[li].first_word_h > avail_inline + 0.5) {
+                    if (line_idx < 64 && cur_inline > line_used[@as(usize, line_idx)]) {
+                        line_used[@as(usize, line_idx)] = cur_inline;
+                    }
+                    line_idx += 1;
+                    cur_inline = 0.0;
+                    sp_h = 0.0;
+                }
+                const start_l = line_idx;
+                const start_in = cur_inline + sp_h;
+                let first_in_end: f32 = start_in;
+                let wi: u32 = 0;
+                let ti: usize = 0;
+                while (ti < txt.len) {
+                    while (ti < txt.len && td_vifcIsAsciiWs(txt[ti])) : (ti += 1) {}
+                    if (ti >= txt.len) break;
+                    let next_ti: usize = ti;
+                    const g = td_vifcCountWordGlyphs(txt, ti, &next_ti);
+                    const wh = @as(f32, @floatFromInt(g)) * fsz;
+                    let w_sp: f32 = if (wi == 0) sp_h else if (cur_inline > 0.0) fsz else 0.0;
+                    if (cur_inline > 0.0 && cur_inline + w_sp + wh > avail_inline + 0.5) {
+                        if (line_idx == start_l) {
+                            first_in_end = cur_inline;
+                        }
+                        if (line_idx < 64 && cur_inline > line_used[@as(usize, line_idx)]) {
+                            line_used[@as(usize, line_idx)] = cur_inline;
+                        }
+                        line_idx += 1;
+                        cur_inline = 0.0;
+                        w_sp = 0.0;
+                    }
+                    cur_inline += w_sp + wh;
+                    if (line_idx == start_l) {
+                        first_in_end = cur_inline;
+                    }
+                    wi += 1;
+                    ti = next_ti;
+                }
+                if (line_idx < 64 && cur_inline > line_used[@as(usize, line_idx)]) {
+                    line_used[@as(usize, line_idx)] = cur_inline;
+                }
+                leaves[li].start_line = start_l;
+                leaves[li].end_line = line_idx;
+                leaves[li].start_inline = start_in;
+                leaves[li].end_inline = cur_inline;
+                leaves[li].first_inline_end = first_in_end;
+                leaves[li].last_inline_end = cur_inline;
+                leaves[li].is_multiline = (line_idx > start_l);
+                leaves[li].placed = true;
+                pending_space = leaves[li].has_trailing_ws;
+            }
+        }
+
+        const align_bottom = block_is_rtl && (block_ta == .Start || block_ta == .Justify || block_ta == .Right);
+        li = 0;
+        while (li < leaf_count) : (li += 1) {
+            if (!leaves[li].placed) continue;
+            const lf = leaves[li];
+            const lw = if (lf.line_w > 0.0) lf.line_w else base_lw;
+            const start_lx = if (is_vrl)
+                (b_cb.x + b_cb.width - @as(f32, @floatFromInt(lf.start_line + 1)) * lw)
+            else
+                (b_cb.x + @as(f32, @floatFromInt(lf.start_line)) * lw);
+            const end_lx = if (is_vrl)
+                (b_cb.x + b_cb.width - @as(f32, @floatFromInt(lf.end_line + 1)) * lw)
+            else
+                (b_cb.x + @as(f32, @floatFromInt(lf.end_line)) * lw);
+
+            let leaf_rect = LayoutRect{ x: start_lx, y: b_cb.y, width: lw, height: 0.0 };
+            let f_frag = leaf_rect;
+            let l_frag = leaf_rect;
+
+            if (!lf.is_multiline) {
+                const used_l = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
+                const dy_align: f32 = if (align_bottom) @max(0.0, avail_inline - used_l) else 0.0;
+                leaf_rect = LayoutRect{
+                    x: start_lx,
+                    y: b_cb.y + lf.start_inline + dy_align,
+                    width: lw,
+                    height: @max(0.0, lf.end_inline - lf.start_inline),
+                };
+                f_frag = leaf_rect;
+                l_frag = leaf_rect;
+            } else {
+                const span_lines = @as(f32, @floatFromInt(lf.end_line - lf.start_line + 1));
+                leaf_rect = LayoutRect{
+                    x: if (is_vrl) end_lx else start_lx,
+                    y: b_cb.y,
+                    width: span_lines * lw,
+                    height: avail_inline,
+                };
+                f_frag = LayoutRect{
+                    x: start_lx,
+                    y: b_cb.y + lf.start_inline,
+                    width: lw,
+                    height: @max(0.0, lf.first_inline_end - lf.start_inline),
+                };
+                l_frag = LayoutRect{
+                    x: end_lx,
+                    y: b_cb.y,
+                    width: lw,
+                    height: @max(0.0, lf.last_inline_end),
+                };
+            }
+
+            {
+                let lb = *layout_tree.boxes.items[@as(usize, lf.box_id)];
+                lb.border_box = leaf_rect;
+                lb.padding_box = leaf_rect;
+                lb.content_box = leaf_rect;
+            }
+
+            let anc_idx = lf.parent_inline_idx;
+            let aguard: u32 = 0;
+            while (anc_idx >= 0 && @as(usize, @intCast(anc_idx)) < inline_count && aguard < 64) : (aguard += 1) {
+                const ai: usize = @intCast(anc_idx);
+                if (!inlines[ai].has_frag) {
+                    inlines[ai].has_frag = true;
+                    inlines[ai].first_line = lf.start_line;
+                    inlines[ai].last_line = lf.end_line;
+                    inlines[ai].first_frag = f_frag;
+                    inlines[ai].last_frag = l_frag;
+                    inlines[ai].min_x = leaf_rect.x;
+                    inlines[ai].min_y = leaf_rect.y;
+                    inlines[ai].max_r = leaf_rect.right();
+                    inlines[ai].max_b = leaf_rect.bottom();
+                } else {
+                    if (lf.start_line < inlines[ai].first_line) {
+                        inlines[ai].first_line = lf.start_line;
+                        inlines[ai].first_frag = f_frag;
+                    } else if (lf.start_line == inlines[ai].first_line) {
+                        inlines[ai].first_frag = td_vifcUnionRect(inlines[ai].first_frag, f_frag);
+                    }
+                    if (lf.end_line > inlines[ai].last_line) {
+                        inlines[ai].last_line = lf.end_line;
+                        inlines[ai].last_frag = l_frag;
+                    } else if (lf.end_line == inlines[ai].last_line) {
+                        inlines[ai].last_frag = td_vifcUnionRect(inlines[ai].last_frag, l_frag);
+                    }
+                    if (leaf_rect.x < inlines[ai].min_x) inlines[ai].min_x = leaf_rect.x;
+                    if (leaf_rect.y < inlines[ai].min_y) inlines[ai].min_y = leaf_rect.y;
+                    if (leaf_rect.right() > inlines[ai].max_r) inlines[ai].max_r = leaf_rect.right();
+                    if (leaf_rect.bottom() > inlines[ai].max_b) inlines[ai].max_b = leaf_rect.bottom();
+                }
+                anc_idx = inlines[ai].parent_inline_idx;
+            }
+        }
+
+        let ii: usize = 0;
+        while (ii < inline_count) : (ii += 1) {
+            if (!inlines[ii].has_frag) continue;
+            const span = inlines[ii];
+            const ib_rect = LayoutRect{
+                x: span.min_x,
+                y: span.min_y,
+                width: @max(0.0, span.max_r - span.min_x),
+                height: @max(0.0, span.max_b - span.min_y),
+            };
+            {
+                let ib = *layout_tree.boxes.items[@as(usize, span.box_id)];
+                ib.border_box = ib_rect;
+                ib.padding_box = ib_rect;
+                ib.content_box = ib_rect;
+            }
+            if (span.is_rel_cb) {
+                const inl_pad = layout_tree.boxes.items[@as(usize, span.box_id)].padding;
+                const cb_rect = td_computeInlineCbRect(
+                    span.first_frag,
+                    span.last_frag,
+                    inl_pad.left,
+                    inl_pad.right,
+                    inl_pad.top,
+                    inl_pad.bottom,
+                    block_is_rtl,
+                    true,
+                );
+                td_vifcRepositionAbsDescendants(ctx, layout_tree, span.box_id, cb_rect, 0);
+            }
+        }
+    }
+}
+
 /// Step 4a2: Positions in-flow children of multi-column containers across column fragmentainers,
 /// honoring `break-inside: avoid` and column-break margin truncation (CSS Break 3).
 fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
@@ -14360,6 +14973,11 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                     && @as(usize, c_box.dom_node) < ctx.grid_placements.len
                     && ctx.grid_placements[@as(usize, c_box.dom_node)].break_inside_avoid);
 
+                if (cur_pos >= col_block - 0.001) {
+                    col_idx += 1;
+                    cur_pos = 0.0;
+                }
+
                 if (c_m_start > 0.0 && (cur_pos > 0.001 || col_idx == 0)) {
                     cur_pos += c_m_start;
                     if (cur_pos >= col_block - 0.001) {
@@ -14389,6 +15007,10 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                     const first_cap = @max(0.0, col_block - cur_pos);
                     if (c_block <= first_cap + 0.001) {
                         cur_pos += c_block;
+                        if (cur_pos >= col_block - 0.001) {
+                            col_idx += 1;
+                            cur_pos = 0.0;
+                        }
                     } else if (avoid_inside) {
                         // Monolithic break-inside:avoid box overflowing a column stays
                         // in this column; the next sibling begins at the next column.
@@ -14402,7 +15024,12 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
                             rem -= col_block;
                             col_idx += 1;
                         }
-                        cur_pos = rem;
+                        if (rem >= col_block - 0.001) {
+                            col_idx += 1;
+                            cur_pos = 0.0;
+                        } else {
+                            cur_pos = rem;
+                        }
                     }
                 }
 
@@ -15337,7 +15964,7 @@ fn td_resolveFragmentedInlineAbspos(
                     const dx = new_x - old_bb.x;
                     const dy = new_y - old_bb.y;
                     if (@abs(dw) > 0.01 || @abs(dh) > 0.01) {
-                        const mb = &layout_tree.boxes.items[@as(usize, cid)];
+                        let mb = *layout_tree.boxes.items[@as(usize, cid)];
                         mb.border_box.width = @max(0.0, mb.border_box.width + dw);
                         mb.border_box.height = @max(0.0, mb.border_box.height + dh);
                         mb.padding_box.width = @max(0.0, mb.padding_box.width + dw);
@@ -17568,6 +18195,10 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
 
     // Step 4a: Position CSS Ruby annotation boxes (`<rt>` / `<rtc>`) and expand enclosing blocks.
     td_layoutRubyBoxes(&ctx, &layout_tree);
+
+    // Step 4a1: Flow multi-line vertical IFC containers (with nested inline elements) across lines
+    // and recompute fragmented inline containing blocks for abspos descendants.
+    td_layoutVerticalMultiLineIfc(&ctx, &layout_tree);
 
     // Step 4a2: Position CSS Multi-column container children across columns (with `break-inside: avoid`).
     if (ctx.multicol_boxes.items.len > 0) {

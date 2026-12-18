@@ -9350,21 +9350,100 @@ fn paintNodeRecursive(
                 round_clip: defer_rc,
             }) catch {};
         } else if (is_pos || participates_z) {
-            active_auto.append(canvas.allocator, DeferredPaintItem {
-                node_id: child,
-                z_index: child_z,
-                clip: child_clip,
-                abs_clip: child_abs_clip,
-                scroll_dx: child_scroll_dx,
-                scroll_dy: child_scroll_dy,
-                abs_scroll_dx: child_abs_scroll_dx,
-                abs_scroll_dy: child_abs_scroll_dy,
-                group_opacity: eff_op,
-                skip_inline_text: child_skip_inline,
-                skip_bg_node_id: skip_bg_node_id,
-                parent_is_flex_or_grid: is_flex_or_grid_parent,
-                round_clip: defer_rc,
-            }) catch {};
+            let deferred_mc_slices = false;
+            if (is_multicol_parent
+                && !participates_z
+                && !child_is_sc
+                && mc_col_block > 0.0
+                && mc_col_inline > 0.0
+                && @as(usize, child) < rects.len
+                && @as(usize, child) < styles.len
+                && (styles[@as(usize, child)].position == CssPosition.Relative || styles[@as(usize, child)].position == CssPosition.Sticky))
+            {
+                const cr_raw = rects[@as(usize, child)];
+                const cr_x = cr_raw.x - child_scroll_dx;
+                const cr_y = cr_raw.y - child_scroll_dy;
+                const c_block = if (mc_is_vert) cr_raw.width else cr_raw.height;
+                const start_pos = if (mc_is_vert) (
+                    if (mc_is_vrl) ((mc_cx + mc_cw) - (cr_x + cr_raw.width)) else (cr_x - mc_cx)
+                ) else (cr_y - mc_cy);
+                if (c_block > 0.0 && start_pos >= -0.5 && start_pos + c_block > mc_col_block + 0.5) {
+                    const start_col_f: f32 = if (mc_col_stride > 0.0) (
+                        if (mc_is_vert)
+                            @floor((cr_y - mc_cy + 0.5) / mc_col_stride)
+                        else
+                            @floor((cr_x - mc_cx + 0.5) / mc_col_stride)
+                    ) else 0.0;
+                    const eff_start_pos: f32 = @max(0.0, start_pos);
+                    let consumed: f32 = 0.0;
+                    let s_idx: u32 = 0;
+                    while (consumed < c_block - 0.01 && s_idx < 64) : (s_idx += 1) {
+                        const s_f = @as(f32, @floatFromInt(s_idx));
+                        const cur_col_f = start_col_f + s_f;
+                        const slice_cap = if (s_idx == 0) @max(0.0, mc_col_block - eff_start_pos) else mc_col_block;
+                        const slice_len = @min(c_block - consumed, slice_cap);
+                        if (slice_len <= 0.001) {
+                            if (s_idx == 0) continue else break;
+                        }
+                        const col_rect = if (mc_is_vert) Rect{
+                            x: mc_cx,
+                            y: mc_cy + cur_col_f * mc_col_stride,
+                            width: mc_col_block,
+                            height: mc_col_inline,
+                            visible: true,
+                        } else Rect{
+                            x: mc_cx + cur_col_f * mc_col_stride,
+                            y: mc_cy,
+                            width: mc_col_inline,
+                            height: mc_col_block,
+                            visible: true,
+                        };
+                        const col_clip_raw = ClipRect.fromRect(col_rect);
+                        let slice_clip: ClipRect? = col_clip_raw;
+                        if (cc := child_clip) {
+                            slice_clip = cc.intersect(col_clip_raw);
+                        }
+                        const tx: f32 = if (s_idx == 0) 0.0 else if (mc_is_vert) (
+                            if (mc_is_vrl) (eff_start_pos + consumed) else -(eff_start_pos + consumed)
+                        ) else (s_f * mc_col_stride);
+                        const ty: f32 = if (s_idx == 0) 0.0 else if (mc_is_vert) (s_f * mc_col_stride) else -(eff_start_pos + consumed);
+                        active_auto.append(canvas.allocator, DeferredPaintItem {
+                            node_id: child,
+                            z_index: child_z,
+                            clip: slice_clip,
+                            abs_clip: child_abs_clip,
+                            scroll_dx: child_scroll_dx - tx,
+                            scroll_dy: child_scroll_dy - ty,
+                            abs_scroll_dx: child_abs_scroll_dx,
+                            abs_scroll_dy: child_abs_scroll_dy,
+                            group_opacity: eff_op,
+                            skip_inline_text: child_skip_inline,
+                            skip_bg_node_id: skip_bg_node_id,
+                            parent_is_flex_or_grid: is_flex_or_grid_parent,
+                            round_clip: defer_rc,
+                        }) catch {};
+                        consumed += slice_len;
+                    }
+                    deferred_mc_slices = true;
+                }
+            }
+            if (!deferred_mc_slices) {
+                active_auto.append(canvas.allocator, DeferredPaintItem {
+                    node_id: child,
+                    z_index: child_z,
+                    clip: child_clip,
+                    abs_clip: child_abs_clip,
+                    scroll_dx: child_scroll_dx,
+                    scroll_dy: child_scroll_dy,
+                    abs_scroll_dx: child_abs_scroll_dx,
+                    abs_scroll_dy: child_abs_scroll_dy,
+                    group_opacity: eff_op,
+                    skip_inline_text: child_skip_inline,
+                    skip_bg_node_id: skip_bg_node_id,
+                    parent_is_flex_or_grid: is_flex_or_grid_parent,
+                    round_clip: defer_rc,
+                }) catch {};
+            }
         } else if (child_is_sc) {
             paintNodeRecursive(canvas, doc, styles, rects, child, vw, vh, opts, child_clip, child_abs_clip, child_scroll_dx, child_scroll_dy, child_abs_scroll_dx, child_abs_scroll_dy, eff_op, child_skip_inline, skip_bg_node_id, true, null, null, false);
         } else {
