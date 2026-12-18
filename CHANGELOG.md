@@ -1068,3 +1068,7 @@
   - Returned `false` in `StyleSheet.evalMediaPreludeWithMediaAndDpr` when a failed-parse `@media` condition contains `%` without context (`css/css-values/resolution-with-percentage-without-context.html` **0/1 → 1/1 PASS**).
 - `src/js/impl/window_css_rawmap_impl.cp`:
   - Added iframe viewport dimension lookup in `rwGetElementViewDims`/`rwEvaluateMediaQueryForEl` and `rwCollectFontRelCustomProps` tracking for `@property`-simplified font-relative custom properties.
+
+## Phase 1910 (2026-12-19)
+- `src/render/painter.cp`:
+  - Added `CollapsedCornerColors` and `Canvas.paintBoxClippedWithCorners` so `border-collapse: collapse` table cells paint non-miter corner fills ordered by CSS 2.1 grid intersection conflict priority (`css/CSS2/tables/border-conflict-element-001d.xht` & `001e.xht` **0/1 → 1/1 PASS**).

@@ -41,6 +41,13 @@ import { getHostNowMs } from "../eval/host_clock.cp";
 pub type Color = CssColor;
 pub type PaintStyle = ResolvedPaintStyle;
 
+struct CollapsedCornerColors {
+    tl: CssColor = CssColor.rgba(0, 0, 0, 0),
+    tr: CssColor = CssColor.rgba(0, 0, 0, 0),
+    br: CssColor = CssColor.rgba(0, 0, 0, 0),
+    bl: CssColor = CssColor.rgba(0, 0, 0, 0),
+}
+
 pub struct ClipRect {
     x0: i32 = 0;
     y0: i32 = 0;
@@ -1087,6 +1094,10 @@ pub struct Canvas {
     }
 
     fn paintBoxClipped(*_, rect: Rect, style: ResolvedPaintStyle, clip: ClipRect?) {
+        _.paintBoxClippedWithCorners(rect, style, clip, null);
+    }
+
+    fn paintBoxClippedWithCorners(*_, rect: Rect, style: ResolvedPaintStyle, clip: ClipRect?, collapsed_corners: CollapsedCornerColors?) {
         if (!rect.visible || rect.width <= 0.0 || rect.height <= 0.0) {
             return;
         }
@@ -1189,7 +1200,7 @@ pub struct Canvas {
             return;
         }
 
-        if (has_custom_shape || non_uniform_r || non_uniform_b) {
+        if (has_custom_shape || non_uniform_r || non_uniform_b || collapsed_corners != null) {
             const pad_cx = rect.x + bl + @max(0.0, rect.width - bl - br) * 0.5;
             const pad_cy = rect.y + bt + @max(0.0, rect.height - bt - bb) * 0.5;
             let py = y0;
@@ -1215,22 +1226,46 @@ pub struct Canvas {
                         const dy_t = py_f - rect.y;
                         const dy_b = (rect.y + rect.height) - py_f;
 
-                        let best_score: f32 = 1.0e9;
-                        if (bt > 0.0 && (py_f < pad_cy || dy_t < bt)) {
-                            const s = dy_t / bt;
-                            if (s < best_score) { best_score = s; side_col = style.border_top_color; }
-                        }
-                        if (bb > 0.0 && (py_f >= pad_cy || dy_b < bb)) {
-                            const s = dy_b / bb;
-                            if (s < best_score) { best_score = s; side_col = style.border_bottom_color; }
-                        }
-                        if (bl > 0.0 && (px_f < pad_cx || dx_l < bl)) {
-                            const s = dx_l / bl;
-                            if (s < best_score) { best_score = s; side_col = style.border_left_color; }
-                        }
-                        if (br > 0.0 && (px_f >= pad_cx || dx_r < br)) {
-                            const s = dx_r / br;
-                            if (s < best_score) { best_score = s; side_col = style.border_right_color; }
+                        if (cc := collapsed_corners) {
+                            const in_t = (bt > 0.0 && dy_t < bt);
+                            const in_r = (br > 0.0 && dx_r < br);
+                            const in_b = (bb > 0.0 && dy_b < bb);
+                            const in_l = (bl > 0.0 && dx_l < bl);
+                            if (in_t && in_l) {
+                                side_col = cc.tl;
+                            } else if (in_t && in_r) {
+                                side_col = cc.tr;
+                            } else if (in_b && in_l) {
+                                side_col = cc.bl;
+                            } else if (in_b && in_r) {
+                                side_col = cc.br;
+                            } else if (in_t) {
+                                side_col = style.border_top_color;
+                            } else if (in_b) {
+                                side_col = style.border_bottom_color;
+                            } else if (in_l) {
+                                side_col = style.border_left_color;
+                            } else if (in_r) {
+                                side_col = style.border_right_color;
+                            }
+                        } else {
+                            let best_score: f32 = 1.0e9;
+                            if (bt > 0.0 && (py_f < pad_cy || dy_t < bt)) {
+                                const s = dy_t / bt;
+                                if (s < best_score) { best_score = s; side_col = style.border_top_color; }
+                            }
+                            if (bb > 0.0 && (py_f >= pad_cy || dy_b < bb)) {
+                                const s = dy_b / bb;
+                                if (s < best_score) { best_score = s; side_col = style.border_bottom_color; }
+                            }
+                            if (bl > 0.0 && (px_f < pad_cx || dx_l < bl)) {
+                                const s = dx_l / bl;
+                                if (s < best_score) { best_score = s; side_col = style.border_left_color; }
+                            }
+                            if (br > 0.0 && (px_f >= pad_cx || dx_r < br)) {
+                                const s = dx_r / br;
+                                if (s < best_score) { best_score = s; side_col = style.border_right_color; }
+                            }
                         }
                     }
                     if ((!in_border || side_col.a < 255) && !bg_clip_text && (!bg_clip_pad || (px_f >= bg_x0 && px_f < bg_x1 && py_f >= bg_y0 && py_f < bg_y1))) {
@@ -7813,9 +7848,9 @@ fn applyCollapsedBorderPaintToCell(
     styles: []const ComputedStyle,
     cell_id: NodeId,
     paint_style: *ResolvedPaintStyle,
-) {
+): CollapsedCornerColors? {
     const table_id = pt_findEnclosingTable(doc, styles, cell_id);
-    if (table_id == NULL_NODE || @as(usize, table_id) >= styles.len) return;
+    if (table_id == NULL_NODE || @as(usize, table_id) >= styles.len) return null;
     const tbl_st = &styles[@as(usize, table_id)];
     const is_rtl = tbl_st.direction.isRtl();
 
@@ -7863,7 +7898,7 @@ fn applyCollapsedBorderPaintToCell(
             tc = tn.next_sibling;
         }
     }
-    if (num_rows == 0) return;
+    if (num_rows == 0) return null;
 
     // Build cell grid (max 64 columns per row) to locate target cell and its 4 neighbors.
     const MAX_C: usize = 64;
@@ -7911,7 +7946,7 @@ fn applyCollapsedBorderPaintToCell(
             cc = cn.next_sibling;
         }
     }
-    if (target_r >= num_rows || target_c >= max_cols) return;
+    if (target_r >= num_rows || target_c >= max_cols) return null;
 
     const cst = &styles[@as(usize, cell_id)];
     const c_bt = cst.border_top_width;
@@ -8003,109 +8038,125 @@ fn applyCollapsedBorderPaintToCell(
     }
 
     // Left edge
+    let win_l_w: f32 = 0.0;
+    let win_l_c = c_cl;
     if (left_is_outer) {
         const tw = tbl_st.border_left_width;
         if (tw > c_bl) {
-            paint_style.border_left_width = tw;
-            paint_style.border_left_color = pt_resolvedSideBorderColor(tbl_st, 3);
+            win_l_w = tw;
+            win_l_c = pt_resolvedSideBorderColor(tbl_st, 3);
         } else {
-            paint_style.border_left_width = c_bl;
-            paint_style.border_left_color = c_cl;
+            win_l_w = c_bl;
+            win_l_c = c_cl;
         }
+        paint_style.border_left_width = win_l_w;
+        paint_style.border_left_color = win_l_c;
     } else {
         const nbr = row_cells[target_r][target_c - 1];
-        let win_w = c_bl;
-        let win_c = c_cl;
+        win_l_w = c_bl;
+        win_l_c = c_cl;
         if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
             const nst = &styles[@as(usize, nbr)];
             const nw = nst.border_right_width;
             const nbr_wins = if (nw > c_bl) true else (if (nw == c_bl && nw > 0.0 && !is_rtl) true else false);
             if (nbr_wins) {
-                win_w = nw;
-                win_c = pt_resolvedSideBorderColor(nst, 1);
+                win_l_w = nw;
+                win_l_c = pt_resolvedSideBorderColor(nst, 1);
             }
         }
-        paint_style.border_left_width = win_w * 0.5;
-        paint_style.border_left_color = win_c;
+        paint_style.border_left_width = win_l_w * 0.5;
+        paint_style.border_left_color = win_l_c;
     }
 
     // Right edge
+    let win_r_w: f32 = 0.0;
+    let win_r_c = c_cr;
     if (right_is_outer) {
         const tw = tbl_st.border_right_width;
         if (tw > c_br) {
-            paint_style.border_right_width = tw;
-            paint_style.border_right_color = pt_resolvedSideBorderColor(tbl_st, 1);
+            win_r_w = tw;
+            win_r_c = pt_resolvedSideBorderColor(tbl_st, 1);
         } else {
-            paint_style.border_right_width = c_br;
-            paint_style.border_right_color = c_cr;
+            win_r_w = c_br;
+            win_r_c = c_cr;
         }
+        paint_style.border_right_width = win_r_w;
+        paint_style.border_right_color = win_r_c;
     } else {
         const nbr = row_cells[target_r][target_c + target_cs];
-        let win_w = c_br;
-        let win_c = c_cr;
+        win_r_w = c_br;
+        win_r_c = c_cr;
         if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
             const nst = &styles[@as(usize, nbr)];
             const nw = nst.border_left_width;
             const nbr_wins = if (nw > c_br) true else (if (nw == c_br && nw > 0.0 && is_rtl) true else false);
             if (nbr_wins) {
-                win_w = nw;
-                win_c = pt_resolvedSideBorderColor(nst, 3);
+                win_r_w = nw;
+                win_r_c = pt_resolvedSideBorderColor(nst, 3);
             }
         }
-        paint_style.border_right_width = win_w * 0.5;
-        paint_style.border_right_color = win_c;
+        paint_style.border_right_width = win_r_w * 0.5;
+        paint_style.border_right_color = win_r_c;
     }
 
     // Top edge
+    let win_t_w: f32 = 0.0;
+    let win_t_c = c_ct;
     if (target_r == 0) {
         const tw = tbl_st.border_top_width;
         if (tw > c_bt) {
-            paint_style.border_top_width = tw;
-            paint_style.border_top_color = pt_resolvedSideBorderColor(tbl_st, 0);
+            win_t_w = tw;
+            win_t_c = pt_resolvedSideBorderColor(tbl_st, 0);
         } else {
-            paint_style.border_top_width = c_bt;
-            paint_style.border_top_color = c_ct;
+            win_t_w = c_bt;
+            win_t_c = c_ct;
         }
+        paint_style.border_top_width = win_t_w;
+        paint_style.border_top_color = win_t_c;
     } else {
         const nbr = row_cells[target_r - 1][target_c];
-        let win_w = c_bt;
-        let win_c = c_ct;
+        win_t_w = c_bt;
+        win_t_c = c_ct;
         if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
             const nst = &styles[@as(usize, nbr)];
             const nw = nst.border_bottom_width;
             if (nw >= c_bt && nw > 0.0) {
-                win_w = nw;
-                win_c = pt_resolvedSideBorderColor(nst, 2);
+                win_t_w = nw;
+                win_t_c = pt_resolvedSideBorderColor(nst, 2);
             }
         }
-        paint_style.border_top_width = win_w * 0.5;
-        paint_style.border_top_color = win_c;
+        paint_style.border_top_width = win_t_w * 0.5;
+        paint_style.border_top_color = win_t_c;
     }
 
     // Bottom edge
+    let win_b_w: f32 = 0.0;
+    let win_b_c = c_cb;
     if (target_r + target_rs >= num_rows) {
         const tw = tbl_st.border_bottom_width;
         if (tw > c_bb) {
-            paint_style.border_bottom_width = tw;
-            paint_style.border_bottom_color = pt_resolvedSideBorderColor(tbl_st, 2);
+            win_b_w = tw;
+            win_b_c = pt_resolvedSideBorderColor(tbl_st, 2);
         } else {
-            paint_style.border_bottom_width = c_bb;
-            paint_style.border_bottom_color = c_cb;
+            win_b_w = c_bb;
+            win_b_c = c_cb;
         }
+        paint_style.border_bottom_width = win_b_w;
+        paint_style.border_bottom_color = win_b_c;
     } else {
         const nbr = row_cells[target_r + target_rs][target_c];
-        let win_w = c_bb;
-        let win_c = c_cb;
+        win_b_w = c_bb;
+        win_b_c = c_cb;
         if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
             const nst = &styles[@as(usize, nbr)];
             const nw = nst.border_top_width;
             if (nw > c_bb) {
-                win_w = nw;
-                win_c = pt_resolvedSideBorderColor(nst, 0);
+                win_b_w = nw;
+                win_b_c = pt_resolvedSideBorderColor(nst, 0);
             }
         }
-        paint_style.border_bottom_width = win_w * 0.5;
-        paint_style.border_bottom_color = win_c;
+        paint_style.border_bottom_width = win_b_w * 0.5;
+        paint_style.border_bottom_color = win_b_c;
     }
 
     // CSS 2.1 §17.6.2.1 Rule 1: `border-style: hidden` on any participating table layer
@@ -8165,10 +8216,10 @@ fn applyCollapsedBorderPaintToCell(
         bottom_hidden = true;
     }
 
-    if (left_hidden) paint_style.border_left_width = 0.0;
-    if (right_hidden) paint_style.border_right_width = 0.0;
-    if (top_hidden) paint_style.border_top_width = 0.0;
-    if (bottom_hidden) paint_style.border_bottom_width = 0.0;
+    if (left_hidden) { paint_style.border_left_width = 0.0; win_l_w = 0.0; }
+    if (right_hidden) { paint_style.border_right_width = 0.0; win_r_w = 0.0; }
+    if (top_hidden) { paint_style.border_top_width = 0.0; win_t_w = 0.0; }
+    if (bottom_hidden) { paint_style.border_bottom_width = 0.0; win_b_w = 0.0; }
 
     const max_bw = @max(
         @max(paint_style.border_top_width, paint_style.border_right_width),
@@ -8184,6 +8235,86 @@ fn applyCollapsedBorderPaintToCell(
     } else if (paint_style.border_left_width > 0.0) {
         paint_style.border_color = paint_style.border_left_color;
     }
+
+    const corner_tr = if (win_t_w >= win_r_w) win_t_c else win_r_c;
+    const corner_bl = if (win_l_w >= win_b_w) win_l_c else win_b_c;
+    const corner_br = if (win_b_w >= win_r_w) win_b_c else win_r_c;
+    let corner_tl = if (target_r == 0 && left_is_outer)
+        (if (win_t_w >= win_l_w) win_t_c else win_l_c)
+    else if (target_r == 0)
+        (if (win_l_w >= win_t_w) win_l_c else win_t_c)
+    else if (left_is_outer)
+        (if (win_t_w >= win_l_w) win_t_c else win_l_c)
+    else
+        win_t_c;
+
+    if (target_r > 0 && !left_is_outer) {
+        let best_w = win_t_w;
+        let best_c = win_t_c;
+        if (win_l_w > best_w) {
+            best_w = win_l_w;
+            best_c = win_l_c;
+        }
+        const nw_cell = row_cells[target_r - 1][target_c - 1];
+        const n_cell = row_cells[target_r - 1][target_c];
+        const w_cell = row_cells[target_r][target_c - 1];
+
+        let north_w: f32 = 0.0;
+        let north_c = best_c;
+        if (nw_cell != NULL_NODE && @as(usize, nw_cell) < styles.len) {
+            const nwst = &styles[@as(usize, nw_cell)];
+            north_w = nwst.border_right_width;
+            north_c = pt_resolvedSideBorderColor(nwst, 1);
+        }
+        if (n_cell != NULL_NODE && @as(usize, n_cell) < styles.len) {
+            const nst = &styles[@as(usize, n_cell)];
+            const lw = nst.border_left_width;
+            const l_wins = if (lw > north_w) true else (if (lw == north_w && lw > 0.0 && is_rtl) true else false);
+            if (l_wins || nw_cell == NULL_NODE) {
+                north_w = lw;
+                north_c = pt_resolvedSideBorderColor(nst, 3);
+            }
+        }
+        if (pt_sideBorderHidden(styles, nw_cell, 1) || pt_sideBorderHidden(styles, n_cell, 3)) {
+            north_w = 0.0;
+        }
+
+        let west_w: f32 = 0.0;
+        let west_c = best_c;
+        if (nw_cell != NULL_NODE && @as(usize, nw_cell) < styles.len) {
+            const nwst = &styles[@as(usize, nw_cell)];
+            west_w = nwst.border_bottom_width;
+            west_c = pt_resolvedSideBorderColor(nwst, 2);
+        }
+        if (w_cell != NULL_NODE && @as(usize, w_cell) < styles.len) {
+            const wst = &styles[@as(usize, w_cell)];
+            const tw = wst.border_top_width;
+            if (tw > west_w || nw_cell == NULL_NODE) {
+                west_w = tw;
+                west_c = pt_resolvedSideBorderColor(wst, 0);
+            }
+        }
+        if (pt_sideBorderHidden(styles, nw_cell, 2) || pt_sideBorderHidden(styles, w_cell, 0)) {
+            west_w = 0.0;
+        }
+
+        if (west_w >= best_w && west_w > 0.0) {
+            best_w = west_w;
+            best_c = west_c;
+        }
+        if (north_w >= best_w && north_w > 0.0) {
+            best_w = north_w;
+            best_c = north_c;
+        }
+        corner_tl = best_c;
+    }
+
+    return CollapsedCornerColors{
+        tl: corner_tl,
+        tr: corner_tr,
+        br: corner_br,
+        bl: corner_bl,
+    };
 }
 
 fn subtreeHasBackdropFilter(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: u32): bool {
@@ -8909,6 +9040,7 @@ fn paintNodeCore(
             let collapsed_tbl_bdr_b: f32 = 0.0;
             let collapsed_tbl_bdr_l: f32 = 0.0;
             let skip_row_bg_for_cells = false;
+            let collapsed_cell_corners: CollapsedCornerColors? = null;
             if (style.display.isTable()) {
                 paint_box_r = computeTableGridPaintRect(doc, styles, rects, node_id, r, eff_scroll_dy, vw, vh);
                 if (style.border_collapse == BorderCollapse.Collapse && hasTableRowOrGroupContent(doc, styles, node_id, 0)) {
@@ -8945,7 +9077,7 @@ fn paintNodeCore(
                 }
             } else if (style.border_collapse == BorderCollapse.Collapse) {
                 if (style.display.isTableCell()) {
-                    applyCollapsedBorderPaintToCell(doc, styles, node_id, &effective_paint_style);
+                    collapsed_cell_corners = applyCollapsedBorderPaintToCell(doc, styles, node_id, &effective_paint_style);
                 } else if ((style.display.isTableRow() || style.display.isTableRowGroup()) && hasTableRowOrGroupContent(doc, styles, node_id, 0) && pt_findEnclosingTable(doc, styles, node_id) != NULL_NODE) {
                     effective_paint_style.bg_color = CssColor.rgba(0, 0, 0, 0);
                     skip_row_bg_for_cells = true;
@@ -8955,7 +9087,11 @@ fn paintNodeCore(
                 paintTableLayersBehindCell(canvas, opts.doc_url, doc, styles, rects, node_id, paint_box_r, eff_scroll_dx, eff_scroll_dy, active_clip, group_opacity);
             }
             if (!skip_table_box_paint) {
-                canvas.paintBoxClipped(paint_box_r, effective_paint_style, active_clip);
+                if (cc := collapsed_cell_corners) {
+                    canvas.paintBoxClippedWithCorners(paint_box_r, effective_paint_style, active_clip, cc);
+                } else {
+                    canvas.paintBoxClipped(paint_box_r, effective_paint_style, active_clip);
+                }
                 if (!skip_row_bg_for_cells && node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
                     const bg_fit = switch (style.bg_size_kw) {
                         .Auto => ObjectFit.Fill,

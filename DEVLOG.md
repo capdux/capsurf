@@ -909,3 +909,9 @@
   - `src/css/cascade.cp`：`evalMediaPreludeWithMediaAndDpr` 对含 `%` 的解析失败媒体查询直接返回 `false`（`resolution-with-percentage-without-context.html` **1/1 PASS**）。
   - `src/js/impl/window_css_rawmap_impl.cp`：补充 `iframe` 视口维度实时读取与 `rwCollectFontRelCustomProps` 收集。
 - **验证**：6/6 核心冒烟 PASS，0 回归；`stats.db` 升至 **`11,085 / 11,795 = 94.0%`（`FAIL = 710`，Subtests PASS `1,652,858`）**。
+
+### Phase 1910 (2026-12-19)
+- **目标**：修复 `border-collapse: collapse` 单元格边框交界与 4 向网格交叉点斜接错色缺陷。
+- **关键修复**：
+  - `src/render/painter.cp`：新增 `CollapsedCornerColors` 与 `Canvas.paintBoxClippedWithCorners`，按合并边框网格交汇优先级计算并绘制四角矩形色块，消除对角斜接三角色块偏差（`border-conflict-element-001d.xht` & `001e.xht` **1/1 PASS**）。
+- **验证**：11/11 全绿（1.28s），0 回归；`stats.db` 升至 **`11,087 / 11,795 = 94.0%`（`FAIL = 708`，Subtests PASS `1,652,860`）**。
