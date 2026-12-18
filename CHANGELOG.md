@@ -622,3 +622,10 @@
   - Enabled multicol column-slice painting for in-flow `position: relative`/`sticky` children without stacking context in `paintNodeRecursive`.
   - `/css/css-position/multicol/`: **0/8 → 8/8 = 100% DIRECTORY SLAM!**
   - `/css/css-position/multicol/static-position/`: **0/8 → 2/8 (+2 PASS)** (`vlr-ltr-ltr-in-multicol`, `vrl-ltr-ltr-in-multicol`).
+
+## Phase 1845 (2026-12-18) — **92.59% (`10,921 / 11,795`, `FAIL = 874`, `+16 PASS / +15 net`, 0 new reg)**
+- `src/layout/taffy_driver.cp`:
+  - Forced `style.direction = .Ltr` on vertical writing-mode Flex lowering (IFC & BFC) so horizontal block axis is not RTL-mirrored (`/css/css-position/multicol/static-position/` **2/8 → 8/8 = 100% DIRECTORY SLAM! +6 PASS**).
+  - Added `td_layoutPagedRowFlexboxes` (skipping nested flex containers to preserve `082a..d-print`) for `@page` horizontal row-flex pagination (`/css/css-break/flexbox/` **34/39 → 38/39 = 97.4%, +4 PASS**).
+- `src/js/impl/events_core_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`:
+  - Completed `GlobalEventHandlers` on `Window`/`HTMLElement`/`Document`/`SVGElement`, `onpagereveal`/`onpageswap` window reflection on `HTMLBodyElement`/`HTMLFrameSetElement`, removed non-reflecting `onscrollend` from `isWindowBodyHandlerProp`, and skipped uncompiled getter invocation in scripting-disabled (`DOMParser`) documents (`/html/webappapis/scripting/events/` **4/10 → 8/10 net, +5 PASS** including 118+140+118 subtest suites; `/webmessaging/` **40/46 → 41/46, +1 PASS**).

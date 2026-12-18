@@ -3027,7 +3027,6 @@ fn isWindowBodyHandlerProp(prop_name: []const u8): bool {
         std.mem.eql(u8, prop_name, "onrejectionhandled") ||
         std.mem.eql(u8, prop_name, "onresize") ||
         std.mem.eql(u8, prop_name, "onscroll") ||
-        std.mem.eql(u8, prop_name, "onscrollend") ||
         std.mem.eql(u8, prop_name, "onstorage") ||
         std.mem.eql(u8, prop_name, "onunhandledrejection") ||
         std.mem.eql(u8, prop_name, "onunload");
@@ -3320,6 +3319,31 @@ fn invokePhaseEntry(
 
         const hyd_opt = getHydratedSetData(ctx, core, entry, true);
         const has_own = hasOwnPropStr(ctx, entry, prop_cptr);
+        let skip_uncompiled_getter = false;
+        if (!has_own) {
+            const owner_doc_chk = getPropStr(ctx, entry, "ownerDocument");
+            if (owner_doc_chk.tag == JS_TAG_OBJECT) {
+                const dv_chk = getPropStr(ctx, owner_doc_chk, "defaultView");
+                if (jsIsNull(dv_chk)) {
+                    const ga_chk = getPropStr(ctx, entry, "getAttribute");
+                    if (JS_IsFunction(ctx, ga_chk)) {
+                        const p_js_chk = newJsStr(ctx, prop_buf);
+                        let aargs_chk: [1]JSValue = [p_js_chk];
+                        const av_chk = unsafe { JS_Call(ctx, ga_chk, entry, 1, @ptrCast(&aargs_chk[0])) };
+                        JS_FreeValue(ctx, p_js_chk);
+                        if (!jsIsException(av_chk) && av_chk.tag == JS_TAG_STRING) {
+                            skip_uncompiled_getter = true;
+                        } else if (jsIsException(av_chk)) {
+                            clearPendingException(ctx);
+                        }
+                        JS_FreeValue(ctx, av_chk);
+                    }
+                    JS_FreeValue(ctx, ga_chk);
+                }
+                JS_FreeValue(ctx, dv_chk);
+            }
+            JS_FreeValue(ctx, owner_doc_chk);
+        }
         if (hyd_opt != null && !hasHydratedProp(hyd_opt.?, prop_buf)) {
             markHydratedProp(hyd_opt.?, prop_buf);
             const get_attr = getPropStr(ctx, entry, "getAttribute");
@@ -3371,9 +3395,9 @@ fn invokePhaseEntry(
                             JS_FreeValue(ctx, p_js);
                             if (!jsIsException(bav) && bav.tag == JS_TAG_STRING) {
                                 const cur_prop = getPropStr(ctx, entry, prop_cptr);
-                                const cur_undef = jsIsUndefined(cur_prop);
+                                const cur_nullish = jsIsNull(cur_prop) || jsIsUndefined(cur_prop);
                                 JS_FreeValue(ctx, cur_prop);
-                                if (cur_undef) {
+                                if (cur_nullish) {
                                     if (bstr := jsValToString(ctx, bav, alloc)) {
                                         if (bstr.len > 0) {
                                             const fn_val = compileContentHandlerFn(ctx, prop_buf, bstr);
@@ -3400,7 +3424,7 @@ fn invokePhaseEntry(
             JS_FreeValue(ctx, get_attr);
         }
 
-        const fn_val = getPropStr(ctx, entry, prop_cptr);
+        const fn_val = if (skip_uncompiled_getter) jsNull() else getPropStr(ctx, entry, prop_cptr);
         defer JS_FreeValue(ctx, fn_val);
         if (JS_IsFunction(ctx, fn_val) && !isEventImmediateStopped(ctx, ev_state, event)) {
             const err_ev_ctor = getPropStr(ctx, global, "ErrorEvent");

@@ -479,3 +479,10 @@
   - `src/render/painter.cp`：multicol 容器内非 stacking context 的 `position: relative`/`sticky` 直接子元素补齐多列切片绘制与 `DeferredPaintItem` 裁剪/平移。
   - 注：1844B（`editing_modelcontext_impl.cp`）因触发 5 个 `webmcp/declarative` `tool origin is opaque or invalid` 回归已干净回滚。
 - **验证**：132 文件回归门禁（`css-break`、`CSS2/bidi-text`、`css-multicol` 0 回归）；总计 **`+10 PASS -> 10,906 / 11,795 = 92.46%`（`FAIL = 889`，历史性突破 `10,900`！）**。
+
+### Phase 1845 (2026-12-18)
+- **目标**：全清 `/css/css-position/multicol/static-position/`（剩余 6 FAIL）+ `/css/css-break/flexbox/`（剩余 5 FAIL）+ `/html/webappapis/scripting/events/`（6 FAIL）。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：垂直写作模式 Flex lowering 强制 `style.direction = .Ltr`，一举全清 `static-position/` 6/6（`2/8 -> 8/8 = 100%`）；新增 `td_layoutPagedRowFlexboxes`（并跳过嵌套 flex 避免影响 `082a..d-print`），`/css/css-break/flexbox/` 推进至 `38/39 = 97.4%`（`+4`）。
+  - `src/js/impl/events_core_impl.cp` + `src/js/impl/window_tail_globals_impl.cp`：补全 `GlobalEventHandlers` 与 `body`/`frameset` 的 `onpagereveal`/`onpageswap` 转发、修正 `onscrollend` 非反射属性、跳过脚本禁用文档未编译内容事件处理器 getter（`/html/webappapis/scripting/events/` `+5 PASS`）。移除了会回归 17 个 `webmessaging/` 用例的 `postMessage` 覆写块，恢复 0 回归并额外 `+1 PASS`。
+- **验证**：164/164 全量扫描仅 1 条既有旧快照 `eventhandler-cancellation.html`（`ph=1625`）；总计 **`+16 PASS / +15 net -> 10,921 / 11,795 = 92.59%`（`FAIL = 874`）**。

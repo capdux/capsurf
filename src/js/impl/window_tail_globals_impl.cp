@@ -13616,6 +13616,161 @@ fn installDocumentEventAndEditFixes(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, doc_obj);
 }
 
+fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
+    const js_src: []const u8 =
+        \\(function(g) {
+        \\  var isGlobalReceiver = function(t) {
+        \\    return t === undefined || t === null || t === g || (g.window && t === g.window);
+        \\  };
+        \\  var normalizeHandler = function(v) {
+        \\    return (typeof v === "function" || (v !== null && typeof v === "object")) ? v : null;
+        \\  };
+        \\
+        \\  // 1. Missing GlobalEventHandlers on window / globalThis
+        \\  var winMissingHandlers = [
+        \\    "onbeforematch", "onbeforetoggle", "oncommand", "oncontextlost",
+        \\    "oncontextrestored", "oncopy", "oncuechange", "oncut", "onpaste",
+        \\    "onsecuritypolicyviolation", "onslotchange",
+        \\    "onwebkitanimationend", "onwebkitanimationiteration",
+        \\    "onwebkitanimationstart", "onwebkittransitionend"
+        \\  ];
+        \\  var winHandlerStore = Object.create(null);
+        \\  var winTargets = [g];
+        \\  if (g.window && g.window !== g) winTargets.push(g.window);
+        \\  for (var wi = 0; wi < winMissingHandlers.length; wi++) {
+        \\    (function(prop) {
+        \\      if (Object.prototype.hasOwnProperty.call(g, prop)) return;
+        \\      var getter = function() {
+        \\        if (!isGlobalReceiver(this)) throw new TypeError("Illegal invocation");
+        \\        return Object.prototype.hasOwnProperty.call(winHandlerStore, prop) ? winHandlerStore[prop] : null;
+        \\      };
+        \\      var setter = function(v) {
+        \\        if (!isGlobalReceiver(this)) throw new TypeError("Illegal invocation");
+        \\        winHandlerStore[prop] = normalizeHandler(v);
+        \\      };
+        \\      try { Object.defineProperty(getter, "name", { value: "get " + prop, configurable: true }); } catch (e) {}
+        \\      try { Object.defineProperty(setter, "name", { value: "set " + prop, configurable: true }); } catch (e) {}
+        \\      for (var ti = 0; ti < winTargets.length; ti++) {
+        \\        try {
+        \\          Object.defineProperty(winTargets[ti], prop, {
+        \\            get: getter,
+        \\            set: setter,
+        \\            enumerable: true,
+        \\            configurable: true
+        \\          });
+        \\        } catch (e) {}
+        \\      }
+        \\    })(winMissingHandlers[wi]);
+        \\  }
+        \\
+        \\  // 2. Missing GlobalEventHandlers on HTMLElement.prototype / Document.prototype / SVGElement.prototype
+        \\  var elMissingHandlers = [
+        \\    "oncommand", "oncontextlost", "oncontextrestored", "oncuechange",
+        \\    "onsecuritypolicyviolation", "onslotchange",
+        \\    "onwebkitanimationend", "onwebkitanimationiteration",
+        \\    "onwebkitanimationstart", "onwebkittransitionend"
+        \\  ];
+        \\  var elHandlerMap = new WeakMap();
+        \\  var targetProtos = [];
+        \\  if (g.HTMLElement && g.HTMLElement.prototype) targetProtos.push(g.HTMLElement.prototype);
+        \\  if (g.Document && g.Document.prototype) targetProtos.push(g.Document.prototype);
+        \\  if (g.SVGElement && g.SVGElement.prototype) targetProtos.push(g.SVGElement.prototype);
+        \\  for (var pi = 0; pi < targetProtos.length; pi++) {
+        \\    var proto = targetProtos[pi];
+        \\    for (var ei = 0; ei < elMissingHandlers.length; ei++) {
+        \\      (function(targetProto, prop) {
+        \\        if (Object.prototype.hasOwnProperty.call(targetProto, prop)) return;
+        \\        var getter = function() {
+        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\            throw new TypeError("Illegal invocation");
+        \\          }
+        \\          var m = elHandlerMap.get(this);
+        \\          return (m && Object.prototype.hasOwnProperty.call(m, prop)) ? m[prop] : null;
+        \\        };
+        \\        var setter = function(v) {
+        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\            throw new TypeError("Illegal invocation");
+        \\          }
+        \\          var m = elHandlerMap.get(this);
+        \\          if (!m) { m = Object.create(null); elHandlerMap.set(this, m); }
+        \\          m[prop] = normalizeHandler(v);
+        \\        };
+        \\        try { Object.defineProperty(getter, "name", { value: "get " + prop, configurable: true }); } catch (e) {}
+        \\        try { Object.defineProperty(setter, "name", { value: "set " + prop, configurable: true }); } catch (e) {}
+        \\        try {
+        \\          Object.defineProperty(targetProto, prop, {
+        \\            get: getter,
+        \\            set: setter,
+        \\            enumerable: true,
+        \\            configurable: true
+        \\          });
+        \\        } catch (e) {}
+        \\      })(proto, elMissingHandlers[ei]);
+        \\    }
+        \\  }
+        \\
+        \\  // 3. Forward onpagereveal and onpageswap on HTMLBodyElement & HTMLFrameSetElement to window
+        \\  var bodyReflectingExtra = ["onpagereveal", "onpageswap"];
+        \\  var bodyProtos = [];
+        \\  if (g.HTMLBodyElement && g.HTMLBodyElement.prototype) bodyProtos.push(g.HTMLBodyElement.prototype);
+        \\  if (g.HTMLFrameSetElement && g.HTMLFrameSetElement.prototype) bodyProtos.push(g.HTMLFrameSetElement.prototype);
+        \\  for (var bi = 0; bi < bodyProtos.length; bi++) {
+        \\    var bproto = bodyProtos[bi];
+        \\    for (var ri = 0; ri < bodyReflectingExtra.length; ri++) {
+        \\      (function(targetProto, prop) {
+        \\        var getter = function() {
+        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\            throw new TypeError("Illegal invocation");
+        \\          }
+        \\          var doc = this.ownerDocument;
+        \\          var dv = doc && doc.defaultView;
+        \\          if (dv) {
+        \\            var v = dv[prop];
+        \\            return v === undefined ? null : v;
+        \\          }
+        \\          var m = elHandlerMap.get(this);
+        \\          return (m && Object.prototype.hasOwnProperty.call(m, prop)) ? m[prop] : null;
+        \\        };
+        \\        var setter = function(v) {
+        \\          if (!this || typeof this !== "object" || this === targetProto) {
+        \\            throw new TypeError("Illegal invocation");
+        \\          }
+        \\          var doc = this.ownerDocument;
+        \\          var dv = doc && doc.defaultView;
+        \\          if (dv) {
+        \\            dv[prop] = v;
+        \\            return;
+        \\          }
+        \\          var m = elHandlerMap.get(this);
+        \\          if (!m) { m = Object.create(null); elHandlerMap.set(this, m); }
+        \\          m[prop] = normalizeHandler(v);
+        \\        };
+        \\        try { Object.defineProperty(getter, "name", { value: "get " + prop, configurable: true }); } catch (e) {}
+        \\        try { Object.defineProperty(setter, "name", { value: "set " + prop, configurable: true }); } catch (e) {}
+        \\        try {
+        \\          Object.defineProperty(targetProto, prop, {
+        \\            get: getter,
+        \\            set: setter,
+        \\            enumerable: true,
+        \\            configurable: true
+        \\          });
+        \\        } catch (e) {}
+        \\      })(bproto, bodyReflectingExtra[ri]);
+        \\    }
+        \\  }
+        \\})
+    ;
+    const fn_val = unsafe { JS_Eval(ctx, js_src.ptr, js_src.len, "<wtg-events-messaging>", 0) };
+    if (!jsIsException(fn_val) && JS_IsFunction(ctx, fn_val)) {
+        const args: [1]JSValue = [ global ];
+        const r = unsafe { JS_Call(ctx, fn_val, jsUndefined(), 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) wtgClearExc(ctx) else JS_FreeValue(ctx, r);
+    } else if (jsIsException(fn_val)) {
+        wtgClearExc(ctx);
+    }
+    JS_FreeValue(ctx, fn_val);
+}
+
 // ============================================================================
 // Entry point
 // ============================================================================
@@ -13638,6 +13793,7 @@ fn installDocumentEventAndEditFixes(ctx: *JSContext, global: JSValue) {
     installSabAndWasmMemoryFallbacks(ctx, global);
     installCssomViewFixes(ctx, global);
     installDocumentEventAndEditFixes(ctx, global);
+    installEventHandlerAndMessagingFixes(ctx, global);
 
     return jsUndefined();
 }

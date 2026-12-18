@@ -10417,6 +10417,9 @@ fn td_buildTaffySubtree(
                 if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
                     p_dir_rtl = (cv.inherited_box.direction == .Rtl);
                 }
+                // CSS Writing Modes §3.1: Horizontal axis is the block axis in vertical modes
+                // and must not be flipped by Taffy's inline `direction: .Rtl`.
+                style.direction = .Ltr;
                 style.flex_direction = if (is_vrl_wm) .RowReverse else .Row;
                 style.flex_wrap = .NoWrap;
                 style.align_items = if (p_dir_rtl) .FlexEnd else .FlexStart;
@@ -10440,6 +10443,7 @@ fn td_buildTaffySubtree(
             if (is_vert_wm) {
                 const multi_inline = inflow_child_count > 1 && has_inline_el_child;
                 const flex_is_rtl = dir_rtl && !(multi_inline && !has_override && td_ifcSliceHasPureLtrText(ctx, child_box_ids.items));
+                style.direction = .Ltr;
                 style.flex_direction = if (flex_is_rtl) .ColumnReverse else .Column;
                 style.flex_wrap = if (ifc_wrap == .NoWrap || orig_child_count <= 1) .NoWrap else .Wrap;
                 style.align_items = if (is_vrl_wm) .FlexEnd else .FlexStart;
@@ -10687,6 +10691,7 @@ fn td_buildTaffySubtree(
         // CSS Writing Modes §3.1: Vertical block formatting context stacks block children
         // horizontally (left-to-right for `vertical-lr`, right-to-left for `vertical-rl`).
         style.display = .Flex;
+        style.direction = .Ltr;
         style.flex_direction = if (is_vrl_wm) .RowReverse else .Row;
         style.flex_wrap = .NoWrap;
         style.align_items = .FlexStart;
@@ -15048,6 +15053,341 @@ fn td_layoutMulticolBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTr
     }
 }
 
+fn td_parseCssPageLenPx(tok: []const u8): f32? {
+    const s = std.mem.trim(u8, tok, " \t\r\n");
+    if (s.len == 0) return null;
+    let num_end: usize = 0;
+    while (num_end < s.len) : (num_end += 1) {
+        const ch = s[num_end];
+        if (!((ch >= '0' && ch <= '9') || ch == '.' || ch == '+' || ch == '-')) break;
+    }
+    if (num_end == 0) return null;
+    const val = std.fmt.parseFloat(f32, s[0..num_end]) catch return null;
+    if (!std.math.isFinite(val)) return null;
+    const unit = s[num_end..];
+    if (unit.len == 0) {
+        if (val == 0.0) return 0.0;
+        return null;
+    }
+    if (std.ascii.eqlIgnoreCase(unit, "px")) return val;
+    if (std.ascii.eqlIgnoreCase(unit, "in")) return val * 96.0;
+    if (std.ascii.eqlIgnoreCase(unit, "cm")) return val * (96.0 / 2.54);
+    if (std.ascii.eqlIgnoreCase(unit, "mm")) return val * (96.0 / 25.4);
+    if (std.ascii.eqlIgnoreCase(unit, "pt")) return val * (96.0 / 72.0);
+    if (std.ascii.eqlIgnoreCase(unit, "pc")) return val * 16.0;
+    return null;
+}
+
+fn td_parsePageContentHeightFromCss(css: []const u8): f32 {
+    let page_h: f32 = 0.0;
+    let has_size: bool = false;
+    let mt: f32 = 0.0;
+    let mb: f32 = 0.0;
+    let pos: usize = 0;
+    while (pos + 5 <= css.len) : (pos += 1) {
+        if (css[pos] != '@') continue;
+        if (!std.ascii.eqlIgnoreCase(css[pos..pos + 5], "@page")) continue;
+        let brace = pos + 5;
+        while (brace < css.len && css[brace] != '{' && css[brace] != ';') : (brace += 1) {}
+        if (brace >= css.len || css[brace] != '{') continue;
+        let close = brace + 1;
+        let depth: u32 = 1;
+        while (close < css.len && depth > 0) : (close += 1) {
+            if (css[close] == '{') depth += 1 else if (css[close] == '}') depth -= 1;
+        }
+        if (depth != 0) break;
+        const body = css[brace + 1 .. close - 1];
+        let dpos: usize = 0;
+        while (dpos < body.len) {
+            let semi = dpos;
+            while (semi < body.len && body[semi] != ';') : (semi += 1) {}
+            const decl = std.mem.trim(u8, body[dpos..semi], " \t\r\n");
+            if (semi < body.len) dpos = semi + 1 else dpos = body.len;
+            if (decl.len == 0) continue;
+            let colon: usize = 0;
+            while (colon < decl.len && decl[colon] != ':') : (colon += 1) {}
+            if (colon >= decl.len) continue;
+            const prop = std.mem.trim(u8, decl[0..colon], " \t\r\n");
+            const val_str = std.mem.trim(u8, decl[colon + 1 ..], " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(prop, "size")) {
+                let toks: [4]f32 = [0.0; 4];
+                let tc: usize = 0;
+                let it = std.mem.tokenizeAny(u8, val_str, " \t\r\n");
+                while (tok := it.next()) {
+                    if (tc < 4) {
+                        if (px := td_parseCssPageLenPx(tok)) {
+                            toks[tc] = px;
+                            tc += 1;
+                        }
+                    }
+                }
+                if (tc == 1) {
+                    page_h = toks[0];
+                    has_size = true;
+                } else if (tc >= 2) {
+                    page_h = toks[1];
+                    has_size = true;
+                }
+            } else if (std.ascii.eqlIgnoreCase(prop, "margin")) {
+                let toks: [4]f32 = [0.0; 4];
+                let tc: usize = 0;
+                let it = std.mem.tokenizeAny(u8, val_str, " \t\r\n");
+                while (tok := it.next()) {
+                    if (tc < 4) {
+                        if (px := td_parseCssPageLenPx(tok)) {
+                            toks[tc] = px;
+                            tc += 1;
+                        }
+                    }
+                }
+                if (tc >= 1) {
+                    mt = toks[0];
+                    mb = if (tc >= 3) toks[2] else toks[0];
+                }
+            } else if (std.ascii.eqlIgnoreCase(prop, "margin-top")) {
+                if (px := td_parseCssPageLenPx(val_str)) {
+                    mt = px;
+                }
+            } else if (std.ascii.eqlIgnoreCase(prop, "margin-bottom")) {
+                if (px := td_parseCssPageLenPx(val_str)) {
+                    mb = px;
+                }
+            }
+        }
+        pos = close - 1;
+    }
+    if (has_size && page_h > mt + mb + 1.0) {
+        return page_h - mt - mb;
+    }
+    return 0.0;
+}
+
+fn td_parsePageContentHeight(doc: *const Document): f32 {
+    let page_h: f32 = 0.0;
+    let ni: usize = 1;
+    while (ni < doc.nodes.items.len) : (ni += 1) {
+        const nd = &doc.nodes.items[ni];
+        if (nd.node_type != NodeType.Element || !nd.hasTag("style")) continue;
+        let cid = nd.first_child;
+        let guard: u32 = 0;
+        while (cid != NULL_NODE && @as(usize, cid) < doc.nodes.items.len && guard < 1024) : (guard += 1) {
+            const cnd = &doc.nodes.items[@as(usize, cid)];
+            if (cnd.node_type == NodeType.Text && cnd.text_content.len > 0) {
+                const ph = td_parsePageContentHeightFromCss(cnd.text_content);
+                if (ph > 0.0) page_h = ph;
+            }
+            cid = cnd.next_sibling;
+        }
+    }
+    return page_h;
+}
+
+struct PagedFlexLine {
+    start_idx: usize = 0,
+    end_idx: usize = 0,
+    orig_top: f32 = 0.0,
+    orig_bot: f32 = 0.0,
+}
+
+/// Step 4a2b: Applies CSS Flexbox 1 §12 / CSS Break 3 pagination to horizontal row flex containers
+/// when the document specifies an explicit `@page { size: ... }` page height:
+/// - truncates `row-gap` crossing a page break,
+/// - pushes individual flex items crossing a page break onto the next page and enlarges the flex line,
+/// - propagates the container height delta to auto-height ancestors and following in-flow siblings.
+fn td_layoutPagedRowFlexboxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
+    const page_h = td_parsePageContentHeight(ctx.doc);
+    if (page_h <= 1.0) return;
+
+    let bi: usize = 0;
+    while (bi < ctx.box_tree.nodes.items.len) : (bi += 1) {
+        const bnode = &ctx.box_tree.nodes.items[bi];
+        if (bnode.is_anonymous || bnode.dom_node == NULL_NODE) continue;
+        if (bnode.style.display != .Flex && bnode.style.display != .InlineFlex) continue;
+        const fd = bnode.style.taffy_style.flex_direction;
+        if (fd != .Row && fd != .RowReverse) continue;
+        const fcv = td_getComputedValues(ctx.styles, bnode.dom_node) ?? continue;
+        if (fcv.inherited_box.writing_mode != .HorizontalTb) continue;
+
+        const lbox_id = layout_tree.boxForDomNode(bnode.dom_node);
+        if (!layout_tree.isValidBox(lbox_id)) continue;
+        // Skip nested flex containers (outer flex with flex children, or inner flex inside flex)
+        // which are handled by break-before propagation / nested flex fragmentation.
+        if (bnode.parent != NULL_BOX_ID && @as(usize, bnode.parent) < ctx.box_tree.nodes.items.len) {
+            const p_disp = ctx.box_tree.nodes.items[@as(usize, bnode.parent)].style.display;
+            if (p_disp == .Flex || p_disp == .InlineFlex) continue;
+        }
+        let has_nested_flex_child = false;
+        let chk_bc = bnode.first_child;
+        while (chk_bc != NULL_BOX_ID && @as(usize, chk_bc) < ctx.box_tree.nodes.items.len) {
+            const ch_b = &ctx.box_tree.nodes.items[@as(usize, chk_bc)];
+            if (ch_b.style.display == .Flex || ch_b.style.display == .InlineFlex) {
+                has_nested_flex_child = true;
+                break;
+            }
+            if (ch_b.next_sibling == chk_bc) break;
+            chk_bc = ch_b.next_sibling;
+        }
+        if (has_nested_flex_child) continue;
+        const is_row_rev = (fd == .RowReverse);
+
+        let items: [256]u32 = [0; 256];
+        let item_count: usize = 0;
+        let cid = layout_tree.boxes.items[@as(usize, lbox_id)].first_child;
+        let cguard: u32 = 0;
+        while (layout_tree.isValidBox(cid) && cguard < 1024) : (cguard += 1) {
+            const cbox = layout_tree.boxes.items[@as(usize, cid)];
+            if (!cbox.is_out_of_flow && !cbox.is_fixed) {
+                if (item_count < 256) {
+                    items[item_count] = cid;
+                    item_count += 1;
+                }
+            }
+            const next_c = cbox.next_sibling;
+            if (next_c == cid) break;
+            cid = next_c;
+        }
+        if (item_count == 0) continue;
+
+        let lines: [128]PagedFlexLine = undefined;
+        let line_count: usize = 0;
+        let ii: usize = 0;
+        while (ii < item_count && line_count < 128) {
+            const line_start = ii;
+            const first_b = layout_tree.boxes.items[@as(usize, items[ii])];
+            let l_top = first_b.border_box.y - first_b.margin.top;
+            let l_bot = first_b.border_box.bottom() + first_b.margin.bottom;
+            let prev_x = first_b.border_box.x;
+            let prev_r = first_b.border_box.right();
+            ii += 1;
+            while (ii < item_count) : (ii += 1) {
+                const cb = layout_tree.boxes.items[@as(usize, items[ii])];
+                const wrapped = if (is_row_rev)
+                    (cb.border_box.right() > prev_x + 0.5)
+                else
+                    (cb.border_box.x < prev_r - 0.5);
+                if (wrapped) break;
+                const ct = cb.border_box.y - cb.margin.top;
+                const cbot = cb.border_box.bottom() + cb.margin.bottom;
+                if (ct < l_top) l_top = ct;
+                if (cbot > l_bot) l_bot = cbot;
+                prev_x = cb.border_box.x;
+                prev_r = cb.border_box.right();
+            }
+            lines[line_count] = PagedFlexLine{
+                start_idx: line_start,
+                end_idx: ii,
+                orig_top: l_top,
+                orig_bot: l_bot,
+            };
+            line_count += 1;
+        }
+        if (line_count == 0) continue;
+
+        let cum_dy: f32 = 0.0;
+        let virt_y: f32 = lines[0].orig_top;
+        let li: usize = 0;
+        while (li < line_count) : (li += 1) {
+            if (li > 0) {
+                const gap = lines[li].orig_top - lines[li - 1].orig_bot;
+                if (gap > 0.5) {
+                    const prev_page = if (virt_y > 0.01) @floor((virt_y - 0.01) / page_h) else 0.0;
+                    const page_end = (prev_page + 1.0) * page_h;
+                    if (virt_y < page_end - 0.01 && virt_y + gap > page_end + 0.01) {
+                        cum_dy -= gap;
+                        virt_y = page_end;
+                    } else {
+                        virt_y += gap;
+                    }
+                }
+            }
+
+            if (@abs(cum_dy) > 0.01) {
+                let k: usize = lines[li].start_idx;
+                while (k < lines[li].end_idx) : (k += 1) {
+                    td_shiftSubtreeXY(layout_tree, items[k], 0.0, cum_dy, 0);
+                }
+            }
+
+            const cur_line_top = lines[li].orig_top + cum_dy;
+            let cur_line_bot = lines[li].orig_bot + cum_dy;
+            const n_in_line = lines[li].end_idx - lines[li].start_idx;
+
+            if (n_in_line > 1) {
+                let new_line_bot = cur_line_bot;
+                let k: usize = lines[li].start_idx;
+                while (k < lines[li].end_idx) : (k += 1) {
+                    const it_box = layout_tree.boxes.items[@as(usize, items[k])];
+                    const it_top = it_box.border_box.y;
+                    const it_bot = it_box.border_box.bottom();
+                    const it_h = it_box.border_box.height;
+                    if (it_h > 0.0 && it_h <= page_h + 0.01) {
+                        const it_page = if (it_top > -0.01) @floor((it_top + 0.01) / page_h) else 0.0;
+                        const it_page_end = (it_page + 1.0) * page_h;
+                        if (it_top < it_page_end - 0.01 && it_bot > it_page_end + 0.01) {
+                            const push_dy = it_page_end - it_top;
+                            td_shiftSubtreeXY(layout_tree, items[k], 0.0, push_dy, 0);
+                            const pushed_outer_bot = it_page_end + it_h + it_box.margin.bottom;
+                            if (pushed_outer_bot > new_line_bot) {
+                                new_line_bot = pushed_outer_bot;
+                            }
+                        }
+                    }
+                }
+                if (new_line_bot > cur_line_bot + 0.01) {
+                    cum_dy += (new_line_bot - cur_line_bot);
+                    cur_line_bot = new_line_bot;
+                }
+                if (cur_line_bot > virt_y) {
+                    virt_y = cur_line_bot;
+                }
+            } else {
+                const line_h = @max(0.0, cur_line_bot - cur_line_top);
+                const vp = if (virt_y > -0.01) @floor((virt_y + 0.01) / page_h) else 0.0;
+                const vp_start = vp * page_h;
+                const vp_end = (vp + 1.0) * page_h;
+                if (line_h > 0.0 && line_h <= page_h + 0.01 && virt_y > vp_start + 0.01 && virt_y + line_h > vp_end + 0.01) {
+                    virt_y = vp_end + line_h;
+                } else {
+                    virt_y += line_h;
+                }
+            }
+        }
+
+        if (@abs(cum_dy) > 0.01 && fcv.box.height.kind == .Auto) {
+            let cur_id = lbox_id;
+            let pguard: u32 = 0;
+            while (layout_tree.isValidBox(cur_id) && pguard < 64) : (pguard += 1) {
+                {
+                    let fb = *layout_tree.boxes.items[@as(usize, cur_id)];
+                    fb.border_box.height = @max(0.0, fb.border_box.height + cum_dy);
+                    fb.padding_box.height = @max(0.0, fb.padding_box.height + cum_dy);
+                    fb.content_box.height = @max(0.0, fb.content_box.height + cum_dy);
+                }
+                let sib = layout_tree.boxes.items[@as(usize, cur_id)].next_sibling;
+                let sguard: u32 = 0;
+                while (layout_tree.isValidBox(sib) && sguard < 1024) : (sguard += 1) {
+                    const sbox = layout_tree.boxes.items[@as(usize, sib)];
+                    if (!sbox.is_out_of_flow && !sbox.is_fixed) {
+                        td_shiftSubtreeXY(layout_tree, sib, 0.0, cum_dy, 0);
+                    }
+                    const next_s = sbox.next_sibling;
+                    if (next_s == sib) break;
+                    sib = next_s;
+                }
+                const par = layout_tree.boxes.items[@as(usize, cur_id)].parent;
+                if (!layout_tree.isValidBox(par)) break;
+                const par_dom = layout_tree.boxes.items[@as(usize, par)].dom_node;
+                if (par_dom != NULL_DOM_NODE) {
+                    if (pcv := td_getComputedValues(ctx.styles, par_dom)) {
+                        if (pcv.box.height.kind != .Auto) break;
+                    }
+                }
+                cur_id = par;
+            }
+        }
+    }
+}
+
 fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
     const n_boxes = layout_tree.boxes.items.len;
     let bi: usize = 1;
@@ -18204,6 +18544,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     if (ctx.multicol_boxes.items.len > 0) {
         td_layoutMulticolBoxes(&ctx, &layout_tree);
     }
+
+    // Step 4a2b: Paginate horizontal row flex containers under explicit `@page { size: ... }`.
+    td_layoutPagedRowFlexboxes(&ctx, &layout_tree);
 
     // Step 4a3: Resolve CSS Anchor Positioning (anchor-name, anchor(), anchor-size(), @position-try).
     td_applyAnchorPositioning(&ctx, &layout_tree) catch {};
