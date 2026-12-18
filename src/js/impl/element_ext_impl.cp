@@ -4294,8 +4294,8 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     const rh_v = JS_GetPropertyStr(ctx, r, "height");
     const r_left = extGetFloat64(ctx, rl_v);
     const r_top = extGetFloat64(ctx, rt_v);
-    const r_w = extGetFloat64(ctx, rw_v);
-    const r_h = extGetFloat64(ctx, rh_v);
+    const raw_r_w = extGetFloat64(ctx, rw_v);
+    const raw_r_h = extGetFloat64(ctx, rh_v);
     JS_FreeValue(ctx, rl_v);
     JS_FreeValue(ctx, rt_v);
     JS_FreeValue(ctx, rw_v);
@@ -4309,6 +4309,8 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     const pad_t = extGetCssPxProp(ctx, cs, "paddingTop");
     const pad_r = extGetCssPxProp(ctx, cs, "paddingRight");
     const pad_b = extGetCssPxProp(ctx, cs, "paddingBottom");
+    const r_w = extTryUnquantizeSubpixelSize(ctx, el, cs, "width", raw_r_w, pad_l + pad_r, bdr_l + bdr_r);
+    const r_h = extTryUnquantizeSubpixelSize(ctx, el, cs, "height", raw_r_h, pad_t + pad_b, bdr_t + bdr_b);
 
     const cw_v = JS_GetPropertyStr(ctx, el, "clientWidth");
     const ch_v = JS_GetPropertyStr(ctx, el, "clientHeight");
@@ -5310,6 +5312,47 @@ fn extGetCssPxProp(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): f64 {
     const s = unsafe { ptr.?[0..len] };
     if (std.mem.eql(u8, s, "auto")) return 0.0;
     return extParseFloatPrefix(s);
+}
+
+fn extGetCssPxPropExact(ctx: *JSContext, obj: JSValue, prop: [*c]const u8): f64? {
+    if (obj.tag != JS_TAG_OBJECT) return null;
+    const v = JS_GetPropertyStr(ctx, obj, prop);
+    defer JS_FreeValue(ctx, v);
+    if (v.tag != JS_TAG_STRING) return null;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return null;
+    defer JS_FreeCString(ctx, ptr);
+    const s = extAsciiTrim(unsafe { ptr.?[0..len] });
+    if (s.len < 3) return null;
+    if (!std.ascii.eqlIgnoreCase(s[(s.len - 2)..s.len], "px")) return null;
+    const num_s = extAsciiTrim(s[0..(s.len - 2)]);
+    if (num_s.len == 0) return null;
+    const val = std.fmt.parseFloat(f64, num_s) catch return null;
+    if (!extIsFinite(val) || val < 0.0) return null;
+    return val;
+}
+
+fn extTryUnquantizeSubpixelSize(ctx: *JSContext, el: JSValue, cs: JSValue, prop: [*c]const u8, layout_size: f64, pad_sum: f64, bdr_sum: f64): f64 {
+    if (layout_size <= 0.0) return layout_size;
+    let bs_buf: [24]u8 = [0; 24];
+    let is_border_box = false;
+    {
+        let bs = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "boxSizing", bs_buf[0..]));
+        if (bs.len == 0) bs = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "box-sizing", bs_buf[0..]));
+        is_border_box = std.ascii.eqlIgnoreCase(bs, "border-box");
+    }
+    const style_obj = JS_GetPropertyStr(ctx, el, "style");
+    defer JS_FreeValue(ctx, style_obj);
+    if (css_v := extGetCssPxPropExact(ctx, style_obj, prop)) {
+        const expected = if (is_border_box) css_v else (css_v + pad_sum + bdr_sum);
+        if (@abs(layout_size - expected) <= 0.016) return expected;
+    }
+    if (cs_v := extGetCssPxPropExact(ctx, cs, prop)) {
+        const expected = if (is_border_box) cs_v else (cs_v + pad_sum + bdr_sum);
+        if (@abs(layout_size - expected) <= 0.016) return expected;
+    }
+    return layout_size;
 }
 
 fn extGetBorderWidthPx(ctx: *JSContext, el: JSValue, side: []const u8): f64 {

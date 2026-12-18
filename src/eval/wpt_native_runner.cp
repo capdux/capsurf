@@ -78,6 +78,9 @@ import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hoo
     fn JS_ThrowTypeError(ctx: *JSContext, fmt: [*c]const u8): JSValue;
     fn JS_ThrowSyntaxError(ctx: *JSContext, fmt: [*c]const u8): JSValue;
     fn JS_SetModuleLoaderFunc2(rt: *JSRuntime, module_normalize: *!?, module_loader: *!?, module_check_attrs: *!?, opaque_ptr: *!?);
+    fn JS_SetDynamicImportFunc(rt: *JSRuntime, func: *!?, opaque_ptr: *!?);
+    fn JS_LoadModule(ctx: *JSContext, basename: [*c]const u8, filename: [*c]const u8, attributes: JSValue): JSValue;
+    fn JS_FinishDynamicImport(ctx: *JSContext, token: JSValue, promise: JSValue, exception: JSValue): i32;
     fn JS_GetModuleNamespace(ctx: *JSContext, m: *JSModuleDef): JSValue;
     fn JS_SetModuleExport(ctx: *JSContext, m: *JSModuleDef, export_name: [*c]const u8, val: JSValue): i32;
     fn JS_GetScriptOrModuleName(ctx: *JSContext, n_stack_levels: i32): u32;
@@ -107,9 +110,26 @@ struct WptWasmModEntry {
     url: []u8,
 }
 
+struct WptLoadedModKey {
+    url: []u8,
+    mod_type: []u8,
+}
+
+struct WptPendingDynImport {
+    id: u32,
+    ctx: *JSContext,
+    basename: [:0]u8,
+    filename: [:0]u8,
+    token: JSValue,
+    attributes: JSValue,
+}
+
 @tls let g_wpt_im_imports: std.ArrayListUnmanaged(WptImEntry) = .empty;
 @tls let g_wpt_im_scopes: std.ArrayListUnmanaged(WptImScope) = .empty;
 @tls let g_wpt_wasm_mods: std.ArrayListUnmanaged(WptWasmModEntry) = .empty;
+@tls let g_wpt_loaded_mod_keys: std.ArrayListUnmanaged(WptLoadedModKey) = .empty;
+@tls let g_wpt_pending_dyn_imports: std.ArrayListUnmanaged(WptPendingDynImport) = .empty;
+@tls let g_wpt_dyn_import_seq: u32 = 0;
 @tls let g_wpt_csp_policies: [8]CspPolicy = [CspPolicy{}; 8];
 @tls let g_wpt_csp_count: usize = 0;
 
@@ -162,6 +182,21 @@ fn wptResetImportMapAndCsp() {
     }
     g_wpt_wasm_mods.deinit(alloc);
     g_wpt_wasm_mods = .empty;
+    for (lk of g_wpt_loaded_mod_keys.items) {
+        alloc.free(lk.url);
+        if (lk.mod_type.len > 0) alloc.free(lk.mod_type);
+    }
+    g_wpt_loaded_mod_keys.deinit(alloc);
+    g_wpt_loaded_mod_keys = .empty;
+    for (di of g_wpt_pending_dyn_imports.items) {
+        alloc.free(di.basename);
+        alloc.free(di.filename);
+        JS_FreeValue(di.ctx, di.token);
+        JS_FreeValue(di.ctx, di.attributes);
+    }
+    g_wpt_pending_dyn_imports.deinit(alloc);
+    g_wpt_pending_dyn_imports = .empty;
+    g_wpt_dyn_import_seq = 0;
     g_wpt_csp_count = 0;
     g_wpt_doc_base_url_len = 0;
     g_wpt_doc_origin_len = 0;
@@ -5837,6 +5872,167 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
     return res;
 }
 
+fn wptExtractModType(raw_ctx: *JSContext, attributes: JSValue, buf: *[64]u8): []const u8 {
+    if (jsIsUndefined(attributes) || jsIsNull(attributes)) return "";
+    const tv = JS_GetPropertyStr(raw_ctx, attributes, "type");
+    defer JS_FreeValue(raw_ctx, tv);
+    if (jsIsUndefined(tv)) return "";
+    let tlen: usize = 0;
+    const tptr = JS_ToCStringLen2(raw_ctx, &tlen, tv, 0);
+    if (tptr == null) return "";
+    defer JS_FreeCString(raw_ctx, tptr);
+    const ts = unsafe { tptr.?[0..tlen] };
+    const n = @min(ts.len, buf.len);
+    @memcpy(buf[0..n], ts[0..n]);
+    return buf[0..n];
+}
+
+fn wptHasLoadedModKey(url: []const u8, mod_type: []const u8): bool {
+    for (lk of g_wpt_loaded_mod_keys.items) {
+        if (std.mem.eql(u8, lk.url, url) && std.mem.eql(u8, lk.mod_type, mod_type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn wptRecordLoadedModKey(url: []const u8, mod_type: []const u8) {
+    if (wptHasLoadedModKey(url, mod_type)) return;
+    const alloc = std.heap.c_allocator;
+    const u_dup = alloc.dupe(u8, url) catch return;
+    const mt_dup = alloc.dupe(u8, mod_type) catch {
+        alloc.free(u_dup);
+        return;
+    };
+    g_wpt_loaded_mod_keys.append(alloc, WptLoadedModKey{ url: u_dup, mod_type: mt_dup }) catch {
+        alloc.free(u_dup);
+        alloc.free(mt_dup);
+    };
+}
+
+fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename: [*c]const u8, token: JSValue, attributes: JSValue) {
+    let exc = jsUndefined();
+    const prom = JS_LoadModule(raw_ctx, basename, filename, attributes);
+    if (jsIsException(prom)) {
+        exc = JS_GetException(raw_ctx);
+    }
+    * = JS_FinishDynamicImport(raw_ctx, token, prom, exc);
+}
+
+@c fn wptNativeDynamicImport(raw_ctx: *JSContext, basename: [*c]const u8, filename: [*c]const u8, token: JSValue, attributes: JSValue, opaque_ptr: *!?) {
+    * = opaque_ptr;
+    const bn = if (basename != null) std.mem.span(basename) else "";
+    const fn_s = if (filename != null) std.mem.span(filename) else "";
+    let base_url = wptDocBaseUrl();
+    if (std.mem.indexOf(u8, bn, "://") != null) {
+        base_url = bn;
+    }
+    let res_buf: [1024]u8 = undefined;
+    const resolved = wptResolveModuleSpecifier(fn_s, base_url, &res_buf);
+    const is_local_scheme = std.mem.startsWith(u8, resolved, "blob:") || std.mem.startsWith(u8, resolved, "data:");
+    const is_spec_err = resolved.len == 0 ||
+        wptIsBareSpecifier(resolved) ||
+        (!is_local_scheme && std.mem.indexOf(u8, resolved, "://") != null && wptStripWptOriginPrefix(resolved) == null);
+
+    let mt_buf: [64]u8 = undefined;
+    const mod_type = wptExtractModType(raw_ctx, attributes, &mt_buf);
+    const already_loaded = wptHasLoadedModKey(resolved, mod_type);
+
+    if (is_spec_err || is_local_scheme || already_loaded) {
+        wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
+        return;
+    }
+
+    const g = JS_GetGlobalObject(raw_ctx);
+    const st_fn = JS_GetPropertyStr(raw_ctx, g, "setTimeout");
+    const run_fn = JS_GetPropertyStr(raw_ctx, g, "__capsurf_run_dynamic_import");
+    const has_sched = JS_IsFunction(raw_ctx, st_fn) && JS_IsFunction(raw_ctx, run_fn);
+    JS_FreeValue(raw_ctx, run_fn);
+    JS_FreeValue(raw_ctx, st_fn);
+    JS_FreeValue(raw_ctx, g);
+
+    if (!has_sched) {
+        wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
+        return;
+    }
+
+    const alloc = std.heap.c_allocator;
+    const bn_z = alloc.allocSentinel(u8, bn.len, 0) catch {
+        wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
+        return;
+    };
+    std.mem.copyForwards(u8, bn_z[0..bn.len], bn);
+    const fn_z = alloc.allocSentinel(u8, fn_s.len, 0) catch {
+        alloc.free(bn_z);
+        wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
+        return;
+    };
+    std.mem.copyForwards(u8, fn_z[0..fn_s.len], fn_s);
+    g_wpt_dyn_import_seq +%= 1;
+    const id = g_wpt_dyn_import_seq;
+    const attr_dup = JS_DupValue(raw_ctx, attributes);
+    g_wpt_pending_dyn_imports.append(alloc, WptPendingDynImport{
+        id: id,
+        ctx: raw_ctx,
+        basename: bn_z,
+        filename: fn_z,
+        token: token,
+        attributes: attr_dup,
+    }) catch {
+        alloc.free(bn_z);
+        alloc.free(fn_z);
+        JS_FreeValue(raw_ctx, attr_dup);
+        wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
+        return;
+    };
+
+    let sched_buf: [128]u8 = undefined;
+    const sched_js = std.fmt.bufPrint(&sched_buf, "setTimeout(function(){{__capsurf_run_dynamic_import({d});}},0);", .{id}) catch {
+        const removed = g_wpt_pending_dyn_imports.orderedRemove(g_wpt_pending_dyn_imports.items.len - 1);
+        alloc.free(removed.basename);
+        alloc.free(removed.filename);
+        JS_FreeValue(raw_ctx, removed.attributes);
+        wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
+        return;
+    };
+    let sched_z: [129]u8 = undefined;
+    @memcpy(sched_z[0..sched_js.len], sched_js);
+    sched_z[sched_js.len] = 0;
+    const sv = JS_Eval(raw_ctx, sched_z[0..sched_js.len].ptr, sched_js.len, "<dyn-import-sched>", 0);
+    if (jsIsException(sv)) {
+        const exc = JS_GetException(raw_ctx);
+        JS_FreeValue(raw_ctx, exc);
+        const removed = g_wpt_pending_dyn_imports.orderedRemove(g_wpt_pending_dyn_imports.items.len - 1);
+        alloc.free(removed.basename);
+        alloc.free(removed.filename);
+        JS_FreeValue(raw_ctx, removed.attributes);
+        wptFinishDynImportSync(raw_ctx, basename, filename, token, attributes);
+        return;
+    }
+    JS_FreeValue(raw_ctx, sv);
+}
+
+@c fn wptNativeRunDynamicImport(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    let id_i: i32 = 0;
+    if (JS_ToInt32(raw_ctx, &id_i, unsafe { argv[0] }) < 0) return jsUndefined();
+    const target_id: u32 = @as(u32, @bitCast(id_i));
+    const alloc = std.heap.c_allocator;
+    let idx: usize = 0;
+    while (idx < g_wpt_pending_dyn_imports.items.len) : (idx += 1) {
+        if (g_wpt_pending_dyn_imports.items[idx].id == target_id) {
+            const entry = g_wpt_pending_dyn_imports.orderedRemove(idx);
+            wptFinishDynImportSync(entry.ctx, entry.basename.ptr, entry.filename.ptr, entry.token, entry.attributes);
+            alloc.free(entry.basename);
+            alloc.free(entry.filename);
+            JS_FreeValue(entry.ctx, entry.attributes);
+            break;
+        }
+    }
+    return jsUndefined();
+}
+
 @c fn wptNativeModuleLoader2(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?, attributes: JSValue): (*JSModuleDef)? {
     * = opaque_ptr;
     if (g_wpt_fixture_root.len == 0) {
@@ -6048,6 +6244,7 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
             }
         }
         JS_FreeValue(raw_ctx, wval);
+        wptRecordLoadedModKey(raw_name, mod_type);
         return wm;
     }
 
@@ -6078,6 +6275,7 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
         const jm: *JSModuleDef = unsafe { @ptrFromInt(jptr) };
         wptSetModuleImportMeta(raw_ctx, jm, raw_name);
         JS_FreeValue(raw_ctx, jval);
+        wptRecordLoadedModKey(raw_name, mod_type);
         return jm;
     }
 
@@ -6103,6 +6301,7 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
         const tm: *JSModuleDef = unsafe { @ptrFromInt(tptr) };
         wptSetModuleImportMeta(raw_ctx, tm, raw_name);
         JS_FreeValue(raw_ctx, tval);
+        wptRecordLoadedModKey(raw_name, mod_type);
         return tm;
     }
 
@@ -6133,6 +6332,7 @@ fn wptHandleScriptModulePy(alloc: std.mem.Allocator, path_no_q: []const u8, quer
     const m: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };
     wptSetModuleImportMeta(raw_ctx, m, raw_name);
     JS_FreeValue(raw_ctx, val);
+    wptRecordLoadedModKey(raw_name, mod_type);
     return m;
 }
 
@@ -10148,6 +10348,7 @@ pub struct WptNativeRunner {
         let rt = JsRuntime.init(_.mem_limit_bytes, _.reduction_limit)?;
         defer rt.deinit();
         JS_SetModuleLoaderFunc2(rt.raw_rt, unsafe { @ptrCast(@constCast(&wptNativeModuleNormalize)) }, unsafe { @ptrCast(@constCast(&wptNativeModuleLoader2)) }, unsafe { @ptrCast(@constCast(&wptNativeCheckImportAttrs)) }, null);
+        JS_SetDynamicImportFunc(rt.raw_rt, unsafe { @ptrCast(@constCast(&wptNativeDynamicImport)) }, null);
 
         let ctx = rt.createContext()?;
         defer ctx.deinit();
@@ -10193,6 +10394,8 @@ pub struct WptNativeRunner {
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_http_request", http_fn);
             const sync_xhr_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeSyncXhr, "__capsurf_sync_xhr", 5, JS_CFUNC_generic, 0);
             * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_sync_xhr", sync_xhr_fn);
+            const dyn_imp_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeRunDynamicImport, "__capsurf_run_dynamic_import", 1, JS_CFUNC_generic, 0);
+            * = JS_SetPropertyStr(ctx.raw_ctx, g_obj, "__capsurf_run_dynamic_import", dyn_imp_fn);
             const async_http_js =
                 "if (typeof XMLHttpRequest !== 'undefined' && XMLHttpRequest.prototype && !XMLHttpRequest.prototype.__capsurf_sync_wrapped) {\n" ++
                 "  XMLHttpRequest.prototype.__capsurf_sync_wrapped = true;\n" ++
@@ -10239,7 +10442,15 @@ pub struct WptNativeRunner {
                 "      resolve(globalThis.__capsurf_http_request(u, String(method || 'GET'), String(bodyStr || ''), '', String(headersJson || '{}')));\n" ++
                 "    }, delayMs);\n" ++
                 "  });\n" ++
-                "};\n";
+                "};\n" ++
+                "if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function' && !URL.__capsurf_revoke_wrapped) {\n" ++
+                "  URL.__capsurf_revoke_wrapped = true;\n" ++
+                "  var _origRevokeObjectURL = URL.revokeObjectURL.bind(URL);\n" ++
+                "  URL.revokeObjectURL = function(u) {\n" ++
+                "    var urlStr = String(u);\n" ++
+                "    Promise.resolve().then(function() { _origRevokeObjectURL(urlStr); });\n" ++
+                "  };\n" ++
+                "}\n";
             const async_http_val = ctx.evalWithFilename(async_http_js, "<wpt-async-http>");
             ctx.freeValue(async_http_val);
             const ws_echo_fn = JS_NewCFunction2(ctx.raw_ctx, wptNativeWsEchoQuery, "__capsurf_ws_echo_query", 1, JS_CFUNC_generic, 0);

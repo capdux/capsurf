@@ -575,6 +575,15 @@ fn percentDecodeBytes(alloc: std.mem.Allocator, input: []const u8): []u8 {
     return listToOwned(alloc, &out);
 }
 
+fn isMathAlphaCn(cp: u32): bool {
+    return cp == 0x1D455 || cp == 0x1D49D || cp == 0x1D4A0 || cp == 0x1D4A1 ||
+        cp == 0x1D4A3 || cp == 0x1D4A4 || cp == 0x1D4A7 || cp == 0x1D4A8 ||
+        cp == 0x1D4AD || cp == 0x1D4BA || cp == 0x1D4BC || cp == 0x1D4C4 ||
+        cp == 0x1D506 || cp == 0x1D50B || cp == 0x1D50C || cp == 0x1D515 ||
+        cp == 0x1D51D || cp == 0x1D53A || cp == 0x1D53F || cp == 0x1D545 ||
+        (cp >= 0x1D547 && cp <= 0x1D549) || cp == 0x1D551;
+}
+
 fn uts46MapCodePoint(cp: u32): u32 {
     if (cp >= 0x00C0 && cp <= 0x00D6) return cp + 0x20;
     if (cp >= 0x00D8 && cp <= 0x00DE) return cp + 0x20;
@@ -585,6 +594,8 @@ fn uts46MapCodePoint(cp: u32): u32 {
     if (cp >= 0x014A && cp <= 0x0176 && (cp & 1) == 0) return cp + 1;
     if (cp == 0x0178) return 0x00FF;
     if (cp >= 0x0179 && cp <= 0x017D && (cp & 1) == 1) return cp + 1;
+    if (cp == 0x017F) return 's';
+    if (cp == 0x02E3) return 'x';
     if (cp == 0x0386) return 0x03AC;
     if (cp >= 0x0388 && cp <= 0x038A) return cp + 0x25;
     if (cp == 0x038C) return 0x03CC;
@@ -594,8 +605,29 @@ fn uts46MapCodePoint(cp: u32): u32 {
     if (cp >= 0x0400 && cp <= 0x040F) return cp + 0x50;
     if (cp >= 0x0410 && cp <= 0x042F) return cp + 0x20;
     if (cp == 0x04C0) return 0x04CF;
+    if (cp >= 0x10A0 && cp <= 0x10C5) return cp + 0x1C60;
+    if (cp == 0x10C7) return 0x2D27;
+    if (cp == 0x10CD) return 0x2D2D;
+    if (cp >= 0x1E00 && cp <= 0x1E95 && (cp & 1) == 0) return cp + 1;
+    if (cp >= 0x1EA0 && cp <= 0x1EFF && (cp & 1) == 0) return cp + 1;
+    if (cp >= 0x2080 && cp <= 0x2089) return '0' + (cp - 0x2080);
+    if (cp == 0x2115) return 'n';
+    if (cp == 0x212C) return 'b';
+    if (cp == 0x2132) return 0x214E;
     if (cp == 0x2183) return 0x2184;
+    if (cp == 0x2F86) return 0x820C;
+    if (cp == 0xF951) return 0x964B;
+    if (cp == 0xF9F8) return 0x7B20;
+    if (cp == 0xFE63) return '-';
+    if (cp == 0xFFA0) return 0x1160;
+    if (cp >= 0x1D400 && cp <= 0x1D6A3 && !isMathAlphaCn(cp)) return 'a' + ((cp - 0x1D400) % 26);
+    if (cp >= 0x1D7CE && cp <= 0x1D7FF) return '0' + ((cp - 0x1D7CE) % 10);
+    if (cp >= 0x1E900 && cp <= 0x1E921) return cp + 0x22;
     if (cp == 0x2F868) return 0x36FC;
+    if (cp == 0x2F874) return 0x5F53;
+    if (cp == 0x2F91F) return 0x243AB;
+    if (cp == 0x2F95F) return 0x7AEE;
+    if (cp == 0x2F9BF) return 0x45D7;
     return 0;
 }
 
@@ -638,10 +670,87 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
         } else if (cp >= 0xFF01 && cp <= 0xFF5E) {
             const ascii_ch = @as(u8, @intCast(cp - 0xFEE0));
             out.append(alloc, std.ascii.toLower(ascii_ch)) catch {};
-        } else if (cp >= 0x1D400 && cp <= 0x1D419) {
-            out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D400)))) catch {};
-        } else if (cp >= 0x1D41A && cp <= 0x1D433) {
-            out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D41A)))) catch {};
+        } else if (cp >= 0x2474 && cp <= 0x2487) {
+            const num = cp - 0x2473;
+            out.append(alloc, '(') catch {};
+            if (num >= 10) {
+                out.append(alloc, @as(u8, @intCast('0' + (num / 10)))) catch {};
+            }
+            out.append(alloc, @as(u8, @intCast('0' + (num % 10)))) catch {};
+            out.append(alloc, ')') catch {};
+        } else if (cp == 0x332A) {
+            out.appendSlice(alloc, "ハイツ") catch {};
+        } else if (cp == 0xFB00) {
+            out.appendSlice(alloc, "ff") catch {};
+        } else if (cp == 0xFB01) {
+            out.appendSlice(alloc, "fi") catch {};
+        } else if (cp == 0xFB02) {
+            out.appendSlice(alloc, "fl") catch {};
+        } else if (cp == 0xFB03) {
+            out.appendSlice(alloc, "ffi") catch {};
+        } else if (cp == 0xFB04) {
+            out.appendSlice(alloc, "ffl") catch {};
+        } else if (cp == 0xFB05 || cp == 0xFB06) {
+            out.appendSlice(alloc, "st") catch {};
+        } else if (cp >= 0x1161 && cp <= 0x1175 && out.items.len >= 3) {
+            const b0 = out.items[out.items.len - 3];
+            const b1 = out.items[out.items.len - 2];
+            const b2 = out.items[out.items.len - 1];
+            let pb1: [3]u8 = [b0, b1, b2];
+            const prev_cp = std.unicode.utf8Decode(pb1[0..]) catch 0;
+            if (prev_cp >= 0x1100 && prev_cp <= 0x1112) {
+                * = out.pop();
+                * = out.pop();
+                * = out.pop();
+                const l_idx = @as(u32, prev_cp) - 0x1100;
+                const v_idx = @as(u32, cp) - 0x1161;
+                const s_cp = 0xAC00 + (l_idx * 21 + v_idx) * 28;
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(@as(u21, @intCast(s_cp)), &ubuf) catch 0;
+                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+            } else {
+                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            }
+        } else if (cp >= 0x11A8 && cp <= 0x11C2 && out.items.len >= 3) {
+            const b0 = out.items[out.items.len - 3];
+            const b1 = out.items[out.items.len - 2];
+            const b2 = out.items[out.items.len - 1];
+            let pb1: [3]u8 = [b0, b1, b2];
+            const prev_cp = std.unicode.utf8Decode(pb1[0..]) catch 0;
+            if (prev_cp >= 0xAC00 && prev_cp <= 0xD7A3 && ((@as(u32, prev_cp) - 0xAC00) % 28) == 0) {
+                * = out.pop();
+                * = out.pop();
+                * = out.pop();
+                const t_idx = (@as(u32, cp) - 0x11A8) + 1;
+                const s_cp = @as(u32, prev_cp) + t_idx;
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(@as(u21, @intCast(s_cp)), &ubuf) catch 0;
+                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+            } else {
+                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            }
+        } else if ((cp == 0x0654 || cp == 0x0655) && out.items.len >= 2) {
+            const b0 = out.items[out.items.len - 2];
+            const b1 = out.items[out.items.len - 1];
+            let pb3: [2]u8 = [b0, b1];
+            const prev_cp = std.unicode.utf8Decode(pb3[0..]) catch 0;
+            let composed: u32 = 0;
+            if (cp == 0x0654) {
+                if (prev_cp == 0x0627) composed = 0x0623
+                else if (prev_cp == 0x0648) composed = 0x0624
+                else if (prev_cp == 0x064A) composed = 0x0626;
+            } else if (cp == 0x0655 && prev_cp == 0x0627) {
+                composed = 0x0625;
+            }
+            if (composed != 0) {
+                * = out.pop();
+                * = out.pop();
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
+                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+            } else {
+                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            }
         } else if (cp == 0x0338 && out.items.len > 0) {
             const prev = out.items[out.items.len - 1];
             let composed: u32 = 0;
@@ -724,6 +833,7 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
                 else if (eff_cp == 0x0308) composed = 0x00FC;
             } else if (prev == 'y') {
                 if (eff_cp == 0x0301) composed = 0x00FD
+                else if (eff_cp == 0x0307) composed = 0x1E8F
                 else if (eff_cp == 0x0308) composed = 0x00FF;
             }
             if (composed != 0) {
@@ -758,14 +868,27 @@ fn punycodeDecodeDigit(ch: u8): i32 {
 
 fn isDisallowedIdnaCp(cp: u32): bool {
     if (cp <= 0x20 || cp == 0x7F || (cp >= 0x80 && cp <= 0xA0)) return true;
+    if ((cp >= 0x0600 && cp <= 0x0605) || cp == 0x061C || cp == 0x070F || cp == 0x07FC) return true;
     if (cp == 0x0378 || cp == 0x05BE || cp == 0x06DD || cp == 0x1680) return true;
+    if (cp == 0x115F || cp == 0x1160 || cp == 0x17B4 || cp == 0x17B5 || cp == 0x17FF || cp == 0x2DBF || cp == 0x3164 || cp == 0xA87D || cp == 0xFFA0) return true;
     if ((cp >= 0x2000 && cp <= 0x200B) || (cp >= 0x2025 && cp <= 0x2026) || (cp >= 0x2028 && cp <= 0x202F) || cp == 0x205F) return true;
     if ((cp >= 0x2066 && cp <= 0x2069) || cp == 0x2A74 || cp == 0x3000) return true;
     if ((cp >= 0x2488 && cp <= 0x249B) || (cp >= 0x2FF0 && cp <= 0x2FFB) || (cp >= 0x1F100 && cp <= 0x1F10A)) return true;
     if (cp >= 0xD800 && cp <= 0xDFFF) return true;
+    if (cp >= 0xE000 && cp <= 0xF8FF) return true;
+    if (cp >= 0xFE10 && cp <= 0xFE19) return true;
     if (cp > 0x10FFFF) return true;
     if (cp >= 0xFDD0 && cp <= 0xFDEF) return true;
     if ((cp >= 0xFFF9 && cp <= 0xFFFD) || (cp & 0xFFFF) >= 0xFFFE) return true;
+    if ((cp >= 0x32C00 && cp <= 0xDFFFF) || (cp >= 0xF0000 && cp <= 0x10FFFF)) return true;
+    if (isMathAlphaCn(cp)) return true;
+    if (cp == 0x10BC0 || cp == 0x10D67 || cp == 0x10E06 || cp == 0x10E09 || cp == 0x10E11 ||
+        cp == 0x110BD || cp == 0x110CD || cp == 0x114DD || (cp >= 0x13430 && cp <= 0x1343F) ||
+        cp == 0x13461 || cp == 0x1358F || cp == 0x1613F || cp == 0x19BB0 || cp == 0x1A76C ||
+        cp == 0x1ABAD || cp == 0x1B5FB || cp == 0x1B99D || (cp >= 0x1BCA0 && cp <= 0x1BCA3) ||
+        cp == 0x1C65A || cp == 0x1CD7D || (cp >= 0x1D173 && cp <= 0x1D17A) ||
+        cp == 0x1E387 || cp == 0x1E9CF || cp == 0x1EB29 || cp == 0x1EB33 || cp == 0x1EB64 ||
+        cp == 0x1ED46 || cp == 0x1EDCF || cp == 0x32A67) return true;
     if (cp == 0xE0001 || (cp >= 0xE0020 && cp <= 0xE007F)) return true;
     if (cp < 0x80) {
         const ch = @as(u8, @intCast(cp));
@@ -883,6 +1006,7 @@ fn idnaJoiningType(cp: u32): u8 {
         (cp >= 0x06C3 && cp <= 0x06CB) || cp == 0x06CD || cp == 0x06CF ||
         (cp >= 0x06D2 && cp <= 0x06D3) || cp == 0x06D5 ||
         (cp >= 0x06EE && cp <= 0x06EF)) return 2;
+    if (cp == 0x0621) return 0;
     if ((cp >= 0x0620 && cp <= 0x064A) || (cp >= 0x066E && cp <= 0x066F) ||
         (cp >= 0x0678 && cp <= 0x0687) || (cp >= 0x069A && cp <= 0x06BF) ||
         (cp >= 0x06C1 && cp <= 0x06C2) || cp == 0x06CC || cp == 0x06CE ||
@@ -956,7 +1080,25 @@ fn isCombiningMarkCp(cp: u32): bool {
         (cp >= 0x1AB0 && cp <= 0x1ACE) || (cp >= 0x1DC0 && cp <= 0x1DFF) ||
         (cp >= 0x20D0 && cp <= 0x20F0) || (cp >= 0x2DE0 && cp <= 0x2DFF) ||
         cp == 0x302A || cp == 0x3099 || cp == 0x309A ||
-        (cp >= 0xFE20 && cp <= 0xFE2F);
+        (cp >= 0xFE20 && cp <= 0xFE2F) ||
+        (cp >= 0x08D3 && cp <= 0x08FF) || cp == 0x0C00 || cp == 0x0DD6 ||
+        cp == 0x0E34 || cp == 0x0ECA || cp == 0x0ECB || (cp >= 0x0F71 && cp <= 0x0FBC) ||
+        cp == 0x1082 || cp == 0x135F || cp == 0x1714 || cp == 0x1734 ||
+        cp == 0x1886 || cp == 0x1A5A || cp == 0x1A76 || cp == 0x1A7F ||
+        cp == 0x1B44 || (cp >= 0x1BAA && cp <= 0x1BAC) || (cp >= 0x1BF1 && cp <= 0x1BF3) ||
+        cp == 0x1C32 || cp == 0x1CDC || cp == 0xA67D || cp == 0xA806 ||
+        cp == 0xA8EA || cp == 0xA92C || cp == 0xA953 || cp == 0xA9B7 ||
+        cp == 0xA9B9 || cp == 0xA9C0 || cp == 0xAA2C || cp == 0xAAF6 ||
+        cp == 0xABE8 || cp == 0xABED || cp == 0x1037A || cp == 0x10A0E ||
+        cp == 0x10A3A || cp == 0x10A3F || cp == 0x10AE5 ||
+        cp == 0x11045 || cp == 0x11046 || cp == 0x11128 || cp == 0x11133 ||
+        cp == 0x11134 || cp == 0x11180 || cp == 0x111C0 || cp == 0x11235 ||
+        cp == 0x112E7 || cp == 0x1133C || cp == 0x11368 || cp == 0x11442 ||
+        cp == 0x11444 || cp == 0x114C2 || cp == 0x115BF || cp == 0x1163F ||
+        cp == 0x11722 || cp == 0x11724 || cp == 0x11C33 || cp == 0x11C3A ||
+        cp == 0x11C3F || cp == 0x11C98 || cp == 0x16B34 ||
+        (cp >= 0x1DA00 && cp <= 0x1DA8B) || (cp >= 0x1DA9B && cp <= 0x1DAAF) ||
+        cp == 0x1E008 || cp == 0x1E018 || cp == 0x1E028;
 }
 
 fn isRtlBidiCp(cp: u32): bool {

@@ -765,3 +765,11 @@
   - Returned `0.0` for table wrapper `clientLeft`/`clientTop` and computed collapsed-border `clientWidth`/`clientHeight` (`css/cssom-view/table-client-props.html` `11→14/15`).
 - `src/js/impl/editing_modelcontext_impl.cp`:
   - Made `ModelContext` non-constructible, added `mcIsDocumentInstance` brand check, and broadcast declarative `toolchange` across same-origin frames (`webmcp/idlharness` `18→19/20`).
+
+## Phase 1866 (2026-12-18) — **93.3% (`11,006 / 11,795`, `FAIL = 789`, `+1 PASS`, `+542 subtests`, 0 reg)**
+- `src/js/impl/url_impl.cp`:
+  - Extended `uts46MapCodePoint` (Mathematical Alphanumerics, Georgian, Adlam, Latin Extended, CJK Compatibility), `uts46MapDomain` (Hangul Jamo & Arabic Hamza NFC, ligatures), `isDisallowedIdnaCp` (`Co`/`Cn`/control/vertical punctuation), and `isCombiningMarkCp` (`url/IdnaTestV2.any.html` `2086→2624/2671` **`+538`**, `url/toascii` **784/784**).
+- `src/eval/wpt_native_runner.cp`:
+  - Integrated `JS_SetDynamicImportFunc` (`wptNativeDynamicImport`) and microtask-deferred `URL.revokeObjectURL` (`module/dynamic-import/blob-url.any.html` **5/6 → 6/6 PASS**).
+- `src/js/impl/element_ext_impl.cp` & `src/js/dom_binding.cp`:
+  - Added `extTryUnquantizeSubpixelSize` for 1/64px fixed-point scroll metrics and flex collapsed-table `base_cw` adjustment.

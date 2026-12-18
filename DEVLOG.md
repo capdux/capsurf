@@ -636,3 +636,11 @@
   - `src/js/dom_binding.cp`：table 盒 `clientLeft`/`clientTop` 归零与折叠边框 `clientWidth`/`clientHeight`（`table-client-props.html` `11→14/15`）。
   - `src/js/impl/editing_modelcontext_impl.cp`：`ModelContext` 非构造器语义、`mcIsDocumentInstance` 品牌校验与跨帧 `toolchange` 广播（`webmcp/idlharness` `18→19/20`）。
 - **验证**：2/2 冒烟 0 回归；总计 **`+1 PASS, +469 subtests -> 11,005 / 11,795 = 93.3%`（`FAIL = 790`，Subtests PASS `1,652,088`）**！
+
+### Phase 1866 (2026-12-18)
+- **目标**：全量收割 `url/IdnaTestV2.any.html`、`blob-url.any.html` 与 `cssom-view` 细节。
+- **关键修复**：
+  - `src/js/impl/url_impl.cp`：补齐数学字母数字/格鲁吉亚/Adlam/CJK 兼容映射、Hangul Jamo & Arabic NFC、`Co`/`Cn`/组合标记校验（`IdnaTestV2.any.html` `2086→2624/2671` 狂增 **`+538`** 子测试，`toascii` 784/784 0 回退）。
+  - `src/eval/wpt_native_runner.cp`：接入 `JS_SetDynamicImportFunc` 与微任务化 `URL.revokeObjectURL`（`blob-url.any.html` **6/6 PASS**）。
+  - `src/js/impl/element_ext_impl.cp` & `src/js/dom_binding.cp`：1/64px 亚像素反量化与 flex 折叠表格宽度修正。
+- **验证**：6/6 冒烟 0 回退；总计 **`+1 PASS, +542 subtests -> 11,006 / 11,795 = 93.3%`（`FAIL = 789`，Subtests PASS `1,652,630`）**！
