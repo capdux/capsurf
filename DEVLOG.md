@@ -613,3 +613,10 @@
   - `src/js/impl/animations_css_impl.cp`：修复单关键帧 `offset: 0`（`to: neutral`）插值方向与 CSS-wide 关键字展开。
   - `painter.cp` 因触发 `fixed-pos-filter-clip-001.html` 回退已回滚。
 - **验证**：`+6 net PASS, +6 subtests -> 10,986 / 11,795 = 93.14%`（`FAIL = 809`，Subtests PASS `1,651,216`）。
+
+### Phase 1863 (2026-12-18)
+- **目标**：攻坚 `<script type="module">`、`import.meta`、`import attributes`、JSON/Text 模块与 `HTMLIFrameElement` 反射/沙箱导航。
+- **关键修复**：
+  - `src/eval/wpt_native_runner.cp`：升级 `JS_SetModuleLoaderFunc2` 支持 `import attributes`、JSON/Text 模块、BOM/UTF-8 校验及 `import.meta.resolve` URL 校验（单轮狂揽 `import-meta-*`、`import-attributes/*`、`text-module/*`、`json-module/*`、`dynamic-import/microtasks/*` 共 **+12 PASS**）。
+  - `src/js/impl/html_image_iframe_impl.cp`：修复 `shouldWrapParentForCaller()` 异步回调沙箱绕过并补齐 `HTMLIFrameElement` 9 项 IDL 反射；实测刷新 `sandbox_025.htm` **1/1 PASS**。
+- **验证**：6/6 冒烟 0 回退；总计 **`+13 PASS, +142 subtests -> 10,999 / 11,795 = 93.3%`（`FAIL = 796 (<800!)`，Subtests PASS `1,651,358`）**！

@@ -743,3 +743,9 @@
 - `src/js/impl/animations_css_impl.cp`:
   - Fixed single-keyframe `offset: 0` (`to: neutralKeyframe`) interpolation direction and `resolveWideAndVars` in `qjs_compute_animated_styles_for_element`.
 - `GEMINI.md`: Added 3h Audit #24 (`<250ms` fast smoke filtering, immediate 3-way slot backfill, single-file regression revert).
+
+## Phase 1863 (2026-12-18) — **93.25% / 93.3% (`10,999 / 11,795`, `FAIL = 796 (<800!)`, `+13 PASS`, `+142 subtests`, 0 reg)**
+- `src/eval/wpt_native_runner.cp`:
+  - Added `URL` validation in `wptNativeImportMetaResolve`, upgraded to `JS_SetModuleLoaderFunc2` with `wptNativeCheckImportAttrs` & `wptNativeModuleLoader2` (supporting JSON & Text modules with BOM/UTF-8 validation), and preserved `<script type="module">` compile-time error dispatch (`import-meta-object/resolve/url` **3/3**, `import-attributes/*` **+3**, `json-module/non-object` **5/5**, `text-module/charset-bom` **3/3**, `ignore-content-type` **106/106**, `ignore-extension` **PASS**, `dynamic-import/microtasks/*` **+2**).
+- `src/js/impl/html_image_iframe_impl.cp`:
+  - Fixed async callback `shouldWrapParentForCaller()` bypass and added 9 `HTMLIFrameElement.prototype` IDL reflections (`width`, `height`, `align`, `scrolling`, `frameBorder`, `marginHeight`, `marginWidth`, `longDesc`, `allowFullscreen`); verified `sandbox_025.htm` **1/1 PASS**.

@@ -12,6 +12,7 @@ import { ScreenshotOptions, ScrollOffset, FormControlValue, renderDocumentToRgba
 import {
     JsRuntime,
     JsContext,
+    JSRuntime,
     JSContext,
     JSModuleDef,
     JSValue,
@@ -34,6 +35,7 @@ import {
     JS_JSONStringify,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
+    JS_CallConstructor,
     JS_CFUNC_generic,
     JS_NewStringLen,
     JS_ToCStringLen2,
@@ -70,6 +72,8 @@ import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hoo
     fn usleep(usec: u32): i32;
     fn js_strdup(ctx: *JSContext, str: [*c]const u8): [*c]u8;
     fn JS_ThrowTypeError(ctx: *JSContext, fmt: [*c]const u8): JSValue;
+    fn JS_ThrowSyntaxError(ctx: *JSContext, fmt: [*c]const u8): JSValue;
+    fn JS_SetModuleLoaderFunc2(rt: *JSRuntime, module_normalize: *!?, module_loader: *!?, module_check_attrs: *!?, opaque_ptr: *!?);
     fn JS_GetModuleNamespace(ctx: *JSContext, m: *JSModuleDef): JSValue;
     fn JS_SetModuleExport(ctx: *JSContext, m: *JSModuleDef, export_name: [*c]const u8, val: JSValue): i32;
 }
@@ -3610,7 +3614,7 @@ fn wptExecuteReftestScripts(
 
     let rt = JsRuntime.init(64 * 1024 * 1024, 2_000_000)?;
     defer rt.deinit();
-    rt.setModuleLoader(wptNativeModuleLoader, null);
+    JS_SetModuleLoaderFunc2(rt.raw_rt, unsafe { @ptrCast(@constCast(&wptNativeModuleNormalize)) }, unsafe { @ptrCast(@constCast(&wptNativeModuleLoader2)) }, unsafe { @ptrCast(@constCast(&wptNativeCheckImportAttrs)) }, null);
 
     let ctx = rt.createContext()?;
     defer ctx.deinit();
@@ -4862,6 +4866,29 @@ fn wptResolveModuleSpecifier(spec: []const u8, base_url: []const u8, out_buf: []
     if (wptIsBareSpecifier(resolved)) {
         return JS_ThrowTypeError(ctx, "Bare module specifier requires an import map");
     }
+    const g = JS_GetGlobalObject(ctx);
+    const url_ctor = JS_GetPropertyStr(ctx, g, "URL");
+    JS_FreeValue(ctx, g);
+    if (!jsIsUndefined(url_ctor) && !jsIsNull(url_ctor) && !jsIsException(url_ctor)) {
+        const arg_val = JS_NewStringLen(ctx, resolved.ptr, resolved.len);
+        let args: [1]JSValue = [arg_val];
+        const url_obj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&args[0])) };
+        JS_FreeValue(ctx, arg_val);
+        JS_FreeValue(ctx, url_ctor);
+        if (jsIsException(url_obj)) {
+            const exc = JS_GetException(ctx);
+            JS_FreeValue(ctx, exc);
+            return JS_ThrowTypeError(ctx, "Invalid module specifier");
+        }
+        const href_val = JS_GetPropertyStr(ctx, url_obj, "href");
+        JS_FreeValue(ctx, url_obj);
+        if (!jsIsException(href_val) && !jsIsUndefined(href_val)) {
+            return href_val;
+        }
+        JS_FreeValue(ctx, href_val);
+    } else {
+        JS_FreeValue(ctx, url_ctor);
+    }
     return JS_NewStringLen(ctx, resolved.ptr, resolved.len);
 }
 
@@ -5504,11 +5531,67 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
     return out.toOwnedSlice(alloc) catch null;
 }
 
-@c fn wptNativeModuleLoader(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?): (*JSModuleDef)? {
+@c fn wptNativeCheckImportAttrs(raw_ctx: *JSContext, opaque_ptr: *!?, attributes: JSValue): i32 {
+    * = opaque_ptr;
+    if (jsIsUndefined(attributes) || jsIsNull(attributes)) return 0;
+    const jv = JS_JSONStringify(raw_ctx, attributes, jsUndefined(), jsUndefined());
+    if (jsIsException(jv)) return -1;
+    defer JS_FreeValue(raw_ctx, jv);
+    let jlen: usize = 0;
+    const jptr = JS_ToCStringLen2(raw_ctx, &jlen, jv, 0);
+    if (jptr == null) return 0;
+    defer JS_FreeCString(raw_ctx, jptr);
+    const js = unsafe { jptr.?[0..jlen] };
+    if (std.mem.eql(u8, js, "{}")) return 0;
+    if (std.mem.startsWith(u8, js, "{\"type\":\"")) {
+        let p: usize = 9;
+        while (p < js.len) : (p += 1) {
+            if (js[p] == '\\' && p + 1 < js.len) {
+                p += 1;
+                continue;
+            }
+            if (js[p] == '"') {
+                p += 1;
+                break;
+            }
+        }
+        if (p + 1 == js.len && js[p] == '}') return 0;
+    }
+    * = JS_ThrowSyntaxError(raw_ctx, "Unsupported import attribute");
+    return -1;
+}
+
+@c fn wptNativeModuleLoader2(raw_ctx: *JSContext, module_name: [*c]const u8, opaque_ptr: *!?, attributes: JSValue): (*JSModuleDef)? {
     * = opaque_ptr;
     if (g_wpt_fixture_root.len == 0) return null;
     const raw_name = std.mem.span(module_name);
     if (raw_name.len == 0) return null;
+
+    let mod_type_buf: [64]u8 = undefined;
+    let mod_type_len: usize = 0;
+    let has_type_attr = false;
+    if (!jsIsUndefined(attributes) && !jsIsNull(attributes)) {
+        const tv = JS_GetPropertyStr(raw_ctx, attributes, "type");
+        defer JS_FreeValue(raw_ctx, tv);
+        if (!jsIsUndefined(tv)) {
+            has_type_attr = true;
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(raw_ctx, &tlen, tv, 0);
+            if (tptr != null) {
+                defer JS_FreeCString(raw_ctx, tptr);
+                const ts = unsafe { tptr.?[0..tlen] };
+                const n = @min(ts.len, mod_type_buf.len);
+                @memcpy(mod_type_buf[0..n], ts[0..n]);
+                mod_type_len = n;
+            }
+            const mt = mod_type_buf[0..mod_type_len];
+            if (!std.mem.eql(u8, mt, "json") && !std.mem.eql(u8, mt, "text")) {
+                * = JS_ThrowTypeError(raw_ctx, "Invalid module type attribute");
+                return null;
+            }
+        }
+    }
+    const mod_type = mod_type_buf[0..mod_type_len];
 
     if (g_wpt_csp_count > 0 && std.mem.indexOf(u8, raw_name, "://") != null) {
         let pi: usize = 0;
@@ -5565,7 +5648,7 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
     if (sc := sub_code) code = sc;
     defer if (sc := sub_code) allocator.free(sc);
 
-    if (std.mem.endsWith(u8, rel, ".json")) {
+    if (has_type_attr && std.mem.eql(u8, mod_type, "json")) {
         if (code.len >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF) {
             code = code[3..];
         }
@@ -5584,6 +5667,36 @@ fn wptRewriteImportSourceAlloc(alloc: std.mem.Allocator, code: []const u8, base_
         wptSetModuleImportMeta(raw_ctx, jm, raw_name);
         JS_FreeValue(raw_ctx, jval);
         return jm;
+    }
+
+    if (has_type_attr && std.mem.eql(u8, mod_type, "text")) {
+        if (code.len >= 3 && code[0] == 0xEF && code[1] == 0xBB && code[2] == 0xBF) {
+            code = code[3..];
+        }
+        let utf8_buf = std.ArrayListUnmanaged(u8).empty;
+        defer utf8_buf.deinit(allocator);
+        wptDecodeUtf8Validated(allocator, code, &utf8_buf) catch return null;
+        let tmod: std.ArrayList(u8) = .empty;
+        defer tmod.deinit(allocator);
+        tmod.appendSlice(allocator, "export default ") catch return null;
+        wptAppendJsStr(allocator, *tmod, utf8_buf.items) catch return null;
+        tmod.appendSlice(allocator, ";") catch return null;
+        let tbuf = allocator.alloc(u8, tmod.items.len + 1) catch return null;
+        defer allocator.free(tbuf);
+        @memcpy(tbuf[0..tmod.items.len], tmod.items);
+        tbuf[tmod.items.len] = 0;
+        const tval = JS_Eval(raw_ctx, tbuf[0..tmod.items.len].ptr, tmod.items.len, module_name, 33);
+        if (jsIsException(tval)) return null;
+        const tptr = @as(usize, @intCast(tval.u.uint64));
+        const tm: *JSModuleDef = unsafe { @ptrFromInt(tptr) };
+        wptSetModuleImportMeta(raw_ctx, tm, raw_name);
+        JS_FreeValue(raw_ctx, tval);
+        return tm;
+    }
+
+    if (!has_type_attr && (std.mem.endsWith(u8, rel, ".json") || std.mem.endsWith(u8, rel, ".txt"))) {
+        * = JS_ThrowTypeError(raw_ctx, "Module requires an import type attribute");
+        return null;
     }
 
     let rw_code: ([]u8)? = wptRewriteImportSourceAlloc(allocator, code, raw_name);
@@ -9603,7 +9716,7 @@ pub struct WptNativeRunner {
 
         let rt = JsRuntime.init(_.mem_limit_bytes, _.reduction_limit)?;
         defer rt.deinit();
-        JS_SetModuleLoaderFunc(rt.raw_rt, unsafe { @ptrCast(@constCast(&wptNativeModuleNormalize)) }, wptNativeModuleLoader, null);
+        JS_SetModuleLoaderFunc2(rt.raw_rt, unsafe { @ptrCast(@constCast(&wptNativeModuleNormalize)) }, unsafe { @ptrCast(@constCast(&wptNativeModuleLoader2)) }, unsafe { @ptrCast(@constCast(&wptNativeCheckImportAttrs)) }, null);
 
         let ctx = rt.createContext()?;
         defer ctx.deinit();
@@ -10013,9 +10126,7 @@ pub struct WptNativeRunner {
 
                 const compiled = JS_Eval(ctx.raw_ctx, code_z[0..eval_code.len].ptr, eval_code.len, fname_z[0..mod_fname.len].ptr, 33);
                 if (jsIsException(compiled)) {
-                    const exc_mod = ctx.getException();
-                    ctx.freeValue(exc_mod);
-                    eval_val = jsNull();
+                    eval_val = compiled;
                 } else {
                     const ptr_val = @as(usize, @intCast(compiled.u.uint64));
                     const m_ptr: *JSModuleDef = unsafe { @ptrFromInt(ptr_val) };

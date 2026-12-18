@@ -4320,9 +4320,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\  }
             \\  function shouldWrapParentForCaller() {
             \\    var stack = g.__capsurf_active_window_stack;
-            \\    if (!Array.isArray(stack) || stack.length === 0) return false;
-            \\    var caller = stack[stack.length - 1];
-            \\    if (caller !== contentWindow) return false;
+            \\    if (Array.isArray(stack) && stack.length > 0 && stack[stack.length - 1] !== contentWindow) return false;
             \\    if (isOpaqueSandboxedFrame()) return true;
             \\    return Boolean(parentWin && !isSameOriginDomainWin(contentWindow, parentWin));
             \\  }
@@ -6904,13 +6902,16 @@ fn iiFrameContentDocCommon(ctx: *JSContext, this_val: JSValue, check_disc: bool)
     return iiFrameContentDocCommon(ctx, this_val, false);
 }
 
-const FRAME_REFLECT_ATTRS: [6][]const u8 = [
+const FRAME_REFLECT_ATTRS: [9][]const u8 = [
     "name",
     "scrolling",
     "frameborder",
     "marginheight",
     "marginwidth",
     "longdesc",
+    "width",
+    "height",
+    "align",
 ];
 
 @c fn qjs_ii_reflect_str_get(
@@ -6924,7 +6925,7 @@ const FRAME_REFLECT_ATTRS: [6][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    if (magic < 0 || magic >= 6) return jsNewString(ctx, "");
+    if (magic < 0 || magic >= 9) return jsNewString(ctx, "");
     if (magic == 5) {
         // HTMLFrameElement.longDesc reflects as a URL
         if (!iiIsObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
@@ -6956,7 +6957,7 @@ const FRAME_REFLECT_ATTRS: [6][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (magic < 0 || magic >= 6) return jsUndefined();
+    if (magic < 0 || magic >= 9) return jsUndefined();
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     // Only marginHeight (3) and marginWidth (4) have [LegacyNullToEmptyString]
     if ((magic == 3 || magic == 4) && jsIsNull(val)) {
@@ -7005,6 +7006,17 @@ const FRAME_REFLECT_ATTRS: [6][]const u8 = [
 @c fn qjs_frame_no_resize_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, "noresize", val);
+}
+
+@c fn qjs_iframe_allow_fullscreen_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return htmlReflectGetBool(ctx, this_val, "allowfullscreen");
+}
+
+@c fn qjs_iframe_allow_fullscreen_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const val = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetBool(ctx, this_val, "allowfullscreen", val);
 }
 
 fn iiDefineReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, attr_idx: i32) {
@@ -7672,6 +7684,15 @@ fn registerHtmlImageAndIframeImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlDefineGetterSetter(ctx, iframe_proto, "loading", qjs_iframe_loading_get, qjs_iframe_loading_set);
     webidlDefineGetterSetter(ctx, iframe_proto, "referrerPolicy", qjs_iframe_referrer_policy_get, qjs_iframe_referrer_policy_set);
     webidlDefineMethod(ctx, iframe_proto, "getSVGDocument", qjs_iframe_get_svg_document, 0);
+    iiDefineReflectStr(ctx, iframe_proto, "scrolling", 1);
+    iiDefineReflectStr(ctx, iframe_proto, "frameBorder", 2);
+    iiDefineReflectStr(ctx, iframe_proto, "marginHeight", 3);
+    iiDefineReflectStr(ctx, iframe_proto, "marginWidth", 4);
+    iiDefineReflectStr(ctx, iframe_proto, "longDesc", 5);
+    iiDefineReflectStr(ctx, iframe_proto, "width", 6);
+    iiDefineReflectStr(ctx, iframe_proto, "height", 7);
+    iiDefineReflectStr(ctx, iframe_proto, "align", 8);
+    webidlDefineGetterSetter(ctx, iframe_proto, "allowFullscreen", qjs_iframe_allow_fullscreen_get, qjs_iframe_allow_fullscreen_set);
 
     // HTMLFrameElement
     const frame_proto = iiInitHtmlElementSubclass(
