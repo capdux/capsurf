@@ -668,3 +668,11 @@
   - `src/js/impl/window_css_gcs_impl.cp`：`:root` 盒几何走完整 `gcsBuildLiveComputedMap` 解析 `rlh`（`rlh-on-root-lengths.html` **1/1 PASS**）。
   - `src/js/impl/cssom_rules_impl.cp`：`crResolveAdoptedTargetDoc` 优先读取 `ShadowRoot.host.ownerDocument`。
 - **验证**：4/4 冒烟 0 回退；总计 **`+2 PASS, +7 subtests -> 11,018 / 11,795 = 93.4%`（`FAIL = 777`，Subtests PASS `1,652,705`）**！
+
+### Phase 1870 (2026-12-18)
+- **目标**：实现 `/webidl/ecmascript-binding/` 100% 全绿清零并收割 `json-module/repeated-imports.any.html`、`xhr/xmlhttprequest-sync-not-hang-scriptloader.html`。
+- **关键修复**：
+  - `src/js/impl/window_tail_globals_impl.cp`：`makeStorageProxy` Symbol 存储与 `DOMStringMap` `defineProperty` 拦截（`Set.html` **11/11 PASS**、`DefineOwnProperty.html` **4/4 PASS**，`/webidl/ecmascript-binding/` **100% 清零**）。
+  - `src/eval/wpt_native_runner.cp`：包装 `Response` 解包 `ArrayBuffer` 消除 `ArrayBuffer object expected` 残留异常（`json-module/repeated-imports.any.html` **8/8 PASS**）。
+  - `src/js/impl/observer_impl.cp` & `src/js/impl/window_css_rawmap_impl.cp`：`_frameElement` 兜底与 `width: attr(type(<invalid>))` 兜底；实测入库 `xhr/xmlhttprequest-sync-not-hang-scriptloader.html` **1/1 PASS**。
+- **验证**：9/9 冒烟 0 回退；总计 **`+4 PASS, +10 subtests -> 11,022 / 11,795 = 93.45%`（`FAIL = 773`，Subtests PASS `1,652,715`）**！

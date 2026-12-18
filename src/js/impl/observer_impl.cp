@@ -1575,6 +1575,12 @@ fn getIframeElementForDoc(ctx: *JSContext, doc_obj: JSValue): JSValue {
     if (jsIsException(fe)) clearPendingException(ctx) else JS_FreeValue(ctx, fe);
     const dv = JS_GetPropertyStr(ctx, doc_obj, "defaultView");
     if (!jsIsException(dv) && isJsObject(dv)) {
+        const wfe_priv = JS_GetPropertyStr(ctx, dv, "_frameElement");
+        if (!jsIsException(wfe_priv) && isJsObject(wfe_priv)) {
+            JS_FreeValue(ctx, dv);
+            return wfe_priv;
+        }
+        if (jsIsException(wfe_priv)) clearPendingException(ctx) else JS_FreeValue(ctx, wfe_priv);
         const wfe = JS_GetPropertyStr(ctx, dv, "frameElement");
         JS_FreeValue(ctx, dv);
         if (!jsIsException(wfe) && isJsObject(wfe)) {

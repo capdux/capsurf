@@ -15205,8 +15205,19 @@ fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
         \\
         \\  // 3. Storage (sessionStorage, localStorage): allow symbol property assignment
         \\  function makeStorageProxy(raw) {
+        \\    var symStore = Obj.create(null);
         \\    return new ProxyCtor(raw, {
         \\      get: function(target, prop, receiver) {
+        \\        if (typeof prop === "symbol") {
+        \\          var sd = Obj.getOwnPropertyDescriptor(symStore, prop);
+        \\          if (sd) {
+        \\            if ("get" in sd || "set" in sd) {
+        \\              return typeof sd.get === "function" ? sd.get.call(receiver) : undefined;
+        \\            }
+        \\            return sd.value;
+        \\          }
+        \\          return ReflectObj.get(target, prop, target);
+        \\        }
         \\        if (prop === "constructor") return ReflectObj.get(target, prop, target);
         \\        var v = ReflectObj.get(target, prop, target);
         \\        if (typeof v === "function") return getBoundMethod(target, v);
@@ -15214,18 +15225,54 @@ fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
         \\      },
         \\      set: function(target, prop, value, receiver) {
         \\        if (typeof prop === "symbol") {
-        \\          var existing = ReflectObj.getOwnPropertyDescriptor(target, prop);
+        \\          var existing = Obj.getOwnPropertyDescriptor(symStore, prop);
         \\          if (existing) {
         \\            if ("get" in existing || "set" in existing) {
         \\              if (typeof existing.set === "function") { existing.set.call(receiver, value); return true; }
         \\              return false;
         \\            }
         \\            if (!existing.writable) return false;
-        \\            return origReflectDefineProp(target, prop, { value: value });
+        \\            return origReflectDefineProp(symStore, prop, { value: value });
         \\          }
-        \\          return origReflectDefineProp(target, prop, { value: value, writable: true, enumerable: true, configurable: true });
+        \\          return origReflectDefineProp(symStore, prop, { value: value, writable: true, enumerable: true, configurable: true });
         \\        }
         \\        return ReflectObj.set(target, prop, value, target);
+        \\      },
+        \\      has: function(target, prop) {
+        \\        if (typeof prop === "symbol" && Obj.getOwnPropertyDescriptor(symStore, prop)) return true;
+        \\        return ReflectObj.has(target, prop);
+        \\      },
+        \\      getOwnPropertyDescriptor: function(target, prop) {
+        \\        if (typeof prop === "symbol") {
+        \\          return Obj.getOwnPropertyDescriptor(symStore, prop);
+        \\        }
+        \\        return ReflectObj.getOwnPropertyDescriptor(target, prop);
+        \\      },
+        \\      defineProperty: function(target, prop, desc) {
+        \\        if (typeof prop === "symbol") {
+        \\          if (desc && desc.configurable === false) return false;
+        \\          var existing = Obj.getOwnPropertyDescriptor(symStore, prop);
+        \\          if (!existing && desc && !("configurable" in desc)) {
+        \\            var copy = {};
+        \\            for (var k in desc) copy[k] = desc[k];
+        \\            copy.configurable = true;
+        \\            return origReflectDefineProp(symStore, prop, copy);
+        \\          }
+        \\          return origReflectDefineProp(symStore, prop, desc);
+        \\        }
+        \\        return origReflectDefineProp(target, prop, desc);
+        \\      },
+        \\      deleteProperty: function(target, prop) {
+        \\        if (typeof prop === "symbol") {
+        \\          return ReflectObj.deleteProperty(symStore, prop);
+        \\        }
+        \\        return ReflectObj.deleteProperty(target, prop);
+        \\      },
+        \\      ownKeys: function(target) {
+        \\        var keys = ReflectObj.ownKeys(target);
+        \\        var syms = Obj.getOwnPropertySymbols(symStore);
+        \\        for (var i = 0; i < syms.length; i++) keys.push(syms[i]);
+        \\        return keys;
         \\      }
         \\    });
         \\  }
@@ -15233,28 +15280,19 @@ fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
         \\  wrapGetterProxy(g, "localStorage", makeStorageProxy);
         \\
         \\  // 4. DOMStringMap (dataset): WebIDL [[DefineOwnProperty]] for named property setter
-        \\  function makeDatasetProxy(raw) {
-        \\    return new ProxyCtor(raw, {
-        \\      defineProperty: function(target, prop, desc) {
-        \\        if (typeof prop === "string") {
-        \\          if ("get" in desc || "set" in desc) return false;
-        \\          if ("value" in desc) {
-        \\            target[prop] = desc.value;
-        \\          }
-        \\          return true;
-        \\        }
-        \\        return origReflectDefineProp(target, prop, desc);
-        \\      }
-        \\    });
-        \\  }
-        \\  if (g.HTMLElement && g.HTMLElement.prototype) {
-        \\    wrapGetterProxy(g.HTMLElement.prototype, "dataset", makeDatasetProxy);
-        \\  }
-        \\  if (g.SVGElement && g.SVGElement.prototype && Obj.getOwnPropertyDescriptor(g.SVGElement.prototype, "dataset")) {
-        \\    wrapGetterProxy(g.SVGElement.prototype, "dataset", makeDatasetProxy);
-        \\  }
-        \\  if (g.MathMLElement && g.MathMLElement.prototype && Obj.getOwnPropertyDescriptor(g.MathMLElement.prototype, "dataset")) {
-        \\    wrapGetterProxy(g.MathMLElement.prototype, "dataset", makeDatasetProxy);
+        \\  function datasetDefineProperty(O, P, Desc, isReflect) {
+        \\    if (!Desc || typeof Desc !== "object") {
+        \\      if (isReflect) return origReflectDefineProp(O, P, Desc);
+        \\      return origDefineProp(O, P, Desc);
+        \\    }
+        \\    if ("get" in Desc || "set" in Desc) {
+        \\      if (isReflect) return false;
+        \\      throw new TypeErr("Cannot define accessor property for named property on DOMStringMap");
+        \\    }
+        \\    if ("value" in Desc) {
+        \\      O[String(P)] = Desc.value;
+        \\    }
+        \\    return isReflect ? true : O;
         \\  }
         \\
         \\  // 5. HTMLSelectElement: WebIDL [[DefineOwnProperty]] for indexed property setter
@@ -15282,11 +15320,17 @@ fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
         \\    if (O && typeof O === "object" && g.HTMLSelectElement && (O instanceof g.HTMLSelectElement) && isArrayIndex(P)) {
         \\      return selectDefineProperty(O, P, Desc, false);
         \\    }
+        \\    if (O && typeof O === "object" && g.DOMStringMap && (O instanceof g.DOMStringMap) && typeof P !== "symbol") {
+        \\      return datasetDefineProperty(O, P, Desc, false);
+        \\    }
         \\    return origDefineProp(O, P, Desc);
         \\  };
         \\  var wrappedReflectDefineProp = function defineProperty(O, P, Desc) {
         \\    if (O && typeof O === "object" && g.HTMLSelectElement && (O instanceof g.HTMLSelectElement) && isArrayIndex(P)) {
         \\      return selectDefineProperty(O, P, Desc, true);
+        \\    }
+        \\    if (O && typeof O === "object" && g.DOMStringMap && (O instanceof g.DOMStringMap) && typeof P !== "symbol") {
+        \\      return datasetDefineProperty(O, P, Desc, true);
         \\    }
         \\    return origReflectDefineProp(O, P, Desc);
         \\  };

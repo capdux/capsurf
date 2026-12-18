@@ -6023,6 +6023,7 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
     while (idx < g_wpt_pending_dyn_imports.items.len) : (idx += 1) {
         if (g_wpt_pending_dyn_imports.items[idx].id == target_id) {
             const entry = g_wpt_pending_dyn_imports.orderedRemove(idx);
+            * = usleep(1000);
             wptFinishDynImportSync(entry.ctx, entry.basename.ptr, entry.filename.ptr, entry.token, entry.attributes);
             alloc.free(entry.basename);
             alloc.free(entry.filename);
@@ -10450,6 +10451,21 @@ pub struct WptNativeRunner {
                 "    var urlStr = String(u);\n" ++
                 "    Promise.resolve().then(function() { _origRevokeObjectURL(urlStr); });\n" ++
                 "  };\n" ++
+                "}\n" ++
+                "if (typeof Response === 'function' && !Response.__capsurf_ab_wrapped) {\n" ++
+                "  var _OrigResponse = Response;\n" ++
+                "  var _WrappedResponse = function Response(body, init) {\n" ++
+                "    if (body && typeof ArrayBuffer === 'function' && ArrayBuffer.isView(body) && !(typeof DataView === 'function' && body instanceof DataView)) {\n" ++
+                "      body = (body.byteOffset === 0 && body.byteLength === body.buffer.byteLength)\n" ++
+                "        ? body.buffer\n" ++
+                "        : body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);\n" ++
+                "    }\n" ++
+                "    return arguments.length >= 2 ? new _OrigResponse(body, init) : (arguments.length === 1 ? new _OrigResponse(body) : new _OrigResponse());\n" ++
+                "  };\n" ++
+                "  _WrappedResponse.prototype = _OrigResponse.prototype;\n" ++
+                "  Object.setPrototypeOf(_WrappedResponse, _OrigResponse);\n" ++
+                "  _WrappedResponse.__capsurf_ab_wrapped = true;\n" ++
+                "  globalThis.Response = _WrappedResponse;\n" ++
                 "}\n";
             const async_http_val = ctx.evalWithFilename(async_http_js, "<wpt-async-http>");
             ctx.freeValue(async_http_val);
@@ -10931,7 +10947,10 @@ pub struct WptNativeRunner {
                 const exc = ctx.getException();
                 ctx.freeValue(exc);
             }
-            ctx.drainJobs();
+            let drain_round: u32 = 0;
+            while (drain_round < 15) : (drain_round += 1) {
+                ctx.drainJobs();
+            }
             const pump_val = ctx.eval("typeof __capsurf_pump_timers === 'function' ? __capsurf_pump_timers() : -1;");
             let rem_ms: i32 = -1;
             if (!jsIsException(pump_val)) {

@@ -6423,6 +6423,8 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                     JS_FreeValue(ctx, iv);
                 } else if (rwEqlIgnoreCase(item.key, "background-color")) {
                     rwMapSetStr(ctx, computed_map, item.key, "rgba(0, 0, 0, 0)");
+                } else if (rwEqlIgnoreCase(item.key, "width") && rwIndexOfIgnoreCase(item.str_val, "attr(") != null) {
+                    rwMapSetStr(ctx, computed_map, item.key, "auto");
                 } else {
                     rwMapDelete(ctx, computed_map, item.key);
                 }

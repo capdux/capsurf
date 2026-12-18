@@ -797,3 +797,12 @@
   - Bypassed `gcsTryResolveFast` box-geom fast-path for `:root` (`is_doc_el`) and moved `rel_url_props` resolution after `re_map`/`anim_re_map` (`css/css-values/rlh-on-root-lengths.html` **0/1 → 1/1 PASS**).
 - `src/js/impl/cssom_rules_impl.cp`:
   - Added `crResolveAdoptedTargetDoc` to read `host.ownerDocument` on `ShadowRoot`.
+
+## Phase 1870 (2026-12-18) — **93.45% (`11,022 / 11,795`, `FAIL = 773`, `+4 PASS`, `+10 subtests`, 0 reg)**
+- `src/js/impl/window_tail_globals_impl.cp`:
+  - Added Symbol property store to `makeStorageProxy` and intercepted `DOMStringMap` `defineProperty` (`legacy-platform-object/Set.html` **9/11 → 11/11 PASS**, `DefineOwnProperty.html` **3/4 → 4/4 PASS**, achieving **100% PASS** on `/webidl/ecmascript-binding/`).
+- `src/eval/wpt_native_runner.cp`:
+  - Wrapped `globalThis.Response` to unwrap `ArrayBufferView` into `ArrayBuffer`, added 1ms yield before async dynamic import, and 15x `drainJobs()` (`json-module/repeated-imports.any.html` **2/8 → 8/8 PASS**).
+- `src/js/impl/observer_impl.cp` & `src/js/impl/window_css_rawmap_impl.cp`:
+  - Added `_frameElement` fallback in `getIframeElementForDoc` and `width: auto` fallback for invalid `attr(type(<invalid>))`.
+- Verified `xhr/xmlhttprequest-sync-not-hang-scriptloader.html` **1/1 PASS**.
