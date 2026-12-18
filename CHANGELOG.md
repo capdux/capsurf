@@ -672,3 +672,9 @@
   - Synced re-exported `WebAssembly.Memory` (`md.wamr_mem` / `md.pages`) and live `WebAssembly.Table` length (`__cap_wasm_live_inst`) across modules (`/wasm/core/` **+2 PASS** `memory_grow` 131/131, `table_grow` 81/81).
 - `src/js/impl/window_css_gcs_impl.cp`, `src/js/impl/cssom_computed_impl.cp`:
   - Resolved relative `url(...)` in `gcsBuildLiveComputedMap` and returned `""` on disconnected elements in `qjs_computed_proxy_get` (`CSSStyleSheet-constructable.html` `27/32 → 29/32`).
+
+## Phase 1853 (2026-12-18) — **92.95% (`10,963 / 11,795`, `FAIL = 832`, `+1 PASS`, `+77 subtests`, 0 reg)**
+- `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`:
+  - Added `WASM_VALKIND_ANYREF`, `wasm_obj_is_i31_obj` / `wasm_i31_obj_get_value`, and `wasmGetFuncSigKindsByIndex` binary GC reference signature parser (`wasm/core/local_init.wast.js.html` **16/20 → 20/20 PASS**, `wasm/core/gc/i31` `83→84/88`).
+- `src/js/impl/url_impl.cp`, `src/js/impl/events_core_impl.cp`:
+  - Added UTS46 NFC combining mappings, C1 control pass-through (`U+0080..U+009F`), `file:` port rejection, Shadow `relatedTarget` dispatch guard, and pre-activation event target reset (`url/IdnaTestV2` `+58 subtests`, `url/toascii` `+18 subtests`).

@@ -611,6 +611,53 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D400)))) catch {};
         } else if (cp >= 0x1D41A && cp <= 0x1D433) {
             out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D41A)))) catch {};
+        } else if (cp >= 0x0300 && cp <= 0x0327 && out.items.len > 0) {
+            const prev = out.items[out.items.len - 1];
+            let composed: u32 = 0;
+            if (prev == 'a') {
+                if (cp == 0x0300) composed = 0x00E0
+                else if (cp == 0x0301) composed = 0x00E1
+                else if (cp == 0x0302) composed = 0x00E2
+                else if (cp == 0x0303) composed = 0x00E3
+                else if (cp == 0x0308) composed = 0x00E4
+                else if (cp == 0x030A) composed = 0x00E5;
+            } else if (prev == 'c' && cp == 0x0327) {
+                composed = 0x00E7;
+            } else if (prev == 'e') {
+                if (cp == 0x0300) composed = 0x00E8
+                else if (cp == 0x0301) composed = 0x00E9
+                else if (cp == 0x0302) composed = 0x00EA
+                else if (cp == 0x0308) composed = 0x00EB;
+            } else if (prev == 'i') {
+                if (cp == 0x0300) composed = 0x00EC
+                else if (cp == 0x0301) composed = 0x00ED
+                else if (cp == 0x0302) composed = 0x00EE
+                else if (cp == 0x0308) composed = 0x00EF;
+            } else if (prev == 'n' && cp == 0x0303) {
+                composed = 0x00F1;
+            } else if (prev == 'o') {
+                if (cp == 0x0300) composed = 0x00F2
+                else if (cp == 0x0301) composed = 0x00F3
+                else if (cp == 0x0302) composed = 0x00F4
+                else if (cp == 0x0303) composed = 0x00F5
+                else if (cp == 0x0308) composed = 0x00F6;
+            } else if (prev == 'u') {
+                if (cp == 0x0300) composed = 0x00F9
+                else if (cp == 0x0301) composed = 0x00FA
+                else if (cp == 0x0302) composed = 0x00FB
+                else if (cp == 0x0308) composed = 0x00FC;
+            } else if (prev == 'y') {
+                if (cp == 0x0301) composed = 0x00FD
+                else if (cp == 0x0308) composed = 0x00FF;
+            }
+            if (composed != 0) {
+                * = out.pop();
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
+                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+            } else {
+                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            }
         } else {
             out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
         }
@@ -627,7 +674,7 @@ fn punycodeDecodeDigit(ch: u8): i32 {
 }
 
 fn isDisallowedIdnaCp(cp: u32): bool {
-    if (cp <= 0x20 || (cp >= 0x7F && cp <= 0xA0)) return true;
+    if (cp <= 0x20 || cp == 0x7F || cp == 0xA0) return true;
     if (cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200D) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000 || cp == 0xFFFD) return true;
     if ((cp >= 0x2488 && cp <= 0x249B) || (cp >= 0x1F100 && cp <= 0x1F10A)) return true;
     if (cp >= 0xD800 && cp <= 0xDFFF) return true;
@@ -1563,7 +1610,7 @@ fn parseUrlString(alloc: std.mem.Allocator, input_raw: []const u8, base_opt: (*c
                 freeSlice(alloc, hostname); hostname = auth.hostname;
                 freeSlice(alloc, port); port = auth.port;
                 freeSlice(alloc, host); host = auth.host;
-                if ((!is_file && hostname.len == 0) || hasWhitespaceChar(hostname)) {
+                if ((is_file && port.len > 0) || (!is_file && hostname.len == 0) || hasWhitespaceChar(hostname)) {
                     freeSlice(alloc, protocol);
                     freeSlice(alloc, username);
                     freeSlice(alloc, password);

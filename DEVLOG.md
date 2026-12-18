@@ -541,3 +541,11 @@
   - `src/js/impl/window_tail_globals_impl.cp`：同步重导出 Wasm 内存与表实时长度（`memory_grow.wast.js.html` 131/131、`table_grow.wast.js.html` 81/81 PASS）。
   - `src/js/impl/window_css_gcs_impl.cp` + `cssom_computed_impl.cp`：`getComputedStyle` 相对 URL 解析与断连节点代理返回空串（`CSSStyleSheet-constructable.html` `27/32 → 29/32`）。
 - **验证**：60/60 冒烟 + 26/26 目标 0 回归；总计 **`+12 PASS, +17 subtests -> 10,962 / 11,795 = 92.94%`（`FAIL = 833`）**。
+
+### Phase 1853 (2026-12-18)
+- **目标**：3 路收割 `/wasm/core/**`、`/dom/events/`、`/url/` 及 `/css/css-grid/alignment/self-baseline/`。
+- **关键修复**：
+  - `src/js/wasm_rt.cp` + `window_tail_globals_impl.cp`：补齐 `i31`、`anyref` 与二进制 GC 签名解析 fallback（`local_init.wast.js.html` **20/20 PASS**，`i31` `83→84/88`）。
+  - `src/js/impl/url_impl.cp` + `events_core_impl.cp`：补齐 UTS46 NFC 组合、`U+0080..U+009F` 放行、`file:` 端口拒绝、Shadow `relatedTarget` 与前置重置（`IdnaTestV2` `+58`、`toascii` `+18` subtests）。
+  - 注：`1853A`（`taffy_driver.cp`）触发 3 条 `self-baseline` 回归已干净回滚，严守 0 回归。
+- **验证**：66/66 全量验证 0 回归；总计 **`+1 PASS, +77 subtests -> 10,963 / 11,795 = 92.95%`（`FAIL = 832`，Subtests PASS `1,650,917`）**。

@@ -3948,7 +3948,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             JS_FreeValue(ctx, r_tgt);
             if (same_retarget) {
                 if (ri == 0) {
-                    if (!jsSameObj(orig_related, event_target)) {
+                    if (!jsSameObj(orig_related, event_target) && !r_tgt_same_ev) {
                         skip_all = true;
                         break;
                     }
@@ -4146,7 +4146,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             pre_out = JS_GetPropertyUint32(ctx, post_path, path_idx - 1);
         }
         const pre_out_root = getNodeRoot(ctx, pre_out);
-        const pre_clear = (post_target_in_shadow && (jsSameObj(pre_out_root, post_target_root) || !post_composed)) || (post_related_in_shadow && jsSameObj(pre_out_root, post_related_root));
+        const pre_clear = (act_info.kind != 0) || (post_target_in_shadow && (jsSameObj(pre_out_root, post_target_root) || !post_composed)) || (post_related_in_shadow && jsSameObj(pre_out_root, post_related_root));
         if (s := ev_state) {
             s.event_phase = PHASE_NONE;
             JS_FreeValue(ctx, s.current_target);
@@ -4158,11 +4158,18 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                 s.target = jsNull();
             }
             if (jsToBool(ctx, post_orig_related)) {
-                const pre_r_root = getNodeRoot(ctx, post_orig_related);
                 if (pre_clear || (post_related_in_shadow && jsSameObj(pre_out_root, post_related_root))) {
                     setRetargetedRelated(ctx, event, ev_state, jsNull());
                 }
-                JS_FreeValue(ctx, pre_r_root);
+            }
+        } else if (pre_clear) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, event, "eventPhase", jsInt(PHASE_NONE));
+                * = JS_SetPropertyStr(ctx, event, "currentTarget", jsNull());
+                * = JS_SetPropertyStr(ctx, event, "target", jsNull());
+            }
+            if (jsToBool(ctx, post_orig_related)) {
+                setRetargetedRelated(ctx, event, ev_state, jsNull());
             }
         }
         JS_FreeValue(ctx, pre_out_root);

@@ -108,6 +108,7 @@ import {
     WASM_VALKIND_V128,
     WASM_VALKIND_EXTERNREF,
     WASM_VALKIND_FUNCREF,
+    WASM_VALKIND_ANYREF,
     WASMMemoryInstance,
     WASMMemory,
     WASMTableType,
@@ -148,6 +149,7 @@ import {
     wasmReadUleb32,
     wasmFindExportIndex,
     wasmFindExportFuncIndex,
+    wasmGetFuncSigKindsByIndex,
     WasmBinaryImport,
     wasmParseBinaryImports,
     wasmRewriteV128ImportModule,
@@ -206,6 +208,8 @@ import {
     wasm_externref_obj_get_value,
     wasm_obj_is_externref_obj,
     wasm_obj_is_func_obj,
+    wasm_obj_is_i31_obj,
+    wasm_i31_obj_get_value,
 } from "../wasm_rt.cp";
 
 @c {
@@ -4225,6 +4229,7 @@ fn wtgWasmValKindToAscii(vk: u8): u8 {
     if (vk == WASM_VALKIND_V128) return 'v';
     if (vk == WASM_VALKIND_EXTERNREF) return 'e';
     if (vk == WASM_VALKIND_FUNCREF) return 'r';
+    if (vk == WASM_VALKIND_ANYREF) return 'a';
     return 'i';
 }
 
@@ -4236,6 +4241,7 @@ fn wtgWasmAsciiToValKind(ch: u8): u8 {
     if (ch == 'v') return WASM_VALKIND_V128;
     if (ch == 'e') return WASM_VALKIND_EXTERNREF;
     if (ch == 'r') return WASM_VALKIND_FUNCREF;
+    if (ch == 'a') return WASM_VALKIND_ANYREF;
     return ch;
 }
 
@@ -4309,7 +4315,7 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
         let d: f64 = 0.0;
         if (JS_ToFloat64(ctx, &d, val) < 0) return null;
         return wasmValF64(d);
-    } else if (kind == WASM_VALKIND_EXTERNREF) {
+    } else if (kind == WASM_VALKIND_EXTERNREF || kind == WASM_VALKIND_ANYREF) {
         if (jsIsNull(val)) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
         const slot_id = wtgWasmInternExternref(ctx, val);
         if (slot_id == 0) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
@@ -4334,11 +4340,16 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
 
 fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     if (expected_kind == WASM_VALKIND_EXTERNREF || expected_kind == WASM_VALKIND_FUNCREF
+        || expected_kind == WASM_VALKIND_ANYREF
         || val.kind == WASM_VALKIND_EXTERNREF || val.kind == WASM_VALKIND_FUNCREF)
     {
         const raw_u: usize = @as(usize, @intCast(@as(u64, @bitCast(val.of.i64_val))));
         if (raw_u == 0) return jsNull();
         const gc_ptr: *!? = unsafe { @ptrFromInt(raw_u) };
+        if (unsafe { wasm_obj_is_i31_obj(gc_ptr) }) {
+            const i31_u = unsafe { wasm_i31_obj_get_value(raw_u, false) };
+            return jsInt(@as(i32, @intCast(i31_u)));
+        }
         if (unsafe { wasm_obj_is_externref_obj(gc_ptr) }) {
             const host_p = unsafe { wasm_externref_obj_get_value(gc_ptr) };
             if (hp := host_p) {
@@ -6135,23 +6146,43 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 defer alloc.free(p_buf);
                 let r_buf = alloc.alloc(u8, r_count) catch continue;
                 defer alloc.free(r_buf);
+                let has_unknown_vk: bool = false;
                 let pi: u32 = 0;
                 while (pi < p_count) : (pi += 1) {
-                    p_buf[pi] = wtgWasmValKindToAscii(unsafe { wasm_func_type_get_param_valkind(ft, pi) });
+                    const pvk = unsafe { wasm_func_type_get_param_valkind(ft, pi) };
+                    if (pvk == 255) has_unknown_vk = true;
+                    p_buf[pi] = wtgWasmValKindToAscii(pvk);
                 }
                 let ri: u32 = 0;
                 while (ri < r_count) : (ri += 1) {
-                    r_buf[ri] = wtgWasmValKindToAscii(unsafe { wasm_func_type_get_result_valkind(ft, ri) });
+                    const rvk = unsafe { wasm_func_type_get_result_valkind(ft, ri) };
+                    if (rvk == 255) has_unknown_vk = true;
+                    r_buf[ri] = wtgWasmValKindToAscii(rvk);
                 }
-                const pk_js = jsNewString(ctx, p_buf);
-                defer JS_FreeValue(ctx, pk_js);
-                const rk_js = jsNewString(ctx, r_buf);
-                defer JS_FreeValue(ctx, rk_js);
-                let fdata: [4]JSValue = [ inst_obj, name_js, pk_js, rk_js ];
                 let fn_name_buf: [32]u8 = @splat(0);
                 let fn_name_c: [*:0]const u8 = unsafe { @ptrCast(exp_t.name) };
                 if (mod_data.handle.orig_bytecode.len > 0) {
                     if (fidx := wasmFindExportFuncIndex(mod_data.handle.orig_bytecode, exp_name)) {
+                        if (has_unknown_vk) {
+                            const p_raw_opt: ([]u8)? = alloc.alloc(u8, p_count) catch null;
+                            if (p_raw := p_raw_opt) {
+                                defer if (p_raw.len > 0) alloc.free(p_raw);
+                                const r_raw_opt: ([]u8)? = alloc.alloc(u8, r_count) catch null;
+                                if (r_raw := r_raw_opt) {
+                                    defer if (r_raw.len > 0) alloc.free(r_raw);
+                                    if (wasmGetFuncSigKindsByIndex(alloc, mod_data.handle.orig_bytecode, fidx, p_raw, r_raw)) {
+                                        let kpi: usize = 0;
+                                        while (kpi < p_raw.len) : (kpi += 1) {
+                                            p_buf[kpi] = wtgWasmValKindToAscii(p_raw[kpi]);
+                                        }
+                                        let kri: usize = 0;
+                                        while (kri < r_raw.len) : (kri += 1) {
+                                            r_buf[kri] = wtgWasmValKindToAscii(r_raw[kri]);
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         const idx_s = std.fmt.bufPrint(fn_name_buf[0..31], "{d}", .{ fidx }) catch "";
                         if (idx_s.len > 0) {
                             fn_name_buf[idx_s.len] = 0;
@@ -6159,6 +6190,11 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                         }
                     }
                 }
+                const pk_js = jsNewString(ctx, p_buf);
+                defer JS_FreeValue(ctx, pk_js);
+                const rk_js = jsNewString(ctx, r_buf);
+                defer JS_FreeValue(ctx, rk_js);
+                let fdata: [4]JSValue = [ inst_obj, name_js, pk_js, rk_js ];
                 const fn_obj = unsafe { JS_NewCFunctionData2(ctx, wtgWasmExportFuncCall, fn_name_c, @as(i32, @intCast(p_count)), 0, 4, @ptrCast(&fdata[0])) };
                 if (wtgIsObj(wasm_fn_proto_val)) {
                     * = JS_SetPrototype(ctx, fn_obj, wasm_fn_proto_val);
