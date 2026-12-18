@@ -791,7 +791,7 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
         next_seen.deinit(alloc);
     }
 
-    // 1. Child browsing contexts
+    // 1. Child browsing contexts: register all canonical indices first, then frame names
     let i: usize = 0;
     while (i < iframes.items.len) : (i += 1) {
         const frame = iframes.items[i];
@@ -806,7 +806,11 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
             next_keys.append(alloc, idx_key) catch {};
             next_resolvers.append(alloc, rfn) catch {};
         }
+    }
 
+    i = 0;
+    while (i < iframes.items.len) : (i += 1) {
+        const frame = iframes.items[i];
         const fname_v = whpGetElAttrStr(ctx, frame, "name");
         if (fname_v.tag == JS_TAG_STRING) {
             const fname_s = whpToStr(ctx, alloc, fname_v);
@@ -894,16 +898,20 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
         const atom = unsafe { JS_NewAtomLen(ctx, key_s.ptr, key_s.len) };
         * = JS_SetProperty(ctx, resolvers, atom, JS_DupValue(ctx, resolver));
 
-        if (!whpHasOwnPropAtom(ctx, win_target, atom)) {
+        const need_target = !whpHasOwnPropAtom(ctx, win_target, atom);
+        const need_win = has_separate_win && !whpHasOwnPropAtom(ctx, win, atom);
+        if (need_target || need_win) {
             const kv = jsNewString(ctx, key_s);
             let fdata: [2]JSValue = [ state, kv ];
             const getter = unsafe { JS_NewCFunctionData2(ctx, whpNamedGetterFn, "", 0, 0, 2, @ptrCast(&fdata[0])) };
             const setter = unsafe { JS_NewCFunctionData2(ctx, whpNamedSetterFn, "", 1, 0, 2, @ptrCast(&fdata[0])) };
             JS_FreeValue(ctx, kv);
 
-            const rc1 = JS_DefinePropertyGetSet(ctx, win_target, atom, JS_DupValue(ctx, getter), JS_DupValue(ctx, setter), JS_PROP_CONFIGURABLE);
-            if (rc1 < 0) whpClearExc(ctx);
-            if (has_separate_win && !whpHasOwnPropAtom(ctx, win, atom)) {
+            if (need_target) {
+                const rc1 = JS_DefinePropertyGetSet(ctx, win_target, atom, JS_DupValue(ctx, getter), JS_DupValue(ctx, setter), JS_PROP_CONFIGURABLE);
+                if (rc1 < 0) whpClearExc(ctx);
+            }
+            if (need_win) {
                 const rc2 = JS_DefinePropertyGetSet(ctx, win, atom, JS_DupValue(ctx, getter), JS_DupValue(ctx, setter), JS_PROP_CONFIGURABLE);
                 if (rc2 < 0) whpClearExc(ctx);
             }

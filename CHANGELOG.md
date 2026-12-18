@@ -940,3 +940,7 @@
   - Added `sgGetAssignedSlotInternal` using `__capsurf_findAssignedSlot(node, true)` in `sgIsElementInlineOrJsDisplayNone` and `sgGetScrollParent` to traverse closed shadow roots (`shadow-dom/MouseEvent-prototype-offsetX-offsetY.html` **3/3 PASS**).
 - `src/js/impl/html_image_iframe_impl.cp`:
   - Guarded opaque sandboxed contexts in `isSameOriginDomainWin`, exposed dynamic `frames` getter on `rawContentWindow`, and aligned `frameElement` `SecurityError` + `isIframeAttached()`.
+
+## Phase 1889 (2026-12-19) — **93.7% (`11,051 / 11,795`, `FAIL = 744`, 0 reg)**
+- `src/js/impl/window_hit_pointer_impl.cp`:
+  - Split `whpSyncNamedGlobalsImpl` into two passes so canonical numeric frame indices (`0..len-1`) are registered before iframe `name` attributes, and decoupled `win_target` vs `win` property installation checks.

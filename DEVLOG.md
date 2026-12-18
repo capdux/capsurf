@@ -804,3 +804,8 @@
   - `src/js/impl/element_scroll_geom_impl.cp`：`sgGetAssignedSlotInternal` 穿透 closed shadow root（`MouseEvent-prototype-offsetX-offsetY.html` **3/3 PASS**）。
   - `src/js/impl/html_image_iframe_impl.cp`：完善 `isSameOriginDomainWin`、`rawContentWindow.frames` getter 与 `frameElement` 校验。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 突破 **`11,050`** 里程碑 -> **`11,050 / 11,795 = 93.7%`（`FAIL = 745`，Subtests PASS `1,652,805`）**。
+
+### Phase 1889 (2026-12-19)
+- **目标**：加固 `whpSyncNamedGlobalsImpl` 规范索引与 `name` 属性注册顺序及双侧窗口同步。
+- **关键修复**：`src/js/impl/window_hit_pointer_impl.cp` 先注册全部索引键再注册 `name`，消除数字 `name` 抢占索引风险；`need_target` 与 `need_win` 独立判定安装。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；维持 **`11,051 / 11,795 = 93.7%`（`FAIL = 744`，Subtests PASS `1,652,807`）**。
