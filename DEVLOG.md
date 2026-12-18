@@ -525,3 +525,11 @@
   - `src/js/impl/element_style_dir_impl.cp` + `css_style_decl_impl.cp` + `window_css_gcs_impl.cp`：清理残留 `_styleCascadeText`、动态刷新 `url(` 内联样式 base URL、禁止跨 CSS-wide keyword 折叠 shorthand、增强 ShadowRoot 脱离文档判定（`css-style-attr-decl-block.html` 7/7 PASS，`/css/cssom/` 达 `120/122 = 98.4%`）。
   - `src/js/impl/html_image_iframe_impl.cp`：补齐 `removeChild`/`remove` 断连通知与跨源 `parent`/`top` 代理（`window-parent-null.html` 2/2、`window-top-null.html` 2/2）。
 - **验证**：51/51 冒烟 + 31/31 目标 0 回归；总计 **`+4 PASS -> 10,940 / 11,795 = 92.75%`（`FAIL = 855`）**。
+
+### Phase 1851 (2026-12-18)
+- **目标**：3 路收割 `/wasm/core/**` + `/css/css-mixins/functions/` + `/css/filter-effects/`。
+- **关键修复**：
+  - `src/js/wasm_rt.cp`：新增 `br_if`/`br_on_null`/`br_on_cast*` 分支 label 类型拓宽校验、`array.copy` 越界注入与 Relaxed SIMD 3 字节原地等价降级，一举斩获 **`+10 PASS`**（`br_if`, `br_on_null`, `array_copy`, `br_on_cast`, `br_on_cast_fail`, `relaxed-simd` 5/7）。
+  - `src/js/impl/window_css_rawmap_impl.cp`：修复 `@function` 局部变量未用 fallback 自环与外层局部遮蔽（`/css/css-mixins/functions/` 暴涨 **`+39 subtests`**，`function-conditionals` 达 `21/22`）。
+  - 注：`1851C`（`filter-effects` +10 PASS）暂存 `temp/p1851c_filter.patch` 并干净回退（留待 Phase 1852A 消融剩余 3 个 `backdrop-root` 差异），严守 0 回归。
+- **验证**：72/72 全量验证 0 回归；总计 **`+10 PASS, +156 subtests -> 10,950 / 11,795 = 92.84%`（`FAIL = 845`，Subtests PASS `1,649,075`）**。

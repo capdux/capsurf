@@ -657,3 +657,10 @@
 - `src/layout/moli_adapter.cp`, `src/layout/taffy_driver.cp`: Propagated `before_display`/`after_display` via `MoliGridItemPlacement` and added block-level pseudo-element layout stacking (`css/css-lists/nested-marker-styling.html` PASS).
 - `src/js/impl/element_style_dir_impl.cp`, `src/js/impl/css_style_decl_impl.cp`, `src/js/impl/window_css_gcs_impl.cp`: Cleared stale `_styleCascadeText` on empty `commitStyleUpdate`, refreshed `sdSetStyleAttrBaseURL` on `url(` inline style updates, prevented shorthand folding across mismatched CSS-wide keywords, and strengthened `gcsIsConnected` across ShadowRoot host chains (`/css/cssom/` **119/122 → 120/122 = 98.4%, +1 PASS** `css-style-attr-decl-block.html` 7/7).
 - `src/js/impl/html_image_iframe_impl.cp`: Hooked `removeChild`/`remove` iframe disconnect propagation and `shouldWrapParentForCaller` / `wrapCrossOriginWin` cross-origin `document.domain` + indexed `frames` proxy (`/html/browsers/windows/nested-browsing-contexts/` **+2 PASS** `window-parent-null.html` 2/2, `window-top-null.html` 2/2).
+
+## Phase 1851 (2026-12-18) — **MILESTONE `10,950` (`10,950 / 11,795 = 92.84%`, `FAIL = 845`, `+10 PASS`, `+156 subtests`, 0 reg)**
+- `src/js/wasm_rt.cp`:
+  - Added Wasm 2.0/GC branch label type-widening validator (`wasmValidateBranchLabelTypes`), `array.copy` bounds-check helper injection (`need_array_copy_guard`), and in-place 3-byte Relaxed SIMD downgrade (`wasmDowngradeRelaxedSimdInPlace`) (`/wasm/core/` **+2 PASS** `br_if`, `br_on_null`; `/wasm/core/gc/` **+3 PASS** `array_copy`, `br_on_cast`, `br_on_cast_fail`, `i31` `75/88→83/88`; `/wasm/core/relaxed-simd/` **0/7 → 5/7, +5 PASS**).
+- `src/js/impl/window_css_rawmap_impl.cp`:
+  - Added `rwHasFuncLocal` and `func_frame_limit` scoping in `rwSubstituteStrTainted` / `rwResolveCustomProp` for `@function` local cycles & shadowing (`/css/css-mixins/functions/` **`+39 subtests`**, `function-conditionals` `12/22→21/22`, `dashed-function-eval` `30/89→54/89`).
+- Note: `1851C` (`filter-effects` +10 PASS) archived to `temp/p1851c_filter.patch` pending 3 `backdrop-root` parity fixes (`0 reg` preserved).

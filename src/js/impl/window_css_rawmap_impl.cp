@@ -3188,6 +3188,7 @@ const VarResolverState = struct {
     funcs_loaded: bool,
     funcs: std.StringHashMapUnmanaged(RwCssFuncDef),
     func_frames: std.ArrayListUnmanaged(RwFuncStackFrame),
+    func_frame_limit: usize?,
     active_funcs: std.StringHashMapUnmanaged(u8),
 };
 
@@ -5370,7 +5371,10 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
         * = st.active_funcs.remove(fn_name);
         return null;
     };
+    const prev_limit = st.func_frame_limit;
+    st.func_frame_limit = null;
     defer {
+        st.func_frame_limit = prev_limit;
         * = st.func_frames.pop();
         * = st.active_funcs.remove(fn_name);
     }
@@ -5565,7 +5569,7 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
 
         let rep: ([]const u8)? = null;
         if (!is_env && var_name_valid && rwStartsWith(var_name, "--") && var_name.len > 2) {
-            if (st.custom_raw.contains(var_name) || rwMapHas(st.ctx, st.computed_map, var_name)) {
+            if (rwHasFuncLocal(st, var_name) || st.custom_raw.contains(var_name) || rwMapHas(st.ctx, st.computed_map, var_name)) {
                 rep = rwResolveCustomProp(st, var_name, depth + 1);
             } else {
                 rep = rwResolveRegisteredInitialValue(st, var_name);
@@ -5654,9 +5658,27 @@ fn rwMarkCycleReachable(st: *VarResolverState, start_name: []const u8) {
     }
 }
 
+fn rwHasFuncLocal(st: *VarResolverState, name: []const u8): bool {
+    if (st.func_frames.items.len == 0) return false;
+    let max_fi: usize = st.func_frames.items.len - 1;
+    if (lim := st.func_frame_limit) {
+        if (lim < max_fi) max_fi = lim;
+    }
+    let fi: i64 = @as(i64, max_fi);
+    while (fi >= 0) : (fi -= 1) {
+        const f_idx = @as(usize, @intCast(fi));
+        if (st.func_frames.items[f_idx].locals.contains(name)) return true;
+    }
+    return false;
+}
+
 fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]const u8)? {
     if (st.func_frames.items.len > 0) {
-        let fi: i64 = @as(i64, st.func_frames.items.len) - 1;
+        let max_fi: usize = st.func_frames.items.len - 1;
+        if (lim := st.func_frame_limit) {
+            if (lim < max_fi) max_fi = lim;
+        }
+        let fi: i64 = @as(i64, max_fi);
         while (fi >= 0) : (fi -= 1) {
             const f_idx = @as(usize, @intCast(fi));
             if (ent_ptr := st.func_frames.items[f_idx].locals.getPtr(name)) {
@@ -5669,11 +5691,14 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 const local_raw = ent_ptr.raw;
                 const local_type = ent_ptr.type_syntax;
                 ent_ptr.is_visiting = true;
+                const prev_limit = st.func_frame_limit;
+                st.func_frame_limit = f_idx;
                 let loc_tainted = false;
                 let res_opt: ([]const u8)? = if (rwHasVarOrEnvCall(local_raw))
                     rwSubstituteStrTainted(st, local_raw, depth + 1, &loc_tainted)
                 else
                     local_raw;
+                st.func_frame_limit = prev_limit;
                 if (ep2 := st.func_frames.items[f_idx].locals.getPtr(name)) {
                     ep2.is_visiting = false;
                 }
@@ -5901,6 +5926,7 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         funcs_loaded: false,
         funcs: .empty,
         func_frames: .empty,
+        func_frame_limit: null,
         active_funcs: .empty,
     };
     {
@@ -7008,6 +7034,7 @@ fn rwVisitScopedRules(
                                 funcs_loaded: false,
                                 funcs: .empty,
                                 func_frames: .empty,
+                                func_frame_limit: null,
                                 active_funcs: .empty,
                             };
                             let out_d: std.ArrayListUnmanaged(u8) = .empty;
