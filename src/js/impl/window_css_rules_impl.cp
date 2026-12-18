@@ -4356,26 +4356,504 @@ fn wcrEvalContainerStyleCond(wctx: WcrCtx, container_el: JSValue, cs: JSValue, c
     return false;
 }
 
+enum WcrCqEval {
+    False,
+    True,
+    Unknown,
+}
+
+fn wcrIsValidPositionAreaKw(kw: []const u8): bool {
+    const kws: [29][]const u8 = [
+        "left", "center", "right", "span-left", "span-right",
+        "x-start", "x-end", "span-x-start", "span-x-end",
+        "top", "bottom", "span-top", "span-bottom",
+        "y-start", "y-end", "span-y-start", "span-y-end",
+        "block-start", "block-end", "span-block-start", "span-block-end",
+        "inline-start", "inline-end", "span-inline-start", "span-inline-end",
+        "self-block-start", "self-block-end", "self-inline-start", "self-inline-end",
+    ];
+    for (k of kws) {
+        if (wcrEqlIgnoreCase(kw, k)) return true;
+    }
+    return wcrEqlIgnoreCase(kw, "start") ||
+        wcrEqlIgnoreCase(kw, "end") ||
+        wcrEqlIgnoreCase(kw, "span-start") ||
+        wcrEqlIgnoreCase(kw, "span-end") ||
+        wcrEqlIgnoreCase(kw, "self-start") ||
+        wcrEqlIgnoreCase(kw, "self-end") ||
+        wcrEqlIgnoreCase(kw, "span-self-start") ||
+        wcrEqlIgnoreCase(kw, "span-self-end") ||
+        wcrEqlIgnoreCase(kw, "span-all") ||
+        wcrEqlIgnoreCase(kw, "span-self-block-start") ||
+        wcrEqlIgnoreCase(kw, "span-self-block-end") ||
+        wcrEqlIgnoreCase(kw, "span-self-inline-start") ||
+        wcrEqlIgnoreCase(kw, "span-self-inline-end") ||
+        wcrEqlIgnoreCase(kw, "any");
+}
+
+fn wcrTryTacticBit(kw: []const u8): u8 {
+    if (wcrEqlIgnoreCase(kw, "flip-block")) return 1;
+    if (wcrEqlIgnoreCase(kw, "flip-inline")) return 2;
+    if (wcrEqlIgnoreCase(kw, "flip-start")) return 4;
+    if (wcrEqlIgnoreCase(kw, "flip-x")) return 8;
+    if (wcrEqlIgnoreCase(kw, "flip-y")) return 16;
+    return 0;
+}
+
+fn wcrIsValidDashedIdent(tok: []const u8): bool {
+    if (tok.len <= 2 || tok[0] != '-' || tok[1] != '-') return false;
+    let i: usize = 2;
+    while (i < tok.len) : (i += 1) {
+        const c = tok[i];
+        const ok = (c >= 'a' && c <= 'z') ||
+            (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') ||
+            c == '-' ||
+            c == '_' ||
+            c >= 0x80;
+        if (!ok) return false;
+    }
+    return true;
+}
+
+fn wcrIsValidAnchoredFallbackValue(raw: []const u8): bool {
+    let it = std.mem.tokenizeAny(u8, raw, " \t\r\n");
+    let toks: [8][]const u8 = [""; 8];
+    let count: usize = 0;
+    while (tok := it.next()) {
+        if (count >= 8) return false;
+        toks[count] = tok;
+        count += 1;
+    }
+    if (count == 0) return false;
+    if (count == 1) {
+        const t1 = toks[0];
+        return wcrEqlIgnoreCase(t1, "none") ||
+            wcrTryTacticBit(t1) != 0 ||
+            wcrIsValidDashedIdent(t1) ||
+            wcrIsValidPositionAreaKw(t1);
+    }
+    let dashed_cnt: usize = 0;
+    let tactic_mask: u8 = 0;
+    let all_try = true;
+    let ti: usize = 0;
+    while (ti < count) : (ti += 1) {
+        const tok = toks[ti];
+        const bit = wcrTryTacticBit(tok);
+        if (bit != 0) {
+            if ((tactic_mask & bit) != 0) {
+                all_try = false;
+                break;
+            }
+            tactic_mask |= bit;
+        } else if (wcrIsValidDashedIdent(tok)) {
+            if (dashed_cnt >= 1) {
+                all_try = false;
+                break;
+            }
+            dashed_cnt += 1;
+        } else {
+            all_try = false;
+            break;
+        }
+    }
+    if (all_try) return true;
+    if (count == 2) {
+        const t1 = toks[0];
+        const t2 = toks[1];
+        if (wcrEqlIgnoreCase(t1, "none") || wcrEqlIgnoreCase(t2, "none")) return false;
+        return wcrIsValidPositionAreaKw(t1) && wcrIsValidPositionAreaKw(t2);
+    }
+    return false;
+}
+
+fn wcrHasTopLevelCqCombinator(cond_raw: []const u8): bool {
+    const s = wcrTrim(cond_raw);
+    if (s.len >= 4 && wcrEqlIgnoreCase(s[0..3], "not") && (wcrIsWs(s[3]) || s[3] == '(')) {
+        return true;
+    }
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') { d += 1; continue; }
+        if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0) {
+                if (i + 3 <= s.len && wcrEqlIgnoreCase(s[i + 1 .. i + 3], "or") && (i + 3 == s.len || wcrIsWs(s[i + 3]) || s[i + 3] == '(')) return true;
+                if (i + 4 <= s.len && wcrEqlIgnoreCase(s[i + 1 .. i + 4], "and") && (i + 4 == s.len || wcrIsWs(s[i + 4]) || s[i + 4] == '(')) return true;
+            }
+            continue;
+        }
+        if (d == 0 && wcrIsWs(ch)) {
+            if (i + 4 <= s.len && wcrEqlIgnoreCase(s[i + 1 .. i + 3], "or") && (wcrIsWs(s[i + 3]) || s[i + 3] == '(')) return true;
+            if (i + 5 <= s.len && wcrEqlIgnoreCase(s[i + 1 .. i + 4], "and") && (wcrIsWs(s[i + 4]) || s[i + 4] == '(')) return true;
+        }
+    }
+    return false;
+}
+
+fn wcrEvalAnchoredFeature3(clause_raw: []const u8): WcrCqEval {
+    const s = wcrStripOuterParens(clause_raw);
+    if (s.len == 0) return WcrCqEval.Unknown;
+    if (wcrHasTopLevelCqCombinator(s)) {
+        return wcrEvalAnchoredOrClause3(s);
+    }
+    if (wcrEqlIgnoreCase(s, "fallback")) {
+        return WcrCqEval.False;
+    }
+    if (colon := wcrIndexOfByte(s, ':')) {
+        const feat = wcrTrim(s[0..colon]);
+        const val = wcrTrim(s[colon + 1 ..]);
+        if (wcrEqlIgnoreCase(feat, "fallback")) {
+            return if (wcrIsValidAnchoredFallbackValue(val)) WcrCqEval.False else WcrCqEval.Unknown;
+        }
+        return WcrCqEval.Unknown;
+    }
+    return WcrCqEval.Unknown;
+}
+
+fn wcrEvalAnchoredAndClause3(cond_raw: []const u8): WcrCqEval {
+    const s = wcrTrim(cond_raw);
+    if (s.len == 0) return WcrCqEval.Unknown;
+    if (s.len >= 4 && wcrEqlIgnoreCase(s[0..3], "not") && (wcrIsWs(s[3]) || s[3] == '(')) {
+        const sub = wcrEvalAnchoredAndClause3(s[3..]);
+        if (sub == WcrCqEval.True) return WcrCqEval.False;
+        if (sub == WcrCqEval.False) return WcrCqEval.True;
+        return WcrCqEval.Unknown;
+    }
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let any_clause = false;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0 && pos + 4 <= s.len &&
+                wcrEqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                (pos + 4 == s.len || wcrIsWs(s[pos + 4]) || s[pos + 4] == '('))
+            {
+                const seg = wcrTrim(s[seg_start .. pos + 1]);
+                if (seg.len > 0) {
+                    any_clause = true;
+                    const r = wcrEvalAnchoredFeature3(seg);
+                    if (r == WcrCqEval.False) return WcrCqEval.False;
+                    if (r == WcrCqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 4;
+                pos += 3;
+            }
+        } else if (d == 0 && pos + 5 <= s.len &&
+            wcrIsWs(ch) &&
+            wcrEqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+            (wcrIsWs(s[pos + 4]) || s[pos + 4] == '('))
+        {
+            const seg = wcrTrim(s[seg_start..pos]);
+            if (seg.len > 0) {
+                any_clause = true;
+                const r = wcrEvalAnchoredFeature3(seg);
+                if (r == WcrCqEval.False) return WcrCqEval.False;
+                if (r == WcrCqEval.Unknown) saw_unknown = true;
+            }
+            seg_start = pos + 4;
+            pos += 3;
+        }
+    }
+    const tail = wcrTrim(s[seg_start..]);
+    if (tail.len > 0) {
+        any_clause = true;
+        const r = wcrEvalAnchoredFeature3(tail);
+        if (r == WcrCqEval.False) return WcrCqEval.False;
+        if (r == WcrCqEval.Unknown) saw_unknown = true;
+    }
+    if (!any_clause) return WcrCqEval.Unknown;
+    return if (saw_unknown) WcrCqEval.Unknown else WcrCqEval.True;
+}
+
+fn wcrEvalAnchoredOrClause3(cond_raw: []const u8): WcrCqEval {
+    const s = wcrTrim(cond_raw);
+    if (s.len == 0) return WcrCqEval.Unknown;
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0 && pos + 3 <= s.len &&
+                wcrEqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                (pos + 3 == s.len || wcrIsWs(s[pos + 3]) || s[pos + 3] == '('))
+            {
+                const seg = wcrTrim(s[seg_start .. pos + 1]);
+                if (seg.len > 0) {
+                    const r = wcrEvalAnchoredAndClause3(seg);
+                    if (r == WcrCqEval.True) return WcrCqEval.True;
+                    if (r == WcrCqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 3;
+                pos += 2;
+            }
+        } else if (d == 0 && pos + 4 <= s.len &&
+            wcrIsWs(ch) &&
+            wcrEqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+            (wcrIsWs(s[pos + 3]) || s[pos + 3] == '('))
+        {
+            const seg = wcrTrim(s[seg_start..pos]);
+            if (seg.len > 0) {
+                const r = wcrEvalAnchoredAndClause3(seg);
+                if (r == WcrCqEval.True) return WcrCqEval.True;
+                if (r == WcrCqEval.Unknown) saw_unknown = true;
+            }
+            seg_start = pos + 3;
+            pos += 2;
+        }
+    }
+    const tail = wcrTrim(s[seg_start..]);
+    if (tail.len > 0) {
+        const r = wcrEvalAnchoredAndClause3(tail);
+        if (r == WcrCqEval.True) return WcrCqEval.True;
+        if (r == WcrCqEval.Unknown) saw_unknown = true;
+    }
+    return if (saw_unknown) WcrCqEval.Unknown else WcrCqEval.False;
+}
+
+fn wcrEvalSingleContainerClause3(
+    wctx: WcrCtx,
+    container_el: JSValue,
+    cs: JSValue,
+    clause_raw: []const u8,
+    is_size_container: bool,
+    is_anchored_container: bool,
+): WcrCqEval {
+    const trimmed = wcrTrim(clause_raw);
+    const s = wcrStripOuterParens(trimmed);
+    if (s.len == 0) return WcrCqEval.False;
+    if (s.len < trimmed.len && wcrHasTopLevelCqCombinator(s)) {
+        return wcrEvalContainerOrClause3(wctx, container_el, cs, s, is_size_container, is_anchored_container);
+    }
+    if (s.len >= 10 && wcrStartsWithIgnoreCase(s, "anchored(") && s[s.len - 1] == ')') {
+        if (!is_anchored_container) return WcrCqEval.Unknown;
+        return wcrEvalAnchoredOrClause3(s[9 .. s.len - 1]);
+    }
+    if (s.len >= 7 && wcrStartsWithIgnoreCase(s, "style(") && s[s.len - 1] == ')') {
+        const inner = wcrTrim(s[6 .. s.len - 1]);
+        if (inner.len >= 9 && wcrStartsWithIgnoreCase(inner, "anchored(")) {
+            return WcrCqEval.Unknown;
+        }
+        return if (wcrEvalSingleContainerStyle(wctx, container_el, cs, inner)) WcrCqEval.True else WcrCqEval.False;
+    }
+    if (!is_size_container) return WcrCqEval.Unknown;
+    if (wcrIndexOfIgnoreCase(s, "width") == null
+        && wcrIndexOfIgnoreCase(s, "height") == null
+        && wcrIndexOfIgnoreCase(s, "inline-size") == null
+        && wcrIndexOfIgnoreCase(s, "block-size") == null)
+    {
+        return WcrCqEval.Unknown;
+    }
+    return if (wcrEvalSingleContainerSizeFeat(wctx, container_el, cs, s)) WcrCqEval.True else WcrCqEval.False;
+}
+
+fn wcrEvalContainerAndClause3(
+    wctx: WcrCtx,
+    container_el: JSValue,
+    cs: JSValue,
+    cond_raw: []const u8,
+    is_size_container: bool,
+    is_anchored_container: bool,
+): WcrCqEval {
+    const s = wcrTrim(cond_raw);
+    if (s.len == 0) return WcrCqEval.False;
+    if (s.len >= 4 && wcrEqlIgnoreCase(s[0..3], "not") && (wcrIsWs(s[3]) || s[3] == '(')) {
+        const sub = wcrEvalContainerAndClause3(wctx, container_el, cs, s[3..], is_size_container, is_anchored_container);
+        if (sub == WcrCqEval.True) return WcrCqEval.False;
+        if (sub == WcrCqEval.False) return WcrCqEval.True;
+        return WcrCqEval.Unknown;
+    }
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let any_clause = false;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0 && pos + 4 <= s.len &&
+                wcrEqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+                (pos + 4 == s.len || wcrIsWs(s[pos + 4]) || s[pos + 4] == '('))
+            {
+                const seg = wcrTrim(s[seg_start .. pos + 1]);
+                if (seg.len > 0) {
+                    any_clause = true;
+                    const r = wcrEvalSingleContainerClause3(wctx, container_el, cs, seg, is_size_container, is_anchored_container);
+                    if (r == WcrCqEval.False) return WcrCqEval.False;
+                    if (r == WcrCqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 4;
+                pos += 3;
+            }
+        } else if (d == 0 && pos + 5 <= s.len &&
+            wcrIsWs(ch) &&
+            wcrEqlIgnoreCase(s[pos + 1 .. pos + 4], "and") &&
+            (wcrIsWs(s[pos + 4]) || s[pos + 4] == '('))
+        {
+            const seg = wcrTrim(s[seg_start..pos]);
+            if (seg.len > 0) {
+                any_clause = true;
+                const r = wcrEvalSingleContainerClause3(wctx, container_el, cs, seg, is_size_container, is_anchored_container);
+                if (r == WcrCqEval.False) return WcrCqEval.False;
+                if (r == WcrCqEval.Unknown) saw_unknown = true;
+            }
+            seg_start = pos + 4;
+            pos += 3;
+        }
+    }
+    const tail = wcrTrim(s[seg_start..]);
+    if (tail.len > 0) {
+        any_clause = true;
+        const r = wcrEvalSingleContainerClause3(wctx, container_el, cs, tail, is_size_container, is_anchored_container);
+        if (r == WcrCqEval.False) return WcrCqEval.False;
+        if (r == WcrCqEval.Unknown) saw_unknown = true;
+    }
+    if (!any_clause) return WcrCqEval.False;
+    return if (saw_unknown) WcrCqEval.Unknown else WcrCqEval.True;
+}
+
+fn wcrEvalContainerOrClause3(
+    wctx: WcrCtx,
+    container_el: JSValue,
+    cs: JSValue,
+    cond_raw: []const u8,
+    is_size_container: bool,
+    is_anchored_container: bool,
+): WcrCqEval {
+    const s = wcrTrim(cond_raw);
+    if (s.len == 0) return WcrCqEval.False;
+    let pos: usize = 0;
+    let seg_start: usize = 0;
+    let d: i32 = 0;
+    let in_q: u8 = 0;
+    let saw_unknown = false;
+    while (pos < s.len) : (pos += 1) {
+        const ch = s[pos];
+        if (in_q != 0) {
+            if (ch == '\\' && pos + 1 < s.len) { pos += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { in_q = ch; continue; }
+        if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            if (d > 0) d -= 1;
+            if (d == 0 && pos + 3 <= s.len &&
+                wcrEqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+                (pos + 3 == s.len || wcrIsWs(s[pos + 3]) || s[pos + 3] == '('))
+            {
+                const seg = wcrTrim(s[seg_start .. pos + 1]);
+                if (seg.len > 0) {
+                    const r = wcrEvalContainerAndClause3(wctx, container_el, cs, seg, is_size_container, is_anchored_container);
+                    if (r == WcrCqEval.True) return WcrCqEval.True;
+                    if (r == WcrCqEval.Unknown) saw_unknown = true;
+                }
+                seg_start = pos + 3;
+                pos += 2;
+            }
+        } else if (d == 0 && pos + 4 <= s.len &&
+            wcrIsWs(ch) &&
+            wcrEqlIgnoreCase(s[pos + 1 .. pos + 3], "or") &&
+            (wcrIsWs(s[pos + 3]) || s[pos + 3] == '('))
+        {
+            const seg = wcrTrim(s[seg_start..pos]);
+            if (seg.len > 0) {
+                const r = wcrEvalContainerAndClause3(wctx, container_el, cs, seg, is_size_container, is_anchored_container);
+                if (r == WcrCqEval.True) return WcrCqEval.True;
+                if (r == WcrCqEval.Unknown) saw_unknown = true;
+            }
+            seg_start = pos + 3;
+            pos += 2;
+        }
+    }
+    const tail = wcrTrim(s[seg_start..]);
+    if (tail.len > 0) {
+        const r = wcrEvalContainerAndClause3(wctx, container_el, cs, tail, is_size_container, is_anchored_container);
+        if (r == WcrCqEval.True) return WcrCqEval.True;
+        if (r == WcrCqEval.Unknown) saw_unknown = true;
+    }
+    return if (saw_unknown) WcrCqEval.Unknown else WcrCqEval.False;
+}
+
 fn wcrEvalContainerQuery(wctx: WcrCtx, element: JSValue, prelude_raw: []const u8): bool {
     const prelude = wcrTrim(prelude_raw);
     if (prelude.len == 0) return false;
-    const is_style_query = wcrIndexOfIgnoreCase(prelude, "style(") != null;
-    if (!is_style_query) {
-        if (wcrIndexOfIgnoreCase(prelude, "width") == null
-            && wcrIndexOfIgnoreCase(prelude, "height") == null
-            && wcrIndexOfIgnoreCase(prelude, "inline-size") == null
-            && wcrIndexOfIgnoreCase(prelude, "block-size") == null)
-        {
-            return false;
-        }
+    const has_style = wcrIndexOfIgnoreCase(prelude, "style(") != null;
+    const has_anchored = wcrIndexOfIgnoreCase(prelude, "anchored(") != null;
+    const has_size = wcrIndexOfIgnoreCase(prelude, "width") != null
+        || wcrIndexOfIgnoreCase(prelude, "height") != null
+        || wcrIndexOfIgnoreCase(prelude, "inline-size") != null
+        || wcrIndexOfIgnoreCase(prelude, "block-size") != null;
+    if (!has_style && !has_anchored && !has_size) {
+        return false;
     }
     let cname: []const u8 = "";
     let cond = prelude;
     if (lp := wcrIndexOfByte(prelude, '(')) {
         const before = wcrTrim(prelude[0..lp]);
-        if (before.len > 0 && !wcrEqlIgnoreCase(before, "not") && !wcrStartsWithIgnoreCase(before, "style")) {
-            cname = before;
-            cond = wcrTrim(prelude[lp..]);
+        if (before.len > 0 && !wcrEqlIgnoreCase(before, "not") && !wcrStartsWithIgnoreCase(before, "style") && !wcrStartsWithIgnoreCase(before, "anchored")) {
+            let ws_idx: usize? = null;
+            let bi: usize = 0;
+            while (bi < before.len) : (bi += 1) {
+                if (wcrIsWs(before[bi])) {
+                    ws_idx = bi;
+                    break;
+                }
+            }
+            if (wi := ws_idx) {
+                const first_tok = wcrTrim(before[0..wi]);
+                const rest_tok = wcrTrim(before[wi..]);
+                if (wcrEqlIgnoreCase(rest_tok, "not") || wcrEqlIgnoreCase(rest_tok, "style") || wcrEqlIgnoreCase(rest_tok, "anchored")) {
+                    cname = first_tok;
+                    cond = wcrTrim(prelude[wi..]);
+                } else {
+                    cname = before;
+                    cond = wcrTrim(prelude[lp..]);
+                }
+            } else {
+                cname = before;
+                cond = wcrTrim(prelude[lp..]);
+            }
         }
     }
     if (!wcrIsValidObj(element)) return false;
@@ -4392,26 +4870,27 @@ fn wcrEvalContainerQuery(wctx: WcrCtx, element: JSValue, prelude_raw: []const u8
                 JS_FreeValue(wctx.ctx, cn_js);
                 name_ok = wcrEql(cn_s, cname);
             }
-            if (is_style_query) {
-                const matched = name_ok && wcrEvalContainerStyleCond(wctx, cur, cs, cond);
+            const jct = jsNewString(wctx.ctx, "container-type");
+            const ct_js = wcrCallMethod1(wctx.ctx, cs, "getPropertyValue", jct);
+            JS_FreeValue(wctx.ctx, jct);
+            const ct_s = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, ct_js));
+            JS_FreeValue(wctx.ctx, ct_js);
+            const is_size_container = wcrIndexOfIgnoreCase(ct_s, "size") != null;
+            const is_anchored_container = wcrIndexOfIgnoreCase(ct_s, "anchored") != null;
+            const type_ok = (has_size && is_size_container) || (has_anchored && is_anchored_container);
+            if (name_ok && type_ok) {
+                const res = wcrEvalContainerOrClause3(wctx, cur, cs, cond, is_size_container, is_anchored_container);
                 JS_FreeValue(wctx.ctx, cs);
-                if (matched) {
+                JS_FreeValue(wctx.ctx, cur);
+                return res == WcrCqEval.True;
+            } else if (name_ok && has_style) {
+                const res = wcrEvalContainerOrClause3(wctx, cur, cs, cond, is_size_container, is_anchored_container);
+                JS_FreeValue(wctx.ctx, cs);
+                if (res == WcrCqEval.True) {
                     JS_FreeValue(wctx.ctx, cur);
                     return true;
                 }
             } else {
-                const jct = jsNewString(wctx.ctx, "container-type");
-                const ct_js = wcrCallMethod1(wctx.ctx, cs, "getPropertyValue", jct);
-                JS_FreeValue(wctx.ctx, jct);
-                const ct_s = wcrTrim(wcrJsToStr(wctx.ctx, wctx.alloc, ct_js));
-                JS_FreeValue(wctx.ctx, ct_js);
-                const is_size_container = wcrIndexOfIgnoreCase(ct_s, "size") != null;
-                if (name_ok && is_size_container) {
-                    const matched = wcrEvalContainerSizeCond(wctx, cur, cs, cond);
-                    JS_FreeValue(wctx.ctx, cs);
-                    JS_FreeValue(wctx.ctx, cur);
-                    return matched;
-                }
                 JS_FreeValue(wctx.ctx, cs);
             }
         } else {

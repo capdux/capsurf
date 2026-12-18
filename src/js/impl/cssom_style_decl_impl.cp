@@ -1020,7 +1020,113 @@ fn isValidPercentage(s: []const u8): bool {
     return parsed.ok && std.mem.eql(u8, parsed.unit, "%") && parsed.num >= 0.0;
 }
 
+fn isCssMathFnToken(tok: []const u8): bool {
+    if (tok.len < 6 || tok[tok.len - 1] != ')') return false;
+    return (tok.len > 5 && std.ascii.eqlIgnoreCase(tok[0..5], "calc(")) ||
+        (tok.len > 4 && std.ascii.eqlIgnoreCase(tok[0..4], "min(")) ||
+        (tok.len > 4 && std.ascii.eqlIgnoreCase(tok[0..4], "max(")) ||
+        (tok.len > 6 && std.ascii.eqlIgnoreCase(tok[0..6], "clamp("));
+}
+
+fn isValidFontWeightNumToken(tok: []const u8): bool {
+    if (isCssMathFnToken(tok)) return true;
+    const p = parseNumberAndUnit(tok);
+    return p.ok && p.unit.len == 0 && p.num >= 1.0 && p.num <= 1000.0;
+}
+
+fn isValidFontWidthPctToken(tok: []const u8): bool {
+    if (isCssMathFnToken(tok)) return true;
+    const p = parseNumberAndUnit(tok);
+    return p.ok && std.mem.eql(u8, p.unit, "%") && p.num >= 0.0;
+}
+
+fn isValidFontStyleAngleToken(tok: []const u8): bool {
+    if (isCssMathFnToken(tok)) return true;
+    const p = parseNumberAndUnit(tok);
+    if (!p.ok) return false;
+    if (std.ascii.eqlIgnoreCase(p.unit, "deg")) return p.num >= -90.0 && p.num <= 90.0;
+    if (std.ascii.eqlIgnoreCase(p.unit, "grad")) return p.num >= -100.0 && p.num <= 100.0;
+    if (std.ascii.eqlIgnoreCase(p.unit, "rad")) {
+        const half_pi = std.math.pi / 2.0;
+        return p.num >= -half_pi && p.num <= half_pi;
+    }
+    if (std.ascii.eqlIgnoreCase(p.unit, "turn")) return p.num >= -0.25 && p.num <= 0.25;
+    return false;
+}
+
+fn isValidFontFaceDescriptorNative(alloc: std.mem.Allocator, key: []const u8, val: []const u8): bool {
+    const trimmed = trimAscii(val);
+    if (trimmed.len == 0) return false;
+    if (containsCallIgnoreCase(trimmed, "var(") ||
+        containsCallIgnoreCase(trimmed, "env(") ||
+        containsCallIgnoreCase(trimmed, "attr(") ||
+        containsCallIgnoreCase(trimmed, "random(") ||
+        containsCallIgnoreCase(trimmed, "random-item(") ||
+        containsCallIgnoreCase(trimmed, "if(") ||
+        containsCallIgnoreCase(trimmed, "toggle(") ||
+        containsCallIgnoreCase(trimmed, "first-valid(")) {
+        return false;
+    }
+    const toks = splitCssTokens(alloc, trimmed);
+    if (toks.len == 0) return false;
+
+    if (std.ascii.eqlIgnoreCase(key, "font-weight")) {
+        if (toks.len == 1) {
+            const t0 = toks[0];
+            if (std.ascii.eqlIgnoreCase(t0, "auto") || std.ascii.eqlIgnoreCase(t0, "normal") || std.ascii.eqlIgnoreCase(t0, "bold")) {
+                return true;
+            }
+            return isValidFontWeightNumToken(t0);
+        }
+        if (toks.len == 2) {
+            return isValidFontWeightNumToken(toks[0]) && isValidFontWeightNumToken(toks[1]);
+        }
+        return false;
+    }
+
+    if (std.ascii.eqlIgnoreCase(key, "font-stretch") || std.ascii.eqlIgnoreCase(key, "font-width")) {
+        if (toks.len == 1) {
+            const t0 = toks[0];
+            const kw_list: [10][]const u8 = [
+                "auto", "normal",
+                "ultra-condensed", "extra-condensed", "condensed", "semi-condensed",
+                "semi-expanded", "expanded", "extra-expanded", "ultra-expanded",
+            ];
+            for (kw of kw_list) {
+                if (std.ascii.eqlIgnoreCase(t0, kw)) return true;
+            }
+            return isValidFontWidthPctToken(t0);
+        }
+        if (toks.len == 2) {
+            return isValidFontWidthPctToken(toks[0]) && isValidFontWidthPctToken(toks[1]);
+        }
+        return false;
+    }
+
+    if (std.ascii.eqlIgnoreCase(key, "font-style")) {
+        if (toks.len == 1) {
+            const t0 = toks[0];
+            return std.ascii.eqlIgnoreCase(t0, "auto") ||
+                std.ascii.eqlIgnoreCase(t0, "normal") ||
+                std.ascii.eqlIgnoreCase(t0, "italic") ||
+                std.ascii.eqlIgnoreCase(t0, "oblique");
+        }
+        if (toks.len == 2) {
+            return std.ascii.eqlIgnoreCase(toks[0], "oblique") && isValidFontStyleAngleToken(toks[1]);
+        }
+        if (toks.len == 3) {
+            return std.ascii.eqlIgnoreCase(toks[0], "oblique") &&
+                isValidFontStyleAngleToken(toks[1]) &&
+                isValidFontStyleAngleToken(toks[2]);
+        }
+        return false;
+    }
+
+    return true;
+}
+
 fn isValidFontFaceDescriptor(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, val: []const u8): bool {
+    if (!isValidFontFaceDescriptorNative(alloc, key, val)) return false;
     const f = JS_GetPropertyStr(ctx, global_obj, "__capsurf_isValidFontFaceDescriptor");
     defer JS_FreeValue(ctx, f);
     if (JS_IsFunction(ctx, f)) {
@@ -1033,7 +1139,6 @@ fn isValidFontFaceDescriptor(ctx: *JSContext, alloc: std.mem.Allocator, global_o
         defer JS_FreeValue(ctx, res);
         if (!jsIsException(res)) return jsToBool(ctx, res);
     }
-    * = alloc;
     return true;
 }
 

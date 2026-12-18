@@ -1326,6 +1326,97 @@ fn hcComputeFreshness(
     return r5;
 }
 
+fn hcConcat3(allocator: std.mem.Allocator, a: []const u8, b: []const u8, c: []const u8): ([]const u8)? {
+    const buf = allocator.alloc(u8, a.len + b.len + c.len) catch return null;
+    if (a.len > 0) @memcpy(buf[0..a.len], a);
+    if (b.len > 0) @memcpy(buf[a.len .. a.len + b.len], b);
+    if (c.len > 0) @memcpy(buf[a.len + b.len ..], c);
+    return buf;
+}
+
+fn hcStripFragment(url: []const u8): []const u8 {
+    if (frag_idx := std.mem.indexOfScalar(u8, url, '#')) {
+        return url[0..frag_idx];
+    }
+    return url;
+}
+
+fn hcExtractOrigin(url: []const u8): []const u8 {
+    const sep = std.mem.indexOf(u8, url, "://") orelse return "";
+    const auth_start = sep + 3;
+    const rest = url[auth_start..];
+    const auth_end_rel = std.mem.indexOfAny(u8, rest, "/?#") orelse rest.len;
+    if (auth_end_rel == 0) return "";
+    return url[0 .. auth_start + auth_end_rel];
+}
+
+fn hcSameOrigin(a: []const u8, b: []const u8): bool {
+    const oa = hcExtractOrigin(a);
+    const ob = hcExtractOrigin(b);
+    if (oa.len == 0 || ob.len == 0) return false;
+    return std.ascii.eqlIgnoreCase(oa, ob);
+}
+
+fn hcResolveRelativeUrl(allocator: std.mem.Allocator, base_url: []const u8, ref_raw: []const u8): ([]const u8)? {
+    const ref_url = std.mem.trim(u8, ref_raw, " \t\r\n");
+    const base_no_frag = hcStripFragment(base_url);
+
+    if (ref_url.len == 0 || ref_url[0] == '#') {
+        return allocator.dupe(u8, base_no_frag) catch null;
+    }
+
+    // Check for scheme:// (absolute URL)
+    if (sep := std.mem.indexOf(u8, ref_url, "://")) {
+        const prefix = ref_url[0..sep];
+        if (prefix.len > 0 && std.mem.indexOfAny(u8, prefix, "/?#") == null) {
+            return allocator.dupe(u8, hcStripFragment(ref_url)) catch null;
+        }
+    }
+
+    const ref_no_frag = hcStripFragment(ref_url);
+    if (ref_no_frag.len == 0) {
+        return allocator.dupe(u8, base_no_frag) catch null;
+    }
+
+    // Protocol-relative //host/path
+    if (std.mem.startsWith(u8, ref_no_frag, "//")) {
+        if (scheme_end := std.mem.indexOf(u8, base_no_frag, "://")) {
+            return hcConcat3(allocator, base_no_frag[0..scheme_end], ":", ref_no_frag);
+        }
+        return null;
+    }
+
+    // Query-only ?...
+    if (ref_no_frag[0] == '?') {
+        let base_no_query = base_no_frag;
+        if (q_idx := std.mem.indexOfScalar(u8, base_no_frag, '?')) {
+            base_no_query = base_no_frag[0..q_idx];
+        }
+        return hcConcat3(allocator, base_no_query, ref_no_frag, "");
+    }
+
+    // Root-relative /...
+    if (ref_no_frag[0] == '/') {
+        const origin = hcExtractOrigin(base_no_frag);
+        if (origin.len == 0) return null;
+        return hcConcat3(allocator, origin, ref_no_frag, "");
+    }
+
+    // Path-relative
+    let base_no_query = base_no_frag;
+    if (q_idx := std.mem.indexOfScalar(u8, base_no_frag, '?')) {
+        base_no_query = base_no_frag[0..q_idx];
+    }
+    const origin = hcExtractOrigin(base_no_query);
+    if (origin.len == 0) return null;
+    if (last_slash := std.mem.lastIndexOfScalar(u8, base_no_query, '/')) {
+        if (last_slash >= origin.len) {
+            return hcConcat3(allocator, base_no_query[0 .. last_slash + 1], ref_no_frag, "");
+        }
+    }
+    return hcConcat3(allocator, origin, "/", ref_no_frag);
+}
+
 pub struct RichHttpCache {
     allocator: std.mem.Allocator = std.heap.c_allocator,
     entries: std.ArrayListUnmanaged(RichCacheEntry) = std.ArrayListUnmanaged(RichCacheEntry).empty,
@@ -1383,10 +1474,20 @@ pub struct RichHttpCache {
         hcParseHeadersJson(_.allocator, resp_headers_json, &hdrs);
 
         if (loc := hcFindHeaderKV(hdrs.items, "location")) {
-            if (loc.len > 0) _.invalidateUrl(loc);
+            if (resolved := hcResolveRelativeUrl(_.allocator, req_url, loc)) {
+                defer _.allocator.free(resolved);
+                if (hcSameOrigin(req_url, resolved)) {
+                    _.invalidateUrl(resolved);
+                }
+            }
         }
         if (cloc := hcFindHeaderKV(hdrs.items, "content-location")) {
-            if (cloc.len > 0) _.invalidateUrl(cloc);
+            if (resolved := hcResolveRelativeUrl(_.allocator, req_url, cloc)) {
+                defer _.allocator.free(resolved);
+                if (hcSameOrigin(req_url, resolved)) {
+                    _.invalidateUrl(resolved);
+                }
+            }
         }
     }
 
@@ -1700,8 +1801,11 @@ pub struct RichHttpCache {
             // RFC 9111 Section 3: POST/PATCH responses with Content-Location & explicit freshness can be stored
             if (status == 200) {
                 if (cloc := hcFindHeaderKV(resp_hdrs.items, "content-location")) {
-                    if (std.mem.eql(u8, cloc, url)) {
-                        allow_post_patch = true;
+                    if (resolved := hcResolveRelativeUrl(_.allocator, url, cloc)) {
+                        defer _.allocator.free(resolved);
+                        if (std.mem.eql(u8, resolved, url)) {
+                            allow_post_patch = true;
+                        }
                     }
                 }
             }

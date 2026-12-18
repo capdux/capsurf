@@ -898,3 +898,11 @@
   - Added `heObjCheckDataLoadable` and overrode `HTMLObjectElement.prototype.contentWindow` / `contentDocument` / `getSVGDocument` in `registerHtmlElementCore` for failed/404 `data` fallback checks.
 - `src/js/impl/window_tail_globals_impl.cp`:
   - Wrapped `global.__capsurf_installEditingCommands` via `wtgWrapExecCommandOnTarget` so `wtgDocExecCommandWrapper` persists after `__capsurf_install_index_doc_ext`, and guarded `wtgTdMutateContentEditable` with `el.contains(sc)`.
+
+## Phase 1883 (2026-12-19) — **93.6% (`11,042 / 11,795`, `FAIL = 753`, `+1 PASS`, `+2 subtests`, 0 reg)**
+- `src/js/impl/cssom_style_decl_impl.cp`:
+  - Added native CSS Fonts 4/5 validation in `isValidFontFaceDescriptorNative` (`font-weight`, `font-stretch`/`font-width`, `font-style`), rejecting `random()`/`var()`/`env()`/`attr()` substitution functions (`css/css-values/random-in-descriptors.tentative.html` **2/4 → 4/4 PASS**).
+- `src/js/impl/window_css_rules_impl.cp`:
+  - Added 3-valued `WcrCqEval` (`False`/`True`/`Unknown`) and `anchored(...)` container query evaluation (`wcrIsValidAnchoredFallbackValue`, `wcrEvalAnchoredOrClause3`, `wcrEvalContainerOrClause3`) in `wcrEvalContainerQuery`.
+- `src/net/http_cache.cp`:
+  - Added `hcResolveRelativeUrl` and `hcSameOrigin`, fixing relative `Content-Location` (`""`) matching in `RichHttpCache.store` and RFC 9111 §4.4 `invalidateUnsafeResponse`.

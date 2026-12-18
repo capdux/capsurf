@@ -765,3 +765,11 @@
   - `src/css/cascade.cp`：新增 `ContainerType.Anchored` 与 `evalAnchoredOrClause3` 三值逻辑。
   - `src/js/impl/html_element_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`：补齐 `HTMLObjectElement` 404 探测与 `execCommand` 初始化重包保护。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,041 / 11,795 = 93.6%`（`FAIL = 754`，Subtests PASS `1,652,789`）**。
+
+### Phase 1883 (2026-12-19)
+- **目标**：补齐 `@font-face` 描述符原生校验、`wcrEvalContainerQuery` `anchored(...)` 三值逻辑与 `POST`/`PATCH` 相对 `Content-Location` 缓存匹配。
+- **关键修复**：
+  - `src/js/impl/cssom_style_decl_impl.cp`：实现 `isValidFontFaceDescriptorNative`，拦截 `@font-face` 中 `random()` 等非描述符函数（`random-in-descriptors.tentative.html` **4/4 PASS**）。
+  - `src/js/impl/window_css_rules_impl.cp`：`wcrEvalContainerQuery` 接入 `anchored(...)` 及三值逻辑求值器。
+  - `src/net/http_cache.cp`：新增 `hcResolveRelativeUrl`/`hcSameOrigin` 解析相对 `Content-Location` 与 `Location`。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,042 / 11,795 = 93.6%`（`FAIL = 753`，Subtests PASS `1,652,791`）**。
