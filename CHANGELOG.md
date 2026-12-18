@@ -608,3 +608,10 @@
 - `src/js/impl/ui_events_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`: Native `test_driver` pointer/click/mouse actions & boundary/dblclick/contextmenu/auxclick dispatch (`uievents/click/` **0/7 → 7/7 = 100% SLAM**, `uievents/mouse/` **+4 PASS** → `12/17`).
 - `src/render/painter.cp`: Block-child bidi paragraph splitting (`hasDirectBlockChildForBidi` / `collectSingleChildBidiItems` / `paintBidiItemsSlice`), pure-LTR RTL inline rect reordering (`painterFixPureLtrRtlInlineRects`), and `block_has_override`-guarded alignment parity (`css/CSS2/bidi-text/` **+8 PASS** → `46/48 = 95.8%`, `dir-shadow-37.html` verified 0 regressions).
 - `GEMINI.md`: Codified Audit #22 efficiency rules.
+
+## Phase 1843 (2026-12-18) — **HISTORIC `FAIL < 900` (`10,896 / 11,795 = 92.38%`, `FAIL = 899`, `+6 PASS`, 0 reg)**
+- `src/js/impl/ui_events_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`, `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/editing_modelcontext_impl.cp`:
+  - Enforced `TextEvent` non-constructibility (`Illegal constructor`) while allowing `document.createEvent("TextEvent")` in `qjs_de_doc_create_event`.
+  - Async `test_driver.send_keys` with full `keydown`/`keypress`/`beforeinput`/`textInput`/`input`/`keyup` dispatch for `<input>`, `<textarea>`, and `contenteditable` + `execCommand("insertText")` form-control & `input` event support.
+  - `/uievents/textInput/`: **0/7 → 6/7 PASS** (`backspace`, `basic`, `delete`, `delete-selection`, `enter-input`, `enter-textarea-contenteditable`; `api.html` 5/9 → 8/9; `inserttext.html?1-1000` 1000/1000 0 reg).
+- `src/js/impl/animations_css_impl.cp`: Compiler-compat `?? emptyMutU8()` fix for `[]u8` strictness.

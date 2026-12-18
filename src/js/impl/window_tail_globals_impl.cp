@@ -10040,6 +10040,649 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
     JS_FreeValue(ctx, cur);
 }
 
+fn wtgTdIsContentEditableEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
+    if (!wtgIsObj(el)) return false;
+    if (wtgTdGetBoolProp(ctx, el, "isContentEditable")) return true;
+    if (wtgTdHasAttr(ctx, el, "contenteditable")) {
+        const av = wtgTdGetAttrSlice(ctx, alloc, el, "contenteditable");
+        const ok = !std.ascii.eqlIgnoreCase(av, "false");
+        alloc.free(av);
+        return ok;
+    }
+    return false;
+}
+
+fn wtgTdInsertTextIntoFormEl(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    el: JSValue,
+    ins: []const u8,
+    is_backspace: bool,
+    is_delete: bool,
+): bool {
+    const val_v = unsafe { JS_GetPropertyStr(ctx, el, "value") };
+    const cur = wtgToSlice(ctx, alloc, val_v);
+    JS_FreeValue(ctx, val_v);
+    defer alloc.free(cur);
+
+    let sel_s: usize = cur.len;
+    let sel_e: usize = cur.len;
+    const ss_v = unsafe { JS_GetPropertyStr(ctx, el, "selectionStart") };
+    const se_v = unsafe { JS_GetPropertyStr(ctx, el, "selectionEnd") };
+    if (ss_v.tag == JS_TAG_INT || ss_v.tag == JS_TAG_FLOAT64) {
+        let f_s: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &f_s, ss_v) == 0 && !std.math.isNan(f_s) && f_s >= 0.0) {
+            sel_s = @as(usize, @intFromFloat(f_s));
+        }
+    }
+    if (se_v.tag == JS_TAG_INT || se_v.tag == JS_TAG_FLOAT64) {
+        let f_e: f64 = 0.0;
+        if (JS_ToFloat64(ctx, &f_e, se_v) == 0 && !std.math.isNan(f_e) && f_e >= 0.0) {
+            sel_e = @as(usize, @intFromFloat(f_e));
+        }
+    }
+    JS_FreeValue(ctx, ss_v);
+    JS_FreeValue(ctx, se_v);
+
+    if (sel_s > cur.len) sel_s = cur.len;
+    if (sel_e < sel_s) sel_e = sel_s;
+    if (sel_e > cur.len) sel_e = cur.len;
+
+    let out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
+    let next_pos: usize = sel_s;
+    let mutated = false;
+
+    if (is_backspace) {
+        if (sel_e > sel_s) {
+            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
+            out.appendSlice(alloc, cur[sel_e..]) catch return false;
+            next_pos = sel_s;
+            mutated = true;
+        } else if (sel_s > 0) {
+            out.appendSlice(alloc, cur[0 .. sel_s - 1]) catch return false;
+            out.appendSlice(alloc, cur[sel_s..]) catch return false;
+            next_pos = sel_s - 1;
+            mutated = true;
+        }
+    } else if (is_delete) {
+        if (sel_e > sel_s) {
+            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
+            out.appendSlice(alloc, cur[sel_e..]) catch return false;
+            next_pos = sel_s;
+            mutated = true;
+        } else if (sel_s < cur.len) {
+            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
+            out.appendSlice(alloc, cur[sel_s + 1 ..]) catch return false;
+            next_pos = sel_s;
+            mutated = true;
+        }
+    } else {
+        let actual_ins = ins;
+        if (wtgTdHasAttr(ctx, el, "maxlength")) {
+            const ml = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, el, "maxLength", -1.0)));
+            if (ml >= 0) {
+                const max_u = @as(usize, @intCast(ml));
+                const base_len = cur.len - (sel_e - sel_s);
+                if (base_len >= max_u) {
+                    actual_ins = "";
+                } else {
+                    const rem = max_u - base_len;
+                    if (actual_ins.len > rem) actual_ins = actual_ins[0..rem];
+                }
+            }
+        }
+        if (actual_ins.len > 0 || sel_e > sel_s) {
+            out.appendSlice(alloc, cur[0..sel_s]) catch return false;
+            out.appendSlice(alloc, actual_ins) catch return false;
+            out.appendSlice(alloc, cur[sel_e..]) catch return false;
+            next_pos = sel_s + actual_ins.len;
+            mutated = true;
+        }
+    }
+
+    if (!mutated) return false;
+
+    const nv_js = jsNewString(ctx, out.items);
+    unsafe { * = JS_SetPropertyStr(ctx, el, "value", nv_js); }
+
+    const ssr = unsafe { JS_GetPropertyStr(ctx, el, "setSelectionRange") };
+    if (JS_IsFunction(ctx, ssr)) {
+        const sargs: [2]JSValue = [jsInt(@as(i32, @intCast(next_pos))), jsInt(@as(i32, @intCast(next_pos)))];
+        const sr = unsafe { JS_Call(ctx, ssr, el, 2, @ptrCast(&sargs[0])) };
+        if (jsIsException(sr)) wtgClearExc(ctx) else JS_FreeValue(ctx, sr);
+    } else {
+        unsafe {
+            * = JS_SetPropertyStr(ctx, el, "_selectionStart", jsInt(@as(i32, @intCast(next_pos))));
+            * = JS_SetPropertyStr(ctx, el, "_selectionEnd", jsInt(@as(i32, @intCast(next_pos))));
+        }
+    }
+    JS_FreeValue(ctx, ssr);
+    return true;
+}
+
+fn wtgTdMutateContentEditable(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    ewin: JSValue,
+    edoc: JSValue,
+    el: JSValue,
+    ins: []const u8,
+    is_enter: bool,
+    is_backspace: bool,
+    is_delete: bool,
+): bool {
+    if (is_enter) {
+        const ce_fn = unsafe { JS_GetPropertyStr(ctx, edoc, "createElement") };
+        defer JS_FreeValue(ctx, ce_fn);
+        if (JS_IsFunction(ctx, ce_fn)) {
+            const br_s = jsNewString(ctx, "br");
+            defer JS_FreeValue(ctx, br_s);
+            const cargs: [1]JSValue = [br_s];
+            const br_el = unsafe { JS_Call(ctx, ce_fn, edoc, 1, @ptrCast(&cargs[0])) };
+            if (!jsIsException(br_el) && wtgIsObj(br_el)) {
+                const ac_fn = unsafe { JS_GetPropertyStr(ctx, el, "appendChild") };
+                if (JS_IsFunction(ctx, ac_fn)) {
+                    const aargs: [1]JSValue = [br_el];
+                    const ar = unsafe { JS_Call(ctx, ac_fn, el, 1, @ptrCast(&aargs[0])) };
+                    if (jsIsException(ar)) wtgClearExc(ctx) else JS_FreeValue(ctx, ar);
+                }
+                JS_FreeValue(ctx, ac_fn);
+                JS_FreeValue(ctx, br_el);
+                return true;
+            }
+            if (jsIsException(br_el)) wtgClearExc(ctx) else JS_FreeValue(ctx, br_el);
+        }
+        return false;
+    }
+
+    // Try Selection range first
+    const gs_fn = unsafe { JS_GetPropertyStr(ctx, ewin, "getSelection") };
+    defer JS_FreeValue(ctx, gs_fn);
+    if (JS_IsFunction(ctx, gs_fn)) {
+        let empty_a: [0]JSValue = [];
+        const sel = unsafe { JS_Call(ctx, gs_fn, ewin, 0, &empty_a) };
+        if (!jsIsException(sel) && wtgIsObj(sel)) {
+            defer JS_FreeValue(ctx, sel);
+            const rcnt = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, sel, "rangeCount", 0.0)));
+            if (rcnt > 0) {
+                const gra_fn = unsafe { JS_GetPropertyStr(ctx, sel, "getRangeAt") };
+                defer JS_FreeValue(ctx, gra_fn);
+                if (JS_IsFunction(ctx, gra_fn)) {
+                    const rargs: [1]JSValue = [jsInt(0)];
+                    const rng = unsafe { JS_Call(ctx, gra_fn, sel, 1, @ptrCast(&rargs[0])) };
+                    if (!jsIsException(rng) && wtgIsObj(rng)) {
+                        defer JS_FreeValue(ctx, rng);
+                        const sc = unsafe { JS_GetPropertyStr(ctx, rng, "startContainer") };
+                        const ec = unsafe { JS_GetPropertyStr(ctx, rng, "endContainer") };
+                        defer JS_FreeValue(ctx, sc);
+                        defer JS_FreeValue(ctx, ec);
+                        const so_i = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, rng, "startOffset", 0.0)));
+                        const eo_i = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, rng, "endOffset", 0.0)));
+                        const sc_nt = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, sc, "nodeType", 0.0)));
+                        if (sc_nt == 3 && wtgSameObj(sc, ec)) {
+                            const dv = unsafe { JS_GetPropertyStr(ctx, sc, "data") };
+                            const cur = wtgToSlice(ctx, alloc, dv);
+                            JS_FreeValue(ctx, dv);
+                            defer alloc.free(cur);
+                            let s_u: usize = if (so_i < 0) 0 else @as(usize, @intCast(so_i));
+                            let e_u: usize = if (eo_i < 0) 0 else @as(usize, @intCast(eo_i));
+                            if (s_u > cur.len) s_u = cur.len;
+                            if (e_u < s_u) e_u = s_u;
+                            if (e_u > cur.len) e_u = cur.len;
+                            let out: std.ArrayList(u8) = .empty;
+                            defer out.deinit(alloc);
+                            let next_o: usize = s_u;
+                            let mutated = false;
+                            if (is_backspace) {
+                                if (e_u > s_u) {
+                                    out.appendSlice(alloc, cur[0..s_u]) catch return false;
+                                    out.appendSlice(alloc, cur[e_u..]) catch return false;
+                                    next_o = s_u;
+                                    mutated = true;
+                                } else if (s_u > 0) {
+                                    out.appendSlice(alloc, cur[0 .. s_u - 1]) catch return false;
+                                    out.appendSlice(alloc, cur[s_u..]) catch return false;
+                                    next_o = s_u - 1;
+                                    mutated = true;
+                                }
+                            } else if (is_delete) {
+                                if (e_u > s_u) {
+                                    out.appendSlice(alloc, cur[0..s_u]) catch return false;
+                                    out.appendSlice(alloc, cur[e_u..]) catch return false;
+                                    next_o = s_u;
+                                    mutated = true;
+                                } else if (s_u < cur.len) {
+                                    out.appendSlice(alloc, cur[0..s_u]) catch return false;
+                                    out.appendSlice(alloc, cur[s_u + 1 ..]) catch return false;
+                                    next_o = s_u;
+                                    mutated = true;
+                                }
+                            } else {
+                                out.appendSlice(alloc, cur[0..s_u]) catch return false;
+                                out.appendSlice(alloc, ins) catch return false;
+                                out.appendSlice(alloc, cur[e_u..]) catch return false;
+                                next_o = s_u + ins.len;
+                                mutated = true;
+                            }
+                            if (mutated) {
+                                unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, out.items)); }
+                                const ss_fn = unsafe { JS_GetPropertyStr(ctx, rng, "setStart") };
+                                const se_fn = unsafe { JS_GetPropertyStr(ctx, rng, "setEnd") };
+                                if (JS_IsFunction(ctx, ss_fn) && JS_IsFunction(ctx, se_fn)) {
+                                    const p_args: [2]JSValue = [sc, jsInt(@as(i32, @intCast(next_o)))];
+                                    const r1 = unsafe { JS_Call(ctx, ss_fn, rng, 2, @ptrCast(&p_args[0])) };
+                                    if (jsIsException(r1)) wtgClearExc(ctx) else JS_FreeValue(ctx, r1);
+                                    const r2 = unsafe { JS_Call(ctx, se_fn, rng, 2, @ptrCast(&p_args[0])) };
+                                    if (jsIsException(r2)) wtgClearExc(ctx) else JS_FreeValue(ctx, r2);
+                                }
+                                JS_FreeValue(ctx, ss_fn);
+                                JS_FreeValue(ctx, se_fn);
+                                return true;
+                            }
+                            return false;
+                        } else if (!is_backspace && !is_delete && ins.len > 0) {
+                            const ctn_fn = unsafe { JS_GetPropertyStr(ctx, edoc, "createTextNode") };
+                            defer JS_FreeValue(ctx, ctn_fn);
+                            if (JS_IsFunction(ctx, ctn_fn)) {
+                                const t_js = jsNewString(ctx, ins);
+                                defer JS_FreeValue(ctx, t_js);
+                                const targs: [1]JSValue = [t_js];
+                                const tn = unsafe { JS_Call(ctx, ctn_fn, edoc, 1, @ptrCast(&targs[0])) };
+                                if (!jsIsException(tn) && wtgIsObj(tn)) {
+                                    const dc_fn = unsafe { JS_GetPropertyStr(ctx, rng, "deleteContents") };
+                                    if (JS_IsFunction(ctx, dc_fn)) {
+                                        let ea: [0]JSValue = [];
+                                        const dr = unsafe { JS_Call(ctx, dc_fn, rng, 0, &ea) };
+                                        if (jsIsException(dr)) wtgClearExc(ctx) else JS_FreeValue(ctx, dr);
+                                    }
+                                    JS_FreeValue(ctx, dc_fn);
+                                    const in_fn = unsafe { JS_GetPropertyStr(ctx, rng, "insertNode") };
+                                    if (JS_IsFunction(ctx, in_fn)) {
+                                        const iargs: [1]JSValue = [tn];
+                                        const ir = unsafe { JS_Call(ctx, in_fn, rng, 1, @ptrCast(&iargs[0])) };
+                                        if (jsIsException(ir)) wtgClearExc(ctx) else JS_FreeValue(ctx, ir);
+                                    }
+                                    JS_FreeValue(ctx, in_fn);
+                                    const ss_fn = unsafe { JS_GetPropertyStr(ctx, rng, "setStart") };
+                                    const se_fn = unsafe { JS_GetPropertyStr(ctx, rng, "setEnd") };
+                                    if (JS_IsFunction(ctx, ss_fn) && JS_IsFunction(ctx, se_fn)) {
+                                        const p_args: [2]JSValue = [tn, jsInt(@as(i32, @intCast(ins.len)))];
+                                        const r1 = unsafe { JS_Call(ctx, ss_fn, rng, 2, @ptrCast(&p_args[0])) };
+                                        if (jsIsException(r1)) wtgClearExc(ctx) else JS_FreeValue(ctx, r1);
+                                        const r2 = unsafe { JS_Call(ctx, se_fn, rng, 2, @ptrCast(&p_args[0])) };
+                                        if (jsIsException(r2)) wtgClearExc(ctx) else JS_FreeValue(ctx, r2);
+                                    }
+                                    JS_FreeValue(ctx, ss_fn);
+                                    JS_FreeValue(ctx, se_fn);
+                                    JS_FreeValue(ctx, tn);
+                                    return true;
+                                }
+                                if (jsIsException(tn)) wtgClearExc(ctx) else JS_FreeValue(ctx, tn);
+                            }
+                        }
+                    } else if (jsIsException(rng)) {
+                        wtgClearExc(ctx);
+                    } else {
+                        JS_FreeValue(ctx, rng);
+                    }
+                }
+            }
+        } else if (jsIsException(sel)) {
+            wtgClearExc(ctx);
+        } else {
+            JS_FreeValue(ctx, sel);
+        }
+    }
+
+    // Fallback: operate on el.textContent
+    const tc_v = unsafe { JS_GetPropertyStr(ctx, el, "textContent") };
+    const cur = wtgToSlice(ctx, alloc, tc_v);
+    JS_FreeValue(ctx, tc_v);
+    defer alloc.free(cur);
+    let out: std.ArrayList(u8) = .empty;
+    defer out.deinit(alloc);
+    if (is_backspace) {
+        if (cur.len == 0) return false;
+        out.appendSlice(alloc, cur[0 .. cur.len - 1]) catch return false;
+    } else if (is_delete) {
+        return false;
+    } else {
+        out.appendSlice(alloc, cur) catch return false;
+        out.appendSlice(alloc, ins) catch return false;
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, el, "textContent", jsNewString(ctx, out.items)); }
+    return true;
+}
+
+fn wtgTdDispatchKeyEv(
+    ctx: *JSContext,
+    ewin: JSValue,
+    global: JSValue,
+    el: JSValue,
+    ev_type: []const u8,
+    key_name: []const u8,
+): bool {
+    const kdisp = unsafe { JS_GetPropertyStr(ctx, el, "dispatchEvent") };
+    defer JS_FreeValue(ctx, kdisp);
+    if (!JS_IsFunction(ctx, kdisp)) return true;
+    let kctor = unsafe { JS_GetPropertyStr(ctx, ewin, "KeyboardEvent") };
+    if (!JS_IsFunction(ctx, kctor)) {
+        JS_FreeValue(ctx, kctor);
+        kctor = unsafe { JS_GetPropertyStr(ctx, global, "KeyboardEvent") };
+    }
+    defer JS_FreeValue(ctx, kctor);
+    if (!JS_IsFunction(ctx, kctor)) return true;
+
+    const kinit = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, kinit);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, kinit, "key", jsNewString(ctx, key_name));
+        * = JS_SetPropertyStr(ctx, kinit, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, kinit, "cancelable", jsBool(true));
+        * = JS_SetPropertyStr(ctx, kinit, "composed", jsBool(true));
+        * = JS_SetPropertyStr(ctx, kinit, "view", JS_DupValue(ctx, ewin));
+    }
+    const t_js = jsNewString(ctx, ev_type);
+    defer JS_FreeValue(ctx, t_js);
+    const kargs: [2]JSValue = [t_js, kinit];
+    const kev = unsafe { JS_CallConstructor(ctx, kctor, 2, @ptrCast(&kargs[0])) };
+    if (jsIsException(kev)) {
+        wtgClearExc(ctx);
+        return true;
+    }
+    defer JS_FreeValue(ctx, kev);
+    const dargs: [1]JSValue = [kev];
+    const kr = unsafe { JS_Call(ctx, kdisp, el, 1, @ptrCast(&dargs[0])) };
+    if (jsIsException(kr)) wtgClearExc(ctx) else JS_FreeValue(ctx, kr);
+    return !wtgTdGetBoolProp(ctx, kev, "defaultPrevented");
+}
+
+fn wtgTdDispatchInputEv(
+    ctx: *JSContext,
+    ewin: JSValue,
+    global: JSValue,
+    el: JSValue,
+    ev_type: []const u8,
+    cancelable: bool,
+    input_type: []const u8,
+    data_str: ([]const u8)?,
+): bool {
+    const disp = unsafe { JS_GetPropertyStr(ctx, el, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp);
+    if (!JS_IsFunction(ctx, disp)) return true;
+    let ictor = unsafe { JS_GetPropertyStr(ctx, ewin, "InputEvent") };
+    if (!JS_IsFunction(ctx, ictor)) {
+        JS_FreeValue(ctx, ictor);
+        ictor = unsafe { JS_GetPropertyStr(ctx, global, "InputEvent") };
+    }
+    if (!JS_IsFunction(ctx, ictor)) {
+        JS_FreeValue(ctx, ictor);
+        ictor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    }
+    defer JS_FreeValue(ctx, ictor);
+    if (!JS_IsFunction(ctx, ictor)) return true;
+
+    const init_o = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, init_o);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, init_o, "bubbles", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_o, "cancelable", jsBool(cancelable));
+        * = JS_SetPropertyStr(ctx, init_o, "composed", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_o, "inputType", jsNewString(ctx, input_type));
+        * = JS_SetPropertyStr(ctx, init_o, "view", JS_DupValue(ctx, ewin));
+        if (ds := data_str) {
+            * = JS_SetPropertyStr(ctx, init_o, "data", jsNewString(ctx, ds));
+        } else {
+            * = JS_SetPropertyStr(ctx, init_o, "data", jsNull());
+        }
+    }
+    const t_js = jsNewString(ctx, ev_type);
+    defer JS_FreeValue(ctx, t_js);
+    const iargs: [2]JSValue = [t_js, init_o];
+    const iev = unsafe { JS_CallConstructor(ctx, ictor, 2, @ptrCast(&iargs[0])) };
+    if (jsIsException(iev)) {
+        wtgClearExc(ctx);
+        return true;
+    }
+    defer JS_FreeValue(ctx, iev);
+    const dargs: [1]JSValue = [iev];
+    const ir = unsafe { JS_Call(ctx, disp, el, 1, @ptrCast(&dargs[0])) };
+    if (jsIsException(ir)) wtgClearExc(ctx) else JS_FreeValue(ctx, ir);
+    return !wtgTdGetBoolProp(ctx, iev, "defaultPrevented");
+}
+
+fn wtgTdDispatchTextInputEv(
+    ctx: *JSContext,
+    ewin: JSValue,
+    edoc: JSValue,
+    el: JSValue,
+    text_data: []const u8,
+): bool {
+    const disp = unsafe { JS_GetPropertyStr(ctx, el, "dispatchEvent") };
+    defer JS_FreeValue(ctx, disp);
+    if (!JS_IsFunction(ctx, disp)) return true;
+
+    const ce_fn = unsafe { JS_GetPropertyStr(ctx, edoc, "createEvent") };
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!JS_IsFunction(ctx, ce_fn)) return true;
+
+    const te_name = jsNewString(ctx, "TextEvent");
+    defer JS_FreeValue(ctx, te_name);
+    const cargs: [1]JSValue = [te_name];
+    const tev = unsafe { JS_Call(ctx, ce_fn, edoc, 1, @ptrCast(&cargs[0])) };
+    if (jsIsException(tev) || !wtgIsObj(tev)) {
+        if (jsIsException(tev)) wtgClearExc(ctx) else JS_FreeValue(ctx, tev);
+        return true;
+    }
+    defer JS_FreeValue(ctx, tev);
+
+    const init_fn = unsafe { JS_GetPropertyStr(ctx, tev, "initTextEvent") };
+    defer JS_FreeValue(ctx, init_fn);
+    if (JS_IsFunction(ctx, init_fn)) {
+        const type_js = jsNewString(ctx, "textInput");
+        const data_js = jsNewString(ctx, text_data);
+        defer JS_FreeValue(ctx, type_js);
+        defer JS_FreeValue(ctx, data_js);
+        const iargs: [5]JSValue = [type_js, jsBool(true), jsBool(true), ewin, data_js];
+        const ir = unsafe { JS_Call(ctx, init_fn, tev, 5, @ptrCast(&iargs[0])) };
+        if (jsIsException(ir)) wtgClearExc(ctx) else JS_FreeValue(ctx, ir);
+    }
+
+    const dargs: [1]JSValue = [tev];
+    const dr = unsafe { JS_Call(ctx, disp, el, 1, @ptrCast(&dargs[0])) };
+    if (jsIsException(dr)) wtgClearExc(ctx) else JS_FreeValue(ctx, dr);
+    return !wtgTdGetBoolProp(ctx, tev, "defaultPrevented");
+}
+
+fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, keys_s: []const u8): bool {
+    if (wtgTdTagIs(ctx, el, "INPUT")) {
+        const tv = unsafe { JS_GetPropertyStr(ctx, el, "type") };
+        const ts = wtgToSlice(ctx, alloc, tv);
+        JS_FreeValue(ctx, tv);
+        const is_email = std.ascii.eqlIgnoreCase(ts, "email");
+        alloc.free(ts);
+        if (is_email) return true;
+    }
+    let idx: usize = 0;
+    while (idx + 2 < keys_s.len) : (idx += 1) {
+        if (keys_s[idx] == 0xee && keys_s[idx + 1] == 0x80) {
+            const b2 = keys_s[idx + 2];
+            if (b2 == 0x88 || b2 == 0x89 || b2 == 0x8a || b2 == 0xbd) return true;
+        }
+        if (keys_s[idx] == 0xee && keys_s[idx + 1] == 0x81) {
+            const b2 = keys_s[idx + 2];
+            if (b2 == 0x90 || b2 == 0x91 || b2 == 0x92 || b2 == 0x93) return true;
+        }
+    }
+    return false;
+}
+
+@c fn wtgTdSendKeysRun(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const el = unsafe { func_data[0] };
+    const keys_v = unsafe { func_data[1] };
+    const orig_sk = unsafe { func_data[2] };
+    const orig_this = unsafe { func_data[3] };
+    const alloc = std.heap.c_allocator;
+
+    const keys_s = wtgToSlice(ctx, alloc, keys_v);
+    defer alloc.free(keys_s);
+
+    if (wtgTdHasModifierOrEmail(ctx, alloc, el, keys_s)) {
+        if (JS_IsFunction(ctx, orig_sk)) {
+            const args: [2]JSValue = [el, keys_v];
+            return unsafe { JS_Call(ctx, orig_sk, orig_this, 2, @ptrCast(&args[0])) };
+        }
+        return jsUndefined();
+    }
+
+    let edoc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+    if (!wtgIsObj(edoc)) {
+        JS_FreeValue(ctx, edoc);
+        edoc = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    }
+    defer JS_FreeValue(ctx, edoc);
+    let ewin = if (wtgIsObj(edoc)) unsafe { JS_GetPropertyStr(ctx, edoc, "defaultView") } else jsNull();
+    if (!wtgIsObj(ewin)) {
+        JS_FreeValue(ctx, ewin);
+        ewin = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+    }
+    if (!wtgIsObj(ewin)) {
+        JS_FreeValue(ctx, ewin);
+        ewin = JS_DupValue(ctx, global);
+    }
+    defer JS_FreeValue(ctx, ewin);
+
+    // Grant user activation if helper exists
+    const gua = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_grant_user_activation") };
+    if (JS_IsFunction(ctx, gua)) {
+        const gargs: [1]JSValue = [ewin];
+        const gr = unsafe { JS_Call(ctx, gua, global, 1, @ptrCast(&gargs[0])) };
+        if (jsIsException(gr)) wtgClearExc(ctx) else JS_FreeValue(ctx, gr);
+    }
+    JS_FreeValue(ctx, gua);
+
+    // Focus element if not already activeElement
+    const ae = unsafe { JS_GetPropertyStr(ctx, edoc, "activeElement") };
+    const already_focused = wtgSameObj(ae, el);
+    JS_FreeValue(ctx, ae);
+    if (!already_focused) {
+        const foc = unsafe { JS_GetPropertyStr(ctx, el, "focus") };
+        if (JS_IsFunction(ctx, foc)) {
+            let ea: [0]JSValue = [];
+            const fr = unsafe { JS_Call(ctx, foc, el, 0, &ea) };
+            if (jsIsException(fr)) wtgClearExc(ctx) else JS_FreeValue(ctx, fr);
+        }
+        JS_FreeValue(ctx, foc);
+    }
+
+    const is_input = wtgTdTagIs(ctx, el, "INPUT");
+    const is_ta = wtgTdTagIs(ctx, el, "TEXTAREA");
+    const is_form = is_input || is_ta;
+    const is_ce = !is_form && wtgTdIsContentEditableEl(ctx, alloc, el);
+    const is_disabled = wtgTdGetBoolProp(ctx, el, "disabled") || wtgTdGetBoolProp(ctx, el, "readOnly");
+
+    let pos: usize = 0;
+    while (pos < keys_s.len) {
+        const b0 = keys_s[pos];
+        const seq_len: usize = if (b0 < 0x80) 1 else if (b0 < 0xe0) 2 else if (b0 < 0xf0) 3 else 4;
+        const end_pos = if (pos + seq_len <= keys_s.len) pos + seq_len else keys_s.len;
+        const raw_ch = keys_s[pos..end_pos];
+        pos = end_pos;
+
+        let key_name: []const u8 = raw_ch;
+        let is_enter = false;
+        let is_backspace = false;
+        let is_delete = false;
+        let is_printable = false;
+
+        if (std.mem.eql(u8, raw_ch, "\xee\x80\x83")) {
+            key_name = "Backspace";
+            is_backspace = true;
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x86") || std.mem.eql(u8, raw_ch, "\xee\x80\x87") || std.mem.eql(u8, raw_ch, "\n") || std.mem.eql(u8, raw_ch, "\r")) {
+            key_name = "Enter";
+            is_enter = true;
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x97")) {
+            key_name = "Delete";
+            is_delete = true;
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x84")) {
+            key_name = "Tab";
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x8c")) {
+            key_name = "Escape";
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x8d")) {
+            key_name = " ";
+            is_printable = true;
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x90")) {
+            key_name = "End";
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x91")) {
+            key_name = "Home";
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x92")) {
+            key_name = "ArrowLeft";
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x93")) {
+            key_name = "ArrowUp";
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x94")) {
+            key_name = "ArrowRight";
+        } else if (std.mem.eql(u8, raw_ch, "\xee\x80\x95")) {
+            key_name = "ArrowDown";
+        } else if (!(raw_ch.len == 3 && raw_ch[0] == 0xee && raw_ch[1] >= 0x80 && raw_ch[1] <= 0x81)) {
+            is_printable = true;
+        }
+
+        const kd_ok = wtgTdDispatchKeyEv(ctx, ewin, global, el, "keydown", key_name);
+        let kp_ok = true;
+        if (kd_ok && (is_printable || is_enter)) {
+            kp_ok = wtgTdDispatchKeyEv(ctx, ewin, global, el, "keypress", key_name);
+        }
+
+        const should_text_input = is_printable || (is_enter && (is_ta || is_ce));
+        const should_mutate = should_text_input || is_backspace || is_delete;
+
+        if (kd_ok && kp_ok && !is_disabled && should_mutate && (is_form || is_ce)) {
+            const input_type: []const u8 = if (is_printable)
+                "insertText"
+            else if (is_enter && is_ta)
+                "insertLineBreak"
+            else if (is_enter && is_ce)
+                "insertParagraph"
+            else if (is_backspace)
+                "deleteContentBackward"
+            else
+                "deleteContentForward";
+            const input_data: ([]const u8)? = if (is_printable) key_name else null;
+            const text_data: []const u8 = if (is_enter) "\n" else key_name;
+
+            const bi_ok = wtgTdDispatchInputEv(ctx, ewin, global, el, "beforeinput", true, input_type, input_data);
+            if (bi_ok) {
+                let ti_ok = true;
+                if (should_text_input) {
+                    ti_ok = wtgTdDispatchTextInputEv(ctx, ewin, edoc, el, text_data);
+                }
+                if (ti_ok) {
+                    let mutated = false;
+                    if (is_form) {
+                        mutated = wtgTdInsertTextIntoFormEl(ctx, alloc, el, text_data, is_backspace, is_delete);
+                    } else if (is_ce) {
+                        mutated = wtgTdMutateContentEditable(ctx, alloc, ewin, edoc, el, text_data, is_enter, is_backspace, is_delete);
+                    }
+                    if (mutated) {
+                        * = wtgTdDispatchInputEv(ctx, ewin, global, el, "input", false, input_type, input_data);
+                    }
+                }
+            }
+        }
+
+        * = wtgTdDispatchKeyEv(ctx, ewin, global, el, "keyup", key_name);
+    }
+
+    return jsUndefined();
+}
+
 @c fn wtgTdSendKeys(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -10052,7 +10695,8 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
     const keys_s = wtgToSlice(ctx, alloc, keys_v);
     defer alloc.free(keys_s);
 
-    if (wtgIsObj(el) && wtgTdIsScrollKey(keys_s) && !wtgTdIsTextEditable(ctx, alloc, el) && wtgTdIsScrollableEl(ctx, el)) {
+    const is_editable = wtgIsObj(el) && (wtgTdIsTextEditable(ctx, alloc, el) || wtgTdIsContentEditableEl(ctx, alloc, el));
+    if (wtgIsObj(el) && wtgTdIsScrollKey(keys_s) && !is_editable && wtgTdIsScrollableEl(ctx, el)) {
         let edoc = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
         if (!wtgIsObj(edoc)) {
             JS_FreeValue(ctx, edoc);
@@ -10137,8 +10781,30 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
         return wtgPromiseResolve(ctx, global, jsUndefined());
     }
 
-    if (wtgIsObj(el) && wtgTdIsTextEditable(ctx, alloc, el) && keys_s.len > 0) {
+    if (is_editable && keys_s.len > 0 && !wtgTdTagIs(ctx, el, "SELECT")) {
         wtgResetStickyScrollIfNeeded(ctx, alloc, global, el);
+        // Defer via Promise.resolve().then(...) so callers doing el.focus(); setSelection(...)
+        // have applied selection before key events fire.
+        let fd: [4]JSValue = [el, keys_v, orig_sk, this_val];
+        const run_fn = unsafe { JS_NewCFunctionData2(ctx, wtgTdSendKeysRun, "td_send_keys_run", 0, 0, 4, @ptrCast(&fd[0])) };
+        defer JS_FreeValue(ctx, run_fn);
+        const resolved = wtgPromiseResolve(ctx, global, jsUndefined());
+        const then_fn = unsafe { JS_GetPropertyStr(ctx, resolved, "then") };
+        if (JS_IsFunction(ctx, then_fn)) {
+            const targs: [1]JSValue = [run_fn];
+            const chained = unsafe { JS_Call(ctx, then_fn, resolved, 1, @ptrCast(&targs[0])) };
+            JS_FreeValue(ctx, then_fn);
+            JS_FreeValue(ctx, resolved);
+            if (!jsIsException(chained)) return chained;
+            wtgClearExc(ctx);
+            return wtgPromiseResolve(ctx, global, jsUndefined());
+        }
+        JS_FreeValue(ctx, then_fn);
+        JS_FreeValue(ctx, resolved);
+        let no_args: [0]JSValue = [];
+        const sr = unsafe { JS_Call(ctx, run_fn, global, 0, &no_args) };
+        if (jsIsException(sr)) wtgClearExc(ctx) else JS_FreeValue(ctx, sr);
+        return wtgPromiseResolve(ctx, global, jsUndefined());
     }
 
     if (JS_IsFunction(ctx, orig_sk)) {
@@ -10499,7 +11165,15 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                                 JS_FreeValue(ctx, fgbcr);
                                 const scx = cx - fl;
                                 const scy = cy - ft;
-                                const sub_hit = wtgTdHitTestDeep(ctx, alloc, cdoc, scx, scy);
+                                let sub_hit = wtgTdHitTestDeep(ctx, alloc, cdoc, scx, scy);
+                                if (!wtgIsObj(sub_hit)) {
+                                    JS_FreeValue(ctx, sub_hit);
+                                    sub_hit = unsafe { JS_GetPropertyStr(ctx, cdoc, "body") };
+                                    if (!wtgIsObj(sub_hit)) {
+                                        JS_FreeValue(ctx, sub_hit);
+                                        sub_hit = unsafe { JS_GetPropertyStr(ctx, cdoc, "documentElement") };
+                                    }
+                                }
                                 if (wtgIsObj(sub_hit) && wtgIsObj(cwin)) {
                                     * = wtgTdDispatchMouse(ctx, cwin, sub_hit, "pointermove", true, true, scx, scy, 0, cur_buttons, 0, jsNull(), td_state);
                                     * = wtgTdDispatchMouse(ctx, cwin, sub_hit, "mousemove", true, true, scx, scy, 0, cur_buttons, 0, jsNull(), td_state);
@@ -10586,7 +11260,15 @@ fn wtgResetStickyScrollIfNeeded(ctx: *JSContext, alloc: std.mem.Allocator, globa
                             JS_FreeValue(ctx, fgbcr);
                             const scx = cx - fl;
                             const scy = cy - ft;
-                            const sub_hit = wtgTdHitTestDeep(ctx, alloc, cdoc, scx, scy);
+                            let sub_hit = wtgTdHitTestDeep(ctx, alloc, cdoc, scx, scy);
+                            if (!wtgIsObj(sub_hit)) {
+                                JS_FreeValue(ctx, sub_hit);
+                                sub_hit = unsafe { JS_GetPropertyStr(ctx, cdoc, "body") };
+                                if (!wtgIsObj(sub_hit)) {
+                                    JS_FreeValue(ctx, sub_hit);
+                                    sub_hit = unsafe { JS_GetPropertyStr(ctx, cdoc, "documentElement") };
+                                }
+                            }
                             JS_FreeValue(ctx, cap_frame_win);
                             JS_FreeValue(ctx, cap_frame_doc);
                             JS_FreeValue(ctx, cap_down_target);
@@ -12792,6 +13474,148 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, orig_raf);
 }
 
+@c fn wtgDocCreateEventWrapper(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    if (!JS_IsFunction(ctx, orig_fn)) return jsUndefined();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let is_text_ev = false;
+    if (argc >= 1) {
+        const alloc = std.heap.c_allocator;
+        const name_s = wtgToSlice(ctx, alloc, unsafe { argv[0] });
+        is_text_ev = std.ascii.eqlIgnoreCase(name_s, "textevent");
+        alloc.free(name_s);
+    }
+    if (is_text_ev) {
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_allow_textevent_ctor", jsBool(true)); }
+    }
+    const res = unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) };
+    if (is_text_ev) {
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_allow_textevent_ctor", jsBool(false)); }
+    }
+    return res;
+}
+
+@c fn wtgDocExecCommandWrapper(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const orig_fn = unsafe { func_data[0] };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    if (argc >= 1) {
+        const alloc = std.heap.c_allocator;
+        const cmd_s = wtgToSlice(ctx, alloc, unsafe { argv[0] });
+        const is_insert_text = std.ascii.eqlIgnoreCase(cmd_s, "inserttext");
+        alloc.free(cmd_s);
+        if (is_insert_text) {
+            const val_s = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] }) && !jsIsNull(unsafe { argv[2] }))
+                wtgToSlice(ctx, alloc, unsafe { argv[2] })
+            else
+                alloc.dupe(u8, "") catch "";
+            defer alloc.free(val_s);
+
+            const doc = if (wtgIsObj(this_val)) JS_DupValue(ctx, this_val) else unsafe { JS_GetPropertyStr(ctx, global, "document") };
+            defer JS_FreeValue(ctx, doc);
+            const ae = if (wtgIsObj(doc)) unsafe { JS_GetPropertyStr(ctx, doc, "activeElement") } else jsNull();
+            defer JS_FreeValue(ctx, ae);
+
+            if (wtgIsObj(ae)) {
+                let ewin = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+                if (!wtgIsObj(ewin)) {
+                    JS_FreeValue(ctx, ewin);
+                    ewin = unsafe { JS_GetPropertyStr(ctx, global, "window") };
+                }
+                if (!wtgIsObj(ewin)) {
+                    JS_FreeValue(ctx, ewin);
+                    ewin = JS_DupValue(ctx, global);
+                }
+                defer JS_FreeValue(ctx, ewin);
+
+                const is_form = wtgTdTagIs(ctx, ae, "INPUT") || wtgTdTagIs(ctx, ae, "TEXTAREA");
+                const is_ce = !is_form && wtgTdIsContentEditableEl(ctx, alloc, ae);
+                const is_disabled = wtgTdGetBoolProp(ctx, ae, "disabled") || wtgTdGetBoolProp(ctx, ae, "readOnly");
+                if (!is_disabled && (is_form || is_ce)) {
+                    let mutated = false;
+                    if (is_form) {
+                        mutated = wtgTdInsertTextIntoFormEl(ctx, alloc, ae, val_s, false, false);
+                    } else {
+                        mutated = wtgTdMutateContentEditable(ctx, alloc, ewin, doc, ae, val_s, false, false, false);
+                    }
+                    if (mutated) {
+                        // Spec: execCommand('insertText') fires 'input' (NOT 'textInput').
+                        * = wtgTdDispatchInputEv(ctx, ewin, global, ae, "input", false, "insertText", val_s);
+                        return jsBool(true);
+                    }
+                }
+            }
+        }
+    }
+
+    if (!JS_IsFunction(ctx, orig_fn)) return jsBool(false);
+    return unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) };
+}
+
+fn installDocumentEventAndEditFixes(ctx: *JSContext, global: JSValue) {
+    const doc_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Document") };
+    if (wtgIsObj(doc_ctor)) {
+        const doc_proto = unsafe { JS_GetPropertyStr(ctx, doc_ctor, "prototype") };
+        if (wtgIsObj(doc_proto)) {
+            const orig_ce = unsafe { JS_GetPropertyStr(ctx, doc_proto, "createEvent") };
+            if (JS_IsFunction(ctx, orig_ce)) {
+                let ce_d: [1]JSValue = [orig_ce];
+                const wrapped_ce = JS_NewCFunctionData2(ctx, wtgDocCreateEventWrapper, "createEvent", 1, 0, 1, unsafe { @ptrCast(&ce_d[0]) });
+                wtgMarkNative(ctx, global, wrapped_ce, "createEvent");
+                unsafe { * = JS_DefinePropertyValueStr(ctx, doc_proto, "createEvent", wrapped_ce, JS_PROP_C_W_E); }
+            }
+            JS_FreeValue(ctx, orig_ce);
+
+            const orig_ec = unsafe { JS_GetPropertyStr(ctx, doc_proto, "execCommand") };
+            if (JS_IsFunction(ctx, orig_ec)) {
+                let ec_d: [1]JSValue = [orig_ec];
+                const wrapped_ec = JS_NewCFunctionData2(ctx, wtgDocExecCommandWrapper, "execCommand", 1, 0, 1, unsafe { @ptrCast(&ec_d[0]) });
+                wtgMarkNative(ctx, global, wrapped_ec, "execCommand");
+                unsafe { * = JS_DefinePropertyValueStr(ctx, doc_proto, "execCommand", wrapped_ec, JS_PROP_C_W_E); }
+            }
+            JS_FreeValue(ctx, orig_ec);
+        }
+        JS_FreeValue(ctx, doc_proto);
+    }
+    JS_FreeValue(ctx, doc_ctor);
+
+    // Also wrap own properties on global.document if they shadow Document.prototype
+    const doc_obj = unsafe { JS_GetPropertyStr(ctx, global, "document") };
+    if (wtgIsObj(doc_obj)) {
+        const ce_desc = wtgGetOwnPropDesc(ctx, global, doc_obj, "createEvent");
+        if (wtgIsObj(ce_desc)) {
+            const orig_ce = unsafe { JS_GetPropertyStr(ctx, doc_obj, "createEvent") };
+            if (JS_IsFunction(ctx, orig_ce)) {
+                let ce_d: [1]JSValue = [orig_ce];
+                const wrapped_ce = JS_NewCFunctionData2(ctx, wtgDocCreateEventWrapper, "createEvent", 1, 0, 1, unsafe { @ptrCast(&ce_d[0]) });
+                wtgMarkNative(ctx, global, wrapped_ce, "createEvent");
+                unsafe { * = JS_DefinePropertyValueStr(ctx, doc_obj, "createEvent", wrapped_ce, JS_PROP_C_W_E); }
+            }
+            JS_FreeValue(ctx, orig_ce);
+        }
+        JS_FreeValue(ctx, ce_desc);
+
+        const ec_desc = wtgGetOwnPropDesc(ctx, global, doc_obj, "execCommand");
+        if (wtgIsObj(ec_desc)) {
+            const orig_ec = unsafe { JS_GetPropertyStr(ctx, doc_obj, "execCommand") };
+            if (JS_IsFunction(ctx, orig_ec)) {
+                let ec_d: [1]JSValue = [orig_ec];
+                const wrapped_ec = JS_NewCFunctionData2(ctx, wtgDocExecCommandWrapper, "execCommand", 1, 0, 1, unsafe { @ptrCast(&ec_d[0]) });
+                wtgMarkNative(ctx, global, wrapped_ec, "execCommand");
+                unsafe { * = JS_DefinePropertyValueStr(ctx, doc_obj, "execCommand", wrapped_ec, JS_PROP_C_W_E); }
+            }
+            JS_FreeValue(ctx, orig_ec);
+        }
+        JS_FreeValue(ctx, ec_desc);
+    }
+    JS_FreeValue(ctx, doc_obj);
+}
+
 // ============================================================================
 // Entry point
 // ============================================================================
@@ -12813,6 +13637,7 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
     installTestDriverInternal(ctx, global);
     installSabAndWasmMemoryFallbacks(ctx, global);
     installCssomViewFixes(ctx, global);
+    installDocumentEventAndEditFixes(ctx, global);
 
     return jsUndefined();
 }

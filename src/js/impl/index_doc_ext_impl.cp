@@ -677,7 +677,14 @@ fn deResolveEventCtorName(key: []const u8): [*:0]const u8 {
     const empty_s = jsNewString(ctx, "");
     defer JS_FreeValue(ctx, empty_s);
     let cargs: [1]JSValue = [empty_s];
+    const is_text_ev = std.mem.eql(u8, ctor_slice, "TextEvent");
+    if (is_text_ev) {
+        * = JS_SetPropertyStr(ctx, global, "__capsurf_allow_textevent_ctor", jsBool(true));
+    }
     const created_ev = JS_CallConstructor(ctx, target_ctor, 1, &cargs);
+    if (is_text_ev) {
+        * = JS_SetPropertyStr(ctx, global, "__capsurf_allow_textevent_ctor", jsBool(false));
+    }
     if (jsIsException(created_ev)) return created_ev;
 
     if (deIsObj(created_ev)) {

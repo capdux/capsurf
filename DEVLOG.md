@@ -462,3 +462,12 @@
   - `src/js/impl/ui_events_impl.cp` & `src/js/impl/window_tail_globals_impl.cp`：补齐原生 `test_driver` 指针点击/双击/右键/边界移除/image-map/modifier 事件派发，`/uievents/click/` 7/7 全清，`/uievents/mouse/` +4。
   - `src/render/painter.cp`：实现块级子元素拆分独立匿名 bidi 段落、RTL 块内纯 LTR 内联矩形修正，以及 `block_has_override` 限定的右对齐回退守卫（排除 `<slot>` / `display: contents` 并确保 `dir-shadow-37.html` 0 回归），`/css/CSS2/bidi-text/` 38→46/48（+8）。
 - **验证**：159/159 回归门禁 + `dir-shadow-37.html` + `bidi-box-model-*` 全量复核 0 回归；总计 **`+19 PASS -> 10,890 / 11,795 = 92.33%`（`FAIL = 905`）**。
+
+### Phase 1843 (2026-12-18)
+- **目标**：攻坚 `/uievents/textInput/`（0/7）并推进 `FAIL < 900` 里程碑。
+- **关键修复**：
+  - `src/js/impl/ui_events_impl.cp` + `src/js/impl/index_doc_ext_impl.cp`：`TextEvent` 直接构造抛 `TypeError("Illegal constructor")`，`document.createEvent("TextEvent")` 内部放行。
+  - `src/js/impl/window_tail_globals_impl.cp`：`test_driver.send_keys` 异步化并完整派发 `beforeinput`/`textInput`/`input`（精准区分可打印字符、Enter、Backspace、Delete 与 `<input>`/`<textarea>`/`contenteditable` 语义）。
+  - `src/js/impl/editing_modelcontext_impl.cp`：`execCommand("insertText")` 补齐 `<input>`/`<textarea>` 插入与 `input` 事件派发（不破坏 `inserttext.html?1-1000` 1000/1000）。
+  - 注：1843B 的 `calc-size/animation` 改动因触发 2 个 `box-sizing` 回归与 3 处超时已干净回滚，仅保留 `animations_css_impl.cp` 纯编译期 `?? emptyMutU8()` 兼容修复。
+- **验证**：47/47 UIEvents + `inserttext.html?1-1000` 0 回归；总计 **`+6 PASS -> 10,896 / 11,795 = 92.38%`（`FAIL = 899`，历史性跌破 900！）**。

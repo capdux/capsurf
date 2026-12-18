@@ -17351,6 +17351,146 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         return jsBool(false);
     }
 
+    if (std.mem.eql(u8, cmd, "inserttext")) {
+        const doc_it0 = getDocForEditing(ctx, this_val);
+        defer JS_FreeValue(ctx, doc_it0);
+        const ae_it0 = if (jsIsObj(doc_it0)) getPropCStr(ctx, doc_it0, "activeElement") else jsNull();
+        defer JS_FreeValue(ctx, ae_it0);
+        if (jsIsObj(ae_it0)) {
+            const ae_tag = getNodeTagLower(ctx, ae_it0, alloc);
+            const is_form_ctrl = std.mem.eql(u8, ae_tag, "input") || std.mem.eql(u8, ae_tag, "textarea");
+            if (ae_tag.len > 0) alloc.free(ae_tag);
+            if (is_form_ctrl) {
+                const dis_v = getPropCStr(ctx, ae_it0, "disabled");
+                const ro_v = getPropCStr(ctx, ae_it0, "readOnly");
+                const blocked = jsToBool(ctx, dis_v) || jsToBool(ctx, ro_v);
+                JS_FreeValue(ctx, dis_v);
+                JS_FreeValue(ctx, ro_v);
+                if (blocked) return jsBool(false);
+                let ins_s: []u8 = [];
+                if (!jsIsUndefined(value) && !jsIsNull(value)) {
+                    if (vs := valueToSlice(ctx, value, alloc)) ins_s = vs;
+                }
+                defer if (ins_s.len > 0) alloc.free(ins_s);
+                const cur_v = getPropCStr(ctx, ae_it0, "value");
+                let cur_s: []u8 = [];
+                if (!jsIsUndefined(cur_v) && !jsIsNull(cur_v)) {
+                    if (cs := valueToSlice(ctx, cur_v, alloc)) cur_s = cs;
+                }
+                JS_FreeValue(ctx, cur_v);
+                defer if (cur_s.len > 0) alloc.free(cur_s);
+                const ss_v = getPropCStr(ctx, ae_it0, "selectionStart");
+                const se_v = getPropCStr(ctx, ae_it0, "selectionEnd");
+                let ss_i: i32 = @intCast(cur_s.len);
+                let se_i: i32 = @intCast(cur_s.len);
+                if (!jsIsNull(ss_v) && !jsIsUndefined(ss_v)) { * = JS_ToInt32(ctx, &ss_i, ss_v); }
+                if (!jsIsNull(se_v) && !jsIsUndefined(se_v)) { * = JS_ToInt32(ctx, &se_i, se_v); }
+                JS_FreeValue(ctx, ss_v);
+                JS_FreeValue(ctx, se_v);
+                let s_idx: usize = if (ss_i < 0) 0 else @min(@as(usize, @intCast(ss_i)), cur_s.len);
+                let e_idx: usize = if (se_i < 0) s_idx else @min(@as(usize, @intCast(se_i)), cur_s.len);
+                if (e_idx < s_idx) e_idx = s_idx;
+                let nb: std.ArrayList(u8) = .empty;
+                defer nb.deinit(alloc);
+                * = nb.appendSlice(alloc, cur_s[0..s_idx]) catch {};
+                * = nb.appendSlice(alloc, ins_s) catch {};
+                * = nb.appendSlice(alloc, cur_s[e_idx..]) catch {};
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, ae_it0, "value", jsNewString(ctx, nb.items));
+                    const new_pos: i32 = @intCast(s_idx + ins_s.len);
+                    * = JS_SetPropertyStr(ctx, ae_it0, "selectionStart", jsInt(new_pos));
+                    * = JS_SetPropertyStr(ctx, ae_it0, "selectionEnd", jsInt(new_pos));
+                }
+                const g_ev = JS_GetGlobalObject(ctx);
+                defer JS_FreeValue(ctx, g_ev);
+                const ie_ctor = getPropCStr(ctx, g_ev, "InputEvent");
+                defer JS_FreeValue(ctx, ie_ctor);
+                const ev_init = JS_NewObject(ctx);
+                defer JS_FreeValue(ctx, ev_init);
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, ev_init, "bubbles", jsBool(true));
+                    * = JS_SetPropertyStr(ctx, ev_init, "cancelable", jsBool(false));
+                    * = JS_SetPropertyStr(ctx, ev_init, "inputType", jsNewString(ctx, "insertText"));
+                    * = JS_SetPropertyStr(ctx, ev_init, "data", jsNewString(ctx, ins_s));
+                }
+                const ev_type_s = jsNewString(ctx, "input");
+                defer JS_FreeValue(ctx, ev_type_s);
+                let ev_args: [2]JSValue = [ev_type_s, ev_init];
+                const ev_obj = if (JS_IsFunction(ctx, ie_ctor))
+                    JS_CallConstructor(ctx, ie_ctor, 2, &ev_args)
+                else
+                    jsUndefined();
+                if (jsIsObj(ev_obj)) {
+                    const disp_fn = getPropCStr(ctx, ae_it0, "dispatchEvent");
+                    if (JS_IsFunction(ctx, disp_fn)) {
+                        let dargs: [1]JSValue = [ev_obj];
+                        const dr = unsafe { JS_Call(ctx, disp_fn, ae_it0, 1, &dargs) };
+                        JS_FreeValue(ctx, dr);
+                    }
+                    JS_FreeValue(ctx, disp_fn);
+                }
+                JS_FreeValue(ctx, ev_obj);
+                return jsBool(true);
+            } else if (isNodeEditable(ctx, ae_it0)) {
+                const existing_rng = getActiveEditingRange(ctx, this_val);
+                const has_rng = jsIsObj(existing_rng);
+                JS_FreeValue(ctx, existing_rng);
+                if (!has_rng) {
+                    let ins_ce: []u8 = [];
+                    if (!jsIsUndefined(value) && !jsIsNull(value)) {
+                        if (vs := valueToSlice(ctx, value, alloc)) ins_ce = vs;
+                    }
+                    defer if (ins_ce.len > 0) alloc.free(ins_ce);
+                    const ctn_fn = getPropCStr(ctx, doc_it0, "createTextNode");
+                    const app_fn = getPropCStr(ctx, ae_it0, "appendChild");
+                    if (JS_IsFunction(ctx, ctn_fn) && JS_IsFunction(ctx, app_fn)) {
+                        let t_arg: [1]JSValue = [jsNewString(ctx, ins_ce)];
+                        const tn = unsafe { JS_Call(ctx, ctn_fn, doc_it0, 1, &t_arg) };
+                        JS_FreeValue(ctx, t_arg[0]);
+                        if (jsIsObj(tn)) {
+                            let a_arg: [1]JSValue = [tn];
+                            const ar = unsafe { JS_Call(ctx, app_fn, ae_it0, 1, &a_arg) };
+                            JS_FreeValue(ctx, ar);
+                        }
+                        JS_FreeValue(ctx, tn);
+                    }
+                    JS_FreeValue(ctx, ctn_fn);
+                    JS_FreeValue(ctx, app_fn);
+                    const g_ev3 = JS_GetGlobalObject(ctx);
+                    defer JS_FreeValue(ctx, g_ev3);
+                    const ie_ctor3 = getPropCStr(ctx, g_ev3, "InputEvent");
+                    defer JS_FreeValue(ctx, ie_ctor3);
+                    const ev_init3 = JS_NewObject(ctx);
+                    defer JS_FreeValue(ctx, ev_init3);
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, ev_init3, "bubbles", jsBool(true));
+                        * = JS_SetPropertyStr(ctx, ev_init3, "cancelable", jsBool(false));
+                        * = JS_SetPropertyStr(ctx, ev_init3, "inputType", jsNewString(ctx, "insertText"));
+                        * = JS_SetPropertyStr(ctx, ev_init3, "data", jsNewString(ctx, ins_ce));
+                    }
+                    const ev_type_s3 = jsNewString(ctx, "input");
+                    defer JS_FreeValue(ctx, ev_type_s3);
+                    let ev_args3: [2]JSValue = [ev_type_s3, ev_init3];
+                    const ev_obj3 = if (JS_IsFunction(ctx, ie_ctor3))
+                        JS_CallConstructor(ctx, ie_ctor3, 2, &ev_args3)
+                    else
+                        jsUndefined();
+                    if (jsIsObj(ev_obj3)) {
+                        const disp_fn3 = getPropCStr(ctx, ae_it0, "dispatchEvent");
+                        if (JS_IsFunction(ctx, disp_fn3)) {
+                            let dargs3: [1]JSValue = [ev_obj3];
+                            const dr3 = unsafe { JS_Call(ctx, disp_fn3, ae_it0, 1, &dargs3) };
+                            JS_FreeValue(ctx, dr3);
+                        }
+                        JS_FreeValue(ctx, disp_fn3);
+                    }
+                    JS_FreeValue(ctx, ev_obj3);
+                    return jsBool(true);
+                }
+            }
+        }
+    }
+
     if (std.mem.eql(u8, cmd, "selectall")) {
         const sel = getSelectionObj(ctx, this_val);
         defer JS_FreeValue(ctx, sel);
@@ -18142,7 +18282,43 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         JS_FreeValue(ctx, dps_it_v);
         defer if (dps_it.len > 0) alloc.free(dps_it);
         const sep_it: []const u8 = if (std.mem.eql(u8, dps_it, "p")) "p" else "div";
-        return jsBool(performInsertText(ctx, doc, range, text_s, st, swc_it, sep_it));
+        const ok_it = performInsertText(ctx, doc, range, text_s, st, swc_it, sep_it);
+        if (ok_it) {
+            const ae_ce = if (jsIsObj(doc)) getPropCStr(ctx, doc, "activeElement") else jsNull();
+            defer JS_FreeValue(ctx, ae_ce);
+            if (jsIsObj(ae_ce) && isNodeEditable(ctx, ae_ce)) {
+                const g_ev2 = JS_GetGlobalObject(ctx);
+                defer JS_FreeValue(ctx, g_ev2);
+                const ie_ctor2 = getPropCStr(ctx, g_ev2, "InputEvent");
+                defer JS_FreeValue(ctx, ie_ctor2);
+                const ev_init2 = JS_NewObject(ctx);
+                defer JS_FreeValue(ctx, ev_init2);
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, ev_init2, "bubbles", jsBool(true));
+                    * = JS_SetPropertyStr(ctx, ev_init2, "cancelable", jsBool(false));
+                    * = JS_SetPropertyStr(ctx, ev_init2, "inputType", jsNewString(ctx, "insertText"));
+                    * = JS_SetPropertyStr(ctx, ev_init2, "data", jsNewString(ctx, text_s));
+                }
+                const ev_type_s2 = jsNewString(ctx, "input");
+                defer JS_FreeValue(ctx, ev_type_s2);
+                let ev_args2: [2]JSValue = [ev_type_s2, ev_init2];
+                const ev_obj2 = if (JS_IsFunction(ctx, ie_ctor2))
+                    JS_CallConstructor(ctx, ie_ctor2, 2, &ev_args2)
+                else
+                    jsUndefined();
+                if (jsIsObj(ev_obj2)) {
+                    const disp_fn2 = getPropCStr(ctx, ae_ce, "dispatchEvent");
+                    if (JS_IsFunction(ctx, disp_fn2)) {
+                        let dargs2: [1]JSValue = [ev_obj2];
+                        const dr2 = unsafe { JS_Call(ctx, disp_fn2, ae_ce, 1, &dargs2) };
+                        JS_FreeValue(ctx, dr2);
+                    }
+                    JS_FreeValue(ctx, disp_fn2);
+                }
+                JS_FreeValue(ctx, ev_obj2);
+            }
+        }
+        return jsBool(ok_it);
     }
 
     if (std.mem.eql(u8, cmd, "insertlinebreak")) {

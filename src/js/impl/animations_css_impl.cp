@@ -4,6 +4,11 @@
 // keyframe/transition sampling, and DOM/CSS animation hooks.
 
 import { getHostMilliTimestamp } from "../../eval/host_clock.cp";
+
+let empty_u8_buf: [0]u8 = [];
+fn emptyMutU8(): []u8 {
+    return empty_u8_buf[0..0];
+}
 import {
     JSRuntime,
     JSContext,
@@ -581,7 +586,7 @@ fn getRegisteredAnimProp(ctx: *JSContext, alloc: std.mem.Allocator, prop_str: []
         const syn_v = unsafe { JS_GetPropertyStr(ctx, reg, "syntax") };
         let syntax: []u8 = "";
         if (!jsIsException(syn_v) && !jsIsNull(syn_v) && !jsIsUndefined(syn_v)) {
-            syntax = jsValToDupeStr(ctx, syn_v, alloc) ?? "";
+            syntax = jsValToDupeStr(ctx, syn_v, alloc) ?? emptyMutU8();
         } else if (jsIsException(syn_v)) {
             clearPendingException(ctx);
         }
@@ -871,7 +876,7 @@ fn formatLinearLengthTermsOpt(alloc: std.mem.Allocator, terms: *const LinearTerm
         return null;
     };
     const first_item = terms.items[active_indices[0]];
-    const first_num = formatAnimNum(alloc, first_item.val) ?? "";
+    const first_num = formatAnimNum(alloc, first_item.val) ?? emptyMutU8();
     if (first_num.len == 0) {
         buf.deinit(alloc);
         return null;
@@ -895,7 +900,7 @@ fn formatLinearLengthTermsOpt(alloc: std.mem.Allocator, terms: *const LinearTerm
                 buf.deinit(alloc);
                 return null;
             };
-            const ns = formatAnimNum(alloc, -v) ?? "";
+            const ns = formatAnimNum(alloc, -v) ?? emptyMutU8();
             if (ns.len == 0) {
                 buf.deinit(alloc);
                 return null;
@@ -910,7 +915,7 @@ fn formatLinearLengthTermsOpt(alloc: std.mem.Allocator, terms: *const LinearTerm
                 buf.deinit(alloc);
                 return null;
             };
-            const ns = formatAnimNum(alloc, v) ?? "";
+            const ns = formatAnimNum(alloc, v) ?? emptyMutU8();
             if (ns.len == 0) {
                 buf.deinit(alloc);
                 return null;
@@ -1421,15 +1426,15 @@ fn interpolateTransformLists(alloc: std.mem.Allocator, f1: []const u8, f2: []con
                     const is_scale = std.mem.eql(u8, src.fn_name, "scale") || std.mem.eql(u8, src.fn_name, "scaleX") || std.mem.eql(u8, src.fn_name, "scaleY") || std.mem.eql(u8, src.fn_name, "scaleZ") || std.mem.eql(u8, src.fn_name, "scale3d");
                     for (sa of src.args.items) {
                         if (is_scale) {
-                            * = id_args.append(alloc, dupeStr(alloc, "1") ?? "") catch {};
+                            * = id_args.append(alloc, dupeStr(alloc, "1") ?? emptyMutU8()) catch {};
                         } else {
                             let nv: f64 = 0.0;
                             let u: []const u8 = "";
                             let c: usize = 0;
                             if (parseNumberUnitPrefix(sa, &nv, &u, &c)) {
-                                * = id_args.append(alloc, appendSuffix(alloc, "0", u) ?? "") catch {};
+                                * = id_args.append(alloc, appendSuffix(alloc, "0", u) ?? emptyMutU8()) catch {};
                             } else {
-                                * = id_args.append(alloc, dupeStr(alloc, "0") ?? "") catch {};
+                                * = id_args.append(alloc, dupeStr(alloc, "0") ?? emptyMutU8()) catch {};
                             }
                         }
                     }
@@ -1453,15 +1458,15 @@ fn interpolateTransformLists(alloc: std.mem.Allocator, f1: []const u8, f2: []con
                     const is_scale = std.mem.eql(u8, src.fn_name, "scale") || std.mem.eql(u8, src.fn_name, "scaleX") || std.mem.eql(u8, src.fn_name, "scaleY") || std.mem.eql(u8, src.fn_name, "scaleZ") || std.mem.eql(u8, src.fn_name, "scale3d");
                     for (sa of src.args.items) {
                         if (is_scale) {
-                            * = id_args.append(alloc, dupeStr(alloc, "1") ?? "") catch {};
+                            * = id_args.append(alloc, dupeStr(alloc, "1") ?? emptyMutU8()) catch {};
                         } else {
                             let nv: f64 = 0.0;
                             let u: []const u8 = "";
                             let c: usize = 0;
                             if (parseNumberUnitPrefix(sa, &nv, &u, &c)) {
-                                * = id_args.append(alloc, appendSuffix(alloc, "0", u) ?? "") catch {};
+                                * = id_args.append(alloc, appendSuffix(alloc, "0", u) ?? emptyMutU8()) catch {};
                             } else {
-                                * = id_args.append(alloc, dupeStr(alloc, "0") ?? "") catch {};
+                                * = id_args.append(alloc, dupeStr(alloc, "0") ?? emptyMutU8()) catch {};
                             }
                         }
                     }
@@ -1516,7 +1521,7 @@ fn interpolateTransformLists(alloc: std.mem.Allocator, f1: []const u8, f2: []con
             }
             const unit = if (unit1.len > 0) unit1 else unit2;
             const iv = v1 + (v2 - v1) * p;
-            const ns = formatAnimNum(alloc, iv) ?? "";
+            const ns = formatAnimNum(alloc, iv) ?? emptyMutU8();
             if (ns.len == 0) {
                 out.deinit(alloc);
                 return null;
@@ -3738,7 +3743,7 @@ fn fireAnimationEvent(ctx: *JSContext, el: JSValue, ev_type: []const u8, anim_na
     if (argc >= 3) {
         const tp_arg = unsafe { argv[2] };
         if (!jsIsNull(tp_arg) && !jsIsUndefined(tp_arg)) {
-            prop_s = jsValToDupeStr(ctx, tp_arg, alloc) ?? "";
+            prop_s = jsValToDupeStr(ctx, tp_arg, alloc) ?? emptyMutU8();
         }
     }
     defer freeSlice(alloc, prop_s);
@@ -3790,7 +3795,7 @@ fn fireAnimationEvent(ctx: *JSContext, el: JSValue, ev_type: []const u8, anim_na
     if (argc >= 3) {
         const an_arg = unsafe { argv[2] };
         if (!jsIsNull(an_arg) && !jsIsUndefined(an_arg)) {
-            name_s = jsValToDupeStr(ctx, an_arg, alloc) ?? "";
+            name_s = jsValToDupeStr(ctx, an_arg, alloc) ?? emptyMutU8();
         }
     }
     defer freeSlice(alloc, name_s);
@@ -4726,8 +4731,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
 
     let want_pseudo: []u8 = "";
     if (!jsIsNull(pseudo_arg) && !jsIsUndefined(pseudo_arg)) {
-        const ps_raw = jsValToDupeStr(ctx, pseudo_arg, alloc) ?? "";
-        want_pseudo = asciiLowerAlloc(alloc, ps_raw) ?? "";
+        const ps_raw = jsValToDupeStr(ctx, pseudo_arg, alloc) ?? emptyMutU8();
+        want_pseudo = asciiLowerAlloc(alloc, ps_raw) ?? emptyMutU8();
         freeSlice(alloc, ps_raw);
     }
     defer freeSlice(alloc, want_pseudo);
@@ -4768,8 +4773,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
         const ap_v = unsafe { JS_GetPropertyStr(ctx, eff, "pseudoElement") };
         let anim_pseudo: []u8 = "";
         if (!jsIsException(ap_v) && !jsIsNull(ap_v) && !jsIsUndefined(ap_v)) {
-            const ap_raw = jsValToDupeStr(ctx, ap_v, alloc) ?? "";
-            anim_pseudo = asciiLowerAlloc(alloc, ap_raw) ?? "";
+            const ap_raw = jsValToDupeStr(ctx, ap_v, alloc) ?? emptyMutU8();
+            anim_pseudo = asciiLowerAlloc(alloc, ap_raw) ?? emptyMutU8();
             freeSlice(alloc, ap_raw);
         } else if (jsIsException(ap_v)) {
             clearPendingException(ctx);
@@ -4861,9 +4866,9 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
             JS_FreeValue(ctx, prog_v);
             if (!has_prog) continue;
 
-            const eff_comp = readObjPropStr(ctx, alloc, eff, "composite") ?? dupeStr(alloc, "replace") ?? "";
+            const eff_comp = readObjPropStr(ctx, alloc, eff, "composite") ?? dupeStr(alloc, "replace") ?? emptyMutU8();
             defer freeSlice(alloc, eff_comp);
-            const eff_iter_comp = readObjPropStr(ctx, alloc, eff, "iterationComposite") ?? dupeStr(alloc, "replace") ?? "";
+            const eff_iter_comp = readObjPropStr(ctx, alloc, eff, "iterationComposite") ?? dupeStr(alloc, "replace") ?? emptyMutU8();
             defer freeSlice(alloc, eff_iter_comp);
 
             let iter_accum_count: usize = 0;
@@ -4885,10 +4890,10 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                     continue;
                 }
                 defer JS_FreeValue(ctx, f0);
-                const f0_easing = readObjPropStr(ctx, alloc, f0, "easing") ?? dupeStr(alloc, "linear") ?? "";
+                const f0_easing = readObjPropStr(ctx, alloc, f0, "easing") ?? dupeStr(alloc, "linear") ?? emptyMutU8();
                 defer freeSlice(alloc, f0_easing);
                 const eased_single = evaluateAnimationEasing(ctx, f0_easing, effect_progress);
-                const f0_comp = readObjPropStr(ctx, alloc, f0, "composite") ?? dupeStr(alloc, eff_comp) ?? "";
+                const f0_comp = readObjPropStr(ctx, alloc, f0, "composite") ?? dupeStr(alloc, eff_comp) ?? emptyMutU8();
                 defer freeSlice(alloc, f0_comp);
 
                 const off_v = unsafe { JS_GetPropertyStr(ctx, f0, "offset") };
@@ -4947,9 +4952,9 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
                         let out_val: []u8 = "";
                         if (u_opt != null && off_is_null_or_one) {
                             const fs_px = getElFontSizePx(ctx, result, underlying_map);
-                            out_val = interpolateAnimValue(ctx, alloc, kebab, u_opt.?, target_val, eased_single, fs_px) ?? dupeStr(alloc, target_val) ?? "";
+                            out_val = interpolateAnimValue(ctx, alloc, kebab, u_opt.?, target_val, eased_single, fs_px) ?? dupeStr(alloc, target_val) ?? emptyMutU8();
                         } else {
-                            out_val = dupeStr(alloc, target_val) ?? "";
+                            out_val = dupeStr(alloc, target_val) ?? emptyMutU8();
                         }
                         let ai: usize = 0;
                         while (ai < iter_accum_count) : (ai += 1) {
@@ -5022,13 +5027,13 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
 
             const span = offsets[seg_idx + 1].? - offsets[seg_idx].?;
             const seg_t = if (span > 0.0) (effect_progress - offsets[seg_idx].?) / span else 1.0;
-            const f0_easing = readObjPropStr(ctx, alloc, f0, "easing") ?? dupeStr(alloc, "linear") ?? "";
+            const f0_easing = readObjPropStr(ctx, alloc, f0, "easing") ?? dupeStr(alloc, "linear") ?? emptyMutU8();
             defer freeSlice(alloc, f0_easing);
             const eased_p = evaluateAnimationEasing(ctx, f0_easing, seg_t);
 
-            const f0_comp = readObjPropStr(ctx, alloc, f0, "composite") ?? dupeStr(alloc, eff_comp) ?? "";
+            const f0_comp = readObjPropStr(ctx, alloc, f0, "composite") ?? dupeStr(alloc, eff_comp) ?? emptyMutU8();
             defer freeSlice(alloc, f0_comp);
-            const f1_comp = readObjPropStr(ctx, alloc, f1, "composite") ?? dupeStr(alloc, eff_comp) ?? "";
+            const f1_comp = readObjPropStr(ctx, alloc, f1, "composite") ?? dupeStr(alloc, eff_comp) ?? emptyMutU8();
             defer freeSlice(alloc, f1_comp);
 
             // Collect unique property names from f0 and f1
@@ -5072,7 +5077,7 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
 
             const last_f = JS_GetPropertyUint32(ctx, frames, @intCast(f_len - 1));
             defer JS_FreeValue(ctx, last_f);
-            const last_comp = readObjPropStr(ctx, alloc, last_f, "composite") ?? dupeStr(alloc, eff_comp) ?? "";
+            const last_comp = readObjPropStr(ctx, alloc, last_f, "composite") ?? dupeStr(alloc, eff_comp) ?? emptyMutU8();
             defer freeSlice(alloc, last_comp);
 
             for (prop of prop_names.items) {
@@ -5235,8 +5240,8 @@ fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map:
                     let prop_owned: ([]u8)? = null;
                     let duration_ms: f64 = 0.0;
                     let delay_ms: f64 = 0.0;
-                    let easing: []u8 = dupeStr(alloc, "ease") ?? "";
-                    let behavior: []u8 = dupeStr(alloc, "normal") ?? "";
+                    let easing: []u8 = dupeStr(alloc, "ease") ?? emptyMutU8();
+                    let behavior: []u8 = dupeStr(alloc, "normal") ?? emptyMutU8();
                     let time_idx: usize = 0;
                     for (tok of toks.items) {
                         if (ms := parseCssTimeMs(tok)) {
@@ -5244,10 +5249,10 @@ fn parseTransitionSpecs(ctx: *JSContext, alloc: std.mem.Allocator, computed_map:
                             time_idx += 1;
                         } else if (isTimingFunction(tok)) {
                             freeSlice(alloc, easing);
-                            easing = asciiLowerAlloc(alloc, tok) ?? "";
+                            easing = asciiLowerAlloc(alloc, tok) ?? emptyMutU8();
                         } else if (eqlIgnoreCase(tok, "allow-discrete") || eqlIgnoreCase(tok, "normal")) {
                             freeSlice(alloc, behavior);
-                            behavior = asciiLowerAlloc(alloc, tok) ?? "";
+                            behavior = asciiLowerAlloc(alloc, tok) ?? emptyMutU8();
                         } else {
                             if (po := prop_owned) freeSlice(alloc, po);
                             if (std.mem.startsWith(u8, tok, "--")) {
@@ -5842,7 +5847,7 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
                 frames.items[sj] = key;
             }
             * = map.append(alloc, KfEntry{
-                name: dupeStr(alloc, kf_name) ?? "",
+                name: dupeStr(alloc, kf_name) ?? emptyMutU8(),
                 layer_order: cur_layer_order,
                 frames: frames,
             }) catch {};
@@ -5951,7 +5956,7 @@ fn animResolveSiblingCalls(
     cached_si: *i32,
     cached_sc: *i32,
 ): []const u8 {
-    if (!animHasSiblingCall(val)) return dupeStr(alloc, val) ?? "";
+    if (!animHasSiblingCall(val)) return dupeStr(alloc, val) ?? emptyMutU8();
 
     if (cached_si.* <= 0 || cached_sc.* <= 0) {
         let si: i32 = 1;
@@ -6066,7 +6071,7 @@ fn animResolveSiblingCalls(
                     const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{cached_si.*}) catch "1";
                     out.appendSlice(alloc, num_s) catch {
                         out.deinit(alloc);
-                        return dupeStr(alloc, val) ?? "";
+                        return dupeStr(alloc, val) ?? emptyMutU8();
                     };
                     i = j + 1;
                     continue;
@@ -6083,7 +6088,7 @@ fn animResolveSiblingCalls(
                     const num_s = std.fmt.bufPrint(&num_buf, "{d}", .{cached_sc.*}) catch "1";
                     out.appendSlice(alloc, num_s) catch {
                         out.deinit(alloc);
-                        return dupeStr(alloc, val) ?? "";
+                        return dupeStr(alloc, val) ?? emptyMutU8();
                     };
                     i = j + 1;
                     continue;
@@ -6092,11 +6097,11 @@ fn animResolveSiblingCalls(
         }
         out.append(alloc, val[i]) catch {
             out.deinit(alloc);
-            return dupeStr(alloc, val) ?? "";
+            return dupeStr(alloc, val) ?? emptyMutU8();
         };
         i += 1;
     }
-    return out.toOwnedSlice(alloc) catch dupeStr(alloc, val) ?? "";
+    return out.toOwnedSlice(alloc) catch dupeStr(alloc, val) ?? emptyMutU8();
 }
 
 fn evalCssAnimationStyles(
@@ -6115,15 +6120,15 @@ fn evalCssAnimationStyles(
     let eff_delay = anim_rec.delay_ms;
     let eff_duration = anim_rec.duration_ms;
     let eff_iterations = anim_rec.iterations;
-    let eff_fill = dupeStr(alloc, anim_rec.fill) ?? "";
+    let eff_fill = dupeStr(alloc, anim_rec.fill) ?? emptyMutU8();
     defer freeSlice(alloc, eff_fill);
-    let eff_direction = dupeStr(alloc, anim_rec.direction) ?? "";
+    let eff_direction = dupeStr(alloc, anim_rec.direction) ?? emptyMutU8();
     defer freeSlice(alloc, eff_direction);
-    let eff_easing = dupeStr(alloc, anim_rec.easing) ?? "";
+    let eff_easing = dupeStr(alloc, anim_rec.easing) ?? emptyMutU8();
     defer freeSlice(alloc, eff_easing);
 
     if (anim_rec.anim.tag == JS_TAG_OBJECT) {
-        const ps = readObjPropStr(ctx, alloc, anim_rec.anim, "playState") ?? dupeStr(alloc, "") ?? "";
+        const ps = readObjPropStr(ctx, alloc, anim_rec.anim, "playState") ?? dupeStr(alloc, "") ?? emptyMutU8();
         const is_idle = std.mem.eql(u8, ps, "idle");
         freeSlice(alloc, ps);
         if (is_idle) return out;
@@ -6301,40 +6306,40 @@ fn evalCssAnimationStyles(
                 const tv = trimAscii(v);
                 let resolved_v: []const u8 = "";
                 if ((eqlIgnoreCase(tv, "initial") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "clip-path")) {
-                    resolved_v = dupeStr(alloc, "none") ?? "";
+                    resolved_v = dupeStr(alloc, "none") ?? emptyMutU8();
                 } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "clip-path")) {
-                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "none") ?? "");
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "none") ?? emptyMutU8());
                 } else if ((eqlIgnoreCase(tv, "initial") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "mask-border-outset")) {
-                    resolved_v = dupeStr(alloc, "0") ?? "";
+                    resolved_v = dupeStr(alloc, "0") ?? emptyMutU8();
                 } else if (eqlIgnoreCase(tv, "inherit") && std.mem.eql(u8, prop, "mask-border-outset")) {
-                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "0") ?? "");
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "0") ?? emptyMutU8());
                 } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "clip-rule")) {
-                    resolved_v = dupeStr(alloc, "nonzero") ?? "";
+                    resolved_v = dupeStr(alloc, "nonzero") ?? emptyMutU8();
                 } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "clip-rule")) {
-                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "nonzero") ?? "");
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "nonzero") ?? emptyMutU8());
                 } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "color-scheme")) {
-                    resolved_v = dupeStr(alloc, "normal") ?? "";
+                    resolved_v = dupeStr(alloc, "normal") ?? emptyMutU8();
                 } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "color-scheme")) {
-                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "normal") ?? "");
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "normal") ?? emptyMutU8());
                 } else if (eqlIgnoreCase(tv, "initial") && std.mem.eql(u8, prop, "forced-color-adjust")) {
-                    resolved_v = dupeStr(alloc, "auto") ?? "";
+                    resolved_v = dupeStr(alloc, "auto") ?? emptyMutU8();
                 } else if ((eqlIgnoreCase(tv, "inherit") || eqlIgnoreCase(tv, "unset")) && std.mem.eql(u8, prop, "forced-color-adjust")) {
-                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "auto") ?? "");
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, "auto") ?? emptyMutU8());
                 } else if (eqlIgnoreCase(tv, "revert")) {
-                    resolved_v = resolveUaPropValue(ctx, alloc, el, prop, base_styles) ?? (dupeStr(alloc, v) ?? "");
+                    resolved_v = resolveUaPropValue(ctx, alloc, el, prop, base_styles) ?? (dupeStr(alloc, v) ?? emptyMutU8());
                 } else if (eqlIgnoreCase(tv, "revert-layer")) {
-                    resolved_v = mapGetStr(ctx, alloc, base_styles, prop) ?? (dupeStr(alloc, v) ?? "");
+                    resolved_v = mapGetStr(ctx, alloc, base_styles, prop) ?? (dupeStr(alloc, v) ?? emptyMutU8());
                 } else if ((eqlIgnoreCase(tv, "initial") || eqlIgnoreCase(tv, "unset")) && isAnimSizingProp(prop)) {
-                    resolved_v = dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto") ?? "";
+                    resolved_v = dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto") ?? emptyMutU8();
                 } else if (eqlIgnoreCase(tv, "inherit") && isAnimSizingProp(prop)) {
-                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto") ?? "");
+                    resolved_v = getParentComputedProp(ctx, alloc, el, prop) ?? (dupeStr(alloc, if (std.mem.startsWith(u8, prop, "max-")) "none" else "auto") ?? emptyMutU8());
                 } else {
                     resolved_v = animResolveSiblingCalls(ctx, alloc, el, v, &cached_si, &cached_sc);
                 }
                 * = prop_frames.append(alloc, PropFrame{
                     offset: fr.offset,
                     val: resolved_v,
-                    composite: dupeStr(alloc, comp_s) ?? "",
+                    composite: dupeStr(alloc, comp_s) ?? emptyMutU8(),
                 }) catch {};
             }
         }
@@ -6365,15 +6370,15 @@ fn evalCssAnimationStyles(
         if (prop_frames.items[0].offset > 0.0 && base_val != null) {
             * = prop_frames.insert(alloc, 0, PropFrame{
                 offset: 0.0,
-                val: dupeStr(alloc, base_val.?) ?? "",
-                composite: dupeStr(alloc, "replace") ?? "",
+                val: dupeStr(alloc, base_val.?) ?? emptyMutU8(),
+                composite: dupeStr(alloc, "replace") ?? emptyMutU8(),
             }) catch {};
         }
         if (prop_frames.items[prop_frames.items.len - 1].offset < 1.0 && base_val != null) {
             * = prop_frames.append(alloc, PropFrame{
                 offset: 1.0,
-                val: dupeStr(alloc, base_val.?) ?? "",
-                composite: dupeStr(alloc, "replace") ?? "",
+                val: dupeStr(alloc, base_val.?) ?? emptyMutU8(),
+                composite: dupeStr(alloc, "replace") ?? emptyMutU8(),
             }) catch {};
         }
 
@@ -6384,7 +6389,7 @@ fn evalCssAnimationStyles(
             if (std.mem.eql(u8, prop, "font-size") && endsWithIgnoreCase(clamped, "px") && clamped.len > 2) {
                 if (v := parseF64(clamped[0 .. clamped.len - 2])) cur_fs_px = v;
             }
-            * = out.append(alloc, PropValPair{ prop: dupeStr(alloc, prop) ?? "", val: clamped }) catch {};
+            * = out.append(alloc, PropValPair{ prop: dupeStr(alloc, prop) ?? emptyMutU8(), val: clamped }) catch {};
             continue;
         }
 
@@ -6413,7 +6418,7 @@ fn evalCssAnimationStyles(
         if (std.mem.eql(u8, prop, "font-size") && endsWithIgnoreCase(clamped, "px") && clamped.len > 2) {
             if (v := parseF64(clamped[0 .. clamped.len - 2])) cur_fs_px = v;
         }
-        * = out.append(alloc, PropValPair{ prop: dupeStr(alloc, prop) ?? "", val: clamped }) catch {};
+        * = out.append(alloc, PropValPair{ prop: dupeStr(alloc, prop) ?? emptyMutU8(), val: clamped }) catch {};
     }
     return out;
 }
@@ -6858,7 +6863,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
 
     let pseudo_s: []u8 = "";
     if (!jsIsNull(pseudo_arg) && !jsIsUndefined(pseudo_arg)) {
-        pseudo_s = jsValToDupeStr(ctx, pseudo_arg, alloc) ?? "";
+        pseudo_s = jsValToDupeStr(ctx, pseudo_arg, alloc) ?? emptyMutU8();
     }
     defer freeSlice(alloc, pseudo_s);
     const is_marker = std.mem.eql(u8, pseudo_s, "::marker");
@@ -7034,13 +7039,13 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             callAnimMethodZero(ctx, tr_anim, "play");
 
             * = st.transitions.append(alloc, TransitionRecord{
-                prop: dupeStr(alloc, prop) ?? "",
+                prop: dupeStr(alloc, prop) ?? emptyMutU8(),
                 from_val: start_from,
-                to_val: dupeStr(alloc, next_opt.?) ?? "",
+                to_val: dupeStr(alloc, next_opt.?) ?? emptyMutU8(),
                 start_time: now,
                 duration_ms: spec.duration_ms,
                 delay_ms: spec.delay_ms,
-                easing: dupeStr(alloc, spec.easing) ?? "",
+                easing: dupeStr(alloc, spec.easing) ?? emptyMutU8(),
                 has_start_timer: false,
                 start_timer_id: 0,
                 allow_size_kw: tr_allow_size_kw,
@@ -7177,16 +7182,16 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             }
 
             * = st.animations.append(alloc, CssAnimRecord{
-                name: dupeStr(alloc, sp.name) ?? "",
+                name: dupeStr(alloc, sp.name) ?? emptyMutU8(),
                 start_time: now,
                 duration_ms: sp.duration_ms,
                 delay_ms: sp.delay_ms,
-                easing: dupeStr(alloc, sp.easing) ?? "",
+                easing: dupeStr(alloc, sp.easing) ?? emptyMutU8(),
                 iterations: sp.iterations,
-                direction: dupeStr(alloc, sp.direction) ?? "",
-                fill: dupeStr(alloc, sp.fill) ?? "",
-                play_state: dupeStr(alloc, sp.play_state) ?? "",
-                css_play_state: dupeStr(alloc, sp.play_state) ?? "",
+                direction: dupeStr(alloc, sp.direction) ?? emptyMutU8(),
+                fill: dupeStr(alloc, sp.fill) ?? emptyMutU8(),
+                play_state: dupeStr(alloc, sp.play_state) ?? emptyMutU8(),
+                css_play_state: dupeStr(alloc, sp.play_state) ?? emptyMutU8(),
                 finished: false,
                 anim: css_anim,
             }) catch {
@@ -7200,15 +7205,15 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             rec.delay_ms = sp.delay_ms;
             rec.duration_ms = sp.duration_ms;
             freeSlice(alloc, rec.easing);
-            rec.easing = dupeStr(alloc, sp.easing) ?? "";
+            rec.easing = dupeStr(alloc, sp.easing) ?? emptyMutU8();
             rec.iterations = sp.iterations;
             freeSlice(alloc, rec.direction);
-            rec.direction = dupeStr(alloc, sp.direction) ?? "";
+            rec.direction = dupeStr(alloc, sp.direction) ?? emptyMutU8();
             freeSlice(alloc, rec.fill);
-            rec.fill = dupeStr(alloc, sp.fill) ?? "";
+            rec.fill = dupeStr(alloc, sp.fill) ?? emptyMutU8();
             if (!std.mem.eql(u8, sp.play_state, rec.css_play_state)) {
                 freeSlice(alloc, rec.css_play_state);
-                rec.css_play_state = dupeStr(alloc, sp.play_state) ?? "";
+                rec.css_play_state = dupeStr(alloc, sp.play_state) ?? emptyMutU8();
                 if (std.mem.eql(u8, sp.play_state, "paused")) {
                     callAnimMethodZero(ctx, rec.anim, "pause");
                 } else {
@@ -7817,7 +7822,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     if (argc >= 2) {
         const pa = unsafe { argv[1] };
         if (!jsIsNull(pa) && !jsIsUndefined(pa)) {
-            pseudo_s = jsValToDupeStr(ctx, pa, alloc) ?? "";
+            pseudo_s = jsValToDupeStr(ctx, pa, alloc) ?? emptyMutU8();
         }
     }
     defer freeSlice(alloc, pseudo_s);
@@ -7827,7 +7832,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
             if (sub.transitions.items.len > 0 || sub.animations.items.len > 0) return jsBool(true);
         }
     }
-    const want_pseudo = asciiLowerAlloc(alloc, pseudo_s) ?? "";
+    const want_pseudo = asciiLowerAlloc(alloc, pseudo_s) ?? emptyMutU8();
     defer freeSlice(alloc, want_pseudo);
 
     for (anim of eng.registered_animations.items) {
@@ -7843,12 +7848,12 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         const same_t = !jsIsException(target) && sameJsObj(target, el);
         if (jsIsException(target)) clearPendingException(ctx) else JS_FreeValue(ctx, target);
         if (!same_t) continue;
-        const ps = readObjPropStr(ctx, alloc, anim, "playState") ?? "";
+        const ps = readObjPropStr(ctx, alloc, anim, "playState") ?? emptyMutU8();
         const is_idle = std.mem.eql(u8, ps, "idle");
         freeSlice(alloc, ps);
         if (is_idle) continue;
-        const ap_raw = readObjPropStr(ctx, alloc, eff, "pseudoElement") ?? "";
-        const ap_low = asciiLowerAlloc(alloc, ap_raw) ?? "";
+        const ap_raw = readObjPropStr(ctx, alloc, eff, "pseudoElement") ?? emptyMutU8();
+        const ap_low = asciiLowerAlloc(alloc, ap_raw) ?? emptyMutU8();
         freeSlice(alloc, ap_raw);
         const match_p = std.mem.eql(u8, ap_low, want_pseudo);
         freeSlice(alloc, ap_low);
@@ -7861,7 +7866,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     * = this_val;
     if (argc < 2) return jsFloat(0.0);
     const alloc = std.heap.c_allocator;
-    const ea = jsValToDupeStr(ctx, unsafe { argv[0] }, alloc) ?? "";
+    const ea = jsValToDupeStr(ctx, unsafe { argv[0] }, alloc) ?? emptyMutU8();
     defer freeSlice(alloc, ea);
     let t: f64 = 0.0;
     * = jsValToDouble(ctx, unsafe { argv[1] }, &t);
@@ -7899,7 +7904,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     defer if (s := u_opt) freeSlice(alloc, s);
     const k_opt: ([]u8)? = if (jsIsUndefined(k_arg)) null else jsValToDupeStr(ctx, k_arg, alloc);
     defer if (s := k_opt) freeSlice(alloc, s);
-    const comp = jsValToDupeStr(ctx, unsafe { argv[3] }, alloc) ?? "";
+    const comp = jsValToDupeStr(ctx, unsafe { argv[3] }, alloc) ?? emptyMutU8();
     defer freeSlice(alloc, comp);
     const out = composeAnimValue(ctx, alloc, prop, u_opt, k_opt, comp) ?? return jsUndefined();
     defer freeSlice(alloc, out);

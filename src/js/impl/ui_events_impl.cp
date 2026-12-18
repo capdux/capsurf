@@ -845,6 +845,32 @@ fn isLayerEstablishingElement(ctx: *JSContext, global: JSValue, gcs: JSValue, el
             }
         }
     }
+
+    const st_obj = unsafe { JS_GetPropertyStr(ctx, el, "style") };
+    if (jsIsException(st_obj)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+    } else {
+        defer JS_FreeValue(ctx, st_obj);
+        if (st_obj.tag == JS_TAG_OBJECT) {
+            const st_tr = unsafe { JS_GetPropertyStr(ctx, st_obj, "transform") };
+            if (jsIsException(st_tr)) {
+                const exc = JS_GetException(ctx);
+                JS_FreeValue(ctx, exc);
+            } else {
+                defer JS_FreeValue(ctx, st_tr);
+                if (st_tr.tag == JS_TAG_STRING) {
+                    let slen: usize = 0;
+                    const sptr = JS_ToCStringLen2(ctx, &slen, st_tr, 0);
+                    if (sptr != null) {
+                        defer JS_FreeCString(ctx, sptr);
+                        const ss = unsafe { sptr.?[0..slen] };
+                        if (ss.len > 0 && !std.mem.eql(u8, ss, "none")) return true;
+                    }
+                }
+            }
+        }
+    }
     return false;
 }
 
@@ -1832,6 +1858,14 @@ struct TextEventData {
 }
 
 @c fn qjs_textevent_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const allow_v = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_allow_textevent_ctor") };
+    const allowed = jsToBool(ctx, allow_v);
+    JS_FreeValue(ctx, allow_v);
+    if (!allowed) {
+        return webidlThrowTypeError(ctx, "Illegal constructor");
+    }
     if (jsIsUndefined(new_target)) {
         return webidlThrowTypeError(ctx, "Failed to construct 'TextEvent': Please use the 'new' operator.");
     }
