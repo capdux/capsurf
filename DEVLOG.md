@@ -825,3 +825,10 @@
   - `src/js/impl/cssom_cascade_impl.cp`：新增 `ccEvalRandomItemFn` 延迟展开未选中分支 `var(--missing)`（`random-item-unresolvable-argument.html` **3/3 PASS**）。
   - `src/js/impl/window_css_rawmap_impl.cp`：`rwGetAttribute` 优先使用 `getAttributeNS(null, attr)`（`attr-null-namespace.xhtml` JS 子测试全 PASS）。
 - **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,054 / 11,795 = 93.7%`（`FAIL = 741`，Subtests PASS `1,652,812`）**。
+
+### Phase 1892 (2026-12-19)
+- **目标**：修复 `DocumentFragment`/`ShadowRoot` 插入时自定义元素连接升级、`ShadowRoot` 兄弟函数求值与 `gcs` 相对 URL 绝对化回退。
+- **关键修复**：
+  - `src/js/impl/fragment_shadow_impl.cp`：绕开 `registerFragmentAndShadowClasses` 后置覆盖问题，在 `qjs_df_*` 插入前后补调 `notifyConnectedCustomElements`（`attr-pseudo-element-originating.html` **6/6 PASS**）。
+  - `src/js/impl/window_css_used_mid_impl.cp` & `window_css_gcs_impl.cp`：补齐 `wmGetSiblingIndexCount` 与 `gcsResolveUrlsDirect`。
+- **验证**：6/6 核心 `<250ms` 冒烟 PASS，0 回归；`stats.db` 更新至 **`11,055 / 11,795 = 93.7%`（`FAIL = 740`，Subtests PASS `1,652,814`）**。

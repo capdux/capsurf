@@ -960,3 +960,11 @@
   - Recognized `random-item(` in `findFirstVarCall` and added `ccEvalRandomItemFn` so only the selected branch expands `var()`/`env()` (`css/css-values/random-item-unresolvable-argument.html` **1/3 → 3/3 PASS**).
 - `src/js/impl/window_css_rawmap_impl.cp`:
   - Updated `rwGetAttribute` to prefer `getAttributeNS(null, attr)` (`attr-null-namespace.xhtml` both JS subtests now **PASS**).
+
+## Phase 1892 (2026-12-19) — **93.7% (`11,055 / 11,795`, `FAIL = 740`, `+1 PASS`, `+2 subtests`, 0 reg)**
+- `src/js/impl/fragment_shadow_impl.cp`:
+  - Sampled `was_connected` and `doc_changed` before setting `_ownerFragment` in `qjs_df_append_child`/`insert_before`/`replace_child` and invoked `notifyConnectedCustomElements` after insertion into a connected `ShadowRoot` (`css/css-values/attr-pseudo-element-originating.html` **4/6 → 6/6 PASS**).
+- `src/js/impl/window_css_used_mid_impl.cp`:
+  - Added `wmGetSiblingIndexCount` with `ShadowRoot` DOM-tree child traversal and `wmApplySiblingFunctions` fallback.
+- `src/js/impl/window_css_gcs_impl.cp`:
+  - Normalized `about:blank` in `gcsResolveUrlBaseHref` and added pure-CP `gcsResolveUrlsDirect` fallback in `gcsBuildLiveComputedMap`.

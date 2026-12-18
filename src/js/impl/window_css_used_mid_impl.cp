@@ -978,6 +978,60 @@ fn wmGetRootFontSize(wctx: WmCtx, el: JSValue, fallback_fs: f64): f64 {
     return 16.0;
 }
 
+const WmSibInfo = struct {
+    si: i32,
+    sc: i32,
+};
+
+fn wmGetSiblingIndexCount(wctx: WmCtx, el: JSValue): WmSibInfo {
+    let si: i32 = 1;
+    let sc: i32 = 1;
+    if (!wmIsObj(el)) return WmSibInfo{ si: si, sc: sc };
+    const pn = wmGetPropStr(wctx.ctx, el, "parentNode");
+    defer JS_FreeValue(wctx.ctx, pn);
+    if (!wmIsObj(pn)) return WmSibInfo{ si: si, sc: sc };
+    const pn_type = wmGetIntProp(wctx.ctx, pn, "nodeType", 0);
+    if (pn_type != 11) {
+        const ch = wmGetPropStr(wctx.ctx, pn, "children");
+        defer JS_FreeValue(wctx.ctx, ch);
+        if (wmIsObj(ch)) {
+            const len_i = wmGetIntProp(wctx.ctx, ch, "length", 0);
+            if (len_i > 0) {
+                sc = len_i;
+                let k: i32 = 0;
+                while (k < len_i) : (k += 1) {
+                    const item = JS_GetPropertyUint32(wctx.ctx, ch, @as(u32, @intCast(k)));
+                    defer JS_FreeValue(wctx.ctx, item);
+                    if (wmSameJs(item, el)) {
+                        si = k + 1;
+                        break;
+                    }
+                }
+                return WmSibInfo{ si: si, sc: sc };
+            }
+        }
+    }
+    const cns = wmGetPropStr(wctx.ctx, pn, "childNodes");
+    defer JS_FreeValue(wctx.ctx, cns);
+    if (wmIsObj(cns)) {
+        const len_i = wmGetIntProp(wctx.ctx, cns, "length", 0);
+        if (len_i > 0) {
+            let elem_count: i32 = 0;
+            let k: i32 = 0;
+            while (k < len_i) : (k += 1) {
+                const item = JS_GetPropertyUint32(wctx.ctx, cns, @as(u32, @intCast(k)));
+                defer JS_FreeValue(wctx.ctx, item);
+                if (wmIsObj(item) && wmGetIntProp(wctx.ctx, item, "nodeType", 0) == 1) {
+                    elem_count += 1;
+                    if (wmSameJs(item, el)) si = elem_count;
+                }
+            }
+            if (elem_count > 0) sc = elem_count;
+        }
+    }
+    return WmSibInfo{ si: si, sc: sc };
+}
+
 fn wmHasSiblingCall(s: []const u8): bool {
     let i: usize = 0;
     while (i < s.len) : (i += 1) {
@@ -1030,28 +1084,8 @@ fn wmReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i
 fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
     let cur = raw_expr;
     if (wmHasSiblingCall(cur)) {
-        let si: i32 = 1;
-        let sc: i32 = 1;
-        const p = wmGetPropStr(wctx.ctx, el, "parentNode");
-        defer JS_FreeValue(wctx.ctx, p);
-        if (wmIsObj(p)) {
-            const ch = wmGetPropStr(wctx.ctx, p, "children");
-            defer JS_FreeValue(wctx.ctx, ch);
-            if (wmIsObj(ch)) {
-                const len_i = wmGetIntProp(wctx.ctx, ch, "length", 0);
-                sc = if (len_i > 0) len_i else 1;
-                let k: i32 = 0;
-                while (k < len_i) : (k += 1) {
-                    const item = JS_GetPropertyUint32(wctx.ctx, ch, @as(u32, @intCast(k)));
-                    defer JS_FreeValue(wctx.ctx, item);
-                    if (wmSameJs(item, el)) {
-                        si = k + 1;
-                        break;
-                    }
-                }
-            }
-        }
-        cur = wmReplaceSiblingCalls(wctx.alloc, cur, si, sc);
+        const sib_info = wmGetSiblingIndexCount(wctx, el);
+        cur = wmReplaceSiblingCalls(wctx.alloc, cur, sib_info.si, sib_info.sc);
     }
     if (!wmContainsIgnoreCase(cur, "sign(")) return cur;
     const cw = wmResolveContainerW(wctx, el);
@@ -1487,8 +1521,9 @@ fn wmEvalGridMathFns(wctx: WmCtx, s: []const u8, is_span: bool): []const u8 {
                 if (depth == 0) {
                     const expr = s[i..j];
                     let inner = wmTrim(expr[f.len .. expr.len - 1]);
-                    if (wmContainsIgnoreCase(inner, "sibling-index()")) {
-                        inner = wmReplaceSiblingCalls(wctx.alloc, inner, 1, 1);
+                    if (wmHasSiblingCall(inner)) {
+                        const sib_info = wmGetSiblingIndexCount(wctx, wctx.element);
+                        inner = wmReplaceSiblingCalls(wctx.alloc, inner, sib_info.si, sib_info.sc);
                     }
                     if (v := wmEvalSafeArith(inner)) {
                         let iv = wmJsRound(v);
@@ -1823,7 +1858,98 @@ fn wmClampPermissionElementUsedValues(wctx: WmCtx, st_tag: []const u8, font_size
     }
 }
 
+fn wmApplySiblingFunctions(wctx: WmCtx) {
+    if (!wmIsObj(wctx.element) || wmGetIntProp(wctx.ctx, wctx.element, "nodeType", 0) != 1) return;
+    const vals_fn = wmGetPropStr(wctx.ctx, wctx.computed_map, "values");
+    defer JS_FreeValue(wctx.ctx, vals_fn);
+    let has_sib_fn = false;
+    if (JS_IsFunction(wctx.ctx, vals_fn)) {
+        const it = JS_Call(wctx.ctx, vals_fn, wctx.computed_map, 0, unsafe { @ptrCast(&wctx.element) });
+        if (!jsIsException(it)) {
+            defer JS_FreeValue(wctx.ctx, it);
+            const next_fn = wmGetPropStr(wctx.ctx, it, "next");
+            defer JS_FreeValue(wctx.ctx, next_fn);
+            if (JS_IsFunction(wctx.ctx, next_fn)) {
+                while (true) {
+                    const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
+                    if (jsIsException(step)) {
+                        wmClearEx(wctx.ctx);
+                        break;
+                    }
+                    defer JS_FreeValue(wctx.ctx, step);
+                    const done_v = wmGetPropStr(wctx.ctx, step, "done");
+                    const is_done = JS_ToBool(wctx.ctx, done_v) > 0;
+                    JS_FreeValue(wctx.ctx, done_v);
+                    if (is_done) break;
+                    const val_v = wmGetPropStr(wctx.ctx, step, "value");
+                    defer JS_FreeValue(wctx.ctx, val_v);
+                    if (val_v.tag == JS_TAG_STRING) {
+                        const s = wmJsToStr(wctx, val_v);
+                        if (wmHasSiblingCall(s)) {
+                            has_sib_fn = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        } else {
+            wmClearEx(wctx.ctx);
+        }
+    }
+    if (!has_sib_fn) return;
+
+    const sib_info = wmGetSiblingIndexCount(wctx, wctx.element);
+    const ent_fn = wmGetPropStr(wctx.ctx, wctx.computed_map, "entries");
+    defer JS_FreeValue(wctx.ctx, ent_fn);
+    if (!JS_IsFunction(wctx.ctx, ent_fn)) return;
+    const it = JS_Call(wctx.ctx, ent_fn, wctx.computed_map, 0, unsafe { @ptrCast(&wctx.element) });
+    if (jsIsException(it)) {
+        wmClearEx(wctx.ctx);
+        return;
+    }
+    defer JS_FreeValue(wctx.ctx, it);
+    const next_fn = wmGetPropStr(wctx.ctx, it, "next");
+    defer JS_FreeValue(wctx.ctx, next_fn);
+    if (!JS_IsFunction(wctx.ctx, next_fn)) return;
+
+    let updates_k: std.ArrayListUnmanaged([]const u8) = .empty;
+    let updates_v: std.ArrayListUnmanaged([]const u8) = .empty;
+    while (true) {
+        const step = JS_Call(wctx.ctx, next_fn, it, 0, unsafe { @ptrCast(&wctx.element) });
+        if (jsIsException(step)) {
+            wmClearEx(wctx.ctx);
+            break;
+        }
+        defer JS_FreeValue(wctx.ctx, step);
+        const done_v = wmGetPropStr(wctx.ctx, step, "done");
+        const is_done = JS_ToBool(wctx.ctx, done_v) > 0;
+        JS_FreeValue(wctx.ctx, done_v);
+        if (is_done) break;
+        const pair = wmGetPropStr(wctx.ctx, step, "value");
+        defer JS_FreeValue(wctx.ctx, pair);
+        if (!wmIsObj(pair)) continue;
+        const j_k = JS_GetPropertyUint32(wctx.ctx, pair, 0);
+        const j_v = JS_GetPropertyUint32(wctx.ctx, pair, 1);
+        defer JS_FreeValue(wctx.ctx, j_k);
+        defer JS_FreeValue(wctx.ctx, j_v);
+        if (j_v.tag == JS_TAG_STRING) {
+            const raw_v = wmJsToStr(wctx, j_v);
+            if (wmHasSiblingCall(raw_v)) {
+                const key = wmJsToStr(wctx, j_k);
+                const nv = wmReplaceSiblingCalls(wctx.alloc, raw_v, sib_info.si, sib_info.sc);
+                updates_k.append(wctx.alloc, key) catch break;
+                updates_v.append(wctx.alloc, nv) catch break;
+            }
+        }
+    }
+    let ui: usize = 0;
+    while (ui < updates_k.items.len) : (ui += 1) {
+        wmMapSet(wctx.ctx, wctx.computed_map, updates_k.items[ui], updates_v.items[ui]);
+    }
+}
+
 fn wmApplyUsedValuesMid(wctx: WmCtx) {
+    wmApplySiblingFunctions(wctx);
     let st = wmLoadState(wctx);
     defer JS_FreeValue(wctx.ctx, st.cb_el);
     const font_size = st.font_size;

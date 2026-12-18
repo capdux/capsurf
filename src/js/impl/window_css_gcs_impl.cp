@@ -2447,6 +2447,7 @@ fn gcsResolveUrlBaseHref(
     }
 
     let sheet_href = gcsGetStrProp(ctx, alloc, raw_map, "_linkVarSheetHref");
+    if (gcsEqlCI(sheet_href, "about:blank")) sheet_href = "";
     if (sheet_href.len == 0 && gcsIsObj(element)) {
         let sn_args: [1]JSValue = [element];
         const sns = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_getStyleNodesForElement", "getStyleNodesForElement", 1, unsafe { @ptrCast(&sn_args[0]) });
@@ -2463,7 +2464,8 @@ fn gcsResolveUrlBaseHref(
                 defer JS_FreeValue(ctx, sh);
                 let h = if (gcsIsObj(sh)) gcsGetStrProp(ctx, alloc, sh, "href") else "";
                 if (h.len == 0) h = gcsGetStrProp(ctx, alloc, sn, "href");
-                if (h.len > 0) {
+                if (h.len == 0) h = gcsGetAttrStr(ctx, alloc, sn, "href");
+                if (h.len > 0 && !gcsEqlCI(h, "about:blank")) {
                     sheet_href = alloc.dupe(u8, h) catch "";
                     break;
                 }
@@ -2494,6 +2496,93 @@ fn gcsResolveUrlBaseHref(
         return sheet_href;
     }
     return doc_base;
+}
+
+fn gcsResolveUrlsDirect(
+    ctx: *JSContext,
+    alloc: std.mem.Allocator,
+    global_obj: JSValue,
+    css_s: []const u8,
+    base_href: []const u8,
+): []const u8 {
+    if (base_href.len == 0 || !gcsContainsAsciiCI(css_s, "url(")) return css_s;
+    const url_ctor = JS_GetPropertyStr(ctx, global_obj, "URL");
+    defer JS_FreeValue(ctx, url_ctor);
+    if (!JS_IsFunction(ctx, url_ctor)) return css_s;
+    const j_base = jsNewString(ctx, base_href);
+    defer JS_FreeValue(ctx, j_base);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < css_s.len) {
+        if (i + 4 <= css_s.len && gcsStartsWithCI(css_s[i..], "url(") && (i == 0 || !gcsIsIdentChar(css_s[i - 1]))) {
+            let j = i + 4;
+            while (j < css_s.len && (css_s[j] == ' ' || css_s[j] == '\t' || css_s[j] == '\r' || css_s[j] == '\n')) : (j += 1) {}
+            let q: u8 = 0;
+            let raw_start = j;
+            let raw_end = j;
+            let close_at = j;
+            let ok = false;
+            if (j < css_s.len && (css_s[j] == '"' || css_s[j] == '\'')) {
+                q = css_s[j];
+                j += 1;
+                raw_start = j;
+                while (j < css_s.len && css_s[j] != q) : (j += 1) {
+                    if (css_s[j] == '\\' && j + 1 < css_s.len) j += 1;
+                }
+                if (j < css_s.len) {
+                    raw_end = j;
+                    j += 1;
+                    while (j < css_s.len && (css_s[j] == ' ' || css_s[j] == '\t' || css_s[j] == '\r' || css_s[j] == '\n')) : (j += 1) {}
+                    if (j < css_s.len && css_s[j] == ')') {
+                        close_at = j + 1;
+                        ok = true;
+                    }
+                }
+            } else {
+                raw_start = j;
+                while (j < css_s.len && css_s[j] != ')' && css_s[j] != ' ' && css_s[j] != '\t' && css_s[j] != '"' && css_s[j] != '\'') : (j += 1) {}
+                raw_end = j;
+                while (j < css_s.len && (css_s[j] == ' ' || css_s[j] == '\t' || css_s[j] == '\r' || css_s[j] == '\n')) : (j += 1) {}
+                if (j < css_s.len && css_s[j] == ')') {
+                    close_at = j + 1;
+                    ok = true;
+                }
+            }
+            if (ok) {
+                const raw = gcsTrim(css_s[raw_start..raw_end]);
+                if (raw.len > 0 && raw[0] != '#' &&
+                    !gcsStartsWithCI(raw, "http://") && !gcsStartsWithCI(raw, "https://") &&
+                    !gcsStartsWithCI(raw, "data:") && !gcsStartsWithCI(raw, "blob:") &&
+                    !gcsStartsWithCI(raw, "about:") && !gcsStartsWithCI(raw, "javascript:"))
+                {
+                    const j_raw = jsNewString(ctx, raw);
+                    defer JS_FreeValue(ctx, j_raw);
+                    let args: [2]JSValue = [j_raw, j_base];
+                    const uo = JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&args[0]) });
+                    if (jsIsException(uo)) {
+                        gcsClearEx(ctx);
+                    } else {
+                        defer JS_FreeValue(ctx, uo);
+                        const abs_h = gcsGetStrProp(ctx, alloc, uo, "href");
+                        if (abs_h.len > 0) {
+                            const qch: u8 = if (q == '\'') '\'' else '"';
+                            * = out.appendSlice(alloc, "url(") catch {};
+                            * = out.append(alloc, qch) catch {};
+                            * = out.appendSlice(alloc, abs_h) catch {};
+                            * = out.append(alloc, qch) catch {};
+                            * = out.append(alloc, ')') catch {};
+                            i = close_at;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        * = out.append(alloc, css_s[i]) catch {};
+        i += 1;
+    }
+    return out.items;
 }
 
 fn gcsCanonicalizeUrlWithModifiers(
@@ -3097,6 +3186,7 @@ fn gcsBuildLiveComputedMap(
                     rel_base_href = gcsResolveUrlBaseHref(ctx, alloc, global_obj, live_doc, element, raw_map);
                 }
                 if (rel_base_href.len > 0) {
+                    let next_u: []const u8 = "";
                     const res_url_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_resolveUrlsInCssText");
                     defer JS_FreeValue(ctx, res_url_fn);
                     if (JS_IsFunction(ctx, res_url_fn)) {
@@ -3112,10 +3202,19 @@ fn gcsBuildLiveComputedMap(
                             defer JS_FreeValue(ctx, u_res);
                             if (resolved_s := gcsToStrOpt(ctx, alloc, u_res)) {
                                 if (resolved_s.len > 0 && !std.mem.eql(u8, resolved_s, cur_u)) {
-                                    gcsMapSetStr(ctx, map, rup, resolved_s);
+                                    next_u = resolved_s;
                                 }
                             }
                         }
+                    }
+                    if (next_u.len == 0) {
+                        const fb_u = gcsResolveUrlsDirect(ctx, alloc, global_obj, cur_u, rel_base_href);
+                        if (fb_u.len > 0 && !std.mem.eql(u8, fb_u, cur_u)) {
+                            next_u = fb_u;
+                        }
+                    }
+                    if (next_u.len > 0) {
+                        gcsMapSetStr(ctx, map, rup, next_u);
                     }
                 }
             }
