@@ -411,3 +411,7 @@
 ### Phase 1830 (2026-12-18): Milestone `10,800` (`91.56%`, `FAIL = 995`) — `slotchange-event` 32/32 + `insertimage` 962/962 + `insertparagraph` 1000/1000
 - **Shadow DOM (`dom_binding.cp`, `html_innertext_slot_impl.cp`, `node_core_impl.cp`)**：`signal_slots` 与 `qjs_deliver_mutations` 合并为规范联合微任务（先拍快照并清空 `signal_slots`，仅投递有记录的 MO，回调后派发 `slotchange`），配合 `notifyMutation` 拦截 `<slot name>` 属性变更，实现 `slotchange-event.html` 32/32 全绿且 `slotchange.html` 17/17 零回归；`applyShadowRootStyles` 补设 `scope_shadow_root = sr_nid` 推动 `MouseEvent-offsetX-offsetY` 至 2/3。
 - **Editing (`editing_modelcontext_impl.cp`)**：`performInsertImage` 一次成型拿下 962/962 满分，`insertparagraph?1-1000` 拿下 1000/1000 满分，119/119 全量 0 回归达成 **Milestone `10,800`**。
+
+### Phase 1831 (2026-12-18): `91.60%` (`10,804/11,795`, `FAIL = 991`) — `forwarddelete` 1000/1000 + `selection/` +3 PASS
+- **Editing (`editing_modelcontext_impl.cp`)**：全覆盖 `forwarddelete?1-1000` 48 项失败直冲 1000/1000 满分，并带动对称 `delete?1-1000` 升至 986/1000（差 14 项）。
+- **Selection (`selection_impl.cp`)**：`toString()` 空白折叠与 Shadow Host 移除清 Range 拿下 `selection/` +3 PASS（`71/84`），`toString-user-select-none` / `addRange-00` / `modify` 全绿 0 回归。

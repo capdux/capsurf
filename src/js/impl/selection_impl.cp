@@ -2531,8 +2531,10 @@ fn selGetElementStyleFlags(ctx: *JSContext, el: JSValue, parent_us_none: bool, p
             res.is_pre = true;
         } else if (jsStrEqIgnoreCase(ctx, ws, "normal") || jsStrEqIgnoreCase(ctx, ws, "nowrap")) {
             res.is_pre = false;
+        } else if (selIsTagIgnoreCase(ctx, el, "pre")) {
+            res.is_pre = true;
         }
-        if (selIsTagIgnoreCase(ctx, el, "p")) {
+        if (selIsTagIgnoreCase(ctx, el, "p") || selIsTagIgnoreCase(ctx, el, "pre")) {
             res.block_newlines = 2;
         } else if (jsStrEqIgnoreCase(ctx, disp, "block") || jsStrEqIgnoreCase(ctx, disp, "flex") ||
             jsStrEqIgnoreCase(ctx, disp, "grid") || jsStrEqIgnoreCase(ctx, disp, "list-item") ||
@@ -2542,8 +2544,9 @@ fn selGetElementStyleFlags(ctx: *JSContext, el: JSValue, parent_us_none: bool, p
         }
     } else if (selIsTagIgnoreCase(ctx, el, "script") || selIsTagIgnoreCase(ctx, el, "style")) {
         res.skip_subtree = true;
-    } else if (selIsTagIgnoreCase(ctx, el, "p")) {
+    } else if (selIsTagIgnoreCase(ctx, el, "p") || selIsTagIgnoreCase(ctx, el, "pre")) {
         res.block_newlines = 2;
+        if (selIsTagIgnoreCase(ctx, el, "pre")) res.is_pre = true;
     } else if (selIsBlockElement(ctx, el)) {
         res.block_newlines = 1;
     }
@@ -2563,8 +2566,46 @@ fn selStrIsAllAsciiSpace(ctx: *JSContext, s: JSValue): bool {
     return true;
 }
 
-fn selFlushPendingNl(buf: *std.ArrayListUnmanaged(u8), has_emitted: *bool, pending_nl: *u8) {
-    if (has_emitted.* && pending_nl.* > 0) {
+fn selTrimTrailingSpaces(buf: *std.ArrayListUnmanaged(u8)) {
+    while (buf.items.len > 0 && buf.items[buf.items.len - 1] == ' ') {
+        * = buf.pop();
+    }
+}
+
+fn selAppendCollapsedWs(ctx: *JSContext, buf: *std.ArrayListUnmanaged(u8), s_val: JSValue, trim_leading: bool): bool {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, s_val, 0);
+    if (ptr == null) return false;
+    defer JS_FreeCString(ctx, ptr);
+    const bytes = unsafe { ptr.?[0..len] };
+    let emitted = false;
+    let pending_sp = false;
+    let i: usize = 0;
+    while (i < len) : (i += 1) {
+        const ch = bytes[i];
+        if (isAsciiSpace(ch)) {
+            if (!trim_leading || emitted) {
+                pending_sp = true;
+            }
+        } else {
+            if (pending_sp) {
+                * = buf.append(std.heap.c_allocator, ' ') catch {};
+                pending_sp = false;
+                emitted = true;
+            }
+            * = buf.append(std.heap.c_allocator, ch) catch {};
+            emitted = true;
+        }
+    }
+    if (pending_sp) {
+        * = buf.append(std.heap.c_allocator, ' ') catch {};
+        emitted = true;
+    }
+    return emitted;
+}
+
+fn selFlushPendingNl(buf: *std.ArrayListUnmanaged(u8), pending_nl: *u8) {
+    if (pending_nl.* > 0) {
         let k: u8 = 0;
         while (k < pending_nl.*) : (k += 1) {
             * = buf.append(std.heap.c_allocator, '\n') catch {};
@@ -2583,6 +2624,8 @@ fn walkNonInert(
     buf: *std.ArrayListUnmanaged(u8),
     has_emitted: *bool,
     pending_nl: *u8,
+    at_block_start: *bool,
+    in_selected_block: bool,
     us_none: bool,
     in_pre: bool,
     depth: usize,
@@ -2591,6 +2634,7 @@ fn walkNonInert(
     const nt = getNodeType(ctx, n);
     let next_us_none = us_none;
     let next_pre = in_pre;
+    let next_in_sel_blk = in_selected_block;
     let blk_nl: u8 = 0;
     if (nt == 1) {
         if (isElementInert(ctx, n)) return;
@@ -2599,17 +2643,31 @@ fn walkNonInert(
         next_us_none = flags.user_select_none;
         next_pre = flags.is_pre;
         blk_nl = flags.block_newlines;
-        if (blk_nl > 0 && has_emitted.* && blk_nl > pending_nl.*) {
-            pending_nl.* = blk_nl;
+        if (blk_nl > 0) {
+            const in_range = depth > 0 &&
+                compareBoundaryPointsInternal(ctx, n, 0, sc, so) >= 0 &&
+                compareBoundaryPointsInternal(ctx, n, 0, ec, eo) < 0;
+            if (has_emitted.*) {
+                if (blk_nl > pending_nl.*) {
+                    pending_nl.* = blk_nl;
+                }
+            } else if (in_selected_block && in_range && pending_nl.* == 0) {
+                pending_nl.* = 1;
+            }
+            if (in_range) {
+                next_in_sel_blk = true;
+            }
+            at_block_start.* = true;
         }
         if (selIsTagIgnoreCase(ctx, n, "br")) {
             if (!next_us_none &&
                 compareBoundaryPointsInternal(ctx, n, 0, sc, so) >= 0 &&
                 compareBoundaryPointsInternal(ctx, n, 0, ec, eo) < 0)
             {
-                selFlushPendingNl(buf, has_emitted, pending_nl);
+                selFlushPendingNl(buf, pending_nl);
                 * = buf.append(std.heap.c_allocator, '\n') catch {};
                 has_emitted.* = true;
+                at_block_start.* = true;
             }
             return;
         }
@@ -2638,12 +2696,21 @@ fn walkNonInert(
         if (seg.tag == JS_TAG_STRING) {
             defer JS_FreeValue(ctx, seg);
             if (getJsStringLength(ctx, seg) > 0) {
-                if (!in_pre && pending_nl.* > 0 && selStrIsAllAsciiSpace(ctx, seg)) {
+                if (!in_pre && (pending_nl.* > 0 || at_block_start.*) && selStrIsAllAsciiSpace(ctx, seg)) {
                     return;
                 }
-                selFlushPendingNl(buf, has_emitted, pending_nl);
-                appendJsString(ctx, buf, seg);
-                has_emitted.* = true;
+                selFlushPendingNl(buf, pending_nl);
+                if (in_pre) {
+                    appendJsString(ctx, buf, seg);
+                    has_emitted.* = true;
+                    at_block_start.* = false;
+                } else {
+                    const trim_lead = at_block_start.* && !(same_s && so > 0);
+                    if (selAppendCollapsedWs(ctx, buf, seg, trim_lead)) {
+                        has_emitted.* = true;
+                        at_block_start.* = false;
+                    }
+                }
             }
         } else {
             JS_FreeValue(ctx, seg);
@@ -2657,11 +2724,17 @@ fn walkNonInert(
     let i: u32 = 0;
     while (i < klen) : (i += 1) {
         const kid = jsClearException(ctx, JS_GetPropertyUint32(ctx, kids, i));
-        walkNonInert(ctx, kid, sc, so, ec, eo, buf, has_emitted, pending_nl, next_us_none, next_pre, depth + 1);
+        walkNonInert(ctx, kid, sc, so, ec, eo, buf, has_emitted, pending_nl, at_block_start, next_in_sel_blk, next_us_none, next_pre, depth + 1);
         JS_FreeValue(ctx, kid);
     }
-    if (nt == 1 && blk_nl > 0 && has_emitted.* && blk_nl > pending_nl.*) {
-        pending_nl.* = blk_nl;
+    if (nt == 1 && blk_nl > 0) {
+        if (!next_pre && has_emitted.*) {
+            selTrimTrailingSpaces(buf);
+        }
+        if (has_emitted.* && blk_nl > pending_nl.*) {
+            pending_nl.* = blk_nl;
+        }
+        at_block_start.* = true;
     }
 }
 
@@ -2717,12 +2790,13 @@ fn walkNonInert(
                 defer buf.deinit(std.heap.c_allocator);
                 let has_emitted = false;
                 let pending_nl: u8 = 0;
-                walkNonInert(ctx, root, sc, so, ec, eo, &buf, &has_emitted, &pending_nl, init_us_none, init_pre, 0);
+                let at_block_start = getNodeType(ctx, sc) == 1;
+                walkNonInert(ctx, root, sc, so, ec, eo, &buf, &has_emitted, &pending_nl, &at_block_start, false, init_us_none, init_pre, 0);
                 if (buf.items.len == 0) return jsNewString(ctx, "");
                 let start_idx: usize = 0;
                 let end_idx: usize = buf.items.len;
                 if (!init_pre && getNodeType(ctx, sc) == 1) {
-                    while (start_idx < end_idx && isAsciiSpace(buf.items[start_idx])) : (start_idx += 1) {}
+                    while (start_idx < end_idx && (buf.items[start_idx] == ' ' || buf.items[start_idx] == '\t')) : (start_idx += 1) {}
                 }
                 if (!init_pre && getNodeType(ctx, ec) == 1) {
                     while (end_idx > start_idx && isAsciiSpace(buf.items[end_idx - 1])) : (end_idx -= 1) {}
@@ -3001,7 +3075,26 @@ fn isShadowRootAllowed(ctx: *JSContext, root: JSValue, list: []const JSValue): b
     const removed_idx = jsToUint32(ctx, unsafe { argv[2] });
 
     for (data of g_live_selections.items) {
-        if (!data.has_composed || data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
+        if (data.ctx_ptr != unsafe { @intFromPtr(ctx) }) continue;
+        if (jsIsObj(data.range)) {
+            const r_sc = jsGetProp(ctx, data.range, "startContainer");
+            const r_ec = jsGetProp(ctx, data.range, "endContainer");
+            const sc_in_removed_shadow = jsIsObj(r_sc) &&
+                isShadowIncludingInclusiveAncestor(ctx, removed, r_sc) &&
+                !isInclusiveAncestorNode(ctx, removed, r_sc);
+            const ec_in_removed_shadow = jsIsObj(r_ec) &&
+                isShadowIncludingInclusiveAncestor(ctx, removed, r_ec) &&
+                !isInclusiveAncestorNode(ctx, removed, r_ec);
+            JS_FreeValue(ctx, r_sc);
+            JS_FreeValue(ctx, r_ec);
+            if (sc_in_removed_shadow || ec_in_removed_shadow) {
+                * = unsafe { JS_SetPropertyStr(ctx, data.range, "_selection", jsNull()) };
+                JS_FreeValue(ctx, data.range);
+                data.range = jsNull();
+                data.direction = DIR_NONE;
+            }
+        }
+        if (!data.has_composed) continue;
         let changed = false;
         if (jsIsObj(data.composed_start_node) && isShadowIncludingInclusiveAncestor(ctx, removed, data.composed_start_node)) {
             JS_FreeValue(ctx, data.composed_start_node);

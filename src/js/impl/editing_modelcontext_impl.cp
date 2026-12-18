@@ -11226,6 +11226,17 @@ fn delGetIndexInParent(ctx: *JSContext, node: JSValue, parent: JSValue): i32 {
     return 0;
 }
 
+fn delInsertBefore(ctx: *JSContext, parent: JSValue, child: JSValue, ref_node: JSValue) {
+    if (!jsIsObj(parent) || !jsIsObj(child)) return;
+    const ins_fn = getPropCStr(ctx, parent, "insertBefore");
+    defer JS_FreeValue(ctx, ins_fn);
+    if (JS_IsFunction(ctx, ins_fn)) {
+        let ia: [2]JSValue = [child, ref_node];
+        const ir = unsafe { JS_Call(ctx, ins_fn, parent, 2, @ptrCast(&ia[0])) };
+        if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+    }
+}
+
 fn delIsVoidLeafTag(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
     if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
     const tag = getNodeTagLower(ctx, node, alloc);
@@ -11239,6 +11250,372 @@ fn delIsBrNode(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
     const tag = getNodeTagLower(ctx, node, alloc);
     defer if (tag.len > 0) alloc.free(tag);
     return std.mem.eql(u8, tag, "br");
+}
+
+fn delIsTableBoundaryElem(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    return std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th") ||
+        std.mem.eql(u8, tag, "caption") || std.mem.eql(u8, tag, "tr") ||
+        std.mem.eql(u8, tag, "tbody") || std.mem.eql(u8, tag, "thead") ||
+        std.mem.eql(u8, tag, "tfoot") || std.mem.eql(u8, tag, "table");
+}
+
+fn delIsTableCellElem(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(node) || getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    const tag = getNodeTagLower(ctx, node, alloc);
+    defer if (tag.len > 0) alloc.free(tag);
+    return std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th");
+}
+
+fn delEnsureTableCellPlaceholderBr(ctx: *JSContext, doc: JSValue, range: JSValue, container: JSValue, alloc: std.mem.Allocator) {
+    if (!delIsTableCellElem(ctx, container, alloc)) return;
+    if (delGetChildCount(ctx, container) != 0) return;
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!JS_IsFunction(ctx, ce_fn)) return;
+    const bj = jsNewString(ctx, "br");
+    let bca: [1]JSValue = [bj];
+    const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bca[0])) };
+    JS_FreeValue(ctx, bj);
+    if (jsIsException(br_el)) {
+        * = JS_GetException(ctx);
+        return;
+    }
+    delAppendChild(ctx, container, br_el);
+    JS_FreeValue(ctx, br_el);
+    setRangeEndpoints(ctx, range, container, 0, container, 0);
+}
+
+fn delIsInlinePlaceholderBrDepth(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator, depth: usize): bool {
+    if (!jsIsObj(node) || depth >= 12) return false;
+    if (getPropInt(ctx, node, "nodeType", 0) != 1) return false;
+    if (delIsBrNode(ctx, node, alloc)) return true;
+    if (isBlockNodeForEditing(ctx, node)) return false;
+    const cnt = delGetChildCount(ctx, node);
+    if (cnt == 0) return false;
+    let found_br = false;
+    let i: i32 = 0;
+    const limit: i32 = if (cnt > 256) @as(i32, 256) else cnt;
+    while (i < limit) : (i += 1) {
+        const ch = delGetChildAt(ctx, node, i);
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 3) {
+            const tlen = getNodeTextLen(ctx, ch);
+            JS_FreeValue(ctx, ch);
+            if (tlen > 0) return false;
+            continue;
+        }
+        if (nt == 1) {
+            if (delIsInvisibleElem(ctx, ch, alloc)) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            if (!found_br && delIsInlinePlaceholderBrDepth(ctx, ch, alloc, depth + 1)) {
+                found_br = true;
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            JS_FreeValue(ctx, ch);
+            return false;
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return found_br;
+}
+
+fn delIsInlinePlaceholderBr(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
+    return delIsInlinePlaceholderBrDepth(ctx, node, alloc, 0);
+}
+
+fn delBlockHasOnlyPlaceholderBr(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(block) || getPropInt(ctx, block, "nodeType", 0) != 1) return false;
+    const cnt = delGetChildCount(ctx, block);
+    if (cnt == 0) return false;
+    let found_br = false;
+    let i: i32 = 0;
+    const limit: i32 = if (cnt > 256) @as(i32, 256) else cnt;
+    while (i < limit) : (i += 1) {
+        const ch = delGetChildAt(ctx, block, i);
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 3) {
+            const tlen = getNodeTextLen(ctx, ch);
+            JS_FreeValue(ctx, ch);
+            if (tlen > 0) return false;
+            continue;
+        }
+        if (nt == 1) {
+            if (delIsInvisibleElem(ctx, ch, alloc)) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            if (!found_br && delIsInlinePlaceholderBr(ctx, ch, alloc)) {
+                found_br = true;
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            JS_FreeValue(ctx, ch);
+            return false;
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return found_br;
+}
+
+fn delDeepestFirstBlock(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator): JSValue {
+    let cur = unsafe { JS_DupValue(ctx, block) };
+    let depth: usize = 0;
+    while (jsIsObj(cur) && depth < 16) : (depth += 1) {
+        if (delIsTableBoundaryElem(ctx, cur, alloc)) break;
+        const cnt = delGetChildCount(ctx, cur);
+        let first_vis = jsNull();
+        let i: i32 = 0;
+        const limit: i32 = if (cnt > 256) @as(i32, 256) else cnt;
+        while (i < limit) : (i += 1) {
+            const ch = delGetChildAt(ctx, cur, i);
+            if (!jsIsObj(ch)) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            const nt = getPropInt(ctx, ch, "nodeType", 0);
+            if (nt == 3 && getNodeTextLen(ctx, ch) == 0) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            if (nt == 1 && delIsInvisibleElem(ctx, ch, alloc)) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            first_vis = ch;
+            break;
+        }
+        if (jsIsObj(first_vis) && getPropInt(ctx, first_vis, "nodeType", 0) == 1 &&
+            isBlockNodeForEditing(ctx, first_vis) && isNodeEditable(ctx, first_vis) &&
+            !delIsTableBoundaryElem(ctx, first_vis, alloc)) {
+            JS_FreeValue(ctx, cur);
+            cur = first_vis;
+            continue;
+        }
+        JS_FreeValue(ctx, first_vis);
+        break;
+    }
+    return cur;
+}
+
+fn delDeepestLastBlock(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator): JSValue {
+    let cur = unsafe { JS_DupValue(ctx, block) };
+    let depth: usize = 0;
+    while (jsIsObj(cur) && depth < 16) : (depth += 1) {
+        if (delIsTableBoundaryElem(ctx, cur, alloc)) break;
+        const cnt = delGetChildCount(ctx, cur);
+        let last_vis = jsNull();
+        let i: i32 = cnt - 1;
+        let guard: usize = 0;
+        while (i >= 0 && guard < 256) : (guard += 1) {
+            const ch = delGetChildAt(ctx, cur, i);
+            i -= 1;
+            if (!jsIsObj(ch)) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            const nt = getPropInt(ctx, ch, "nodeType", 0);
+            if (nt == 3 && getNodeTextLen(ctx, ch) == 0) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            if (nt == 1 && delIsInvisibleElem(ctx, ch, alloc)) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            last_vis = ch;
+            break;
+        }
+        if (jsIsObj(last_vis) && getPropInt(ctx, last_vis, "nodeType", 0) == 1 &&
+            isBlockNodeForEditing(ctx, last_vis) && isNodeEditable(ctx, last_vis) &&
+            !delIsTableBoundaryElem(ctx, last_vis, alloc)) {
+            JS_FreeValue(ctx, cur);
+            cur = last_vis;
+            continue;
+        }
+        JS_FreeValue(ctx, last_vis);
+        break;
+    }
+    return cur;
+}
+
+fn delIsAncestorOrSelf(ctx: *JSContext, anc: JSValue, node: JSValue): bool {
+    if (!jsIsObj(anc) || !jsIsObj(node)) return false;
+    let cur = unsafe { JS_DupValue(ctx, node) };
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 64) : (guard += 1) {
+        if (jsStrictEq(cur, anc)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn delPruneEmptyBlocksUpTo(ctx: *JSContext, start_node: JSValue, keep_node: JSValue, host: JSValue, alloc: std.mem.Allocator) {
+    let cur = unsafe { JS_DupValue(ctx, start_node) };
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 32) : (guard += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        if (jsIsObj(keep_node) && delIsAncestorOrSelf(ctx, cur, keep_node)) break;
+        if (delIsTableBoundaryElem(ctx, cur, alloc)) break;
+        if (delGetChildCount(ctx, cur) > 0) break;
+        if (!isNodeEditable(ctx, cur)) break;
+        const p = getPropCStr(ctx, cur, "parentNode");
+        if (!jsIsObj(p)) {
+            JS_FreeValue(ctx, p);
+            break;
+        }
+        delRemoveChild(ctx, p, cur);
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+}
+
+fn delStripTrailingPlaceholderBr(ctx: *JSContext, block: JSValue, alloc: std.mem.Allocator) {
+    if (!jsIsObj(block)) return;
+    const last_ch = getPropCStr(ctx, block, "lastChild");
+    if (delIsInlinePlaceholderBr(ctx, last_ch, alloc)) {
+        delRemoveChild(ctx, block, last_ch);
+    }
+    JS_FreeValue(ctx, last_ch);
+}
+
+fn delDecodeUtf8Codepoint(s: []const u8, byte_pos: usize): u32 {
+    if (byte_pos >= s.len) return 0;
+    const b0 = s[byte_pos];
+    if (b0 < 0x80) return @as(u32, b0);
+    if ((b0 & 0xE0) == 0xC0 && byte_pos + 1 < s.len) {
+        return (@as(u32, b0 & 0x1F) << 6) | @as(u32, s[byte_pos + 1] & 0x3F);
+    }
+    if ((b0 & 0xF0) == 0xE0 && byte_pos + 2 < s.len) {
+        return (@as(u32, b0 & 0x0F) << 12) | (@as(u32, s[byte_pos + 1] & 0x3F) << 6) | @as(u32, s[byte_pos + 2] & 0x3F);
+    }
+    if ((b0 & 0xF8) == 0xF0 && byte_pos + 3 < s.len) {
+        return (@as(u32, b0 & 0x07) << 18) | (@as(u32, s[byte_pos + 1] & 0x3F) << 12) | (@as(u32, s[byte_pos + 2] & 0x3F) << 6) | @as(u32, s[byte_pos + 3] & 0x3F);
+    }
+    return @as(u32, b0);
+}
+
+fn delIsCombiningMark(cp: u32): bool {
+    if (cp >= 0x0300 && cp <= 0x036F) return true;
+    if ((cp >= 0x0591 && cp <= 0x05BD) || cp == 0x05BF || cp == 0x05C1 || cp == 0x05C2 || cp == 0x05C4 || cp == 0x05C5 || cp == 0x05C7) return true;
+    if ((cp >= 0x0610 && cp <= 0x061A) || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670 || (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4) || cp == 0x06E7 || cp == 0x06E8 || (cp >= 0x06EA && cp <= 0x06ED)) return true;
+    if ((cp >= 0x1AB0 && cp <= 0x1AFF) || (cp >= 0x1DC0 && cp <= 0x1DFF) || (cp >= 0x20D0 && cp <= 0x20FF) || (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xFE20 && cp <= 0xFE2F)) return true;
+    return false;
+}
+
+fn delIsSpaceOrNbspSlice(s: []const u8): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == ' ') {
+            i += 1;
+        } else if (i + 1 < s.len && s[i] == 0xC2 && s[i + 1] == 0xA0) {
+            i += 2;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn delCanonicalizeSpacesAfterDelete(
+    ctx: *JSContext,
+    tn: JSValue,
+    host: JSValue,
+    buf_s: []const u8,
+    del_byte_pos: usize,
+    alloc: std.mem.Allocator,
+): i32 {
+    let run_start = del_byte_pos;
+    while (run_start > 0) {
+        if (buf_s[run_start - 1] == ' ') {
+            run_start -= 1;
+        } else if (run_start >= 2 && buf_s[run_start - 2] == 0xC2 && buf_s[run_start - 1] == 0xA0) {
+            run_start -= 2;
+        } else {
+            break;
+        }
+    }
+    let run_end = del_byte_pos;
+    while (run_end < buf_s.len) {
+        if (buf_s[run_end] == ' ') {
+            run_end += 1;
+        } else if (run_end + 1 < buf_s.len && buf_s[run_end] == 0xC2 && buf_s[run_end + 1] == 0xA0) {
+            run_end += 2;
+        } else {
+            break;
+        }
+    }
+    if (run_start == run_end) {
+        unsafe { * = JS_SetPropertyStr(ctx, tn, "data", jsNewString(ctx, buf_s)); }
+        return utf16LenOfUtf8(buf_s[0..del_byte_pos]);
+    }
+
+    const nb_start = (run_start == 0) && !itHasVisibleBeforeInBlock(ctx, tn, host, alloc);
+    const nb_end = (run_end == buf_s.len) && !itHasVisibleAfterInBlock(ctx, tn, host, alloc);
+
+    let left_has_nbsp = false;
+    let right_has_nbsp = false;
+    const left_n = itCountCollapsedSpaces(buf_s[run_start..del_byte_pos], &left_has_nbsp);
+    const right_n = itCountCollapsedSpaces(buf_s[del_byte_pos..run_end], &right_has_nbsp);
+    const total_n = left_n + right_n;
+
+    let out = std.ArrayListUnmanaged(u8).empty;
+    defer out.deinit(alloc);
+    out.appendSlice(alloc, buf_s[0..run_start]) catch {
+        unsafe { * = JS_SetPropertyStr(ctx, tn, "data", jsNewString(ctx, buf_s)); }
+        return utf16LenOfUtf8(buf_s[0..del_byte_pos]);
+    };
+
+    if (total_n == 1) {
+        if (nb_start || nb_end) {
+            out.appendSlice(alloc, "\xC2\xA0") catch {};
+        } else {
+            out.append(alloc, ' ') catch {};
+        }
+    } else if (total_n >= 2) {
+        let rem = total_n;
+        if (nb_start) {
+            out.appendSlice(alloc, "\xC2\xA0") catch {};
+            rem -= 1;
+        }
+        const body_n = if (nb_end && rem > 0) rem - 1 else rem;
+        let k: usize = 0;
+        while (k < body_n) : (k += 1) {
+            if ((k & 1) == 0) {
+                out.append(alloc, ' ') catch {};
+            } else {
+                out.appendSlice(alloc, "\xC2\xA0") catch {};
+            }
+        }
+        if (nb_end) {
+            out.appendSlice(alloc, "\xC2\xA0") catch {};
+        }
+    }
+
+    out.appendSlice(alloc, buf_s[run_end..buf_s.len]) catch {};
+    unsafe { * = JS_SetPropertyStr(ctx, tn, "data", jsNewString(ctx, out.items)); }
+    return utf16LenOfUtf8(buf_s[0..run_start]) + @as(i32, @intCast(left_n));
 }
 
 fn delIsHiddenInput(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): bool {
@@ -11255,7 +11632,8 @@ fn delIsHiddenInput(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator): b
 
 fn delPruneEmptyInlineAncestors(ctx: *JSContext, range: JSValue, start_node: JSValue, host: JSValue) {
     let cur = unsafe { JS_DupValue(ctx, start_node) };
-    while (jsIsObj(cur)) {
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 64) : (guard += 1) {
         if (jsIsObj(host) && jsStrictEq(cur, host)) {
             JS_FreeValue(ctx, cur);
             break;
@@ -11282,7 +11660,7 @@ fn delPruneEmptyInlineAncestors(ctx: *JSContext, range: JSValue, start_node: JSV
     }
 }
 
-fn delDeleteTextCodepoint(ctx: *JSContext, range: JSValue, text_node: JSValue, so: i32, is_forward: bool, host: JSValue, alloc: std.mem.Allocator): bool {
+fn delDeleteTextCodepoint(ctx: *JSContext, doc: JSValue, range: JSValue, text_node: JSValue, so: i32, is_forward: bool, host: JSValue, alloc: std.mem.Allocator): bool {
     const data_v = getPropCStr(ctx, text_node, "data");
     let full_s: []u8 = [];
     if (!jsIsUndefined(data_v)) {
@@ -11291,11 +11669,16 @@ fn delDeleteTextCodepoint(ctx: *JSContext, range: JSValue, text_node: JSValue, s
     JS_FreeValue(ctx, data_v);
     defer if (full_s.len > 0) alloc.free(full_s);
     const flen = utf16LenOfUtf8(full_s);
+    const ws_mode = lbGetWhiteSpaceMode(ctx, text_node, alloc);
     if (!is_forward && so > 0 && so <= flen) {
         const cur_b = utf16OffsetToUtf8Byte(full_s, so);
-        const prev_b = utf8PrevCodepointStart(full_s, cur_b);
-        const del_u16: i32 = if (cur_b - prev_b == 4) @as(i32, 2) else @as(i32, 1);
-        const new_so: i32 = if (so >= del_u16) so - del_u16 else @as(i32, 0);
+        let prev_b = utf8PrevCodepointStart(full_s, cur_b);
+        if (ws_mode != 1 && prev_b < cur_b && full_s[prev_b] == ' ') {
+            while (prev_b > 0 && full_s[prev_b - 1] == ' ') {
+                prev_b -= 1;
+            }
+        }
+        const deleted_was_space = delIsSpaceOrNbspSlice(full_s[prev_b..cur_b]);
         let buf = std.ArrayListUnmanaged(u8).empty;
         defer buf.deinit(alloc);
         buf.appendSlice(alloc, full_s[0..prev_b]) catch return true;
@@ -11308,15 +11691,37 @@ fn delDeleteTextCodepoint(ctx: *JSContext, range: JSValue, text_node: JSValue, s
                 delRemoveChild(ctx, parent, text_node);
                 setRangeEndpoints(ctx, range, parent, idx, parent, idx);
                 delPruneEmptyInlineAncestors(ctx, range, parent, host);
+                const final_sc = getPropCStr(ctx, range, "startContainer");
+                delEnsureTableCellPlaceholderBr(ctx, doc, range, final_sc, alloc);
+                JS_FreeValue(ctx, final_sc);
                 return true;
             }
         }
+        if (ws_mode != 1 && deleted_was_space) {
+            const new_so = delCanonicalizeSpacesAfterDelete(ctx, text_node, host, buf.items, prev_b, alloc);
+            setRangeEndpoints(ctx, range, text_node, new_so, text_node, new_so);
+            return true;
+        }
+        const new_so = utf16LenOfUtf8(full_s[0..prev_b]);
         unsafe { * = JS_SetPropertyStr(ctx, text_node, "data", jsNewString(ctx, buf.items)); }
         setRangeEndpoints(ctx, range, text_node, new_so, text_node, new_so);
         return true;
     } else if (is_forward && so >= 0 && so < flen) {
         const cur_b = utf16OffsetToUtf8Byte(full_s, so);
-        const next_b = utf8NextCodepointEnd(full_s, cur_b);
+        let next_b = utf8NextCodepointEnd(full_s, cur_b);
+        if (ws_mode != 1 && cur_b < next_b && full_s[cur_b] == ' ') {
+            while (next_b < full_s.len && full_s[next_b] == ' ') {
+                next_b += 1;
+            }
+        } else {
+            let cm_guard: usize = 0;
+            while (next_b < full_s.len && cm_guard < 32) : (cm_guard += 1) {
+                const cp = delDecodeUtf8Codepoint(full_s, next_b);
+                if (!delIsCombiningMark(cp)) break;
+                next_b = utf8NextCodepointEnd(full_s, next_b);
+            }
+        }
+        const deleted_was_space = delIsSpaceOrNbspSlice(full_s[cur_b..next_b]);
         let buf = std.ArrayListUnmanaged(u8).empty;
         defer buf.deinit(alloc);
         buf.appendSlice(alloc, full_s[0..cur_b]) catch return true;
@@ -11329,8 +11734,16 @@ fn delDeleteTextCodepoint(ctx: *JSContext, range: JSValue, text_node: JSValue, s
                 delRemoveChild(ctx, parent, text_node);
                 setRangeEndpoints(ctx, range, parent, idx, parent, idx);
                 delPruneEmptyInlineAncestors(ctx, range, parent, host);
+                const final_sc = getPropCStr(ctx, range, "startContainer");
+                delEnsureTableCellPlaceholderBr(ctx, doc, range, final_sc, alloc);
+                JS_FreeValue(ctx, final_sc);
                 return true;
             }
+        }
+        if (ws_mode != 1 && deleted_was_space) {
+            const new_so = delCanonicalizeSpacesAfterDelete(ctx, text_node, host, buf.items, cur_b, alloc);
+            setRangeEndpoints(ctx, range, text_node, new_so, text_node, new_so);
+            return true;
         }
         unsafe { * = JS_SetPropertyStr(ctx, text_node, "data", jsNewString(ctx, buf.items)); }
         setRangeEndpoints(ctx, range, text_node, so, text_node, so);
@@ -11352,14 +11765,10 @@ fn delIsInvisibleElem(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator):
     return is_inv_tag;
 }
 
-fn delMergeBlocks(ctx: *JSContext, range: JSValue, dst_block: JSValue, src_block: JSValue, alloc: std.mem.Allocator) {
+fn delMergeBlocks(ctx: *JSContext, range: JSValue, dst_block: JSValue, src_block: JSValue, host: JSValue, alloc: std.mem.Allocator) {
     if (!jsIsObj(dst_block) || !jsIsObj(src_block)) return;
-    // Strip trailing placeholder <br> from dst_block if present
-    const dst_last = getPropCStr(ctx, dst_block, "lastChild");
-    if (delIsBrNode(ctx, dst_last, alloc)) {
-        delRemoveChild(ctx, dst_block, dst_last);
-    }
-    JS_FreeValue(ctx, dst_last);
+    if (jsStrictEq(dst_block, src_block)) return;
+    delStripTrailingPlaceholderBr(ctx, dst_block, alloc);
 
     const merge_idx = delGetChildCount(ctx, dst_block);
     const dst_last_before = getPropCStr(ctx, dst_block, "lastChild");
@@ -11370,17 +11779,10 @@ fn delMergeBlocks(ctx: *JSContext, range: JSValue, dst_block: JSValue, src_block
         caret_text_off = getNodeTextLen(ctx, dst_last_before);
     }
 
-    // If src_block only has a single <br>, don't move that placeholder <br>
-    const src_count = delGetChildCount(ctx, src_block);
-    let skip_src_br = false;
-    if (src_count == 1) {
-        const only_ch = delGetChildAt(ctx, src_block, 0);
-        if (delIsBrNode(ctx, only_ch, alloc)) skip_src_br = true;
-        JS_FreeValue(ctx, only_ch);
-    }
-
+    const skip_src_br = delBlockHasOnlyPlaceholderBr(ctx, src_block, alloc);
     if (!skip_src_br) {
-        while (delGetChildCount(ctx, src_block) > 0) {
+        let mguard: usize = 0;
+        while (delGetChildCount(ctx, src_block) > 0 && mguard < 4096) : (mguard += 1) {
             const ch = delGetChildAt(ctx, src_block, 0);
             if (!jsIsObj(ch)) {
                 JS_FreeValue(ctx, ch);
@@ -11394,6 +11796,7 @@ fn delMergeBlocks(ctx: *JSContext, range: JSValue, dst_block: JSValue, src_block
     const src_parent = getPropCStr(ctx, src_block, "parentNode");
     if (jsIsObj(src_parent)) {
         delRemoveChild(ctx, src_parent, src_block);
+        delPruneEmptyBlocksUpTo(ctx, src_parent, dst_block, host, alloc);
     }
     JS_FreeValue(ctx, src_parent);
 
@@ -11403,6 +11806,181 @@ fn delMergeBlocks(ctx: *JSContext, range: JSValue, dst_block: JSValue, src_block
         setRangeEndpoints(ctx, range, dst_block, merge_idx, dst_block, merge_idx);
     }
     JS_FreeValue(ctx, dst_last_before);
+}
+
+fn delMergeInlineRunIntoBlock(ctx: *JSContext, range: JSValue, dst_block: JSValue, start_inline: JSValue, parent_of_inline: JSValue, alloc: std.mem.Allocator) {
+    if (!jsIsObj(dst_block) || !jsIsObj(start_inline) || !jsIsObj(parent_of_inline)) return;
+    delStripTrailingPlaceholderBr(ctx, dst_block, alloc);
+
+    const merge_idx = delGetChildCount(ctx, dst_block);
+    const dst_last_before = getPropCStr(ctx, dst_block, "lastChild");
+    let caret_in_text = false;
+    let caret_text_off: i32 = 0;
+    if (jsIsObj(dst_last_before) && getPropInt(ctx, dst_last_before, "nodeType", 0) == 3) {
+        caret_in_text = true;
+        caret_text_off = getNodeTextLen(ctx, dst_last_before);
+    }
+
+    let to_move = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &to_move);
+    let cur = unsafe { JS_DupValue(ctx, start_inline) };
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 1024) : (guard += 1) {
+        if (getPropInt(ctx, cur, "nodeType", 0) == 1) {
+            if (isBlockNodeForEditing(ctx, cur) || delIsTableBoundaryElem(ctx, cur, alloc) || delIsBrNode(ctx, cur, alloc)) {
+                break;
+            }
+        }
+        to_move.append(alloc, unsafe { JS_DupValue(ctx, cur) }) catch break;
+        const nxt = getPropCStr(ctx, cur, "nextSibling");
+        JS_FreeValue(ctx, cur);
+        cur = nxt;
+    }
+    JS_FreeValue(ctx, cur);
+
+    let i: usize = 0;
+    while (i < to_move.items.len) : (i += 1) {
+        delAppendChild(ctx, dst_block, to_move.items[i]);
+    }
+
+    if (caret_in_text) {
+        setRangeEndpoints(ctx, range, dst_last_before, caret_text_off, dst_last_before, caret_text_off);
+    } else {
+        setRangeEndpoints(ctx, range, dst_block, merge_idx, dst_block, merge_idx);
+    }
+    JS_FreeValue(ctx, dst_last_before);
+}
+
+fn delUnwrapBlockBefore(ctx: *JSContext, range: JSValue, insert_parent: JSValue, ref_block: JSValue, inner_src_block: JSValue, host: JSValue, alloc: std.mem.Allocator) {
+    if (!jsIsObj(insert_parent) || !jsIsObj(ref_block) || !jsIsObj(inner_src_block)) return;
+    const ref_idx = delGetIndexInParent(ctx, ref_block, insert_parent);
+    const prev_sib = getPropCStr(ctx, ref_block, "previousSibling");
+    let caret_in_text = false;
+    let caret_text_off: i32 = 0;
+    if (jsIsObj(prev_sib) && getPropInt(ctx, prev_sib, "nodeType", 0) == 3) {
+        caret_in_text = true;
+        caret_text_off = getNodeTextLen(ctx, prev_sib);
+    }
+
+    const skip_src_br = delBlockHasOnlyPlaceholderBr(ctx, inner_src_block, alloc);
+    if (!skip_src_br) {
+        let mguard: usize = 0;
+        while (delGetChildCount(ctx, inner_src_block) > 0 && mguard < 4096) : (mguard += 1) {
+            const ch = delGetChildAt(ctx, inner_src_block, 0);
+            if (!jsIsObj(ch)) {
+                JS_FreeValue(ctx, ch);
+                break;
+            }
+            delInsertBefore(ctx, insert_parent, ch, ref_block);
+            JS_FreeValue(ctx, ch);
+        }
+    }
+
+    const src_parent = getPropCStr(ctx, inner_src_block, "parentNode");
+    if (jsIsObj(src_parent)) {
+        delRemoveChild(ctx, src_parent, inner_src_block);
+        if (!jsStrictEq(inner_src_block, ref_block)) {
+            delPruneEmptyBlocksUpTo(ctx, src_parent, insert_parent, host, alloc);
+        }
+    }
+    JS_FreeValue(ctx, src_parent);
+
+    if (caret_in_text) {
+        setRangeEndpoints(ctx, range, prev_sib, caret_text_off, prev_sib, caret_text_off);
+    } else {
+        setRangeEndpoints(ctx, range, insert_parent, ref_idx, insert_parent, ref_idx);
+    }
+    JS_FreeValue(ctx, prev_sib);
+}
+
+fn delFindNextSiblingClimbing(ctx: *JSContext, start_block: JSValue, host: JSValue, alloc: std.mem.Allocator, out_parent: *JSValue): JSValue {
+    let cur = unsafe { JS_DupValue(ctx, start_block) };
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 32) : (guard += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) break;
+        if (delIsTableBoundaryElem(ctx, cur, alloc)) break;
+        const up = getPropCStr(ctx, cur, "parentNode");
+        if (!jsIsObj(up)) {
+            JS_FreeValue(ctx, up);
+            break;
+        }
+        let sib = getPropCStr(ctx, cur, "nextSibling");
+        let sguard: usize = 0;
+        while (jsIsObj(sib) && sguard < 128) : (sguard += 1) {
+            const nt = getPropInt(ctx, sib, "nodeType", 0);
+            if (nt == 3 && getNodeTextLen(ctx, sib) == 0) {
+                const nxt = getPropCStr(ctx, sib, "nextSibling");
+                JS_FreeValue(ctx, sib);
+                sib = nxt;
+                continue;
+            }
+            if (nt == 1 && delIsInvisibleElem(ctx, sib, alloc)) {
+                const nxt = getPropCStr(ctx, sib, "nextSibling");
+                JS_FreeValue(ctx, sib);
+                sib = nxt;
+                continue;
+            }
+            out_parent.* = up;
+            JS_FreeValue(ctx, cur);
+            return sib;
+        }
+        JS_FreeValue(ctx, sib);
+        JS_FreeValue(ctx, cur);
+        cur = up;
+    }
+    JS_FreeValue(ctx, cur);
+    out_parent.* = jsNull();
+    return jsNull();
+}
+
+fn delHasInlineBeforeIdx(ctx: *JSContext, parent: JSValue, idx: i32, alloc: std.mem.Allocator): bool {
+    let i: i32 = idx - 1;
+    let guard: usize = 0;
+    while (i >= 0 && guard < 128) : (guard += 1) {
+        const ch = delGetChildAt(ctx, parent, i);
+        i -= 1;
+        if (!jsIsObj(ch)) {
+            JS_FreeValue(ctx, ch);
+            continue;
+        }
+        const nt = getPropInt(ctx, ch, "nodeType", 0);
+        if (nt == 3) {
+            const tlen = getNodeTextLen(ctx, ch);
+            JS_FreeValue(ctx, ch);
+            if (tlen > 0) return true;
+            continue;
+        }
+        if (nt == 1) {
+            if (delIsInvisibleElem(ctx, ch, alloc)) {
+                JS_FreeValue(ctx, ch);
+                continue;
+            }
+            const is_blk = isBlockNodeForEditing(ctx, ch);
+            JS_FreeValue(ctx, ch);
+            return !is_blk;
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return false;
+}
+
+fn delMergeNextIntoBlock(ctx: *JSContext, range: JSValue, start_block: JSValue, next_sib: JSValue, up_parent: JSValue, host: JSValue, alloc: std.mem.Allocator): bool {
+    if (!jsIsObj(next_sib)) return false;
+    if (delIsTableBoundaryElem(ctx, next_sib, alloc)) return true;
+    if (delIsBrNode(ctx, next_sib, alloc)) {
+        delRemoveChild(ctx, up_parent, next_sib);
+        return true;
+    }
+    if (getPropInt(ctx, next_sib, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, next_sib)) {
+        if (isNodeEditable(ctx, next_sib)) {
+            const inner_next = delDeepestFirstBlock(ctx, next_sib, alloc);
+            delMergeBlocks(ctx, range, start_block, inner_next, host, alloc);
+            JS_FreeValue(ctx, inner_next);
+        }
+        return true;
+    }
+    delMergeInlineRunIntoBlock(ctx, range, start_block, next_sib, up_parent, alloc);
+    return true;
 }
 
 fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, is_forward: bool, default_sep: []const u8): bool {
@@ -11538,7 +12116,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
     }
 
     if (getPropInt(ctx, sc, "nodeType", 0) == 3) {
-        if (delDeleteTextCodepoint(ctx, range, sc, so, is_forward, host, alloc)) {
+        if (delDeleteTextCodepoint(ctx, doc, range, sc, so, is_forward, host, alloc)) {
             return true;
         }
     }
@@ -11569,7 +12147,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                 if (getPropInt(ctx, prev, "nodeType", 0) == 3) {
                     const plen = getNodeTextLen(ctx, prev);
                     if (plen > 0) {
-                        const ok = delDeleteTextCodepoint(ctx, range, prev, plen, false, host, alloc);
+                        const ok = delDeleteTextCodepoint(ctx, doc, range, prev, plen, false, host, alloc);
                         JS_FreeValue(ctx, prev);
                         if (ok) {
                             JS_FreeValue(ctx, cur_parent);
@@ -11594,6 +12172,10 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                         cur_idx -= 1;
                         continue;
                     }
+                    if (delIsTableBoundaryElem(ctx, prev, alloc)) {
+                        JS_FreeValue(ctx, prev);
+                        break;
+                    }
                     if (!isNodeEditable(ctx, prev)) {
                         delRemoveChild(ctx, cur_parent, prev);
                         JS_FreeValue(ctx, prev);
@@ -11616,13 +12198,19 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                         cur_idx -= 1;
                         continue;
                     }
-                    if (!isBlockNodeForEditing(ctx, prev)) {
-                        JS_FreeValue(ctx, cur_parent);
-                        cur_parent = prev;
-                        cur_idx = pcount;
-                        continue;
+                    if (isBlockNodeForEditing(ctx, prev)) {
+                        const at_cur = delGetChildAt(ctx, cur_parent, cur_idx);
+                        if (jsIsObj(at_cur) && !(getPropInt(ctx, at_cur, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, at_cur))) {
+                            const dst_blk = delDeepestLastBlock(ctx, prev, alloc);
+                            delMergeInlineRunIntoBlock(ctx, range, dst_blk, at_cur, cur_parent, alloc);
+                            JS_FreeValue(ctx, dst_blk);
+                            JS_FreeValue(ctx, at_cur);
+                            JS_FreeValue(ctx, prev);
+                            JS_FreeValue(ctx, cur_parent);
+                            return true;
+                        }
+                        JS_FreeValue(ctx, at_cur);
                     }
-                    // prev is a non-empty block node: descend to its end
                     JS_FreeValue(ctx, cur_parent);
                     cur_parent = prev;
                     cur_idx = pcount;
@@ -11633,7 +12221,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                 continue;
             } else {
                 // cur_idx == 0
-                if (jsIsObj(host) && jsStrictEq(cur_parent, host)) {
+                if ((jsIsObj(host) && jsStrictEq(cur_parent, host)) || delIsTableBoundaryElem(ctx, cur_parent, alloc)) {
                     break;
                 }
                 const up_parent = getPropCStr(ctx, cur_parent, "parentNode");
@@ -11648,37 +12236,69 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                     cur_idx = pidx;
                     continue;
                 }
-                // cur_parent is a block at offset 0: check previous sibling to merge or delete <br>
-                const prev_sib = getPropCStr(ctx, cur_parent, "previousSibling");
-                if (jsIsObj(prev_sib)) {
-                    if (delIsBrNode(ctx, prev_sib, alloc)) {
-                        delRemoveChild(ctx, up_parent, prev_sib);
+                // cur_parent is a block at offset 0: climb to find previous sibling to merge
+                const src_block = unsafe { JS_DupValue(ctx, cur_parent) };
+                let climb = unsafe { JS_DupValue(ctx, cur_parent) };
+                let cparent = up_parent;
+                let cguard: usize = 0;
+                let handled = false;
+                while (jsIsObj(climb) && jsIsObj(cparent) && cguard < 32) : (cguard += 1) {
+                    const prev_sib = getPropCStr(ctx, climb, "previousSibling");
+                    if (jsIsObj(prev_sib)) {
+                        if (delIsTableBoundaryElem(ctx, prev_sib, alloc)) {
+                            JS_FreeValue(ctx, prev_sib);
+                            handled = true;
+                            break;
+                        }
+                        if (delIsBrNode(ctx, prev_sib, alloc)) {
+                            const before_br = getPropCStr(ctx, prev_sib, "previousSibling");
+                            const br_after_inline = jsIsObj(before_br) &&
+                                !delIsBrNode(ctx, before_br, alloc) &&
+                                !(getPropInt(ctx, before_br, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, before_br));
+                            JS_FreeValue(ctx, before_br);
+                            delRemoveChild(ctx, cparent, prev_sib);
+                            JS_FreeValue(ctx, prev_sib);
+                            if (br_after_inline) {
+                                delUnwrapBlockBefore(ctx, range, cparent, climb, src_block, host, alloc);
+                            }
+                            handled = true;
+                            break;
+                        }
+                        if (getPropInt(ctx, prev_sib, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, prev_sib) && isNodeEditable(ctx, prev_sib)) {
+                            const dst_blk = delDeepestLastBlock(ctx, prev_sib, alloc);
+                            delMergeBlocks(ctx, range, dst_blk, src_block, host, alloc);
+                            JS_FreeValue(ctx, dst_blk);
+                            JS_FreeValue(ctx, prev_sib);
+                            handled = true;
+                            break;
+                        }
+                        if (!isNodeEditable(ctx, prev_sib)) {
+                            delRemoveChild(ctx, cparent, prev_sib);
+                            JS_FreeValue(ctx, prev_sib);
+                            handled = true;
+                            break;
+                        }
+                        // prev_sib is editable inline content: unwrap src_block into cparent before climb
+                        delUnwrapBlockBefore(ctx, range, cparent, climb, src_block, host, alloc);
                         JS_FreeValue(ctx, prev_sib);
-                        JS_FreeValue(ctx, up_parent);
-                        JS_FreeValue(ctx, cur_parent);
-                        return true;
+                        handled = true;
+                        break;
                     }
-                    if (isBlockNodeForEditing(ctx, prev_sib) && isNodeEditable(ctx, prev_sib)) {
-                        delMergeBlocks(ctx, range, prev_sib, cur_parent, alloc);
-                        JS_FreeValue(ctx, prev_sib);
-                        JS_FreeValue(ctx, up_parent);
-                        JS_FreeValue(ctx, cur_parent);
-                        return true;
+                    JS_FreeValue(ctx, prev_sib);
+                    if ((jsIsObj(host) && jsStrictEq(cparent, host)) || delIsTableBoundaryElem(ctx, cparent, alloc)) {
+                        break;
                     }
-                    if (!isNodeEditable(ctx, prev_sib)) {
-                        delRemoveChild(ctx, up_parent, prev_sib);
-                        JS_FreeValue(ctx, prev_sib);
-                        JS_FreeValue(ctx, up_parent);
-                        JS_FreeValue(ctx, cur_parent);
-                        return true;
-                    }
+                    const next_up = getPropCStr(ctx, cparent, "parentNode");
+                    JS_FreeValue(ctx, climb);
+                    climb = cparent;
+                    cparent = next_up;
                 }
-                JS_FreeValue(ctx, prev_sib);
-                const pidx2 = delGetIndexInParent(ctx, cur_parent, up_parent);
+                JS_FreeValue(ctx, climb);
+                JS_FreeValue(ctx, cparent);
+                JS_FreeValue(ctx, src_block);
                 JS_FreeValue(ctx, cur_parent);
-                cur_parent = up_parent;
-                cur_idx = pidx2;
-                continue;
+                if (handled) return true;
+                return true;
             }
         } else {
             // is_forward
@@ -11692,7 +12312,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                 if (getPropInt(ctx, nxt, "nodeType", 0) == 3) {
                     const nlen = getNodeTextLen(ctx, nxt);
                     if (nlen > 0) {
-                        const ok = delDeleteTextCodepoint(ctx, range, nxt, 0, true, host, alloc);
+                        const ok = delDeleteTextCodepoint(ctx, doc, range, nxt, 0, true, host, alloc);
                         JS_FreeValue(ctx, nxt);
                         if (ok) {
                             JS_FreeValue(ctx, cur_parent);
@@ -11715,10 +12335,115 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                         JS_FreeValue(ctx, nxt);
                         continue;
                     }
+                    if (delIsTableBoundaryElem(ctx, nxt, alloc)) {
+                        JS_FreeValue(ctx, nxt);
+                        break;
+                    }
                     if (!isNodeEditable(ctx, nxt)) {
                         delRemoveChild(ctx, cur_parent, nxt);
                         JS_FreeValue(ctx, nxt);
                         setRangeEndpoints(ctx, range, cur_parent, cur_idx, cur_parent, cur_idx);
+                        JS_FreeValue(ctx, cur_parent);
+                        return true;
+                    }
+                    if (delIsInlinePlaceholderBr(ctx, nxt, alloc)) {
+                        // Check whether nxt is a collapsed trailing <br> (or <span><br></span>) before a block boundary
+                        let has_visible_after = false;
+                        let block_after = jsNull();
+                        let block_after_parent = jsNull();
+                        let walk_node = unsafe { JS_DupValue(ctx, nxt) };
+                        let enc_block = jsNull();
+                        let wguard: usize = 0;
+                        while (jsIsObj(walk_node) && wguard < 32) : (wguard += 1) {
+                            let s = getPropCStr(ctx, walk_node, "nextSibling");
+                            let sguard: usize = 0;
+                            while (jsIsObj(s) && sguard < 128) : (sguard += 1) {
+                                const snt = getPropInt(ctx, s, "nodeType", 0);
+                                if (snt == 3 && getNodeTextLen(ctx, s) == 0) {
+                                    const sn = getPropCStr(ctx, s, "nextSibling");
+                                    JS_FreeValue(ctx, s);
+                                    s = sn;
+                                    continue;
+                                }
+                                if (snt == 1 && delIsInvisibleElem(ctx, s, alloc)) {
+                                    const sn = getPropCStr(ctx, s, "nextSibling");
+                                    JS_FreeValue(ctx, s);
+                                    s = sn;
+                                    continue;
+                                }
+                                if (snt == 1 && isBlockNodeForEditing(ctx, s)) {
+                                    block_after = s;
+                                    block_after_parent = getPropCStr(ctx, walk_node, "parentNode");
+                                    s = jsNull();
+                                    break;
+                                }
+                                has_visible_after = true;
+                                JS_FreeValue(ctx, s);
+                                s = jsNull();
+                                break;
+                            }
+                            JS_FreeValue(ctx, s);
+                            if (has_visible_after || jsIsObj(block_after)) break;
+                            const wp = getPropCStr(ctx, walk_node, "parentNode");
+                            JS_FreeValue(ctx, walk_node);
+                            walk_node = wp;
+                            if (!jsIsObj(walk_node)) break;
+                            if ((jsIsObj(host) && jsStrictEq(walk_node, host)) || isBlockNodeForEditing(ctx, walk_node)) {
+                                enc_block = unsafe { JS_DupValue(ctx, walk_node) };
+                                break;
+                            }
+                        }
+                        JS_FreeValue(ctx, walk_node);
+
+                        if (has_visible_after) {
+                            // Real visible <br> with more inline content after it: just delete it
+                            JS_FreeValue(ctx, block_after);
+                            JS_FreeValue(ctx, block_after_parent);
+                            JS_FreeValue(ctx, enc_block);
+                            delRemoveChild(ctx, cur_parent, nxt);
+                            JS_FreeValue(ctx, nxt);
+                            setRangeEndpoints(ctx, range, cur_parent, cur_idx, cur_parent, cur_idx);
+                            delPruneEmptyInlineAncestors(ctx, range, cur_parent, host);
+                            JS_FreeValue(ctx, cur_parent);
+                            return true;
+                        }
+                        if (jsIsObj(block_after)) {
+                            // Collapsed trailing <br> immediately before a sibling block (e.g. foo[]<br><p>bar</p>)
+                            delRemoveChild(ctx, cur_parent, nxt);
+                            JS_FreeValue(ctx, nxt);
+                            delPruneEmptyInlineAncestors(ctx, range, cur_parent, host);
+                            if (!delIsTableBoundaryElem(ctx, block_after, alloc) && isNodeEditable(ctx, block_after)) {
+                                const inner_next = delDeepestFirstBlock(ctx, block_after, alloc);
+                                delUnwrapBlockBefore(ctx, range, block_after_parent, block_after, inner_next, host, alloc);
+                                JS_FreeValue(ctx, inner_next);
+                            }
+                            JS_FreeValue(ctx, block_after);
+                            JS_FreeValue(ctx, block_after_parent);
+                            JS_FreeValue(ctx, enc_block);
+                            JS_FreeValue(ctx, cur_parent);
+                            return true;
+                        }
+                        // Collapsed trailing <br> at the end of enc_block (or host)
+                        if (jsIsObj(enc_block) && !(jsIsObj(host) && jsStrictEq(enc_block, host)) && !delIsTableBoundaryElem(ctx, enc_block, alloc)) {
+                            let up_p = jsNull();
+                            const after_sib = delFindNextSiblingClimbing(ctx, enc_block, host, alloc, *up_p);
+                            if (jsIsObj(after_sib) && !delIsTableBoundaryElem(ctx, after_sib, alloc)) {
+                                delRemoveChild(ctx, cur_parent, nxt);
+                                JS_FreeValue(ctx, nxt);
+                                delPruneEmptyInlineAncestors(ctx, range, cur_parent, host);
+                                * = delMergeNextIntoBlock(ctx, range, enc_block, after_sib, up_p, host, alloc);
+                                JS_FreeValue(ctx, after_sib);
+                                JS_FreeValue(ctx, up_p);
+                                JS_FreeValue(ctx, enc_block);
+                                JS_FreeValue(ctx, cur_parent);
+                                return true;
+                            }
+                            JS_FreeValue(ctx, after_sib);
+                            JS_FreeValue(ctx, up_p);
+                        }
+                        // No mergeable next line (e.g. end of <td> or end of host): keep placeholder <br>
+                        JS_FreeValue(ctx, enc_block);
+                        JS_FreeValue(ctx, nxt);
                         JS_FreeValue(ctx, cur_parent);
                         return true;
                     }
@@ -11729,6 +12454,16 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                         delPruneEmptyInlineAncestors(ctx, range, cur_parent, host);
                         JS_FreeValue(ctx, cur_parent);
                         return true;
+                    }
+                    if (isBlockNodeForEditing(ctx, nxt)) {
+                        if (delHasInlineBeforeIdx(ctx, cur_parent, cur_idx, alloc)) {
+                            const inner_next = delDeepestFirstBlock(ctx, nxt, alloc);
+                            delUnwrapBlockBefore(ctx, range, cur_parent, nxt, inner_next, host, alloc);
+                            JS_FreeValue(ctx, inner_next);
+                            JS_FreeValue(ctx, nxt);
+                            JS_FreeValue(ctx, cur_parent);
+                            return true;
+                        }
                     }
                     const ncount = delGetChildCount(ctx, nxt);
                     if (ncount == 0) {
@@ -11746,7 +12481,7 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                 continue;
             } else {
                 // cur_idx >= cnt
-                if (jsIsObj(host) && jsStrictEq(cur_parent, host)) {
+                if ((jsIsObj(host) && jsStrictEq(cur_parent, host)) || delIsTableBoundaryElem(ctx, cur_parent, alloc)) {
                     break;
                 }
                 const up_parent = getPropCStr(ctx, cur_parent, "parentNode");
@@ -11755,24 +12490,20 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                     break;
                 }
                 if (isBlockNodeForEditing(ctx, cur_parent)) {
-                    const next_sib = getPropCStr(ctx, cur_parent, "nextSibling");
+                    let found_parent = jsNull();
+                    const next_sib = delFindNextSiblingClimbing(ctx, cur_parent, host, alloc, *found_parent);
                     if (jsIsObj(next_sib)) {
-                        if (delIsBrNode(ctx, next_sib, alloc)) {
-                            delRemoveChild(ctx, up_parent, next_sib);
-                            JS_FreeValue(ctx, next_sib);
-                            JS_FreeValue(ctx, up_parent);
-                            JS_FreeValue(ctx, cur_parent);
-                            return true;
-                        }
-                        if (isBlockNodeForEditing(ctx, next_sib) && isNodeEditable(ctx, next_sib)) {
-                            delMergeBlocks(ctx, range, cur_parent, next_sib, alloc);
-                            JS_FreeValue(ctx, next_sib);
-                            JS_FreeValue(ctx, up_parent);
-                            JS_FreeValue(ctx, cur_parent);
-                            return true;
-                        }
+                        * = delMergeNextIntoBlock(ctx, range, cur_parent, next_sib, found_parent, host, alloc);
+                        JS_FreeValue(ctx, next_sib);
+                        JS_FreeValue(ctx, found_parent);
+                        JS_FreeValue(ctx, up_parent);
+                        JS_FreeValue(ctx, cur_parent);
+                        return true;
                     }
                     JS_FreeValue(ctx, next_sib);
+                    JS_FreeValue(ctx, found_parent);
+                    JS_FreeValue(ctx, up_parent);
+                    break;
                 }
                 const pidx = delGetIndexInParent(ctx, cur_parent, up_parent);
                 JS_FreeValue(ctx, cur_parent);
@@ -13386,7 +14117,7 @@ fn performInsertImage(ctx: *JSContext, doc: JSValue, range: JSValue, src_s: []co
             }
             const eb_parent = getPropCStr(ctx, end_blk, "parentNode");
             defer JS_FreeValue(ctx, eb_parent);
-            delMergeBlocks(ctx, range, start_blk, end_blk, alloc);
+            delMergeBlocks(ctx, range, start_blk, end_blk, host0, alloc);
             if (jsIsObj(eb_parent) && !jsStrictEq(eb_parent, host0)) {
                 imgPruneEmptyAncestorsUpTo(ctx, eb_parent, host0);
             }
@@ -14367,7 +15098,7 @@ fn performInsertLineBreak(ctx: *JSContext, doc: JSValue, range: JSValue, st: JSV
                 listIsInSubtree(ctx, host0, start_blk) && listIsInSubtree(ctx, host0, end_blk) &&
                 lbIsMergeableBlock(ctx, start_blk, alloc) && lbIsMergeableBlock(ctx, end_blk, alloc))
             {
-                delMergeBlocks(ctx, range, start_blk, end_blk, alloc);
+                delMergeBlocks(ctx, range, start_blk, end_blk, host0, alloc);
             }
 
             // Clean up empty text node at range start

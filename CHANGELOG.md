@@ -546,3 +546,8 @@
 - `src/js/dom_binding.cp`、`src/js/impl/html_innertext_slot_impl.cp`、`src/js/impl/node_core_impl.cp`：`applyShadowRootStyles` 补设 `scope_shadow_root = sr_nid` 与 `viewport_h`；按 WHATWG 规范落地 `signal_slots` 与 MutationObserver 联合微任务并拦截 `<slot name>` 变更 → **`shadow-dom/slotchange-event.html` (32/32 PASS)**、`MouseEvent-prototype-offsetX-offsetY` (1/3→2/3)，全量 100 `shadow-dom` + 20 `MutationObserver` 基线 0 回归（`slotchange.html` 保持 17/17）。
 - `src/js/impl/editing_modelcontext_impl.cp`：1 球绝杀 `insertparagraph?1-1000`（`<pre>` 尾 `\n` 不多插 `<br>`，**1000/1000 PASS**）；完整实现 `performInsertImage`（**`insertimage.html` 811→962/962 PASS**）；`delete`/`forwarddelete` 跳过不可见元素（`forwarddelete?1-1000` 926→952/1000），0 回归。
 - `test/stats.db` / `test/stats.md`：更新至 **`10,800 / 11,795 = 91.56%`**（`FAIL = 995`，`subtests PASS = 1,654,524`）。
+
+## Phase 1831 (2026-12-18) — 91.60%! `forwarddelete?1-1000` 1000/1000 + `selection/` +3 PASS (`71/84`) (+4 PASS, +94 subtests, 0 reg -> 10,804/11,795 = 91.60%, FAIL = 991)
+- `src/js/impl/editing_modelcontext_impl.cp`：4 大根因聚类修复 `forwarddelete` / `delete`（Unicode 组合标记整簇删除、表格边界与占位 `<br>`、块/内联双向合并与嵌套下钻、删除后空白与 NBSP 规范化）→ **`forwarddelete?1-1000` (952→1000/1000 PASS)**、`delete?1-1000` (958→**986/1000**, +28 仅差 14 项)，0 回归。
+- `src/js/impl/selection_impl.cp`：`Selection.toString()` 非 `pre` 空白折叠与块边界换行；`qjs_sel_on_node_removed` 对移除 Shadow Host 清空 Legacy Selection Range → **`selection/script-and-style-elements.html` (1/1 PASS)**、**`selection/selection-range-in-shadow-after-the-shadow-removed.tentative.html` (8/8 PASS)**、**`selection/fire-selectionchange-event-on-deleting-single-character-inside-inline-element.html` (3/3 PASS)**，0 回归。
+- `test/stats.db` / `test/stats.md`：更新至 **`10,804 / 11,795 = 91.60%`**（`FAIL = 991`，`subtests PASS = 1,654,618`）。
