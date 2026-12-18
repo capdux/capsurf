@@ -729,3 +729,9 @@
 - `src/js/impl/messaging_impl.cp`:
   - Added symmetric `BroadcastChannel` cross-context encoding/decoding for `NaN`/`Infinity`/`-0`/`ArrayBuffer`/`Date`/`RegExp`.
 - Verified `css/css-typed-om/stylevalue-objects/parseAll-invalid.html` **6/6 PASS**.
+
+## Phase 1861 (2026-12-18) — **93.1% (`10,980 / 11,795`, `FAIL = 815`, `+2 PASS`, `+217 subtests`, 0 reg)**
+- `src/layout/taffy_driver.cp`:
+  - Fixed double-swap of `style.grid_column`/`grid_row` in `parent_grid_is_vert`, fixed `vertical-lr`/`vertical-rl` `align-self: baseline` + orthogonal synthetic baseline in `td_applyGridBaselineAlignment`, and fixed `td_liftBaselineItemToOwnerGrid` axis mapping (`grid-self-baseline-vertical-lr-002.html`, `004.html` **PASS**).
+- `src/js/impl/url_impl.cp`:
+  - Added UTS #46 Latin/Greek/Cyrillic case folding, ignored codepoints (`U+034F`, `U+180E`, `U+2060..2064`, `U+206A..206F`, variation selectors), NFC diacritics (`≠`/`≮`/`≯`, Greek tonos), IDNA disallowed codepoints, and post-IDNA forbidden char check (`url/toascii.window.html` `460→631/784` `+171`, `url/IdnaTestV2.any.html` `1587→1630/2671` `+43`).

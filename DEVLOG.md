@@ -598,3 +598,10 @@
   - `src/js/impl/messaging_impl.cp`：补全 `BroadcastChannel` 跨上下文 `Date`/`RegExp`/`ArrayBuffer`/特殊数值编解码对称性。
   - 同步实测入库 `css/css-typed-om/stylevalue-objects/parseAll-invalid.html` **6/6 PASS**。
 - **验证**：`10,978 / 11,795 = 93.1%`（`FAIL = 817`，Subtests PASS `1,650,993`）。
+
+### Phase 1861 (2026-12-18)
+- **目标**：推进 `taffy_driver.cp` 垂直网格基线对齐与 `url_impl.cp` UTS #46 / IDNA 全量映射。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：修复 `parent_grid_is_vert` 双重轴互换与 `vertical-lr`/`vertical-rl` 合成基线分组（`grid-self-baseline-vertical-lr-002/004` **PASS**）。
+  - `src/js/impl/url_impl.cp`：补齐 UTS #46 大小写折叠、忽略码点、NFC 组合与 IDNA 禁用字符表（`toascii.window.html` `+171`、`IdnaTestV2.any.html` `+43` subtests）。
+- **验证**：9/9 冒烟 0 回归；总计 **`+2 PASS, +217 subtests -> 10,980 / 11,795 = 93.1%`（`FAIL = 815`，Subtests PASS `1,651,210`）**。

@@ -575,6 +575,27 @@ fn percentDecodeBytes(alloc: std.mem.Allocator, input: []const u8): []u8 {
     return listToOwned(alloc, &out);
 }
 
+fn uts46MapCodePoint(cp: u32): u32 {
+    if (cp >= 0x00C0 && cp <= 0x00D6) return cp + 0x20;
+    if (cp >= 0x00D8 && cp <= 0x00DE) return cp + 0x20;
+    if (cp == 0x1E9E) return 0x00DF;
+    if (cp >= 0x0100 && cp <= 0x012E && (cp & 1) == 0) return cp + 1;
+    if (cp >= 0x0132 && cp <= 0x0136 && (cp & 1) == 0) return cp + 1;
+    if (cp >= 0x0139 && cp <= 0x0147 && (cp & 1) == 1) return cp + 1;
+    if (cp >= 0x014A && cp <= 0x0176 && (cp & 1) == 0) return cp + 1;
+    if (cp == 0x0178) return 0x00FF;
+    if (cp >= 0x0179 && cp <= 0x017D && (cp & 1) == 1) return cp + 1;
+    if (cp == 0x0386) return 0x03AC;
+    if (cp >= 0x0388 && cp <= 0x038A) return cp + 0x25;
+    if (cp == 0x038C) return 0x03CC;
+    if (cp >= 0x038E && cp <= 0x038F) return cp + 0x3F;
+    if (cp >= 0x0391 && cp <= 0x03A1) return cp + 0x20;
+    if (cp >= 0x03A3 && cp <= 0x03AB) return cp + 0x20;
+    if (cp >= 0x0400 && cp <= 0x040F) return cp + 0x50;
+    if (cp >= 0x0410 && cp <= 0x042F) return cp + 0x20;
+    return 0;
+}
+
 fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
     let out = std.ArrayListUnmanaged(u8).empty;
     let i: usize = 0;
@@ -600,10 +621,15 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             i += 1;
             continue;
         };
-        if (cp == 0x00AD || cp == 0x200B || cp == 0x2060 || cp == 0xFEFF) {
+        if (cp == 0x00AD || cp == 0x034F || cp == 0x180E || cp == 0x200B ||
+            (cp >= 0x2060 && cp <= 0x2064) || (cp >= 0x206A && cp <= 0x206F) ||
+            (cp >= 0xFE00 && cp <= 0xFE0F) || cp == 0xFEFF ||
+            (cp >= 0xE0100 && cp <= 0xE01EF)) {
             // UTS46 ignored code points
         } else if (cp == 0x3002 || cp == 0xFF0E || cp == 0xFF61) {
             out.append(alloc, '.') catch {};
+        } else if (cp == 0x0130) {
+            out.appendSlice(alloc, "i\xCC\x87") catch {};
         } else if (cp >= 0xFF01 && cp <= 0xFF5E) {
             const ascii_ch = @as(u8, @intCast(cp - 0xFEE0));
             out.append(alloc, std.ascii.toLower(ascii_ch)) catch {};
@@ -611,6 +637,43 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
             out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D400)))) catch {};
         } else if (cp >= 0x1D41A && cp <= 0x1D433) {
             out.append(alloc, @as(u8, @intCast('a' + (cp - 0x1D41A)))) catch {};
+        } else if (cp == 0x0338 && out.items.len > 0) {
+            const prev = out.items[out.items.len - 1];
+            let composed: u32 = 0;
+            if (prev == '=') composed = 0x2260
+            else if (prev == '<') composed = 0x226E
+            else if (prev == '>') composed = 0x226F;
+            if (composed != 0) {
+                * = out.pop();
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
+                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+            } else {
+                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            }
+        } else if (cp == 0x0301 && out.items.len >= 2 && (out.items[out.items.len - 2] == 0xCE || out.items[out.items.len - 2] == 0xCF)) {
+            const b0 = out.items[out.items.len - 2];
+            const b1 = out.items[out.items.len - 1];
+            let composed: u32 = 0;
+            if (b0 == 0xCE) {
+                if (b1 == 0xB1) composed = 0x03AC
+                else if (b1 == 0xB5) composed = 0x03AD
+                else if (b1 == 0xB7) composed = 0x03AE
+                else if (b1 == 0xB9) composed = 0x03AF
+                else if (b1 == 0xBF) composed = 0x03CC;
+            } else if (b0 == 0xCF) {
+                if (b1 == 0x85) composed = 0x03CD
+                else if (b1 == 0x89) composed = 0x03CE;
+            }
+            if (composed != 0) {
+                * = out.pop();
+                * = out.pop();
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(@as(u21, @intCast(composed)), &ubuf) catch 0;
+                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+            } else {
+                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            }
         } else if (cp >= 0x0300 && cp <= 0x0327 && out.items.len > 0) {
             const prev = out.items[out.items.len - 1];
             let composed: u32 = 0;
@@ -659,7 +722,14 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
                 out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
             }
         } else {
-            out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            const mapped_cp = uts46MapCodePoint(cp as u32);
+            if (mapped_cp != 0) {
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(@as(u21, @intCast(mapped_cp)), &ubuf) catch 0;
+                if (ulen > 0) out.appendSlice(alloc, ubuf[0..ulen]) catch {};
+            } else {
+                out.appendSlice(alloc, input[i .. i + seq_len]) catch {};
+            }
         }
         i += seq_len;
     }
@@ -674,13 +744,16 @@ fn punycodeDecodeDigit(ch: u8): i32 {
 }
 
 fn isDisallowedIdnaCp(cp: u32): bool {
-    if (cp <= 0x20 || cp == 0x7F || cp == 0xA0) return true;
-    if (cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200D) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000 || cp == 0xFFFD) return true;
-    if ((cp >= 0x2488 && cp <= 0x249B) || (cp >= 0x1F100 && cp <= 0x1F10A)) return true;
+    if (cp <= 0x20 || cp == 0x7F || (cp >= 0x80 && cp <= 0xA0)) return true;
+    if (cp == 0x0378 || cp == 0x05BE || cp == 0x06DD || cp == 0x1680) return true;
+    if ((cp >= 0x2000 && cp <= 0x200D) || (cp >= 0x2025 && cp <= 0x202F) || cp == 0x205F) return true;
+    if ((cp >= 0x2066 && cp <= 0x2069) || cp == 0x2A74 || cp == 0x3000) return true;
+    if ((cp >= 0x2488 && cp <= 0x249B) || (cp >= 0x2FF0 && cp <= 0x2FFB) || (cp >= 0x1F100 && cp <= 0x1F10A)) return true;
     if (cp >= 0xD800 && cp <= 0xDFFF) return true;
     if (cp > 0x10FFFF) return true;
     if (cp >= 0xFDD0 && cp <= 0xFDEF) return true;
-    if ((cp & 0xFFFF) >= 0xFFFE) return true;
+    if ((cp >= 0xFFF9 && cp <= 0xFFFD) || (cp & 0xFFFF) >= 0xFFFE) return true;
+    if (cp == 0xE0001 || (cp >= 0xE0020 && cp <= 0xE007F)) return true;
     if (cp < 0x80) {
         const ch = @as(u8, @intCast(cp));
         if (ch == '#' || ch == '%' || ch == '/' || ch == ':' || ch == '<' || ch == '>' ||
@@ -1206,11 +1279,6 @@ fn parseHostPortMode(alloc: std.mem.Allocator, auth_host: []const u8, is_special
         if (is_special) {
             const dec_host = percentDecodeBytes(alloc, raw_host);
             defer alloc.free(dec_host);
-            if (hasForbiddenDomainChar(dec_host)) {
-                freeSlice(alloc, hostname);
-                freeSlice(alloc, port);
-                return null;
-            }
             freeSlice(alloc, hostname);
             const ascii_opt = domainToAscii(alloc, dec_host);
             if (ascii_opt == null) {
