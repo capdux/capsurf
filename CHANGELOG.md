@@ -696,3 +696,13 @@
   - Added cross-Shadow-root `IndexSizeError` check in `qjs_sel_get_range_at` (`/selection/shadow-dom/tentative/Selection-getComposedRanges-range-update.html` **8/9 → 9/9 PASS**).
 - `src/css/cascade.cp`:
   - Added WHATWG Quirks Mode "The tables inherit color from body quirk" (`findQuirksBodyElement`, 0 regressions on `001/004/005`).
+
+## Phase 1857 (2026-12-18) — **93.03% (`10,973 / 11,795`, `FAIL = 822`, `+4 PASS`, `+9 subtests`, 0 reg)**
+- `src/layout/taffy_driver.cp`:
+  - Ignored explicit `width`/`height`/`min-size`/`max-size`/`aspect-ratio` on non-replaced in-flow `display: inline` elements (`td_buildTaffySubtree`), fixing `shadow-dom/offsetTop-offsetLeft-across-shadow-boundaries.html` (**1/3 → 3/3 PASS**).
+- `src/js/impl/fetch_core_impl.cp`:
+  - Short-circuited `essence.len == 0` in `fcShouldOrbBlock` to `return is_nosniff;` before status checks, fixing `fetch/orb/tentative/unknown-mime-type.sub.any.html` (**6/7 → 7/7 PASS**).
+- `src/js/impl/window_tail_globals_impl.cp`:
+  - Propagated `new.target.prototype` for `iframe.contentWindow.DOMParser`, returned `false` on non-active `Document.fullscreenEnabled`, added `JS_IsProxy` + cross-realm `isInvalidDomThis` checks, and isolated per-iframe `EventTarget`/`Window`/`WindowProperties` (`constructors.html` **13/15 → 15/15 PASS**, `setter-argument.html` **15/17 → 17/17 PASS**, `invalid-this-value-cross-realm.html` `0/3 → 2/3`).
+- `src/js/impl/cssom_cascade_impl.cp`:
+  - Extracted `walkAdoptedStyleSheets` and cascaded `ShadowRoot.adoptedStyleSheets` in `walkShadowRootsForCascade`.

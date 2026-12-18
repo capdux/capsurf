@@ -1896,21 +1896,23 @@ fn fcOrbIsValidJs(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8, h
 }
 
 fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, resp_hdrs: []const FetchHeaderEntry, body: []const u8): bool {
-    if (status_i < 200 || status_i >= 300) return true;
-    if (status_i == 206 && fcOrbIsRangeNotStartingAtZero(resp_hdrs)) return true;
-
     const ct_raw = fcFindHeader(resp_hdrs, "content-type") ?? "";
     let mime_buf: [128]u8 = undefined;
     const essence = fcOrbExtractMimeEssence(ct_raw, &mime_buf);
     const is_nosniff = fcOrbIsNosniff(resp_hdrs);
 
+    // Fetch ORB: missing/failure MIME type is only blocked when nosniff is set,
+    // regardless of response status (e.g. 404 with no Content-Type).
+    if (essence.len == 0) return is_nosniff;
+
+    if (status_i < 200 || status_i >= 300) return true;
+    if (status_i == 206 && fcOrbIsRangeNotStartingAtZero(resp_hdrs)) return true;
+
     if (is_nosniff) {
-        if (essence.len == 0) return true;
         if (fcOrbIsNeverAllowedMime(essence) || fcOrbIsBlocklistedMime(essence)) return true;
         return false;
     }
 
-    if (essence.len == 0) return false;
     if (fcOrbIsNeverAllowedMime(essence)) return true;
     if (fcOrbIsBlocklistedMime(essence)) {
         if (status_i == 206) return true;

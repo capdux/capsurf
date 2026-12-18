@@ -226,6 +226,7 @@ import {
     fn JS_NewBigInt64(ctx: *JSContext, v: i64): JSValue;
     fn JS_ToBigInt64(ctx: *JSContext, pres: *i64, val: JSValue): i32;
     fn JS_DetachArrayBuffer(ctx: *JSContext, obj: JSValue);
+    fn JS_IsProxy(val: JSValue): bool;
     fn JS_NewArrayBufferCopy(ctx: *JSContext, buf: [*]const u8!, len: usize): JSValue;
     fn JS_NewArrayBuffer(
         ctx: *JSContext,
@@ -251,6 +252,13 @@ fn JS_SetProperty(ctx: *JSContext, obj: JSValue, atom: u32, val: JSValue): i32 {
 fn wtgGetArg(argc: i32, argv: [*]const JSValue!, idx: i32): JSValue {
     if (idx < argc) return unsafe { argv[idx] };
     return jsUndefined();
+}
+
+@c fn wtgIsProxyFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = ctx;
+    * = this_val;
+    if (argc > 0 && JS_IsProxy(unsafe { argv[0] })) return jsBool(true);
+    return jsBool(false);
 }
 
 fn wtgIsObj(v: JSValue): bool {
@@ -8191,6 +8199,10 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, wrapped_focus);
     JS_FreeValue(ctx, orig_focus);
 
+    const is_proxy_fn = JS_NewCFunction2(ctx, wtgIsProxyFn, "__capsurf_isProxy", 1, JS_CFUNC_generic, 0);
+    wtgSetGlobalNonEnum(ctx, global, "__capsurf_isProxy", is_proxy_fn);
+    JS_FreeValue(ctx, is_proxy_fn);
+
     // Install [Replaceable] accessors, global receiver checks for accessors/ops,
     // WebIDL WindowProperties, resizable/growable AB checks, cross-realm DOM geometry,
     // unique accessor function objects, and immutable global prototype chain enforcement.
@@ -8291,7 +8303,16 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    }
         \\    var fsDesc = Object.getOwnPropertyDescriptor(g.Document.prototype, "fullscreenEnabled");
         \\    if (!fsDesc || (fsDesc.configurable && !fsDesc.set)) {
-        \\      var fsGet = fsDesc && typeof fsDesc.get === "function" ? fsDesc.get : function fullscreenEnabled() { return false; };
+        \\      var origFsGet = fsDesc && typeof fsDesc.get === "function" ? fsDesc.get : null;
+        \\      var fsGet = function fullscreenEnabled() {
+        \\        if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
+        \\          throw new g.TypeError("Illegal invocation");
+        \\        }
+        \\        if (this !== g.document && this._fullscreenEnabled === undefined && !this.defaultView) {
+        \\          return false;
+        \\        }
+        \\        return origFsGet ? origFsGet.call(this) : false;
+        \\      };
         \\      var fsSet = function fullscreenEnabled(v) { return undefined; };
         \\      try {
         \\        Object.defineProperty(g.Document.prototype, "fullscreenEnabled", {
@@ -8417,74 +8438,235 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    }
         \\  }
         \\
-        \\  // 5. WindowProperties named properties object (WebIDL 3.8.2)
+        \\  // 5. WindowProperties named properties object (WebIDL 3.8.2) & iframe realm isolation
+        \\  function createWindowPropertiesProxy(win, eventTargetProto) {
+        \\    var wpTarget = Object.create(eventTargetProto);
+        \\    Object.defineProperty(wpTarget, Symbol.toStringTag, {
+        \\      value: "WindowProperties", writable: false, enumerable: false, configurable: true
+        \\    });
+        \\    function isShadowedOnProto(prop) {
+        \\      for (var p = eventTargetProto; p; p = Object.getPrototypeOf(p)) {
+        \\        if (Object.prototype.hasOwnProperty.call(p, prop)) return true;
+        \\      }
+        \\      return false;
+        \\    }
+        \\    function resolveNamedProp(prop) {
+        \\      if (typeof prop !== "string" || prop === "" || isShadowedOnProto(prop)) return { found: false };
+        \\      var doc = win.document;
+        \\      if (!doc || typeof doc.querySelectorAll !== "function") return { found: false };
+        \\      var all = doc.querySelectorAll("*");
+        \\      for (var i = 0; i < all.length; i++) {
+        \\        var el = all[i];
+        \\        if (!el) continue;
+        \\        var tag = el.tagName;
+        \\        var isNamed = (tag === "IFRAME" || tag === "FORM" || tag === "EMBED" || tag === "IMG" || tag === "OBJECT" || tag === "APPLET") &&
+        \\          typeof el.getAttribute === "function" && el.getAttribute("name") === prop;
+        \\        if (isNamed) {
+        \\          if (tag === "IFRAME" && el.contentWindow) return { found: true, value: el.contentWindow };
+        \\          return { found: true, value: el };
+        \\        }
+        \\        var elId = el.id || (typeof el.getAttribute === "function" ? el.getAttribute("id") : "");
+        \\        if (elId === prop) {
+        \\          return { found: true, value: el };
+        \\        }
+        \\      }
+        \\      return { found: false };
+        \\    }
+        \\    var wpProxy = new Proxy(wpTarget, {
+        \\      getPrototypeOf: function() { return eventTargetProto; },
+        \\      setPrototypeOf: function(t, proto) { return proto === eventTargetProto; },
+        \\      isExtensible: function() { return true; },
+        \\      preventExtensions: function() { return false; },
+        \\      getOwnPropertyDescriptor: function(t, prop) {
+        \\        if (prop === Symbol.toStringTag) return Object.getOwnPropertyDescriptor(t, prop);
+        \\        var res = resolveNamedProp(prop);
+        \\        if (res.found) return { value: res.value, writable: true, enumerable: false, configurable: true };
+        \\        return undefined;
+        \\      },
+        \\      defineProperty: function() { return false; },
+        \\      deleteProperty: function() { return false; },
+        \\      ownKeys: function() { return [Symbol.toStringTag]; },
+        \\      has: function(t, prop) {
+        \\        if (prop === Symbol.toStringTag) return true;
+        \\        if (resolveNamedProp(prop).found) return true;
+        \\        return prop in eventTargetProto;
+        \\      },
+        \\      get: function(t, prop, receiver) {
+        \\        if (prop === Symbol.toStringTag) return "WindowProperties";
+        \\        var res = resolveNamedProp(prop);
+        \\        if (res.found) return res.value;
+        \\        return Reflect.get(eventTargetProto, prop, receiver);
+        \\      },
+        \\      set: function(t, prop, value, receiver) {
+        \\        if (receiver === wpProxy) return false;
+        \\        var res = resolveNamedProp(prop);
+        \\        if (res.found) return Reflect.defineProperty(receiver, prop, { value: value, writable: true, enumerable: true, configurable: true });
+        \\        return Reflect.set(eventTargetProto, prop, value, receiver);
+        \\      }
+        \\    });
+        \\    return wpProxy;
+        \\  }
+        \\
         \\  if (g.Window && g.Window.prototype && g.EventTarget && g.EventTarget.prototype) {
         \\    var curWinProtoParent = Object.getPrototypeOf(g.Window.prototype);
         \\    if (curWinProtoParent === g.EventTarget.prototype || (curWinProtoParent && curWinProtoParent[Symbol.toStringTag] === "WindowProperties")) {
-        \\      var wpTarget = Object.create(g.EventTarget.prototype);
-        \\      Object.defineProperty(wpTarget, Symbol.toStringTag, {
-        \\        value: "WindowProperties", writable: false, enumerable: false, configurable: true
-        \\      });
-        \\      function isShadowedOnProto(prop) {
-        \\        for (var p = g.EventTarget.prototype; p; p = Object.getPrototypeOf(p)) {
-        \\          if (Object.prototype.hasOwnProperty.call(p, prop)) return true;
-        \\        }
-        \\        return false;
-        \\      }
-        \\      function resolveNamedProp(prop) {
-        \\        if (typeof prop !== "string" || prop === "" || isShadowedOnProto(prop)) return { found: false };
-        \\        var doc = g.document;
-        \\        if (!doc || typeof doc.querySelectorAll !== "function") return { found: false };
-        \\        var all = doc.querySelectorAll("*");
-        \\        for (var i = 0; i < all.length; i++) {
-        \\          var el = all[i];
-        \\          if (!el) continue;
-        \\          var tag = el.tagName;
-        \\          var isNamed = (tag === "IFRAME" || tag === "FORM" || tag === "EMBED" || tag === "IMG" || tag === "OBJECT" || tag === "APPLET") &&
-        \\            typeof el.getAttribute === "function" && el.getAttribute("name") === prop;
-        \\          if (isNamed) {
-        \\            if (tag === "IFRAME" && el.contentWindow) return { found: true, value: el.contentWindow };
-        \\            return { found: true, value: el };
-        \\          }
-        \\          if (el.id === prop) {
-        \\            return { found: true, value: el };
-        \\          }
-        \\        }
-        \\        return { found: false };
-        \\      }
-        \\      var wp = new Proxy(wpTarget, {
-        \\        getPrototypeOf: function() { return g.EventTarget.prototype; },
-        \\        setPrototypeOf: function(t, proto) { return proto === g.EventTarget.prototype; },
-        \\        isExtensible: function() { return true; },
-        \\        preventExtensions: function() { return false; },
-        \\        getOwnPropertyDescriptor: function(t, prop) {
-        \\          if (prop === Symbol.toStringTag) return Object.getOwnPropertyDescriptor(t, prop);
-        \\          var res = resolveNamedProp(prop);
-        \\          if (res.found) return { value: res.value, writable: true, enumerable: false, configurable: true };
-        \\          return undefined;
-        \\        },
-        \\        defineProperty: function() { return false; },
-        \\        deleteProperty: function() { return false; },
-        \\        ownKeys: function() { return [Symbol.toStringTag]; },
-        \\        has: function(t, prop) {
-        \\          if (prop === Symbol.toStringTag) return true;
-        \\          if (resolveNamedProp(prop).found) return true;
-        \\          return prop in g.EventTarget.prototype;
-        \\        },
-        \\        get: function(t, prop, receiver) {
-        \\          if (prop === Symbol.toStringTag) return "WindowProperties";
-        \\          var res = resolveNamedProp(prop);
-        \\          if (res.found) return res.value;
-        \\          return Reflect.get(g.EventTarget.prototype, prop, receiver);
-        \\        },
-        \\        set: function(t, prop, value, receiver) {
-        \\          if (receiver === wp) return false;
-        \\          var res = resolveNamedProp(prop);
-        \\          if (res.found) return Reflect.defineProperty(receiver, prop, { value: value, writable: true, enumerable: true, configurable: true });
-        \\          return Reflect.set(g.EventTarget.prototype, prop, value, receiver);
-        \\        }
-        \\      });
+        \\      var wp = createWindowPropertiesProxy(g, g.EventTarget.prototype);
         \\      try { Object.setPrototypeOf(g.Window.prototype, wp); } catch (e) {}
+        \\    }
+        \\  }
+        \\
+        \\  function fixIframeWindow(win) {
+        \\    if (!win || (typeof win !== "object" && typeof win !== "function") || win.__capsurfWinFixed) return;
+        \\    try { win.__capsurfWinFixed = true; } catch (e) {}
+        \\    if (typeof win.DOMParser === "function" && !win.DOMParser.__capsurfNewTargetFixed) {
+        \\      var OrigFrameDP = win.DOMParser;
+        \\      var FixedFrameDP = function DOMParser() {
+        \\        if (!new.target) {
+        \\          throw new g.TypeError("Failed to construct 'DOMParser': Please use the 'new' operator.");
+        \\        }
+        \\        var inst = new OrigFrameDP();
+        \\        var proto = new.target.prototype;
+        \\        if (proto && (typeof proto === "object" || typeof proto === "function")) {
+        \\          Object.setPrototypeOf(inst, proto);
+        \\        } else if (typeof new.target === "function") {
+        \\          try {
+        \\            var ntProto = Object.getPrototypeOf(new.target);
+        \\            var fnCtor = ntProto && ntProto.constructor;
+        \\            if (typeof fnCtor === "function") {
+        \\              var rProto = fnCtor("return typeof DOMParser === 'function' ? DOMParser.prototype : null")();
+        \\              if (rProto && typeof rProto === "object") Object.setPrototypeOf(inst, rProto);
+        \\            }
+        \\          } catch (e) {}
+        \\        }
+        \\        return inst;
+        \\      };
+        \\      FixedFrameDP.__capsurfNewTargetFixed = true;
+        \\      FixedFrameDP.prototype = OrigFrameDP.prototype;
+        \\      try {
+        \\        Object.setPrototypeOf(FixedFrameDP, Object.getPrototypeOf(OrigFrameDP));
+        \\        win.DOMParser = FixedFrameDP;
+        \\      } catch (e) {}
+        \\    }
+        \\    if (!win.__capsurfWpIsolated && g.Window && g.Window.prototype && g.EventTarget && g.EventTarget.prototype) {
+        \\      win.__capsurfWpIsolated = true;
+        \\      try {
+        \\        win.__capsurfObjProtoSnap = new Set(Object.getOwnPropertyNames(Object.prototype));
+        \\        var winETProto = Object.create(Object.prototype);
+        \\        var etKeys = Object.getOwnPropertyNames(g.EventTarget.prototype);
+        \\        for (var ei = 0; ei < etKeys.length; ei++) {
+        \\          var ek = etKeys[ei];
+        \\          if (ek === "constructor") continue;
+        \\          var ed = Object.getOwnPropertyDescriptor(g.EventTarget.prototype, ek);
+        \\          if (ed) Object.defineProperty(winETProto, ek, ed);
+        \\        }
+        \\        var winET = function EventTarget() {
+        \\          return Reflect.construct(g.EventTarget, arguments, new.target || winET);
+        \\        };
+        \\        Object.defineProperty(winETProto, "constructor", { value: winET, writable: true, enumerable: false, configurable: true });
+        \\        winET.prototype = winETProto;
+        \\        Object.setPrototypeOf(winET, Object.getPrototypeOf(g.EventTarget));
+        \\        var winWp = createWindowPropertiesProxy(win, winETProto);
+        \\        var winWinProto = Object.create(winWp);
+        \\        var winWin = function Window() {
+        \\          throw new g.TypeError("Illegal constructor");
+        \\        };
+        \\        Object.defineProperty(winWinProto, "constructor", { value: winWin, writable: true, enumerable: false, configurable: true });
+        \\        winWin.prototype = winWinProto;
+        \\        Object.setPrototypeOf(winWin, Object.getPrototypeOf(g.Window));
+        \\        win.EventTarget = winET;
+        \\        win.Window = winWin;
+        \\      } catch (e) {}
+        \\    }
+        \\  }
+        \\
+        \\  var storedDecorate = g.__capsurf_decorateIframeWindow;
+        \\  try {
+        \\    Object.defineProperty(g, "__capsurf_decorateIframeWindow", {
+        \\      configurable: true,
+        \\      get: function() { return storedDecorate; },
+        \\      set: function(fn) {
+        \\        if (typeof fn === "function" && !fn.__capsurfWrapped) {
+        \\          var orig = fn;
+        \\          var wrapped = function(win) {
+        \\            var res = orig.apply(this, arguments);
+        \\            fixIframeWindow(win);
+        \\            return res;
+        \\          };
+        \\          wrapped.__capsurfWrapped = true;
+        \\          storedDecorate = wrapped;
+        \\        } else {
+        \\          storedDecorate = fn;
+        \\        }
+        \\      }
+        \\    });
+        \\  } catch (e) {}
+        \\
+        \\  function cleanupIframeObjProto(iframeEl) {
+        \\    var cw = iframeEl && iframeEl._contentWindow;
+        \\    if (cw && cw.__capsurfObjProtoSnap) {
+        \\      var snap = cw.__capsurfObjProtoSnap;
+        \\      cw.__capsurfObjProtoSnap = null;
+        \\      var curKeys = Object.getOwnPropertyNames(Object.prototype);
+        \\      for (var ci = 0; ci < curKeys.length; ci++) {
+        \\        var ck = curKeys[ci];
+        \\        if (!snap.has(ck)) {
+        \\          var cd = Object.getOwnPropertyDescriptor(Object.prototype, ck);
+        \\          if (cd && cd.configurable) {
+        \\            try { delete Object.prototype[ck]; } catch (e) {}
+        \\          }
+        \\        }
+        \\      }
+        \\    }
+        \\  }
+        \\  if (g.Element && g.Element.prototype && typeof g.Element.prototype.remove === "function") {
+        \\    var origElRemove = g.Element.prototype.remove;
+        \\    Object.defineProperty(g.Element.prototype, "remove", {
+        \\      value: function remove() {
+        \\        var r = origElRemove.apply(this, arguments);
+        \\        if (this && this.tagName === "IFRAME") cleanupIframeObjProto(this);
+        \\        return r;
+        \\      },
+        \\      writable: true, enumerable: true, configurable: true
+        \\    });
+        \\  }
+        \\  if (g.Node && g.Node.prototype && typeof g.Node.prototype.appendChild === "function") {
+        \\    var origAppendChild = g.Node.prototype.appendChild;
+        \\    Object.defineProperty(g.Node.prototype, "appendChild", {
+        \\      value: function appendChild(child) {
+        \\        var r = origAppendChild.apply(this, arguments);
+        \\        if (child && child.tagName === "IFRAME" && child._contentWindow) fixIframeWindow(child._contentWindow);
+        \\        return r;
+        \\      },
+        \\      writable: true, enumerable: true, configurable: true
+        \\    });
+        \\  }
+        \\  if (g.Element && g.Element.prototype && typeof g.Element.prototype.append === "function") {
+        \\    var origElAppend = g.Element.prototype.append;
+        \\    Object.defineProperty(g.Element.prototype, "append", {
+        \\      value: function append() {
+        \\        var r = origElAppend.apply(this, arguments);
+        \\        for (var ai = 0; ai < arguments.length; ai++) {
+        \\          var a = arguments[ai];
+        \\          if (a && a.tagName === "IFRAME" && a._contentWindow) fixIframeWindow(a._contentWindow);
+        \\        }
+        \\        return r;
+        \\      },
+        \\      writable: true, enumerable: true, configurable: true
+        \\    });
+        \\  }
+        \\  if (g.HTMLIFrameElement && g.HTMLIFrameElement.prototype) {
+        \\    var cwDesc = Object.getOwnPropertyDescriptor(g.HTMLIFrameElement.prototype, "contentWindow");
+        \\    if (cwDesc && cwDesc.configurable && typeof cwDesc.get === "function") {
+        \\      var origCwGet = cwDesc.get;
+        \\      Object.defineProperty(g.HTMLIFrameElement.prototype, "contentWindow", {
+        \\        get: function contentWindow() {
+        \\          var w = origCwGet.apply(this, arguments);
+        \\          if (w) fixIframeWindow(w);
+        \\          return w;
+        \\        },
+        \\        enumerable: cwDesc.enumerable,
+        \\        configurable: true
+        \\      });
         \\    }
         \\  }
         \\
@@ -8609,7 +8791,19 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\  }
         \\
         \\  // 6. Cross-realm TypeError normalization & invalid `this` checks on DOM prototypes
-        \\  function wrapProtoRealmErrors(proto, keys) {
+        \\  var isProxyFn = typeof g.__capsurf_isProxy === "function" ? g.__capsurf_isProxy : null;
+        \\  function isInvalidDomThis(t, isEventTarget) {
+        \\    if (!t || typeof t !== "object") return true;
+        \\    if (isProxyFn && isProxyFn(t)) {
+        \\      if (isEventTarget && (t._isWindow || t === g || t === g.window || typeof t.Window === "function")) return false;
+        \\      return true;
+        \\    }
+        \\    var p = Object.getPrototypeOf(t);
+        \\    if (!p || !Object.prototype.hasOwnProperty.call(p, "constructor")) return true;
+        \\    if (Object.getOwnPropertyNames(t).length === 0) return true;
+        \\    return false;
+        \\  }
+        \\  function wrapProtoRealmErrors(proto, keys, isEventTarget) {
         \\    if (!proto) return;
         \\    for (var i = 0; i < keys.length; i++) {
         \\      (function(k) {
@@ -8618,7 +8812,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        if (typeof d.value === "function") {
         \\          var origM = d.value;
         \\          var wm = function() {
-        \\            if (!this || typeof this !== "object" || Object.getPrototypeOf(this) === proto) {
+        \\            if (isInvalidDomThis(this, isEventTarget)) {
         \\              throw new g.TypeError("Illegal invocation");
         \\            }
         \\            try {
@@ -8635,7 +8829,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\          var og = d.get;
         \\          var os = d.set;
         \\          var wg = og ? function() {
-        \\            if (!this || typeof this !== "object" || Object.getPrototypeOf(this) === proto) {
+        \\            if (isInvalidDomThis(this, isEventTarget)) {
         \\              throw new g.TypeError("Illegal invocation");
         \\            }
         \\            try {
@@ -8646,7 +8840,7 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\            }
         \\          } : undefined;
         \\          var ws = os ? function(v) {
-        \\            if (!this || typeof this !== "object" || Object.getPrototypeOf(this) === proto) {
+        \\            if (isInvalidDomThis(this, isEventTarget)) {
         \\              throw new g.TypeError("Illegal invocation");
         \\            }
         \\            try {
@@ -8661,14 +8855,14 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      })(keys[i]);
         \\    }
         \\  }
-        \\  if (g.HTMLElement) wrapProtoRealmErrors(g.HTMLElement.prototype, ["title", "hidden", "onclick", "click"]);
-        \\  if (g.Element) wrapProtoRealmErrors(g.Element.prototype, ["innerHTML", "remove"]);
-        \\  if (g.CharacterData) wrapProtoRealmErrors(g.CharacterData.prototype, ["data", "remove"]);
-        \\  if (g.Text) wrapProtoRealmErrors(g.Text.prototype, ["data", "wholeText"]);
-        \\  if (g.Node) wrapProtoRealmErrors(g.Node.prototype, ["nodeType"]);
-        \\  if (g.Document) wrapProtoRealmErrors(g.Document.prototype, ["head", "title", "querySelector"]);
-        \\  if (g.HTMLDocument) wrapProtoRealmErrors(g.HTMLDocument.prototype, ["head", "title", "querySelector"]);
-        \\  if (g.EventTarget) wrapProtoRealmErrors(g.EventTarget.prototype, ["addEventListener", "removeEventListener", "dispatchEvent"]);
+        \\  if (g.HTMLElement) wrapProtoRealmErrors(g.HTMLElement.prototype, ["title", "hidden", "onclick", "click"], false);
+        \\  if (g.Element) wrapProtoRealmErrors(g.Element.prototype, ["innerHTML", "remove"], false);
+        \\  if (g.CharacterData) wrapProtoRealmErrors(g.CharacterData.prototype, ["data", "remove"], false);
+        \\  if (g.Text) wrapProtoRealmErrors(g.Text.prototype, ["data", "wholeText"], false);
+        \\  if (g.Node) wrapProtoRealmErrors(g.Node.prototype, ["nodeType"], false);
+        \\  if (g.Document) wrapProtoRealmErrors(g.Document.prototype, ["head", "title", "querySelector"], false);
+        \\  if (g.HTMLDocument) wrapProtoRealmErrors(g.HTMLDocument.prototype, ["head", "title", "querySelector"], false);
+        \\  if (g.EventTarget) wrapProtoRealmErrors(g.EventTarget.prototype, ["addEventListener", "removeEventListener", "dispatchEvent"], true);
         \\
         \\  // 7. Ensure every interface prototype accessor has unique getter/setter function objects
         \\  var seenPrototypes = new WeakSet([Function.prototype]);

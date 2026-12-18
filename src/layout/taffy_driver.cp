@@ -8392,6 +8392,26 @@ fn td_buildTaffySubtree(
         style.position = .Absolute;
     }
 
+    // CSS 2.1 §10.2 / §10.4 / §10.5 / §10.7 & CSS Sizing 4 §4:
+    // `width`, `min-width`, `max-width`, `height`, `min-height`, `max-height`, and `aspect-ratio`
+    // do not apply to non-replaced in-flow `display: inline` boxes.
+    const is_non_replaced_inline: bool = (node.style.display == .Inline
+        && node.kind != .Replaced
+        && node.kind != .ListMarker
+        && !node.style.position.isOutOfFlow()
+        && style.float == .None
+        && !parent_is_flex
+        && !parent_in_grid);
+    if (is_non_replaced_inline) {
+        style.size.width = taffy.Dimension.auto();
+        style.size.height = taffy.Dimension.auto();
+        style.min_size.width = taffy.Dimension.auto();
+        style.min_size.height = taffy.Dimension.auto();
+        style.max_size.width = taffy.Dimension.auto();
+        style.max_size.height = taffy.Dimension.auto();
+        style.aspect_ratio = null;
+    }
+
     // Root block box defaults to viewport width minus margins (and padding/border for content-box)
     // when width is `auto` (CSS 2.1 §10.3.3 initial containing block).
     if (box_id == ctx.box_tree.root && style.size.width.isAuto()) {
@@ -9284,6 +9304,14 @@ fn td_buildTaffySubtree(
                 style.max_size.height = taffy.Dimension.auto();
             }
         }
+    }
+    if (is_non_replaced_inline) {
+        style.size.width = taffy.Dimension.auto();
+        style.size.height = taffy.Dimension.auto();
+        style.min_size.width = taffy.Dimension.auto();
+        style.min_size.height = taffy.Dimension.auto();
+        style.max_size.width = taffy.Dimension.auto();
+        style.max_size.height = taffy.Dimension.auto();
     }
 
     // Enforce size / inline-size containment (including `container-type: size | inline-size`)
@@ -11544,7 +11572,7 @@ fn td_buildTaffySubtree(
         }
     }
 
-    if (has_gp && node.kind != .Replaced && !(is_subgrid_cols && is_subgrid_rows)) {
+    if (has_gp && !is_non_replaced_inline && node.kind != .Replaced && !(is_subgrid_cols && is_subgrid_rows)) {
         let intr_gp = gp_val;
         if (pct_grid_resolved_w || pct_gap_resolved_w) {
             intr_gp.width_intrinsic = .None;

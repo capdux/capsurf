@@ -1761,6 +1761,99 @@ fn getDocForEl(cctx: CascadeCtx, el: JSValue): JSValue {
     return jsNull();
 }
 
+fn walkAtPropertyRulesOnly(
+    cctx: CascadeCtx,
+    data: *CascadeData,
+    ws: *WalkState,
+    txt: []const u8,
+    ns_map: *NsMap!,
+) {
+    if (txt.len == 0) return;
+    const split_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_splitStylesheetRules");
+    defer JS_FreeValue(cctx.ctx, split_fn);
+    if (!JS_IsFunction(cctx.ctx, split_fn)) return;
+    const jtxt = jsNewString(cctx.ctx, txt);
+    let s_args: [1]JSValue = [jtxt];
+    const chunks = JS_Call(cctx.ctx, split_fn, cctx.global_obj, 1, unsafe { @ptrCast(&s_args[0]) });
+    JS_FreeValue(cctx.ctx, jtxt);
+    defer JS_FreeValue(cctx.ctx, chunks);
+    if (!jsIsException(chunks) && JS_IsArray(chunks)) {
+        const clen = qjsGetIntProp(cctx.ctx, chunks, "length", 0);
+        let ci: i32 = 0;
+        while (ci < clen) : (ci += 1) {
+            const ch = JS_GetPropertyUint32(cctx.ctx, chunks, @as(u32, @intCast(ci)));
+            defer JS_FreeValue(cctx.ctx, ch);
+            const rsel = ccTrim(qjsGetStrProp(cctx.ctx, cctx.alloc, ch, "selectorText") ?? "");
+            if (ccStartsWith(rsel, "@property ")) {
+                const rcss = qjsGetStrProp(cctx.ctx, cctx.alloc, ch, "cssText");
+                const full_css = rcss ?? ccJoin3(cctx.alloc, rsel, "{", ccJoin2(cctx.alloc, qjsGetStrProp(cctx.ctx, cctx.alloc, ch, "declText") ?? "", "}"));
+                walkCascadeBlock(cctx, data, ws, full_css, 1.0e9, "", ns_map);
+            }
+        }
+    } else if (jsIsException(chunks)) {
+        qjsClearException(cctx.ctx);
+    }
+}
+
+fn walkAdoptedStyleSheets(
+    cctx: CascadeCtx,
+    data: *CascadeData,
+    ws: *WalkState,
+    root_obj: JSValue,
+    only_at_property: bool,
+) {
+    const adopted = JS_GetPropertyStr(cctx.ctx, root_obj, "adoptedStyleSheets");
+    defer JS_FreeValue(cctx.ctx, adopted);
+    if (!qjsIsValidObj(adopted)) return;
+    const alen = qjsGetIntProp(cctx.ctx, adopted, "length", 0);
+    let ai: i32 = 0;
+    while (ai < alen) : (ai += 1) {
+        const sheet = JS_GetPropertyUint32(cctx.ctx, adopted, @as(u32, @intCast(ai)));
+        defer JS_FreeValue(cctx.ctx, sheet);
+        if (!qjsIsValidObj(sheet)) continue;
+        const dis = JS_GetPropertyStr(cctx.ctx, sheet, "disabled");
+        const is_dis = !qjsIsNullOrUndef(dis) && JS_ToBool(cctx.ctx, dis) > 0;
+        JS_FreeValue(cctx.ctx, dis);
+        if (is_dis) continue;
+        let sheet_css: []const u8 = "";
+        const ct = JS_GetPropertyStr(cctx.ctx, sheet, "_cascadeCssText");
+        if (ct.tag == JS_TAG_STRING) {
+            if (ct_s := qjsToAllocStr(cctx.ctx, cctx.alloc, ct)) {
+                if (ct_s.len > 0) {
+                    sheet_css = ct_s;
+                }
+            }
+        }
+        JS_FreeValue(cctx.ctx, ct);
+        if (sheet_css.len == 0) {
+            const crules = JS_GetPropertyStr(cctx.ctx, sheet, "cssRules");
+            defer JS_FreeValue(cctx.ctx, crules);
+            if (!qjsIsValidObj(crules)) continue;
+            const rlen = qjsGetIntProp(cctx.ctx, crules, "length", 0);
+            let sbuf: std.ArrayListUnmanaged(u8) = .empty;
+            let ri: i32 = 0;
+            while (ri < rlen) : (ri += 1) {
+                const r_obj = JS_GetPropertyUint32(cctx.ctx, crules, @as(u32, @intCast(ri)));
+                defer JS_FreeValue(cctx.ctx, r_obj);
+                if (!qjsIsValidObj(r_obj)) continue;
+                if (rt_str := qjsGetStrProp(cctx.ctx, cctx.alloc, r_obj, "cssText")) {
+                    sbuf.appendSlice(cctx.alloc, rt_str) catch {};
+                    sbuf.append(cctx.alloc, '\n') catch {};
+                }
+            }
+            sheet_css = sbuf.items;
+        }
+        if (sheet_css.len > 0) {
+            const ns_map = newNsMap(cctx, data);
+            if (only_at_property) {
+                walkAtPropertyRulesOnly(cctx, data, ws, sheet_css, ns_map);
+            } else {
+                walkCascadeBlock(cctx, data, ws, sheet_css, 1.0e9, "", ns_map);
+            }
+        }
+    }
+}
+
 fn walkShadowRootsForCascade(
     cctx: CascadeCtx,
     data: *CascadeData,
@@ -1778,6 +1871,7 @@ fn walkShadowRootsForCascade(
 
     const is_not_doc = key != doc.u.uint64;
     if (is_not_doc) {
+        const is_own_shadow = is_el_in_shadow && qjsIsValidObj(el_root) && key == el_root.u.uint64;
         const j_style = jsNewString(cctx.ctx, "style");
         const s_styles = qjsCallMethod1(cctx.ctx, root_node, "querySelectorAll", j_style);
         JS_FreeValue(cctx.ctx, j_style);
@@ -1785,7 +1879,6 @@ fn walkShadowRootsForCascade(
 
         if (qjsIsValidObj(s_styles)) {
             const slen = qjsGetIntProp(cctx.ctx, s_styles, "length", 0);
-            const is_own_shadow = is_el_in_shadow && qjsIsValidObj(el_root) && key == el_root.u.uint64;
             let si: i32 = 0;
             while (si < slen) : (si += 1) {
                 const st_el = JS_GetPropertyUint32(cctx.ctx, s_styles, @as(u32, @intCast(si)));
@@ -1795,34 +1888,11 @@ fn walkShadowRootsForCascade(
                 if (is_own_shadow) {
                     walkCascadeBlock(cctx, data, ws, txt, 1.0e9, "", ns_map);
                 } else {
-                    const split_fn = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_splitStylesheetRules");
-                    defer JS_FreeValue(cctx.ctx, split_fn);
-                    if (JS_IsFunction(cctx.ctx, split_fn)) {
-                        const jtxt = jsNewString(cctx.ctx, txt);
-                        let s_args: [1]JSValue = [jtxt];
-                        const chunks = JS_Call(cctx.ctx, split_fn, cctx.global_obj, 1, unsafe { @ptrCast(&s_args[0]) });
-                        JS_FreeValue(cctx.ctx, jtxt);
-                        defer JS_FreeValue(cctx.ctx, chunks);
-                        if (!jsIsException(chunks) && JS_IsArray(chunks)) {
-                            const clen = qjsGetIntProp(cctx.ctx, chunks, "length", 0);
-                            let ci: i32 = 0;
-                            while (ci < clen) : (ci += 1) {
-                                const ch = JS_GetPropertyUint32(cctx.ctx, chunks, @as(u32, @intCast(ci)));
-                                defer JS_FreeValue(cctx.ctx, ch);
-                                const rsel = ccTrim(qjsGetStrProp(cctx.ctx, cctx.alloc, ch, "selectorText") ?? "");
-                                if (ccStartsWith(rsel, "@property ")) {
-                                    const rcss = qjsGetStrProp(cctx.ctx, cctx.alloc, ch, "cssText");
-                                    const full_css = rcss ?? ccJoin3(cctx.alloc, rsel, "{", ccJoin2(cctx.alloc, qjsGetStrProp(cctx.ctx, cctx.alloc, ch, "declText") ?? "", "}"));
-                                    walkCascadeBlock(cctx, data, ws, full_css, 1.0e9, "", ns_map);
-                                }
-                            }
-                        } else if (jsIsException(chunks)) {
-                            qjsClearException(cctx.ctx);
-                        }
-                    }
+                    walkAtPropertyRulesOnly(cctx, data, ws, txt, ns_map);
                 }
             }
         }
+        walkAdoptedStyleSheets(cctx, data, ws, root_node, !is_own_shadow);
     }
 
     const j_star = jsNewString(cctx.ctx, "*");
@@ -2173,53 +2243,7 @@ fn collectDocCascadeData(cctx: CascadeCtx, el: JSValue): CascadeData {
         }
     }
 
-    const adopted = JS_GetPropertyStr(cctx.ctx, doc, "adoptedStyleSheets");
-    defer JS_FreeValue(cctx.ctx, adopted);
-    if (qjsIsValidObj(adopted)) {
-        const alen = qjsGetIntProp(cctx.ctx, adopted, "length", 0);
-        let ai: i32 = 0;
-        while (ai < alen) : (ai += 1) {
-            const sheet = JS_GetPropertyUint32(cctx.ctx, adopted, @as(u32, @intCast(ai)));
-            defer JS_FreeValue(cctx.ctx, sheet);
-            if (!qjsIsValidObj(sheet)) continue;
-            const dis = JS_GetPropertyStr(cctx.ctx, sheet, "disabled");
-            const is_dis = !qjsIsNullOrUndef(dis) && JS_ToBool(cctx.ctx, dis) > 0;
-            JS_FreeValue(cctx.ctx, dis);
-            if (is_dis) continue;
-            const ct = JS_GetPropertyStr(cctx.ctx, sheet, "_cascadeCssText");
-            let used_cascade = false;
-            if (ct.tag == JS_TAG_STRING) {
-                if (ct_s := qjsToAllocStr(cctx.ctx, cctx.alloc, ct)) {
-                    if (ct_s.len > 0) {
-                        const ns_map = newNsMap(cctx, &data);
-                        walkCascadeBlock(cctx, &data, &ws, ct_s, 1.0e9, "", ns_map);
-                        used_cascade = true;
-                    }
-                }
-            }
-            JS_FreeValue(cctx.ctx, ct);
-            if (used_cascade) continue;
-            const crules = JS_GetPropertyStr(cctx.ctx, sheet, "cssRules");
-            defer JS_FreeValue(cctx.ctx, crules);
-            if (!qjsIsValidObj(crules)) continue;
-            const rlen = qjsGetIntProp(cctx.ctx, crules, "length", 0);
-            let sbuf: std.ArrayListUnmanaged(u8) = .empty;
-            let ri: i32 = 0;
-            while (ri < rlen) : (ri += 1) {
-                const r_obj = JS_GetPropertyUint32(cctx.ctx, crules, @as(u32, @intCast(ri)));
-                defer JS_FreeValue(cctx.ctx, r_obj);
-                if (!qjsIsValidObj(r_obj)) continue;
-                if (rt_str := qjsGetStrProp(cctx.ctx, cctx.alloc, r_obj, "cssText")) {
-                    sbuf.appendSlice(cctx.alloc, rt_str) catch {};
-                    sbuf.append(cctx.alloc, '\n') catch {};
-                }
-            }
-            if (sbuf.items.len > 0) {
-                const ns_map = newNsMap(cctx, &data);
-                walkCascadeBlock(cctx, &data, &ws, sbuf.items, 1.0e9, "", ns_map);
-            }
-        }
-    }
+    walkAdoptedStyleSheets(cctx, &data, &ws, doc, false);
 
     const el_root = qjsCallMethod0(cctx.ctx, el, "getRootNode");
     defer JS_FreeValue(cctx.ctx, el_root);

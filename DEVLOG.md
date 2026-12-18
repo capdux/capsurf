@@ -565,3 +565,12 @@
   - `src/js/impl/selection_impl.cp`：`qjs_sel_get_range_at` 增加跨 Shadow 边界检查，`Selection-getComposedRanges-range-update.html` **9/9 PASS**。
   - `src/css/cascade.cp`：补齐 Quirks Mode `table` 颜色继承规则（`001/004/005` 0 回归）。
 - **验证**：11 冒烟 + 9 目标实测；总计 **`+3 net PASS`（`10,969 / 11,795 = 93.02%`，`FAIL = 826`，Subtests PASS `1,650,974`）**。
+
+### Phase 1857 (2026-12-18)
+- **目标**：4 路集中收割 `/shadow-dom/`、`/fetch/orb/`、`/webidl/ecmascript-binding/` 与 `ShadowRoot.adoptedStyleSheets`。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp`：非替换在流 `display: inline` 忽略显式尺寸与 `aspect_ratio`（`shadow-dom/offsetTop-offsetLeft-across-shadow-boundaries.html` **3/3 PASS**）。
+  - `src/js/impl/fetch_core_impl.cp`：空 `essence` 按 `nosniff` 判定放行 404 空响应（`unknown-mime-type.sub.any.html` **7/7 PASS**）。
+  - `src/js/impl/window_tail_globals_impl.cp`：修复 iframe `DOMParser` `new.target`、非激活 `Document.fullscreenEnabled`、`JS_IsProxy` 跨 realm `this` 校验与 iframe 原型隔离（`constructors.html` **15/15 PASS**、`setter-argument.html` **17/17 PASS**、`invalid-this-value-cross-realm.html` `0→2/3`）。
+  - `src/js/impl/cssom_cascade_impl.cp`：接入 `ShadowRoot.adoptedStyleSheets` 级联。
+- **验证**：9/9 冒烟 0 回归；总计 **`+4 PASS, +9 subtests -> 10,973 / 11,795 = 93.03%`（`FAIL = 822`，Subtests PASS `1,650,983`）**。
