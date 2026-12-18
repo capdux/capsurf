@@ -4352,6 +4352,23 @@ fn deSetSubtreeOwner(ctx: *JSContext, global: JSValue, node: JSValue, doc: JSVal
     * = magic;
     const global = unsafe { func_data[0] };
     const state = unsafe { func_data[1] };
+    if (!deIsObj(this_val)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    const this_nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+    if (jsIsException(this_nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    let this_nt: i32 = 0;
+    if (!jsIsUndefined(this_nt_v) && !jsIsNull(this_nt_v)) {
+        * = JS_ToInt32(ctx, &this_nt, this_nt_v);
+    }
+    JS_FreeValue(ctx, this_nt_v);
+    if (this_nt != 9) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const val = deGetArg(argc, argv, 0);
 
     if (jsIsNull(val)) {

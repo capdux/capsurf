@@ -678,3 +678,11 @@
   - Added `WASM_VALKIND_ANYREF`, `wasm_obj_is_i31_obj` / `wasm_i31_obj_get_value`, and `wasmGetFuncSigKindsByIndex` binary GC reference signature parser (`wasm/core/local_init.wast.js.html` **16/20 → 20/20 PASS**, `wasm/core/gc/i31` `83→84/88`).
 - `src/js/impl/url_impl.cp`, `src/js/impl/events_core_impl.cp`:
   - Added UTS46 NFC combining mappings, C1 control pass-through (`U+0080..U+009F`), `file:` port rejection, Shadow `relatedTarget` dispatch guard, and pre-activation event target reset (`url/IdnaTestV2` `+58 subtests`, `url/toascii` `+18 subtests`).
+
+## Phase 1855 (2026-12-18) — **93.0% (`10,967 / 11,795`, `FAIL = 828`, `+4 PASS`, `+47 subtests`, 0 reg)**
+- `src/js/impl/fetch_core_impl.cp`:
+  - Implemented native ORB (`fcShouldOrbBlock`) with `X-Content-Type-Options: nosniff` and `JS_Eval(..., 32)` compile-only JS sniffing (`/fetch/orb/tentative/nosniff.sub.any.html` **17/17 PASS**, `status.sub.any.html` **10/10 PASS**, `known-mime-type` `19→31/39`, `unknown-mime-type` `0→6/7`).
+- `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/index_doc_ext_impl.cp`:
+  - Added `Document.prototype.body` this-check + `fullscreenEnabled` lenient setter, `DOMParser` subclass/`new.target`, `allow-resizable` SAB/Response/`encodeInto`, `WindowProperties` Proxy, interface accessor dedup, and cross-realm `this` checks (`/webidl/ecmascript-binding/allow-resizable.html` **2/2 PASS**, `attributes-accessors-unique-function-objects.html` **1/1 PASS**, `window-named-properties-object` `5→7/13`).
+- `src/js/impl/cssom_rules_impl.cp`, `src/js/impl/window_css_rawmap_impl.cp`:
+  - Added `@media (not ...)` parens handling, relative `<link>` `baseURI` fallback, and cross-document `adoptNode` clearing of `adoptedStyleSheets`.

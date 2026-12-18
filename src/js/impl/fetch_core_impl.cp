@@ -114,6 +114,7 @@ import { rrRequestGetBodyBytes } from "./request_response_impl.cp";
     fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!?, len: u32);
     fn JS_AtomToCStringLen(ctx: *const JSContext, plen: *usize, atom: u32): [*]const u8!?;
     fn JS_GetProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): JSValue;
+    fn JS_Eval(ctx: *const JSContext, input: [*]const u8, input_len: usize, filename: [*]const u8, eval_flags: i32): JSValue;
 }
 
 const JS_GPN_STRING_MASK: i32 = 1;
@@ -1711,13 +1712,220 @@ fn fcProcessFetchRawResponse(ctx: *JSContext, st: *FetchAsyncState, raw_resp: JS
                     }
                 }
 
+fn fcOrbTrimAscii(s: []const u8): []const u8 {
+    let start: usize = 0;
+    let end: usize = s.len;
+    while (start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) : (start += 1) {}
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n')) : (end -= 1) {}
+    return s[start..end];
+}
+
+fn fcOrbExtractMimeEssence(ct: []const u8, buf: []u8): []const u8 {
+    let semi: usize = ct.len;
+    let i: usize = 0;
+    while (i < ct.len) : (i += 1) {
+        if (ct[i] == ';') {
+            semi = i;
+            break;
+        }
+    }
+    const trimmed = fcOrbTrimAscii(ct[0..semi]);
+    let n: usize = 0;
+    while (n < trimmed.len && n < buf.len) : (n += 1) {
+        buf[n] = std.ascii.toLower(trimmed[n]);
+    }
+    return buf[0..n];
+}
+
+fn fcOrbHasUtf16Charset(ct: []const u8): bool {
+    let i: usize = 0;
+    while (i + 7 <= ct.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(ct[i..i + 7], "charset")) {
+            let j = i + 7;
+            while (j < ct.len && (ct[j] == ' ' || ct[j] == '\t')) : (j += 1) {}
+            if (j < ct.len && ct[j] == '=') {
+                j += 1;
+                while (j < ct.len && (ct[j] == ' ' || ct[j] == '\t' || ct[j] == '"' || ct[j] == '\'')) : (j += 1) {}
+                if (j + 6 <= ct.len && std.ascii.eqlIgnoreCase(ct[j..j + 6], "utf-16")) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+fn fcOrbIsNosniff(resp_hdrs: []const FetchHeaderEntry): bool {
+    const val = fcFindHeader(resp_hdrs, "x-content-type-options") ?? return false;
+    const trimmed = fcOrbTrimAscii(val);
+    return std.ascii.eqlIgnoreCase(trimmed, "nosniff");
+}
+
+fn fcOrbIsRangeNotStartingAtZero(resp_hdrs: []const FetchHeaderEntry): bool {
+    const val = fcFindHeader(resp_hdrs, "content-range") ?? return false;
+    const trimmed = fcOrbTrimAscii(val);
+    if (trimmed.len < 6) return false;
+    if (!std.ascii.eqlIgnoreCase(trimmed[0..6], "bytes ")) return false;
+    let rest = fcOrbTrimAscii(trimmed[6..]);
+    if (rest.len >= 2 && rest[0] == '0' && rest[1] == '-') return false;
+    return true;
+}
+
+fn fcOrbIsNeverAllowedMime(essence: []const u8): bool {
+    if (std.mem.startsWith(u8, essence, "font/")) return true;
+    if (std.mem.eql(u8, essence, "application/font-woff")) return true;
+    if (std.mem.eql(u8, essence, "application/vnd.ms-fontobject")) return true;
+    return false;
+}
+
+fn fcOrbIsBlocklistedMime(essence: []const u8): bool {
+    if (std.mem.eql(u8, essence, "text/html")) return true;
+    if (std.mem.eql(u8, essence, "text/xml")) return true;
+    if (std.mem.eql(u8, essence, "application/xml")) return true;
+    if (std.mem.eql(u8, essence, "application/json")) return true;
+    if (std.mem.eql(u8, essence, "text/json")) return true;
+    if (std.mem.eql(u8, essence, "text/plain")) return true;
+    if (std.mem.eql(u8, essence, "text/csv")) return true;
+    if (std.mem.eql(u8, essence, "text/vtt")) return true;
+    if (std.mem.endsWith(u8, essence, "+xml") && !std.mem.eql(u8, essence, "image/svg+xml")) return true;
+    if (std.mem.endsWith(u8, essence, "+json")) return true;
+    return false;
+}
+
+fn fcOrbAppendUtf8Codepoint(list: *std.ArrayListUnmanaged(u8), alloc: std.mem.Allocator, cp: u21): bool {
+    let tmp: [4]u8 = undefined;
+    const len = std.unicode.utf8Encode(cp, &tmp) catch return false;
+    list.appendSlice(alloc, tmp[0..len]) catch return false;
+    return true;
+}
+
+fn fcOrbIsValidJs(ctx: *JSContext, alloc: std.mem.Allocator, body: []const u8, has_utf16_charset: bool): bool {
+    if (body.len == 0) return false;
+    let utf8_list = std.ArrayListUnmanaged(u8).empty;
+    defer utf8_list.deinit(alloc);
+
+    let is_utf16 = false;
+    let is_be = false;
+    let start: usize = 0;
+
+    if (body.len >= 2 && body[0] == 0xFF && body[1] == 0xFE) {
+        is_utf16 = true;
+        is_be = false;
+        start = 2;
+    } else if (body.len >= 2 && body[0] == 0xFE && body[1] == 0xFF) {
+        is_utf16 = true;
+        is_be = true;
+        start = 2;
+    } else if (has_utf16_charset) {
+        is_utf16 = true;
+        is_be = false;
+        start = 0;
+    } else if (body.len >= 3 && body[0] == 0xEF && body[1] == 0xBB && body[2] == 0xBF) {
+        start = 3;
+    }
+
+    if (is_utf16) {
+        let i = start;
+        while (i + 1 < body.len) : (i += 2) {
+            const cu: u16 = if (is_be)
+                ((@as(u16, body[i]) << 8) | @as(u16, body[i + 1]))
+            else
+                (@as(u16, body[i]) | (@as(u16, body[i + 1]) << 8));
+            if (cu >= 0xD800 && cu <= 0xDBFF && i + 3 < body.len) {
+                const cu2: u16 = if (is_be)
+                    ((@as(u16, body[i + 2]) << 8) | @as(u16, body[i + 3]))
+                else
+                    (@as(u16, body[i + 2]) | (@as(u16, body[i + 3]) << 8));
+                if (cu2 >= 0xDC00 && cu2 <= 0xDFFF) {
+                    const cp: u21 = @as(u21, 0x10000) + ((@as(u21, cu - 0xD800) << 10) | @as(u21, cu2 - 0xDC00));
+                    if (!fcOrbAppendUtf8Codepoint(&utf8_list, alloc, cp)) return false;
+                    i += 2;
+                    continue;
+                }
+            }
+            if (!fcOrbAppendUtf8Codepoint(&utf8_list, alloc, @as(u21, cu))) return false;
+        }
+    } else {
+        const s = body[start..];
+        if (std.unicode.utf8ValidateSlice(s)) {
+            utf8_list.appendSlice(alloc, s) catch return false;
+        } else {
+            // ISO-8859-1 fallback
+            for (b of s) {
+                if (!fcOrbAppendUtf8Codepoint(&utf8_list, alloc, @as(u21, b))) return false;
+            }
+        }
+    }
+
+    if (utf8_list.items.len == 0) return false;
+    utf8_list.append(alloc, 0) catch return false;
+    const code_len = utf8_list.items.len - 1;
+    const eval_res = unsafe { JS_Eval(ctx, utf8_list.items.ptr, code_len, "<orb>", 32) };
+    if (jsIsException(eval_res)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    JS_FreeValue(ctx, eval_res);
+    return true;
+}
+
+fn fcShouldOrbBlock(ctx: *JSContext, alloc: std.mem.Allocator, status_i: i32, resp_hdrs: []const FetchHeaderEntry, body: []const u8): bool {
+    if (status_i < 200 || status_i >= 300) return true;
+    if (status_i == 206 && fcOrbIsRangeNotStartingAtZero(resp_hdrs)) return true;
+
+    const ct_raw = fcFindHeader(resp_hdrs, "content-type") ?? "";
+    let mime_buf: [128]u8 = undefined;
+    const essence = fcOrbExtractMimeEssence(ct_raw, &mime_buf);
+    const is_nosniff = fcOrbIsNosniff(resp_hdrs);
+
+    if (is_nosniff) {
+        if (essence.len == 0) return true;
+        if (fcOrbIsNeverAllowedMime(essence) || fcOrbIsBlocklistedMime(essence)) return true;
+        return false;
+    }
+
+    if (essence.len == 0) return false;
+    if (fcOrbIsNeverAllowedMime(essence)) return true;
+    if (fcOrbIsBlocklistedMime(essence)) {
+        if (status_i == 206) return true;
+        if (fcOrbIsValidJs(ctx, alloc, body, fcOrbHasUtf16Charset(ct_raw))) return false;
+        return true;
+    }
+    return false;
+}
+
                 if (!st.is_navigation && (st.is_cross || final_is_cross) && std.mem.eql(u8, st.mode, "no-cors")) {
+                    let orb_body: []u8 = "";
+                    let orb_body_owned = false;
+                    const orb_is_null_body = (status_i == 204 || status_i == 205 || status_i == 304 || std.mem.eql(u8, st.method, "HEAD"));
+                    if (!orb_is_null_body) {
+                        const ob64_s = fcJsStrDup(ctx, b64_val, alloc);
+                        if (ob64_s.len > 0) {
+                            const odec_len = std.base64.standard.Decoder.calcSizeForSlice(ob64_s) catch 0;
+                            if (odec_len > 0) {
+                                if (odec_buf := alloc.alloc(u8, odec_len) catch null) {
+                                    std.base64.standard.Decoder.decode(odec_buf, ob64_s) catch {};
+                                    orb_body = odec_buf;
+                                    orb_body_owned = true;
+                                }
+                            }
+                        }
+                        fcFreeSlice(alloc, ob64_s);
+                    }
+                    const orb_blocked = fcShouldOrbBlock(ctx, alloc, status_i, resp_hdrs.items, orb_body);
+                    if (orb_body_owned) alloc.free(orb_body);
+
                     fcFreeHeaderEntries(alloc, &resp_hdrs);
                     JS_FreeValue(ctx, resp_hdrs_obj);
                     JS_FreeValue(ctx, b64_val);
                     JS_FreeValue(ctx, meta);
                     fcFreeSlice(alloc, st_text);
                     fcFreeSlice(alloc, final_url);
+                    if (orb_blocked) {
+                        fcRejectFetchStateTypeError(ctx, st, "Failed to fetch: blocked by ORB");
+                        return 0;
+                    }
                     const empty_h = JS_NewObject(ctx);
                     const opaque_resp = fcMakeFetchedResponse(ctx, jsNull(), 0, "", "", "opaque", false, empty_h);
                     JS_FreeValue(ctx, empty_h);

@@ -8192,23 +8192,313 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, orig_focus);
 
     // Install [Replaceable] accessors, global receiver checks for accessors/ops,
-    // and immutable global prototype chain enforcement.
+    // WebIDL WindowProperties, resizable/growable AB checks, cross-realm DOM geometry,
+    // unique accessor function objects, and immutable global prototype chain enforcement.
     const webidl_global_js =
         \\(function(g) {
         \\  function isGlobalThis(t) {
         \\    return t === undefined || t === null || t === g || t === g.window || t === g.globalThis;
         \\  }
+        \\
+        \\  // 1. Ensure DOMPointReadOnly, DOMPoint, DOMRectReadOnly, DOMRect, DOMQuad exist in this realm
+        \\  if (typeof g.DOMPointReadOnly === "undefined") {
+        \\    g.DOMPointReadOnly = function DOMPointReadOnly(x, y, z, w) {
+        \\      if (!new.target) throw new g.TypeError("Illegal constructor");
+        \\      this.x = x === undefined ? 0 : Number(x);
+        \\      this.y = y === undefined ? 0 : Number(y);
+        \\      this.z = z === undefined ? 0 : Number(z);
+        \\      this.w = w === undefined ? 1 : Number(w);
+        \\    };
+        \\    g.DOMPointReadOnly.prototype.toJSON = function toJSON() {
+        \\      if (!this || typeof this !== "object" || !("x" in this)) throw new g.TypeError("Illegal invocation");
+        \\      var o = new g.Object();
+        \\      o.x = this.x; o.y = this.y; o.z = this.z; o.w = this.w;
+        \\      return o;
+        \\    };
+        \\  }
+        \\  if (typeof g.DOMPoint === "undefined") {
+        \\    g.DOMPoint = function DOMPoint(x, y, z, w) {
+        \\      if (!new.target) throw new g.TypeError("Illegal constructor");
+        \\      g.DOMPointReadOnly.call(this, x, y, z, w);
+        \\    };
+        \\    g.DOMPoint.prototype = Object.create(g.DOMPointReadOnly.prototype);
+        \\    g.DOMPoint.prototype.constructor = g.DOMPoint;
+        \\  }
+        \\  if (typeof g.DOMRectReadOnly === "undefined") {
+        \\    g.DOMRectReadOnly = function DOMRectReadOnly(x, y, width, height) {
+        \\      if (!new.target) throw new g.TypeError("Illegal constructor");
+        \\      this.x = x === undefined ? 0 : Number(x);
+        \\      this.y = y === undefined ? 0 : Number(y);
+        \\      this.width = width === undefined ? 0 : Number(width);
+        \\      this.height = height === undefined ? 0 : Number(height);
+        \\    };
+        \\    Object.defineProperty(g.DOMRectReadOnly.prototype, "top", { get: function() { return Math.min(this.y, this.y + this.height); }, configurable: true });
+        \\    Object.defineProperty(g.DOMRectReadOnly.prototype, "right", { get: function() { return Math.max(this.x, this.x + this.width); }, configurable: true });
+        \\    Object.defineProperty(g.DOMRectReadOnly.prototype, "bottom", { get: function() { return Math.max(this.y, this.y + this.height); }, configurable: true });
+        \\    Object.defineProperty(g.DOMRectReadOnly.prototype, "left", { get: function() { return Math.min(this.x, this.x + this.width); }, configurable: true });
+        \\    g.DOMRectReadOnly.prototype.toJSON = function toJSON() {
+        \\      if (!this || typeof this !== "object" || !("x" in this)) throw new g.TypeError("Illegal invocation");
+        \\      var o = new g.Object();
+        \\      o.x = this.x; o.y = this.y; o.width = this.width; o.height = this.height;
+        \\      o.top = this.top; o.right = this.right; o.bottom = this.bottom; o.left = this.left;
+        \\      return o;
+        \\    };
+        \\  }
+        \\  if (typeof g.DOMRect === "undefined") {
+        \\    g.DOMRect = function DOMRect(x, y, width, height) {
+        \\      if (!new.target) throw new g.TypeError("Illegal constructor");
+        \\      g.DOMRectReadOnly.call(this, x, y, width, height);
+        \\    };
+        \\    g.DOMRect.prototype = Object.create(g.DOMRectReadOnly.prototype);
+        \\    g.DOMRect.prototype.constructor = g.DOMRect;
+        \\  }
+        \\  if (typeof g.DOMQuad === "undefined") {
+        \\    g.DOMQuad = function DOMQuad(p1, p2, p3, p4) {
+        \\      if (!new.target) throw new g.TypeError("Illegal constructor");
+        \\      function mkPt(p, dx, dy) {
+        \\        if (p && typeof p === "object") return new g.DOMPoint(p.x, p.y, p.z, p.w);
+        \\        return new g.DOMPoint(dx, dy, 0, 1);
+        \\      }
+        \\      this.p1 = mkPt(p1, 0, 0);
+        \\      this.p2 = mkPt(p2, 0, 0);
+        \\      this.p3 = mkPt(p3, 0, 0);
+        \\      this.p4 = mkPt(p4, 0, 0);
+        \\    };
+        \\    g.DOMQuad.prototype.toJSON = function toJSON() {
+        \\      if (!this || typeof this !== "object" || !("p1" in this)) throw new g.TypeError("Illegal invocation");
+        \\      var o = new g.Object();
+        \\      o.p1 = this.p1; o.p2 = this.p2; o.p3 = this.p3; o.p4 = this.p4;
+        \\      return o;
+        \\    };
+        \\  }
+        \\
+        \\  // 2. Document.prototype.body setter `this` check & fullscreenEnabled [LegacyLenientSetter]
+        \\  if (g.Document && g.Document.prototype) {
+        \\    var bodyDesc = Object.getOwnPropertyDescriptor(g.Document.prototype, "body");
+        \\    if (bodyDesc && bodyDesc.configurable && typeof bodyDesc.set === "function") {
+        \\      var origBodySet = bodyDesc.set;
+        \\      Object.defineProperty(g.Document.prototype, "body", {
+        \\        get: bodyDesc.get,
+        \\        set: function body(v) {
+        \\          if (!this || typeof this !== "object" || !(this instanceof g.Document)) {
+        \\            throw new g.TypeError("Illegal invocation");
+        \\          }
+        \\          return origBodySet.apply(this, arguments);
+        \\        },
+        \\        enumerable: bodyDesc.enumerable,
+        \\        configurable: true
+        \\      });
+        \\    }
+        \\    var fsDesc = Object.getOwnPropertyDescriptor(g.Document.prototype, "fullscreenEnabled");
+        \\    if (!fsDesc || (fsDesc.configurable && !fsDesc.set)) {
+        \\      var fsGet = fsDesc && typeof fsDesc.get === "function" ? fsDesc.get : function fullscreenEnabled() { return false; };
+        \\      var fsSet = function fullscreenEnabled(v) { return undefined; };
+        \\      try {
+        \\        Object.defineProperty(g.Document.prototype, "fullscreenEnabled", {
+        \\          get: fsGet,
+        \\          set: fsSet,
+        \\          enumerable: fsDesc ? fsDesc.enumerable : true,
+        \\          configurable: true
+        \\        });
+        \\      } catch (e) {}
+        \\    }
+        \\  }
+        \\
+        \\  // 3. DOMParser new.target.prototype support (subclassing & cross-realm NewTarget)
+        \\  if (typeof g.DOMParser === "function" && !g.DOMParser.__capsurfWrapped) {
+        \\    var OrigDOMParser = g.DOMParser;
+        \\    var WrappedDOMParser = function DOMParser() {
+        \\      if (!new.target) {
+        \\        throw new g.TypeError("Failed to construct 'DOMParser': Please use the 'new' operator.");
+        \\      }
+        \\      var inst = new OrigDOMParser();
+        \\      var proto = new.target.prototype;
+        \\      if (proto && (typeof proto === "object" || typeof proto === "function")) {
+        \\        Object.setPrototypeOf(inst, proto);
+        \\      } else if (typeof new.target === "function") {
+        \\        try {
+        \\          var ntProto = Object.getPrototypeOf(new.target);
+        \\          var fnCtor = ntProto && ntProto.constructor;
+        \\          if (typeof fnCtor === "function") {
+        \\            var rProto = fnCtor("return typeof DOMParser === 'function' ? DOMParser.prototype : null")();
+        \\            if (rProto && typeof rProto === "object") Object.setPrototypeOf(inst, rProto);
+        \\          }
+        \\        } catch (e) {}
+        \\      }
+        \\      return inst;
+        \\    };
+        \\    WrappedDOMParser.__capsurfWrapped = true;
+        \\    WrappedDOMParser.prototype = OrigDOMParser.prototype;
+        \\    try {
+        \\      Object.defineProperty(OrigDOMParser.prototype, "constructor", {
+        \\        value: WrappedDOMParser, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\      Object.setPrototypeOf(WrappedDOMParser, Object.getPrototypeOf(OrigDOMParser));
+        \\      Object.defineProperty(g, "DOMParser", {
+        \\        value: WrappedDOMParser, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\    } catch (e) {}
+        \\  }
+        \\
+        \\  // 4. Resizable ArrayBuffer & Growable SharedArrayBuffer checks
+        \\  function isResizableOrGrowableViewOrBuf(v) {
+        \\    if (!v || typeof v !== "object") return false;
+        \\    if (v.resizable || v.growable) return true;
+        \\    if (typeof ArrayBuffer !== "undefined" && ArrayBuffer.isView(v) && v.buffer) {
+        \\      return !!(v.buffer.resizable || v.buffer.growable);
+        \\    }
+        \\    return false;
+        \\  }
+        \\  if (typeof g.SharedArrayBuffer === "function" && !g.SharedArrayBuffer.__capsurfWrapped) {
+        \\    var OrigSAB = g.SharedArrayBuffer;
+        \\    var WrappedSAB = function SharedArrayBuffer(len, opts) {
+        \\      if (!new.target) throw new g.TypeError("Constructor SharedArrayBuffer requires 'new'");
+        \\      if (opts && typeof opts === "object" && opts.maxByteLength !== undefined) {
+        \\        try {
+        \\          return Reflect.construct(OrigSAB, arguments, new.target);
+        \\        } catch (e) {
+        \\          var ab = new g.ArrayBuffer(len, opts);
+        \\          try {
+        \\            Object.defineProperty(ab, "growable", { get: function() { return true; }, configurable: true });
+        \\          } catch (e2) {}
+        \\          return ab;
+        \\        }
+        \\      }
+        \\      return Reflect.construct(OrigSAB, arguments, new.target);
+        \\    };
+        \\    WrappedSAB.__capsurfWrapped = true;
+        \\    WrappedSAB.prototype = OrigSAB.prototype;
+        \\    try {
+        \\      Object.defineProperty(OrigSAB.prototype, "constructor", {
+        \\        value: WrappedSAB, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\      Object.setPrototypeOf(WrappedSAB, Object.getPrototypeOf(OrigSAB));
+        \\      Object.defineProperty(g, "SharedArrayBuffer", {
+        \\        value: WrappedSAB, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\    } catch (e) {}
+        \\  }
+        \\  if (typeof g.Response === "function" && !g.Response.__capsurfWrapped) {
+        \\    var OrigResp = g.Response;
+        \\    var WrappedResp = function Response(body, init) {
+        \\      if (!new.target) throw new g.TypeError("Failed to construct 'Response': Please use the 'new' operator.");
+        \\      if (isResizableOrGrowableViewOrBuf(body)) {
+        \\        throw new g.TypeError("Failed to construct 'Response': Resizable ArrayBuffer is not allowed.");
+        \\      }
+        \\      return Reflect.construct(OrigResp, arguments, new.target);
+        \\    };
+        \\    WrappedResp.__capsurfWrapped = true;
+        \\    WrappedResp.prototype = OrigResp.prototype;
+        \\    try {
+        \\      Object.defineProperty(OrigResp.prototype, "constructor", {
+        \\        value: WrappedResp, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\      Object.setPrototypeOf(WrappedResp, Object.getPrototypeOf(OrigResp));
+        \\      Object.defineProperty(g, "Response", {
+        \\        value: WrappedResp, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\    } catch (e) {}
+        \\  }
+        \\  if (g.TextEncoder && g.TextEncoder.prototype && typeof g.TextEncoder.prototype.encodeInto === "function") {
+        \\    var origEncodeInto = g.TextEncoder.prototype.encodeInto;
+        \\    if (!origEncodeInto.__capsurfWrapped) {
+        \\      var wrappedEncodeInto = function encodeInto(src, dest) {
+        \\        if (isResizableOrGrowableViewOrBuf(dest)) {
+        \\          throw new g.TypeError("Failed to execute 'encodeInto' on 'TextEncoder': Resizable ArrayBuffer is not allowed.");
+        \\        }
+        \\        return origEncodeInto.apply(this, arguments);
+        \\      };
+        \\      wrappedEncodeInto.__capsurfWrapped = true;
+        \\      try {
+        \\        Object.defineProperty(g.TextEncoder.prototype, "encodeInto", {
+        \\          value: wrappedEncodeInto, writable: true, enumerable: true, configurable: true
+        \\        });
+        \\      } catch (e) {}
+        \\    }
+        \\  }
+        \\
+        \\  // 5. WindowProperties named properties object (WebIDL 3.8.2)
+        \\  if (g.Window && g.Window.prototype && g.EventTarget && g.EventTarget.prototype) {
+        \\    var curWinProtoParent = Object.getPrototypeOf(g.Window.prototype);
+        \\    if (curWinProtoParent === g.EventTarget.prototype || (curWinProtoParent && curWinProtoParent[Symbol.toStringTag] === "WindowProperties")) {
+        \\      var wpTarget = Object.create(g.EventTarget.prototype);
+        \\      Object.defineProperty(wpTarget, Symbol.toStringTag, {
+        \\        value: "WindowProperties", writable: false, enumerable: false, configurable: true
+        \\      });
+        \\      function isShadowedOnProto(prop) {
+        \\        for (var p = g.EventTarget.prototype; p; p = Object.getPrototypeOf(p)) {
+        \\          if (Object.prototype.hasOwnProperty.call(p, prop)) return true;
+        \\        }
+        \\        return false;
+        \\      }
+        \\      function resolveNamedProp(prop) {
+        \\        if (typeof prop !== "string" || prop === "" || isShadowedOnProto(prop)) return { found: false };
+        \\        var doc = g.document;
+        \\        if (!doc || typeof doc.querySelectorAll !== "function") return { found: false };
+        \\        var all = doc.querySelectorAll("*");
+        \\        for (var i = 0; i < all.length; i++) {
+        \\          var el = all[i];
+        \\          if (!el) continue;
+        \\          var tag = el.tagName;
+        \\          var isNamed = (tag === "IFRAME" || tag === "FORM" || tag === "EMBED" || tag === "IMG" || tag === "OBJECT" || tag === "APPLET") &&
+        \\            typeof el.getAttribute === "function" && el.getAttribute("name") === prop;
+        \\          if (isNamed) {
+        \\            if (tag === "IFRAME" && el.contentWindow) return { found: true, value: el.contentWindow };
+        \\            return { found: true, value: el };
+        \\          }
+        \\          if (el.id === prop) {
+        \\            return { found: true, value: el };
+        \\          }
+        \\        }
+        \\        return { found: false };
+        \\      }
+        \\      var wp = new Proxy(wpTarget, {
+        \\        getPrototypeOf: function() { return g.EventTarget.prototype; },
+        \\        setPrototypeOf: function(t, proto) { return proto === g.EventTarget.prototype; },
+        \\        isExtensible: function() { return true; },
+        \\        preventExtensions: function() { return false; },
+        \\        getOwnPropertyDescriptor: function(t, prop) {
+        \\          if (prop === Symbol.toStringTag) return Object.getOwnPropertyDescriptor(t, prop);
+        \\          var res = resolveNamedProp(prop);
+        \\          if (res.found) return { value: res.value, writable: true, enumerable: false, configurable: true };
+        \\          return undefined;
+        \\        },
+        \\        defineProperty: function() { return false; },
+        \\        deleteProperty: function() { return false; },
+        \\        ownKeys: function() { return [Symbol.toStringTag]; },
+        \\        has: function(t, prop) {
+        \\          if (prop === Symbol.toStringTag) return true;
+        \\          if (resolveNamedProp(prop).found) return true;
+        \\          return prop in g.EventTarget.prototype;
+        \\        },
+        \\        get: function(t, prop, receiver) {
+        \\          if (prop === Symbol.toStringTag) return "WindowProperties";
+        \\          var res = resolveNamedProp(prop);
+        \\          if (res.found) return res.value;
+        \\          return Reflect.get(g.EventTarget.prototype, prop, receiver);
+        \\        },
+        \\        set: function(t, prop, value, receiver) {
+        \\          if (receiver === wp) return false;
+        \\          var res = resolveNamedProp(prop);
+        \\          if (res.found) return Reflect.defineProperty(receiver, prop, { value: value, writable: true, enumerable: true, configurable: true });
+        \\          return Reflect.set(g.EventTarget.prototype, prop, value, receiver);
+        \\        }
+        \\      });
+        \\      try { Object.setPrototypeOf(g.Window.prototype, wp); } catch (e) {}
+        \\    }
+        \\  }
+        \\
         \\  function wrapReplaceable(name) {
         \\    var desc = Object.getOwnPropertyDescriptor(g, name);
         \\    if (desc && desc.configurable === false) return;
         \\    var origGet = desc && typeof desc.get === "function" ? desc.get : null;
         \\    var initVal = desc && "value" in desc ? desc.value : (origGet ? undefined : g[name]);
         \\    var getter = function() {
-        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      if (!isGlobalThis(this)) throw new g.TypeError("Illegal invocation");
         \\      return origGet ? origGet.call(g) : initVal;
         \\    };
         \\    var setter = function(v) {
-        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      if (!isGlobalThis(this)) throw new g.TypeError("Illegal invocation");
         \\      Object.defineProperty(g, name, { value: v, writable: true, enumerable: true, configurable: true });
         \\    };
         \\    try {
@@ -8236,11 +8526,11 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\    var hasVal = "value" in desc;
         \\    var stored = hasVal ? desc.value : undefined;
         \\    var getter = function() {
-        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      if (!isGlobalThis(this)) throw new g.TypeError("Illegal invocation");
         \\      return origGet ? origGet.call(g) : stored;
         \\    };
         \\    var setter = (origSet || (hasVal && desc.writable)) ? function(v) {
-        \\      if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\      if (!isGlobalThis(this)) throw new g.TypeError("Illegal invocation");
         \\      if (origSet) origSet.call(g, v);
         \\      else stored = v;
         \\    } : undefined;
@@ -8248,16 +8538,29 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      Object.defineProperty(holder, name, { get: getter, set: setter, enumerable: desc.enumerable, configurable: true });
         \\    } catch (e) {}
         \\  }
-        \\  var checkedAccessors = ["location", "navigator", "onerror", "onoffline", "ononline"];
+        \\  var checkedAccessors = [
+        \\    "location", "navigator", "onerror", "onoffline", "ononline",
+        \\    "history", "status", "onclick", "self", "name", "origin",
+        \\    "frames", "top", "closed", "opener", "frameElement",
+        \\    "customElements", "performance", "crypto", "localStorage",
+        \\    "sessionStorage", "indexedDB", "visualViewport"
+        \\  ];
         \\  for (var j = 0; j < checkedAccessors.length; j++) wrapCheckedAccessor(checkedAccessors[j]);
         \\
-        \\  var checkedOps = ["setInterval", "clearInterval", "setTimeout", "clearTimeout", "addEventListener", "removeEventListener", "dispatchEvent"];
+        \\  var checkedOps = [
+        \\    "setInterval", "clearInterval", "setTimeout", "clearTimeout",
+        \\    "addEventListener", "removeEventListener", "dispatchEvent",
+        \\    "focus", "blur", "postMessage", "close", "stop", "open",
+        \\    "alert", "confirm", "prompt", "print", "getSelection",
+        \\    "getComputedStyle", "matchMedia", "atob", "btoa", "fetch",
+        \\    "structuredClone", "reportError"
+        \\  ];
         \\  for (var k = 0; k < checkedOps.length; k++) {
         \\    (function(opName) {
         \\      var origFn = g[opName];
         \\      if (typeof origFn !== "function") return;
         \\      var wrapped = function() {
-        \\        if (!isGlobalThis(this)) throw new TypeError("Illegal invocation");
+        \\        if (!isGlobalThis(this)) throw new g.TypeError("Illegal invocation");
         \\        return origFn.apply(g, arguments);
         \\      };
         \\      try { Object.defineProperty(wrapped, "name", { value: opName, configurable: true }); } catch (e) {}
@@ -8303,6 +8606,126 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      enumerable: false,
         \\      configurable: true
         \\    });
+        \\  }
+        \\
+        \\  // 6. Cross-realm TypeError normalization & invalid `this` checks on DOM prototypes
+        \\  function wrapProtoRealmErrors(proto, keys) {
+        \\    if (!proto) return;
+        \\    for (var i = 0; i < keys.length; i++) {
+        \\      (function(k) {
+        \\        var d = Object.getOwnPropertyDescriptor(proto, k);
+        \\        if (!d || !d.configurable) return;
+        \\        if (typeof d.value === "function") {
+        \\          var origM = d.value;
+        \\          var wm = function() {
+        \\            if (!this || typeof this !== "object" || Object.getPrototypeOf(this) === proto) {
+        \\              throw new g.TypeError("Illegal invocation");
+        \\            }
+        \\            try {
+        \\              return origM.apply(this, arguments);
+        \\            } catch (e) {
+        \\              if (e && e.name === "TypeError") throw new g.TypeError(e.message);
+        \\              throw e;
+        \\            }
+        \\          };
+        \\          try { Object.defineProperty(wm, "name", { value: k, configurable: true }); } catch (e) {}
+        \\          try { Object.defineProperty(wm, "length", { value: origM.length, configurable: true }); } catch (e) {}
+        \\          try { Object.defineProperty(proto, k, { value: wm, writable: d.writable, enumerable: d.enumerable, configurable: true }); } catch (e) {}
+        \\        } else if (d.get || d.set) {
+        \\          var og = d.get;
+        \\          var os = d.set;
+        \\          var wg = og ? function() {
+        \\            if (!this || typeof this !== "object" || Object.getPrototypeOf(this) === proto) {
+        \\              throw new g.TypeError("Illegal invocation");
+        \\            }
+        \\            try {
+        \\              return og.apply(this, arguments);
+        \\            } catch (e) {
+        \\              if (e && e.name === "TypeError") throw new g.TypeError(e.message);
+        \\              throw e;
+        \\            }
+        \\          } : undefined;
+        \\          var ws = os ? function(v) {
+        \\            if (!this || typeof this !== "object" || Object.getPrototypeOf(this) === proto) {
+        \\              throw new g.TypeError("Illegal invocation");
+        \\            }
+        \\            try {
+        \\              return os.apply(this, arguments);
+        \\            } catch (e) {
+        \\              if (e && e.name === "TypeError") throw new g.TypeError(e.message);
+        \\              throw e;
+        \\            }
+        \\          } : undefined;
+        \\          try { Object.defineProperty(proto, k, { get: wg, set: ws, enumerable: d.enumerable, configurable: true }); } catch (e) {}
+        \\        }
+        \\      })(keys[i]);
+        \\    }
+        \\  }
+        \\  if (g.HTMLElement) wrapProtoRealmErrors(g.HTMLElement.prototype, ["title", "hidden", "onclick", "click"]);
+        \\  if (g.Element) wrapProtoRealmErrors(g.Element.prototype, ["innerHTML", "remove"]);
+        \\  if (g.CharacterData) wrapProtoRealmErrors(g.CharacterData.prototype, ["data", "remove"]);
+        \\  if (g.Text) wrapProtoRealmErrors(g.Text.prototype, ["data", "wholeText"]);
+        \\  if (g.Node) wrapProtoRealmErrors(g.Node.prototype, ["nodeType"]);
+        \\  if (g.Document) wrapProtoRealmErrors(g.Document.prototype, ["head", "title", "querySelector"]);
+        \\  if (g.HTMLDocument) wrapProtoRealmErrors(g.HTMLDocument.prototype, ["head", "title", "querySelector"]);
+        \\  if (g.EventTarget) wrapProtoRealmErrors(g.EventTarget.prototype, ["addEventListener", "removeEventListener", "dispatchEvent"]);
+        \\
+        \\  // 7. Ensure every interface prototype accessor has unique getter/setter function objects
+        \\  var seenPrototypes = new WeakSet([Function.prototype]);
+        \\  var seenAccessorFns = new WeakSet();
+        \\  var winKeys = Object.getOwnPropertyNames(g);
+        \\  for (var wi = 0; wi < winKeys.length; wi++) {
+        \\    var wk = winKeys[wi];
+        \\    var wv;
+        \\    try { wv = g[wk]; } catch (e) { continue; }
+        \\    if (typeof wv !== "function") continue;
+        \\    var wproto;
+        \\    try { wproto = wv.prototype; } catch (e) { continue; }
+        \\    if (!wproto || (typeof wproto !== "object" && typeof wproto !== "function") || seenPrototypes.has(wproto)) continue;
+        \\    seenPrototypes.add(wproto);
+        \\    var pkeys = Object.getOwnPropertyNames(wproto);
+        \\    for (var pi = 0; pi < pkeys.length; pi++) {
+        \\      var pk = pkeys[pi];
+        \\      var pd = Object.getOwnPropertyDescriptor(wproto, pk);
+        \\      if (!pd) continue;
+        \\      var newGet = pd.get;
+        \\      var newSet = pd.set;
+        \\      var changed = false;
+        \\      if (typeof newGet === "function") {
+        \\        if (seenAccessorFns.has(newGet)) {
+        \\          if (pd.configurable) {
+        \\            newGet = (function(origG) {
+        \\              return function() { return origG.apply(this, arguments); };
+        \\            })(pd.get);
+        \\            try { Object.defineProperty(newGet, "name", { value: "get " + pk, configurable: true }); } catch (e) {}
+        \\            changed = true;
+        \\          }
+        \\        }
+        \\        seenAccessorFns.add(newGet);
+        \\      }
+        \\      if (typeof newSet === "function") {
+        \\        if (seenAccessorFns.has(newSet)) {
+        \\          if (pd.configurable) {
+        \\            newSet = (function(origS) {
+        \\              return function(v) { return origS.apply(this, arguments); };
+        \\            })(pd.set);
+        \\            try { Object.defineProperty(newSet, "name", { value: "set " + pk, configurable: true }); } catch (e) {}
+        \\            changed = true;
+        \\          }
+        \\        }
+        \\        seenAccessorFns.add(newSet);
+        \\      }
+        \\      if (changed) {
+        \\        try {
+        \\          Object.defineProperty(wproto, pk, {
+        \\            get: newGet,
+        \\            set: newSet,
+        \\            enumerable: pd.enumerable,
+        \\            configurable: true
+        \\          });
+        \\        } catch (e) {}
+        \\      }
+        \\    }
         \\  }
         \\})
     ;

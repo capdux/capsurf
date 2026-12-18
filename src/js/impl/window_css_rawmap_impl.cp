@@ -4923,6 +4923,10 @@ fn rwEvalAtSupportsCondForFunc(st: *VarResolverState, cond_raw: []const u8): boo
 fn rwEvalAtMediaCondForFunc(st: *VarResolverState, cond_raw: []const u8): bool {
     const cond = rwTrim(cond_raw);
     if (cond.len == 0) return true;
+    const inner = rwStripOuterParens(cond);
+    if (inner.len > 3 && rwStartsWithIgnoreCase(inner, "not") && (rwIsWs(inner[3]) || inner[3] == '(')) {
+        return !rwEvalAtMediaCondForFunc(st, rwTrim(inner[3..]));
+    }
     const mm_fn = rwGetPropStr(st.ctx, st.global_obj, "matchMedia");
     defer JS_FreeValue(st.ctx, mm_fn);
     if (JS_IsFunction(st.ctx, mm_fn)) {
@@ -6394,9 +6398,28 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                     if (JS_IsFunction(ctx, res_url_fn)) {
                         let base_u: []const u8 = rwGetStrProp(ctx, alloc, computed_map, "_linkVarSheetHref") ?? "";
                         if (base_u.len > 0 && !rwStartsWithIgnoreCase(base_u, "http://") && !rwStartsWithIgnoreCase(base_u, "https://")) {
-                            const doc_b = rwGetPropStr(ctx, global_obj, "document");
-                            defer JS_FreeValue(ctx, doc_b);
-                            const doc_base = rwGetStrProp(ctx, alloc, doc_b, "baseURI") ?? "";
+                            let doc_base: []const u8 = "";
+                            if (rwIsValidObj(el_ref)) {
+                                const od0 = rwGetPropStr(ctx, el_ref, "ownerDocument");
+                                defer JS_FreeValue(ctx, od0);
+                                if (b0 := rwGetStrProp(ctx, alloc, od0, "baseURI")) {
+                                    if (b0.len > 0) doc_base = b0;
+                                }
+                            }
+                            if (doc_base.len == 0) {
+                                const doc_b = rwGetPropStr(ctx, global_obj, "document");
+                                defer JS_FreeValue(ctx, doc_b);
+                                if (b1 := rwGetStrProp(ctx, alloc, doc_b, "baseURI")) {
+                                    if (b1.len > 0) doc_base = b1;
+                                }
+                            }
+                            if (doc_base.len == 0) {
+                                const loc_b = rwGetPropStr(ctx, global_obj, "location");
+                                defer JS_FreeValue(ctx, loc_b);
+                                if (b2 := rwGetStrProp(ctx, alloc, loc_b, "href")) {
+                                    if (b2.len > 0) doc_base = b2;
+                                }
+                            }
                             if (doc_base.len > 0) {
                                 const url_c = rwGetPropStr(ctx, global_obj, "URL");
                                 defer JS_FreeValue(ctx, url_c);

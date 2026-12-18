@@ -8100,6 +8100,55 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
         const sr = unsafe { JS_Call(ctx, set_fn, cache, 2, @ptrCast(&sargs[0])) };
         JS_FreeValue(ctx, sr);
         JS_FreeValue(ctx, set_fn);
+    } else if (JS_IsArray(arr)) {
+        const len_v = unsafe { JS_GetPropertyStr(ctx, arr, "length") };
+        let alen: i32 = 0;
+        * = JS_ToInt32(ctx, &alen, len_v);
+        JS_FreeValue(ctx, len_v);
+        if (alen > 0) {
+            let target_doc = jsUndefined();
+            const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
+            let nt_i: i32 = 0;
+            * = JS_ToInt32(ctx, &nt_i, nt_v);
+            JS_FreeValue(ctx, nt_v);
+            if (nt_i == 9) {
+                target_doc = JS_DupValue(ctx, this_val);
+            } else {
+                target_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+            }
+            defer JS_FreeValue(ctx, target_doc);
+            if (target_doc.tag == JS_TAG_OBJECT) {
+                let has_mismatch = false;
+                let ai: u32 = 0;
+                while (ai < @as(u32, @intCast(alen))) : (ai += 1) {
+                    const item = JS_GetPropertyUint32(ctx, arr, ai);
+                    const sp = JS_GetOpaque(item, g_css_style_sheet_class_id);
+                    JS_FreeValue(ctx, item);
+                    if (sp != null) {
+                        const sdata = unsafe { @as(*const CSSStyleSheetData, @ptrCast(sp.?)) };
+                        if (sdata.constructor_doc.tag == JS_TAG_OBJECT &&
+                            sdata.constructor_doc.u.uint64 != target_doc.u.uint64)
+                        {
+                            has_mismatch = true;
+                            break;
+                        }
+                    }
+                }
+                if (has_mismatch) {
+                    * = unsafe { JS_SetPropertyStr(ctx, arr, "length", jsInt(0)) };
+                    const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_syncAdoptedAndInvalidate") };
+                    if (JS_IsFunction(ctx, sync_fn)) {
+                        let aargs: [1]JSValue = [this_val];
+                        const ar = unsafe { JS_Call(ctx, sync_fn, g, 1, @ptrCast(&aargs[0])) };
+                        if (jsIsException(ar)) JS_FreeValue(ctx, JS_GetException(ctx)) else JS_FreeValue(ctx, ar);
+                    } else {
+                        bumpGlobalEpoch(ctx, g, "__capsurf_cssom_epoch");
+                        bumpGlobalEpoch(ctx, g, "__capsurf_domMutationEpoch");
+                    }
+                    JS_FreeValue(ctx, sync_fn);
+                }
+            }
+        }
     }
     return arr;
 }

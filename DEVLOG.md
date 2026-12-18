@@ -549,3 +549,11 @@
   - `src/js/impl/url_impl.cp` + `events_core_impl.cp`：补齐 UTS46 NFC 组合、`U+0080..U+009F` 放行、`file:` 端口拒绝、Shadow `relatedTarget` 与前置重置（`IdnaTestV2` `+58`、`toascii` `+18` subtests）。
   - 注：`1853A`（`taffy_driver.cp`）触发 3 条 `self-baseline` 回归已干净回滚，严守 0 回归。
 - **验证**：66/66 全量验证 0 回归；总计 **`+1 PASS, +77 subtests -> 10,963 / 11,795 = 92.95%`（`FAIL = 832`，Subtests PASS `1,650,917`）**。
+
+### Phase 1855 (2026-12-18)
+- **目标**：3 路攻坚 `/fetch/orb/`、`/webidl/ecmascript-binding/` 与 `/css/cssom/` + `@function` 条件规则。
+- **关键修复**：
+  - `src/js/impl/fetch_core_impl.cp`：实现原生 ORB 嗅探与拦截（`fcShouldOrbBlock` + `JS_Eval(..., 32)` 只编译探测 JS），攻克 `nosniff.sub.any.html` (**17/17 PASS**) 与 `status.sub.any.html` (**10/10 PASS**)，`known-mime-type` `19→31/39`、`unknown-mime-type` `0→6/7`。
+  - `src/js/impl/window_tail_globals_impl.cp` + `index_doc_ext_impl.cp`：补齐 `Document.prototype.body` / `fullscreenEnabled`、`DOMParser` 子类、`allow-resizable`（**2/2 PASS**）、`WindowProperties` Proxy 及接口访问器去重（`attributes-accessors-unique-function-objects` **1/1 PASS**）。
+  - `src/js/impl/cssom_rules_impl.cp` + `window_css_rawmap_impl.cp`：支持 `@media (not ...)`、相对 `<link>` `baseURI` 与跨文档 `adoptNode` 清理 `adoptedStyleSheets`。
+- **验证**：16/16 冒烟 + 17 目标实测 0 回归；总计 **`+4 PASS, +47 subtests -> 10,967 / 11,795 = 93.0%`（`FAIL = 828`，Subtests PASS `1,650,964`）**。
