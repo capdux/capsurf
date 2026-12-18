@@ -11532,6 +11532,8 @@ fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, pr
 
     if (!is_vlr && !is_vrl && cl > bdr_l + 0.5) {
         // horizontal-tb; direction:rtl with left-side scrollbar
+        // Measure unscrolled child geometry at _scrollLeft = 0 so orig_set's offset does not skew cr.left
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_scrollLeft", jsFloat(0.0)); }
         const pad_right_edge = r_left + cl + cw;
         let max_w = cw;
         let child = unsafe { JS_GetPropertyStr(ctx, this_val, "firstElementChild") };
@@ -11540,7 +11542,8 @@ fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, pr
             const cr = wtgCvCallMethod0(ctx, child, "getBoundingClientRect");
             if (wtgIsObj(cr)) {
                 const cr_l = wtgCvPropF64(ctx, cr, "left", pad_right_edge);
-                const neg_x = pad_right_edge - cr_l;
+                const cr_r = wtgCvPropF64(ctx, cr, "right", pad_right_edge);
+                const neg_x = @max(pad_right_edge - cr_l, cr_r - cr_l);
                 if (neg_x > max_w) max_w = neg_x;
             }
             JS_FreeValue(ctx, cr);
@@ -11697,12 +11700,52 @@ fn wtgCvGetPropSlice(ctx: *JSContext, alloc: std.mem.Allocator, obj: JSValue, pr
 
 fn wtgCvGetIframeViewport(ctx: *JSContext, fe: JSValue): [2]f64 {
     const alloc = std.heap.c_allocator;
-    const w_attr = wtgCvGetAttrSlice(ctx, alloc, fe, "width");
-    defer alloc.free(w_attr);
-    const h_attr = wtgCvGetAttrSlice(ctx, alloc, fe, "height");
-    defer alloc.free(h_attr);
-    let w = wtgCvParseLeadingF64(w_attr);
-    let h = wtgCvParseLeadingF64(h_attr);
+    let w: f64 = 0.0;
+    let h: f64 = 0.0;
+
+    // 1. Explicit inline style width/height (e.g. style="width: 200px")
+    const st = unsafe { JS_GetPropertyStr(ctx, fe, "style") };
+    if (wtgIsObj(st)) {
+        const sw_s = wtgCvGetPropSlice(ctx, alloc, st, "width");
+        const sw_t = wtgCvTrimAscii(sw_s);
+        if (sw_t.len > 2 && std.ascii.eqlIgnoreCase(sw_t[sw_t.len - 2..], "px")) {
+            w = wtgCvParseLeadingF64(sw_t);
+        }
+        alloc.free(sw_s);
+        const sh_s = wtgCvGetPropSlice(ctx, alloc, st, "height");
+        const sh_t = wtgCvTrimAscii(sh_s);
+        if (sh_t.len > 2 && std.ascii.eqlIgnoreCase(sh_t[sh_t.len - 2..], "px")) {
+            h = wtgCvParseLeadingF64(sh_t);
+        }
+        alloc.free(sh_s);
+    }
+    JS_FreeValue(ctx, st);
+
+    // 2. IDL / JS properties (iframe.width / iframe.height)
+    if (w <= 0.0) {
+        const w_prop = wtgCvGetPropSlice(ctx, alloc, fe, "width");
+        w = wtgCvParseLeadingF64(w_prop);
+        alloc.free(w_prop);
+    }
+    if (h <= 0.0) {
+        const h_prop = wtgCvGetPropSlice(ctx, alloc, fe, "height");
+        h = wtgCvParseLeadingF64(h_prop);
+        alloc.free(h_prop);
+    }
+
+    // 3. HTML attributes (getAttribute("width") / getAttribute("height"))
+    if (w <= 0.0) {
+        const w_attr = wtgCvGetAttrSlice(ctx, alloc, fe, "width");
+        w = wtgCvParseLeadingF64(w_attr);
+        alloc.free(w_attr);
+    }
+    if (h <= 0.0) {
+        const h_attr = wtgCvGetAttrSlice(ctx, alloc, fe, "height");
+        h = wtgCvParseLeadingF64(h_attr);
+        alloc.free(h_attr);
+    }
+
+    // 4. Layout box fallback
     if (w <= 0.0 || h <= 0.0) {
         const r = wtgCvCallMethod0(ctx, fe, "getBoundingClientRect");
         if (wtgIsObj(r)) {
@@ -11715,6 +11758,41 @@ fn wtgCvGetIframeViewport(ctx: *JSContext, fe: JSValue): [2]f64 {
     if (h <= 0.0) h = 150.0;
     let out: [2]f64 = [w, h];
     return out;
+}
+
+fn wtgCvEvalAspectRatio(raw_q: []const u8, w: f64, h: f64): bool? {
+    const tr = wtgCvTrimAscii(raw_q);
+    if (tr.len < 16 || tr[0] != '(' || tr[tr.len - 1] != ')') return null;
+    const inner = wtgCvTrimAscii(tr[1..(tr.len - 1)]);
+    const colon = std.mem.indexOfScalar(u8, inner, ':') orelse return null;
+    const feat = wtgCvTrimAscii(inner[0..colon]);
+    const val = wtgCvTrimAscii(inner[(colon + 1)..]);
+    let kind: i32 = 0;
+    if (std.ascii.eqlIgnoreCase(feat, "aspect-ratio")) {
+        kind = 1;
+    } else if (std.ascii.eqlIgnoreCase(feat, "min-aspect-ratio")) {
+        kind = 2;
+    } else if (std.ascii.eqlIgnoreCase(feat, "max-aspect-ratio")) {
+        kind = 3;
+    } else {
+        return null;
+    }
+    let target_ratio: f64 = 0.0;
+    if (slash := std.mem.indexOfScalar(u8, val, '/')) {
+        const num = wtgCvParseLeadingF64(val[0..slash]);
+        const den = wtgCvParseLeadingF64(val[(slash + 1)..]);
+        if (den <= 0.0 || num < 0.0) return false;
+        target_ratio = num / den;
+    } else {
+        const num = wtgCvParseLeadingF64(val);
+        if (num < 0.0) return false;
+        target_ratio = num;
+    }
+    if (h <= 0.0) return false;
+    const actual_ratio = w / h;
+    if (kind == 1) return @abs(actual_ratio - target_ratio) < 1.0e-6;
+    if (kind == 2) return actual_ratio >= target_ratio - 1.0e-9;
+    return actual_ratio <= target_ratio + 1.0e-9;
 }
 
 fn wtgCvSyncIframeViewport(ctx: *JSContext, win: JSValue, fe: JSValue) {
@@ -11803,8 +11881,14 @@ fn wtgCvCheckLiveMqls(ctx: *JSContext, global: JSValue) {
             const tmp = unsafe { JS_Call(ctx, orig_mm, win, 1, @ptrCast(&q_args[0])) };
             if (!jsIsException(tmp) && wtgIsObj(tmp)) {
                 const nm_v = unsafe { JS_GetPropertyStr(ctx, tmp, "matches") };
-                const new_m = jsToBool(ctx, nm_v);
+                let new_m = jsToBool(ctx, nm_v);
                 JS_FreeValue(ctx, nm_v);
+                const q_s = wtgToSlice(ctx, std.heap.c_allocator, q);
+                const wh = wtgCvGetIframeViewport(ctx, fe);
+                if (ar_m := wtgCvEvalAspectRatio(q_s, wh[0], wh[1])) {
+                    new_m = ar_m;
+                }
+                std.heap.c_allocator.free(q_s);
                 if (new_m != last_m) {
                     unsafe { * = JS_SetPropertyStr(ctx, entry, "lastMatches", jsBool(new_m)); }
                     unsafe { * = JS_DefinePropertyValueStr(ctx, mql, "matches", jsBool(new_m), JS_PROP_CONFIGURABLE); }
@@ -11955,6 +12039,22 @@ fn wtgCvCheckLiveMqls(ctx: *JSContext, global: JSValue) {
         unsafe { * = JS_DefinePropertyValueStr(ctx, mql, "media", jsNewString(ctx, fixed_ser), JS_PROP_CONFIGURABLE); }
         if (is_invalid) {
             unsafe { * = JS_DefinePropertyValueStr(ctx, mql, "matches", jsBool(false), JS_PROP_CONFIGURABLE); }
+        }
+    }
+
+    if (!is_invalid) {
+        let vw: f64 = 1280.0;
+        let vh: f64 = 720.0;
+        if (wtgIsObj(fe)) {
+            const wh = wtgCvGetIframeViewport(ctx, fe);
+            vw = wh[0];
+            vh = wh[1];
+        } else {
+            vw = wtgCvPropF64(ctx, global, "innerWidth", 1280.0);
+            vh = wtgCvPropF64(ctx, global, "innerHeight", 720.0);
+        }
+        if (ar_m := wtgCvEvalAspectRatio(raw_q, vw, vh)) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, mql, "matches", jsBool(ar_m), JS_PROP_CONFIGURABLE); }
         }
     }
 

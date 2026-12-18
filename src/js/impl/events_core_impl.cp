@@ -121,6 +121,7 @@ struct EventsCoreState {
     ws_add: JSValue,
     ws_delete: JSValue,
     current_event: JSValue,
+    is_trusted_getter: JSValue,
     next_listener_id: u64,
     error_reporting_depth: i32,
     in_report_error: bool,
@@ -365,6 +366,7 @@ fn currentTimestampMs(ctx: *JSContext): f64 {
         JS_FreeValueRT(rt, s.ws_add);
         JS_FreeValueRT(rt, s.ws_delete);
         JS_FreeValueRT(rt, s.current_event);
+        JS_FreeValueRT(rt, s.is_trusted_getter);
         std.heap.c_allocator.destroy(s);
     }
 }
@@ -387,6 +389,7 @@ fn currentTimestampMs(ctx: *JSContext): f64 {
         JS_MarkValue(rt, s.ws_add, mark_func);
         JS_MarkValue(rt, s.ws_delete, mark_func);
         JS_MarkValue(rt, s.current_event, mark_func);
+        JS_MarkValue(rt, s.is_trusted_getter, mark_func);
     }
 }
 
@@ -679,7 +682,16 @@ fn getCustomEventState(ctx: *JSContext, val: JSValue): (*CustomEventState)? {
 fn defineIsTrustedOwnProp(ctx: *JSContext, obj: JSValue) {
     const atom = JS_NewAtom(ctx, "isTrusted");
     defer JS_FreeAtom(ctx, atom);
-    const getter = unsafe { JS_NewCFunction2(ctx, qjs_event_get_is_trusted, "get isTrusted", 0, JS_CFUNC_generic, 0) };
+    let getter = jsUndefined();
+    if (core := getCoreState(ctx)) {
+        if (JS_IsFunction(ctx, core.is_trusted_getter)) {
+            getter = JS_DupValue(ctx, core.is_trusted_getter);
+        }
+    }
+    if (!JS_IsFunction(ctx, getter)) {
+        JS_FreeValue(ctx, getter);
+        getter = unsafe { JS_NewCFunction2(ctx, qjs_event_get_is_trusted, "get isTrusted", 0, JS_CFUNC_generic, 0) };
+    }
     * = JS_DefinePropertyGetSet(ctx, obj, atom, getter, jsUndefined(), JS_PROP_ENUMERABLE);
 }
 
@@ -1040,7 +1052,7 @@ fn initEventStateForObj(
 @c fn qjs_event_init_event(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (argc < 1) return webidlThrowTypeError(ctx, "Event.initEvent: type argument is required");
     if (s := getEventState(ctx, this_val)) {
-        if (s.dispatched) return jsUndefined();
+        if (s.is_dispatching) return jsUndefined();
         const alloc = std.heap.c_allocator;
         const type_opt = jsValToString(ctx, unsafe { argv[0] }, alloc);
         if (type_opt == null) return jsException();
@@ -1051,6 +1063,8 @@ fn initEventStateForObj(
         s.canceled = false;
         s.stop_propagation = false;
         s.stop_immediate_propagation = false;
+        s.is_trusted = false;
+        s.has_retargeted_related = false;
         JS_FreeValue(ctx, s.target);
         s.target = jsNull();
         s.initialized = true;
@@ -1873,18 +1887,64 @@ fn markHydratedProp(d: *HydratedSetData, prop_name: []const u8) {
 
 fn invokeEventHandlerFn(ctx: *JSContext, target: JSValue, event_type: []const u8, fn_val: JSValue, event: JSValue) {
     if (!JS_IsFunction(ctx, fn_val)) return;
-    let args: [1]JSValue = [event];
-    const ret = unsafe { JS_Call(ctx, fn_val, target, 1, @ptrCast(&args[0])) };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let is_win_onerror = false;
+    if (std.mem.eql(u8, event_type, "error")) {
+        const err_ev_ctor = getPropStr(ctx, global, "ErrorEvent");
+        if (JS_IsFunction(ctx, err_ev_ctor) && JS_IsInstanceOf(ctx, event, err_ev_ctor) > 0) {
+            if (isGlobalOrWindow(ctx, target)) {
+                is_win_onerror = true;
+            } else {
+                const tw = getPropStr(ctx, target, "window");
+                if (tw.tag == JS_TAG_OBJECT && jsSameObj(tw, target)) is_win_onerror = true;
+                JS_FreeValue(ctx, tw);
+            }
+        }
+        JS_FreeValue(ctx, err_ev_ctor);
+    }
+
+    let ret = jsUndefined();
+    if (is_win_onerror) {
+        let oargs: [5]JSValue = [
+            getPropStr(ctx, event, "message"),
+            getPropStr(ctx, event, "filename"),
+            getPropStr(ctx, event, "lineno"),
+            getPropStr(ctx, event, "colno"),
+            getPropStr(ctx, event, "error"),
+        ];
+        ret = unsafe { JS_Call(ctx, fn_val, target, 5, @ptrCast(&oargs[0])) };
+        let oi: usize = 0;
+        while (oi < 5) : (oi += 1) JS_FreeValue(ctx, oargs[oi]);
+    } else {
+        let args: [1]JSValue = [event];
+        ret = unsafe { JS_Call(ctx, fn_val, target, 1, @ptrCast(&args[0])) };
+    }
     if (jsIsException(ret)) {
         const exc = JS_GetException(ctx);
-        reportErrorNative(ctx, exc);
+        if (core := getCoreState(ctx)) {
+            reportListenerError(ctx, core, exc, fn_val);
+        } else {
+            reportErrorNative(ctx, exc);
+        }
         JS_FreeValue(ctx, exc);
         return;
     }
     defer JS_FreeValue(ctx, ret);
+    if (is_win_onerror) {
+        if (jsSameObj(ret, jsTrue())) {
+            const pd = getPropStr(ctx, event, "preventDefault");
+            defer JS_FreeValue(ctx, pd);
+            if (JS_IsFunction(ctx, pd)) {
+                let d: [1]JSValue = [jsUndefined()];
+                const r = unsafe { JS_Call(ctx, pd, event, 0, @ptrCast(&d[0])) };
+                if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+            }
+        }
+        return;
+    }
     if (std.mem.eql(u8, event_type, "beforeunload")) {
-        const global = JS_GetGlobalObject(ctx);
-        defer JS_FreeValue(ctx, global);
         const bu_ctor = getPropStr(ctx, global, "BeforeUnloadEvent");
         defer JS_FreeValue(ctx, bu_ctor);
         if (JS_IsFunction(ctx, bu_ctor) && JS_IsInstanceOf(ctx, event, bu_ctor) > 0) {
@@ -1990,6 +2050,9 @@ fn setEventHandlerSlotNative(ctx: *JSContext, target: JSValue, ev_type_lower: []
             const idx = @as(usize, @intCast(found_idx));
             JS_FreeValue(ctx, slots.slots.items[idx].fn_val);
             slots.slots.items[idx].fn_val = JS_DupValue(ctx, fn_val);
+            const fn_realm = getCallbackRealmNative(ctx, fn_val);
+            wmSet(ctx, core, core.callback_realm_wm, slots.slots.items[idx].wrapper, fn_realm);
+            JS_FreeValue(ctx, fn_realm);
         } else {
             const type_copy = dupeSlice(alloc, ev_type_lower) ?? return;
             const type_js = newJsStr(ctx, ev_type_lower);
@@ -2001,6 +2064,9 @@ fn setEventHandlerSlotNative(ctx: *JSContext, target: JSValue, ev_type_lower: []
                 clearPendingException(ctx);
                 return;
             }
+            const fn_realm = getCallbackRealmNative(ctx, fn_val);
+            wmSet(ctx, core, core.callback_realm_wm, wrapper, fn_realm);
+            JS_FreeValue(ctx, fn_realm);
             const entry = HandlerSlotEntry{
                 event_type: type_copy,
                 fn_val: JS_DupValue(ctx, fn_val),
@@ -2798,7 +2864,7 @@ fn findActivationTarget(ctx: *JSContext, path: JSValue, is_bubbles: bool, target
                 const av = unsafe { JS_Call(ctx, get_attr, node, 1, @ptrCast(&aargs[0])) };
                 JS_FreeValue(ctx, tname);
                 if (!jsIsException(av) && jsToBool(ctx, av)) {
-                    itype_str = jsValToLowerString(ctx, av, alloc) ?? "";
+                    if (v := jsValToLowerString(ctx, av, alloc)) { itype_str = v; }
                 } else if (jsIsException(av)) {
                     clearPendingException(ctx);
                 }
@@ -2807,7 +2873,9 @@ fn findActivationTarget(ctx: *JSContext, path: JSValue, is_bubbles: bool, target
             JS_FreeValue(ctx, get_attr);
             if (itype_str.len == 0) {
                 const tv = getPropStr(ctx, node, "type");
-                if (jsToBool(ctx, tv)) itype_str = jsValToLowerString(ctx, tv, alloc) ?? "";
+                if (jsToBool(ctx, tv)) {
+                    if (v := jsValToLowerString(ctx, tv, alloc)) { itype_str = v; }
+                }
                 JS_FreeValue(ctx, tv);
             }
             defer freeSlice(alloc, itype_str);
@@ -2908,6 +2976,12 @@ fn findActivationTarget(ctx: *JSContext, path: JSValue, is_bubbles: bool, target
                 }
                 JS_FreeValue(ctx, ctrl);
                 saw_interactive = true;
+            } else {
+                // Label's activation behavior for interactive descendants is a no-op,
+                // which still claims the single activation target so ancestors don't activate.
+                info.node = node;
+                info.kind = 9;
+                return info;
             }
         } else if (std.mem.eql(u8, tag, "select")) {
             if (!isElementDisabledForActivation(ctx, node)) {
@@ -3344,7 +3418,7 @@ fn invokePhaseEntry(
 
             const fn_realm = getCallbackRealmNative(ctx, fn_val);
             const saved_fn_ev = if (isGlobalOrWindow(ctx, fn_realm)) getGlobalCurrentEvent(ctx, core) else getPropStr(ctx, fn_realm, "event");
-            const preserve_win_event = is_win_onerror && core.error_reporting_depth > 0;
+            const preserve_win_event = is_win_onerror && core.error_reporting_depth > 0 && isGlobalOrWindow(ctx, fn_realm);
             if (!preserve_win_event) {
                 if (isGlobalOrWindow(ctx, fn_realm)) {
                     setGlobalCurrentEvent(ctx, core, if (entry_in_shadow) jsUndefined() else event);
@@ -3563,7 +3637,11 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
         const tnid = getPropStr(ctx, target, "_nid");
         const same_id = jsSameObj(canonical, tid);
         const same_nid = !jsIsUndefined(tnid) && jsSameObj(canonical, tnid);
-        const mismatch = !jsIsUndefined(canonical) && !jsIsUndefined(tid) && !same_id && !same_nid;
+        const adopted_sync = !jsIsUndefined(tnid) && jsSameObj(tid, tnid);
+        const mismatch = !jsIsUndefined(canonical) && !jsIsUndefined(tid) && !same_id && !same_nid && !adopted_sync;
+        if (adopted_sync && !same_id) {
+            wmSet(ctx, core, core.canonical_ids_wm, target, tid);
+        }
         JS_FreeValue(ctx, canonical);
         JS_FreeValue(ctx, tid);
         JS_FreeValue(ctx, tnid);
@@ -4362,14 +4440,14 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             const alloc = std.heap.c_allocator;
             let ev_type: []u8 = "";
             if (s := getEventState(ctx, event)) {
-                ev_type = dupeLowerSlice(alloc, s.event_type) ?? "";
+                if (v := dupeLowerSlice(alloc, s.event_type)) { ev_type = v; }
             } else {
                 let tv = getPropStr(ctx, event, "_type");
                 if (jsIsUndefined(tv)) {
                     JS_FreeValue(ctx, tv);
                     tv = getPropStr(ctx, event, "type");
                 }
-                ev_type = jsValToLowerString(ctx, tv, alloc) ?? "";
+                if (v := jsValToLowerString(ctx, tv, alloc)) { ev_type = v; }
                 JS_FreeValue(ctx, tv);
             }
             if (std.mem.eql(u8, ev_type, "domcontentloaded")) {
@@ -4574,6 +4652,7 @@ pub fn registerEventsCoreClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
             ws_add: getPropStr(ctx, ws_proto, "add"),
             ws_delete: getPropStr(ctx, ws_proto, "delete"),
             current_event: jsUndefined(),
+            is_trusted_getter: unsafe { JS_NewCFunction2(ctx, qjs_event_get_is_trusted, "get isTrusted", 0, JS_CFUNC_generic, 0) },
             next_listener_id: 1,
             error_reporting_depth: 0,
             in_report_error: false,

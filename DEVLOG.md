@@ -431,3 +431,7 @@
 ### Phase 1835 (2026-12-18): `/css/cssom-view/` `93/103 (90.3%)` (`10,824/11,795 = 91.77%`, `FAIL = 971`)
 - **CSSOM-View (`window_lifecycle_doc_impl.cp`, `window_tail_globals_impl.cp`)**：`scrollTo`/`scrollBy` 非法参数 Promise 拒绝、stuck `sticky` `scrollIntoView` 短路、RTL `scrollLeft` 与 `matchMedia` 序列化，拿下 `/css/cssom-view/` +5 PASS (+21 subtests)，0 新增回归。
 - **早止损**：Phase 1835B (`cascade.cp` + `taffy_driver.cp`) 引入 7 处 `/quirks/` 回归，已整批回退保持 `main` 全程零新增回归。
+
+### Phase 1836 (2026-12-18): Triple-Directory Surge +7 PASS (`10,831/11,795 = 91.83%`, `FAIL = 964`)
+- **IntersectionObserver (`observer_impl.cp`)**：嵌套 `<svg>` 与 `clip-path` 动画裁剪斩获 +3 PASS（`101/111 = 91.0%`）；初测 `ioGetDocEffectiveOrigin` 对 `location.origin == "null"` 提前返回导致 `fixed-position-iframe-scroll` 回归，移除提前返回后允许 `srcdoc`/`about:blank` 沿父文档继承同源，恢复 3/3 零回归。
+- **CSSOM-View & DOM Events (`window_tail_globals_impl.cp`, `events_core_impl.cp`)**：`matchMedia` + `MediaQueryListEvent` 双满分（`95/103 = 92.2%`），`Event-isTrusted.any` + `pointer-event-document-move` 双 PASS 且 `Event-dispatch-single-activation-behavior` +48 至 124/132（`80/88 = 90.9%`）。
