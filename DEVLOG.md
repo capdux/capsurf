@@ -660,3 +660,11 @@
   - `src/js/impl/editing_modelcontext_impl.cp`：`ensureDocModelContextEnumerable()` 恢复 `Document.prototype.modelContext` 可枚举性（`webmcp/idlharness` **20/20**、`no-frame-documents` **4/4**）。
   - `src/css/cascade.cp` + `src/js/impl/window_css_used_mid_impl.cp`：夹逼 `<permission>`/`<geolocation>`/`<install>` 受限 CSS 属性（3 个 `bounded-css-properties.tentative.html` **全 PASS**）。
 - **验证**：12/12 冒烟 + 11/11 目标全绿 0 回退；总计 **`+8 PASS, +16 subtests -> 11,016 / 11,795 = 93.4%`（`FAIL = 779 (<780!)`，Subtests PASS `1,652,698`）**！
+
+### Phase 1869 (2026-12-18)
+- **目标**：收割 `webidl/ecmascript-binding/legacy-platform-object/`、`css-values/rlh-on-root-lengths.html` 与 `ShadowRoot` `adoptNode`。
+- **关键修复**：
+  - `src/js/impl/window_tail_globals_impl.cp`：`installLegacyPlatformObjectFixes`（`OwnPropertyKeys.html` **5/5 PASS**、`Set.html` `7→9/11`、`DefineOwnProperty.html` `1→3/4`）。
+  - `src/js/impl/window_css_gcs_impl.cp`：`:root` 盒几何走完整 `gcsBuildLiveComputedMap` 解析 `rlh`（`rlh-on-root-lengths.html` **1/1 PASS**）。
+  - `src/js/impl/cssom_rules_impl.cp`：`crResolveAdoptedTargetDoc` 优先读取 `ShadowRoot.host.ownerDocument`。
+- **验证**：4/4 冒烟 0 回退；总计 **`+2 PASS, +7 subtests -> 11,018 / 11,795 = 93.4%`（`FAIL = 777`，Subtests PASS `1,652,705`）**！

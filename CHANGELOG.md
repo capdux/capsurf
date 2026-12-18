@@ -789,3 +789,11 @@
   - Added `ensureDocModelContextEnumerable()` in `DECLARATIVE_WEBMCP_BOOTSTRAP_JS` (`webmcp/idlharness.https.window.html` **20/20 PASS**, `webmcp/declarative/no-frame-documents.https.html` **4/4 PASS**).
 - `src/css/cascade.cp` & `src/js/impl/window_css_used_mid_impl.cp`:
   - Clamped `font-weight`, `font-style`, `word-spacing`, `letter-spacing`, and `box-shadow` on `<permission>`/`<usermedia>`/`<geolocation>`/`<install>` (`bounded-css-properties.tentative.html` **3/3 files PASS**: permission `2/2`, geolocation `2/2`, install `3/3`).
+
+## Phase 1869 (2026-12-18) — **93.4% (`11,018 / 11,795`, `FAIL = 777`, `+2 PASS`, `+7 subtests`, 0 reg)**
+- `src/js/impl/window_tail_globals_impl.cp`:
+  - Added `installLegacyPlatformObjectFixes` for `NamedNodeMap` `[[OwnPropertyKeys]]`, `NodeList`/`DOMTokenList` indexed trap, `Storage` Symbol set, `DOMStringMap` `defineProperty`, and `HTMLSelectElement` indexed `defineProperty` (`legacy-platform-object/OwnPropertyKeys.html` **3/5 → 5/5 PASS**, `Set.html` `7→9/11`, `DefineOwnProperty.html` `1→3/4`).
+- `src/js/impl/window_css_gcs_impl.cp`:
+  - Bypassed `gcsTryResolveFast` box-geom fast-path for `:root` (`is_doc_el`) and moved `rel_url_props` resolution after `re_map`/`anim_re_map` (`css/css-values/rlh-on-root-lengths.html` **0/1 → 1/1 PASS**).
+- `src/js/impl/cssom_rules_impl.cp`:
+  - Added `crResolveAdoptedTargetDoc` to read `host.ownerDocument` on `ShadowRoot`.

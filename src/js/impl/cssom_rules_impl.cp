@@ -8082,6 +8082,30 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
     return arr;
 }
 
+fn crResolveAdoptedTargetDoc(ctx: *JSContext, target: JSValue): JSValue {
+    const nt_v = JS_GetPropertyStr(ctx, target, "nodeType");
+    let nt_i: i32 = 0;
+    * = JS_ToInt32(ctx, &nt_i, nt_v);
+    JS_FreeValue(ctx, nt_v);
+    if (nt_i == 9) {
+        return JS_DupValue(ctx, target);
+    }
+    // For ShadowRoot, prefer host.ownerDocument because adoptNode(host) updates host.ownerDocument
+    // without always propagating to shadowRoot.ownerDocument.
+    const host_v = JS_GetPropertyStr(ctx, target, "host");
+    if (host_v.tag == JS_TAG_OBJECT && !jsIsNull(host_v)) {
+        const host_doc = JS_GetPropertyStr(ctx, host_v, "ownerDocument");
+        JS_FreeValue(ctx, host_v);
+        if (host_doc.tag == JS_TAG_OBJECT && !jsIsNull(host_doc)) {
+            return host_doc;
+        }
+        JS_FreeValue(ctx, host_doc);
+    } else {
+        JS_FreeValue(ctx, host_v);
+    }
+    return JS_GetPropertyStr(ctx, target, "ownerDocument");
+}
+
 @c fn qjs_cr_adopted_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const g = JS_GetGlobalObject(ctx);
@@ -8106,16 +8130,7 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
         * = JS_ToInt32(ctx, &alen, len_v);
         JS_FreeValue(ctx, len_v);
         if (alen > 0) {
-            let target_doc = jsUndefined();
-            const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
-            let nt_i: i32 = 0;
-            * = JS_ToInt32(ctx, &nt_i, nt_v);
-            JS_FreeValue(ctx, nt_v);
-            if (nt_i == 9) {
-                target_doc = JS_DupValue(ctx, this_val);
-            } else {
-                target_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-            }
+            const target_doc = crResolveAdoptedTargetDoc(ctx, this_val);
             defer JS_FreeValue(ctx, target_doc);
             if (target_doc.tag == JS_TAG_OBJECT) {
                 let has_mismatch = false;
@@ -8180,16 +8195,7 @@ fn crWrapAdoptedArray(ctx: *JSContext, g: JSValue, target: JSValue, arr: JSValue
     JS_FreeValue(ctx, arr_ctor);
     if (jsIsException(next)) return next;
 
-    let target_doc = jsUndefined();
-    const nt_v = JS_GetPropertyStr(ctx, this_val, "nodeType");
-    let nt_i: i32 = 0;
-    * = JS_ToInt32(ctx, &nt_i, nt_v);
-    JS_FreeValue(ctx, nt_v);
-    if (nt_i == 9) {
-        target_doc = JS_DupValue(ctx, this_val);
-    } else {
-        target_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
-    }
+    const target_doc = crResolveAdoptedTargetDoc(ctx, this_val);
     defer JS_FreeValue(ctx, target_doc);
 
     const nlen_v = unsafe { JS_GetPropertyStr(ctx, next, "length") };

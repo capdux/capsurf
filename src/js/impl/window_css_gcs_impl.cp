@@ -1775,6 +1775,9 @@ fn gcsTryNativeComputedProp(
             defer JS_FreeValue(ctx, de);
             if (gcsIsObj(de) && de.u.uint64 == element.u.uint64) is_doc_el = true;
         }
+        if (is_doc_el) {
+            return null;
+        }
         if (std.mem.eql(u8, el_disp, "none") || (std.mem.eql(u8, el_disp, "contents") && !is_doc_el)) {
             return null;
         }
@@ -2699,50 +2702,6 @@ fn gcsBuildLiveComputedMap(
         }
     }
 
-    const rel_url_props: [7][]const u8 = [
-        "background-image",
-        "mask-image",
-        "list-style-image",
-        "border-image-source",
-        "cursor",
-        "shape-outside",
-        "clip-path",
-    ];
-    let rel_base_href: []const u8 = "";
-    let rel_base_computed = false;
-    for (rup of rel_url_props) {
-        if (cur_u := gcsMapGetOpt(ctx, alloc, map, rup)) {
-            if (gcsHasRelativeUrlCall(cur_u)) {
-                if (!rel_base_computed) {
-                    rel_base_computed = true;
-                    rel_base_href = gcsResolveUrlBaseHref(ctx, alloc, global_obj, live_doc, element, raw_map);
-                }
-                if (rel_base_href.len > 0) {
-                    const res_url_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_resolveUrlsInCssText");
-                    defer JS_FreeValue(ctx, res_url_fn);
-                    if (JS_IsFunction(ctx, res_url_fn)) {
-                        const j_cur = jsNewString(ctx, cur_u);
-                        const j_base = jsNewString(ctx, rel_base_href);
-                        defer JS_FreeValue(ctx, j_cur);
-                        defer JS_FreeValue(ctx, j_base);
-                        let u_args: [2]JSValue = [j_cur, j_base];
-                        const u_res = JS_Call(ctx, res_url_fn, global_obj, 2, unsafe { @ptrCast(&u_args[0]) });
-                        if (jsIsException(u_res)) {
-                            gcsClearEx(ctx);
-                        } else {
-                            defer JS_FreeValue(ctx, u_res);
-                            if (resolved_s := gcsToStrOpt(ctx, alloc, u_res)) {
-                                if (resolved_s.len > 0 && !std.mem.eql(u8, resolved_s, cur_u)) {
-                                    gcsMapSetStr(ctx, map, rup, resolved_s);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     const b_width_keys: [4][]const u8 = ["border-top-width", "border-right-width", "border-bottom-width", "border-left-width"];
     const b_style_keys: [4][]const u8 = ["border-top-style", "border-right-style", "border-bottom-style", "border-left-style"];
 
@@ -3111,6 +3070,49 @@ fn gcsBuildLiveComputedMap(
                         * = JS_SetPropertyStr(ctx, map, "_lazyBlockSize", jsFalse());
                     } else if (std.mem.eql(u8, ks, "inline-size")) {
                         * = JS_SetPropertyStr(ctx, map, "_lazyInlineSize", jsFalse());
+                    }
+                }
+            }
+        }
+    }
+    const rel_url_props: [7][]const u8 = [
+        "background-image",
+        "mask-image",
+        "list-style-image",
+        "border-image-source",
+        "cursor",
+        "shape-outside",
+        "clip-path",
+    ];
+    let rel_base_href: []const u8 = "";
+    let rel_base_computed = false;
+    for (rup of rel_url_props) {
+        if (cur_u := gcsMapGetOpt(ctx, alloc, map, rup)) {
+            if (gcsHasRelativeUrlCall(cur_u)) {
+                if (!rel_base_computed) {
+                    rel_base_computed = true;
+                    rel_base_href = gcsResolveUrlBaseHref(ctx, alloc, global_obj, live_doc, element, raw_map);
+                }
+                if (rel_base_href.len > 0) {
+                    const res_url_fn = JS_GetPropertyStr(ctx, global_obj, "__capsurf_resolveUrlsInCssText");
+                    defer JS_FreeValue(ctx, res_url_fn);
+                    if (JS_IsFunction(ctx, res_url_fn)) {
+                        const j_cur = jsNewString(ctx, cur_u);
+                        const j_base = jsNewString(ctx, rel_base_href);
+                        defer JS_FreeValue(ctx, j_cur);
+                        defer JS_FreeValue(ctx, j_base);
+                        let u_args: [2]JSValue = [j_cur, j_base];
+                        const u_res = JS_Call(ctx, res_url_fn, global_obj, 2, unsafe { @ptrCast(&u_args[0]) });
+                        if (jsIsException(u_res)) {
+                            gcsClearEx(ctx);
+                        } else {
+                            defer JS_FreeValue(ctx, u_res);
+                            if (resolved_s := gcsToStrOpt(ctx, alloc, u_res)) {
+                                if (resolved_s.len > 0 && !std.mem.eql(u8, resolved_s, cur_u)) {
+                                    gcsMapSetStr(ctx, map, rup, resolved_s);
+                                }
+                            }
+                        }
                     }
                 }
             }

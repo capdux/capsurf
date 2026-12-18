@@ -15017,6 +15017,296 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
     JS_FreeValue(ctx, fn_val);
 }
 
+fn installLegacyPlatformObjectFixes(ctx: *JSContext, global: JSValue) {
+    const js_src: []const u8 =
+        \\(function(g) {
+        \\  if (typeof g.Proxy !== "function") return;
+        \\  var WeakMapCtor = g.WeakMap;
+        \\  var SetCtor = g.Set;
+        \\  var ProxyCtor = g.Proxy;
+        \\  var ReflectObj = g.Reflect;
+        \\  var Obj = g.Object;
+        \\  var TypeErr = g.TypeError;
+        \\  var origDefineProp = Obj.defineProperty;
+        \\  var origReflectDefineProp = ReflectObj.defineProperty;
+        \\
+        \\  function isArrayIndex(prop) {
+        \\    if (typeof prop !== "string") return false;
+        \\    if (prop === "0") return true;
+        \\    if (prop.length === 0) return false;
+        \\    var c0 = prop.charCodeAt(0);
+        \\    if (c0 < 49 || c0 > 57) return false;
+        \\    for (var i = 1; i < prop.length; i++) {
+        \\      var ci = prop.charCodeAt(i);
+        \\      if (ci < 48 || ci > 57) return false;
+        \\    }
+        \\    var n = Number(prop);
+        \\    return n >= 0 && n <= 4294967294;
+        \\  }
+        \\
+        \\  var targetFnCache = new WeakMapCtor();
+        \\  function getBoundMethod(target, fn) {
+        \\    var m = targetFnCache.get(target);
+        \\    if (!m) {
+        \\      m = new WeakMapCtor();
+        \\      targetFnCache.set(target, m);
+        \\    }
+        \\    var b = m.get(fn);
+        \\    if (!b) {
+        \\      b = fn.bind(target);
+        \\      m.set(fn, b);
+        \\    }
+        \\    return b;
+        \\  }
+        \\
+        \\  function wrapGetterProxy(holder, propName, makeProxy) {
+        \\    if (!holder) return;
+        \\    var cur = holder;
+        \\    var desc = null;
+        \\    var owner = null;
+        \\    while (cur) {
+        \\      desc = Obj.getOwnPropertyDescriptor(cur, propName);
+        \\      if (desc) { owner = cur; break; }
+        \\      cur = Obj.getPrototypeOf(cur);
+        \\    }
+        \\    if (!desc || desc.configurable === false) return;
+        \\    var origGet = typeof desc.get === "function" ? desc.get : null;
+        \\    var origSet = typeof desc.set === "function" ? desc.set : null;
+        \\    var hasVal = "value" in desc;
+        \\    var stored = hasVal ? desc.value : undefined;
+        \\    var cache = new WeakMapCtor();
+        \\    var wrappedGet = function() {
+        \\      var raw = origGet ? origGet.call(this) : stored;
+        \\      if (!raw || (typeof raw !== "object" && typeof raw !== "function")) return raw;
+        \\      var p = cache.get(raw);
+        \\      if (!p) {
+        \\        p = makeProxy(raw);
+        \\        cache.set(raw, p);
+        \\      }
+        \\      return p;
+        \\    };
+        \\    try { origDefineProp(wrappedGet, "name", { value: "get " + propName, configurable: true }); } catch (e) {}
+        \\    try {
+        \\      origDefineProp(owner, propName, {
+        \\        get: wrappedGet,
+        \\        set: origSet || undefined,
+        \\        enumerable: !!desc.enumerable,
+        \\        configurable: true
+        \\      });
+        \\    } catch (e) {}
+        \\  }
+        \\
+        \\  // 1. NamedNodeMap (Element.prototype.attributes): WebIDL [[OwnPropertyKeys]] order
+        \\  function makeNamedNodeMapProxy(raw) {
+        \\    return new ProxyCtor(raw, {
+        \\      get: function(target, prop, receiver) {
+        \\        if (prop === "constructor") return ReflectObj.get(target, prop, target);
+        \\        var v = ReflectObj.get(target, prop, target);
+        \\        if (typeof v === "function") return getBoundMethod(target, v);
+        \\        return v;
+        \\      },
+        \\      set: function(target, prop, value, receiver) {
+        \\        return ReflectObj.set(target, prop, value, target);
+        \\      },
+        \\      defineProperty: function(target, prop, desc) {
+        \\        return ReflectObj.defineProperty(target, prop, desc);
+        \\      },
+        \\      deleteProperty: function(target, prop) {
+        \\        return ReflectObj.deleteProperty(target, prop);
+        \\      },
+        \\      has: function(target, prop) {
+        \\        return ReflectObj.has(target, prop);
+        \\      },
+        \\      getOwnPropertyDescriptor: function(target, prop) {
+        \\        return ReflectObj.getOwnPropertyDescriptor(target, prop);
+        \\      },
+        \\      ownKeys: function(target) {
+        \\        var len = target.length | 0;
+        \\        var keys = [];
+        \\        var seen = new SetCtor();
+        \\        for (var i = 0; i < len; i++) {
+        \\          var idx = String(i);
+        \\          keys.push(idx);
+        \\          seen.add(idx);
+        \\        }
+        \\        for (var i = 0; i < len; i++) {
+        \\          var attr = target.item(i);
+        \\          if (attr && typeof attr.name === "string" && !seen.has(attr.name)) {
+        \\            keys.push(attr.name);
+        \\            seen.add(attr.name);
+        \\          }
+        \\        }
+        \\        var rawKeys = ReflectObj.ownKeys(target);
+        \\        var syms = [];
+        \\        for (var j = 0; j < rawKeys.length; j++) {
+        \\          var k = rawKeys[j];
+        \\          if (typeof k === "symbol") {
+        \\            syms.push(k);
+        \\          } else if (!seen.has(k)) {
+        \\            keys.push(k);
+        \\            seen.add(k);
+        \\          }
+        \\        }
+        \\        for (var s = 0; s < syms.length; s++) {
+        \\          keys.push(syms[s]);
+        \\        }
+        \\        return keys;
+        \\      }
+        \\    });
+        \\  }
+        \\  if (g.Element && g.Element.prototype) {
+        \\    wrapGetterProxy(g.Element.prototype, "attributes", makeNamedNodeMapProxy);
+        \\  }
+        \\
+        \\  // 2. Indexed-only legacy platform objects (NodeList, DOMTokenList): reject [[Set]]/[[DefineOwnProperty]] for array indices
+        \\  function makeIndexedOnlyProxy(raw) {
+        \\    return new ProxyCtor(raw, {
+        \\      get: function(target, prop, receiver) {
+        \\        if (prop === "constructor") return ReflectObj.get(target, prop, target);
+        \\        var v = ReflectObj.get(target, prop, target);
+        \\        if (typeof v === "function") return getBoundMethod(target, v);
+        \\        return v;
+        \\      },
+        \\      set: function(target, prop, value, receiver) {
+        \\        if (isArrayIndex(prop)) return false;
+        \\        return ReflectObj.set(target, prop, value, target);
+        \\      },
+        \\      defineProperty: function(target, prop, desc) {
+        \\        if (isArrayIndex(prop)) return false;
+        \\        return ReflectObj.defineProperty(target, prop, desc);
+        \\      },
+        \\      deleteProperty: function(target, prop) {
+        \\        if (isArrayIndex(prop)) return false;
+        \\        return ReflectObj.deleteProperty(target, prop);
+        \\      }
+        \\    });
+        \\  }
+        \\  if (g.Node && g.Node.prototype) {
+        \\    wrapGetterProxy(g.Node.prototype, "childNodes", makeIndexedOnlyProxy);
+        \\  }
+        \\  if (g.Document && g.Document.prototype && Obj.getOwnPropertyDescriptor(g.Document.prototype, "childNodes")) {
+        \\    wrapGetterProxy(g.Document.prototype, "childNodes", makeIndexedOnlyProxy);
+        \\  }
+        \\  if (g.HTMLSelectElement && g.HTMLSelectElement.prototype && Obj.getOwnPropertyDescriptor(g.HTMLSelectElement.prototype, "childNodes")) {
+        \\    wrapGetterProxy(g.HTMLSelectElement.prototype, "childNodes", makeIndexedOnlyProxy);
+        \\  }
+        \\  if (g.Element && g.Element.prototype) {
+        \\    wrapGetterProxy(g.Element.prototype, "classList", makeIndexedOnlyProxy);
+        \\  }
+        \\  if (g.HTMLLinkElement && g.HTMLLinkElement.prototype && Obj.getOwnPropertyDescriptor(g.HTMLLinkElement.prototype, "relList")) {
+        \\    wrapGetterProxy(g.HTMLLinkElement.prototype, "relList", makeIndexedOnlyProxy);
+        \\  }
+        \\  if (g.HTMLAnchorElement && g.HTMLAnchorElement.prototype && Obj.getOwnPropertyDescriptor(g.HTMLAnchorElement.prototype, "relList")) {
+        \\    wrapGetterProxy(g.HTMLAnchorElement.prototype, "relList", makeIndexedOnlyProxy);
+        \\  }
+        \\  if (g.HTMLAreaElement && g.HTMLAreaElement.prototype && Obj.getOwnPropertyDescriptor(g.HTMLAreaElement.prototype, "relList")) {
+        \\    wrapGetterProxy(g.HTMLAreaElement.prototype, "relList", makeIndexedOnlyProxy);
+        \\  }
+        \\
+        \\  // 3. Storage (sessionStorage, localStorage): allow symbol property assignment
+        \\  function makeStorageProxy(raw) {
+        \\    return new ProxyCtor(raw, {
+        \\      get: function(target, prop, receiver) {
+        \\        if (prop === "constructor") return ReflectObj.get(target, prop, target);
+        \\        var v = ReflectObj.get(target, prop, target);
+        \\        if (typeof v === "function") return getBoundMethod(target, v);
+        \\        return v;
+        \\      },
+        \\      set: function(target, prop, value, receiver) {
+        \\        if (typeof prop === "symbol") {
+        \\          var existing = ReflectObj.getOwnPropertyDescriptor(target, prop);
+        \\          if (existing) {
+        \\            if ("get" in existing || "set" in existing) {
+        \\              if (typeof existing.set === "function") { existing.set.call(receiver, value); return true; }
+        \\              return false;
+        \\            }
+        \\            if (!existing.writable) return false;
+        \\            return origReflectDefineProp(target, prop, { value: value });
+        \\          }
+        \\          return origReflectDefineProp(target, prop, { value: value, writable: true, enumerable: true, configurable: true });
+        \\        }
+        \\        return ReflectObj.set(target, prop, value, target);
+        \\      }
+        \\    });
+        \\  }
+        \\  wrapGetterProxy(g, "sessionStorage", makeStorageProxy);
+        \\  wrapGetterProxy(g, "localStorage", makeStorageProxy);
+        \\
+        \\  // 4. DOMStringMap (dataset): WebIDL [[DefineOwnProperty]] for named property setter
+        \\  function makeDatasetProxy(raw) {
+        \\    return new ProxyCtor(raw, {
+        \\      defineProperty: function(target, prop, desc) {
+        \\        if (typeof prop === "string") {
+        \\          if ("get" in desc || "set" in desc) return false;
+        \\          if ("value" in desc) {
+        \\            target[prop] = desc.value;
+        \\          }
+        \\          return true;
+        \\        }
+        \\        return origReflectDefineProp(target, prop, desc);
+        \\      }
+        \\    });
+        \\  }
+        \\  if (g.HTMLElement && g.HTMLElement.prototype) {
+        \\    wrapGetterProxy(g.HTMLElement.prototype, "dataset", makeDatasetProxy);
+        \\  }
+        \\  if (g.SVGElement && g.SVGElement.prototype && Obj.getOwnPropertyDescriptor(g.SVGElement.prototype, "dataset")) {
+        \\    wrapGetterProxy(g.SVGElement.prototype, "dataset", makeDatasetProxy);
+        \\  }
+        \\  if (g.MathMLElement && g.MathMLElement.prototype && Obj.getOwnPropertyDescriptor(g.MathMLElement.prototype, "dataset")) {
+        \\    wrapGetterProxy(g.MathMLElement.prototype, "dataset", makeDatasetProxy);
+        \\  }
+        \\
+        \\  // 5. HTMLSelectElement: WebIDL [[DefineOwnProperty]] for indexed property setter
+        \\  function selectDefineProperty(O, P, Desc, isReflect) {
+        \\    if (!Desc || typeof Desc !== "object") {
+        \\      if (isReflect) return origReflectDefineProp(O, P, Desc);
+        \\      return origDefineProp(O, P, Desc);
+        \\    }
+        \\    if ("get" in Desc || "set" in Desc) {
+        \\      if (isReflect) return false;
+        \\      throw new TypeErr("Cannot define accessor property for indexed property on HTMLSelectElement");
+        \\    }
+        \\    if ("value" in Desc) {
+        \\      var idx = Number(P);
+        \\      if (Desc.value === null || Desc.value === undefined) {
+        \\        try { O.remove(idx); } catch (e) {}
+        \\      } else {
+        \\        try { O.add(Desc.value, (O.options && O.options[idx]) ? O.options[idx] : null); } catch (e) {}
+        \\      }
+        \\      origDefineProp(O, P, { value: Desc.value, writable: true, enumerable: true, configurable: true });
+        \\    }
+        \\    return isReflect ? true : O;
+        \\  }
+        \\  var wrappedObjDefineProp = function defineProperty(O, P, Desc) {
+        \\    if (O && typeof O === "object" && g.HTMLSelectElement && (O instanceof g.HTMLSelectElement) && isArrayIndex(P)) {
+        \\      return selectDefineProperty(O, P, Desc, false);
+        \\    }
+        \\    return origDefineProp(O, P, Desc);
+        \\  };
+        \\  var wrappedReflectDefineProp = function defineProperty(O, P, Desc) {
+        \\    if (O && typeof O === "object" && g.HTMLSelectElement && (O instanceof g.HTMLSelectElement) && isArrayIndex(P)) {
+        \\      return selectDefineProperty(O, P, Desc, true);
+        \\    }
+        \\    return origReflectDefineProp(O, P, Desc);
+        \\  };
+        \\  try { origDefineProp(wrappedObjDefineProp, "length", { value: 3, configurable: true }); } catch (e) {}
+        \\  try { origDefineProp(wrappedReflectDefineProp, "length", { value: 3, configurable: true }); } catch (e) {}
+        \\  try { origDefineProp(Obj, "defineProperty", { value: wrappedObjDefineProp, writable: true, enumerable: false, configurable: true }); } catch (e) {}
+        \\  try { origDefineProp(ReflectObj, "defineProperty", { value: wrappedReflectDefineProp, writable: true, enumerable: false, configurable: true }); } catch (e) {}
+        \\})
+    ;
+    const fn_val = unsafe { JS_Eval(ctx, js_src.ptr, js_src.len, "<wtg-legacy-platform-obj>", 0) };
+    if (!jsIsException(fn_val) && JS_IsFunction(ctx, fn_val)) {
+        const args: [1]JSValue = [ global ];
+        const r = unsafe { JS_Call(ctx, fn_val, jsUndefined(), 1, @ptrCast(&args[0])) };
+        if (jsIsException(r)) wtgClearExc(ctx) else JS_FreeValue(ctx, r);
+    } else if (jsIsException(fn_val)) {
+        wtgClearExc(ctx);
+    }
+    JS_FreeValue(ctx, fn_val);
+}
+
 // ============================================================================
 // Entry point
 // ============================================================================
@@ -15040,6 +15330,7 @@ fn installEventHandlerAndMessagingFixes(ctx: *JSContext, global: JSValue) {
     installCssomViewFixes(ctx, global);
     installDocumentEventAndEditFixes(ctx, global);
     installEventHandlerAndMessagingFixes(ctx, global);
+    installLegacyPlatformObjectFixes(ctx, global);
 
     return jsUndefined();
 }
