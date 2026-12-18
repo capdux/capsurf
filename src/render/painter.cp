@@ -8310,6 +8310,37 @@ fn paintNodeRecursive(
     paintNodeCore(canvas, doc, styles, rects, node_id, vw, vh, opts, clip, abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, group_opacity, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, null);
 }
 
+/// Resolves paint style while ensuring vertical border-radius percentages resolve against `box_h`.
+fn extractPaintStyleWithBox(
+    style: *const ComputedStyle,
+    box_w: f32,
+    box_h: f32,
+    root_font_px: f32,
+    vw: f32,
+    vh: f32,
+): ResolvedPaintStyle {
+    let ps = style.extractPaintStyle(box_w, root_font_px, vw, vh);
+    if (style.has_border_tl_radius_y || style.has_border_tr_radius_y || style.has_border_br_radius_y || style.has_border_bl_radius_y) {
+        if (style.has_border_tl_radius_y) {
+            ps.border_tl_radius_y = style.border_tl_radius_y.resolvePx(box_h, style.font_size_px, root_font_px, vw, vh);
+        }
+        if (style.has_border_tr_radius_y) {
+            ps.border_tr_radius_y = style.border_tr_radius_y.resolvePx(box_h, style.font_size_px, root_font_px, vw, vh);
+        }
+        if (style.has_border_br_radius_y) {
+            ps.border_br_radius_y = style.border_br_radius_y.resolvePx(box_h, style.font_size_px, root_font_px, vw, vh);
+        }
+        if (style.has_border_bl_radius_y) {
+            ps.border_bl_radius_y = style.border_bl_radius_y.resolvePx(box_h, style.font_size_px, root_font_px, vw, vh);
+        }
+        ps.has_elliptical_border_radius = (ps.border_tl_radius_y != ps.border_tl_radius ||
+            ps.border_tr_radius_y != ps.border_tr_radius ||
+            ps.border_br_radius_y != ps.border_br_radius ||
+            ps.border_bl_radius_y != ps.border_bl_radius);
+    }
+    return ps;
+}
+
 fn paintNodeCore(
     canvas: *Canvas,
     doc: *const Document,
@@ -8413,11 +8444,11 @@ fn paintNodeCore(
     }
 
     const is_self_visible = (node.node_type != NodeType.Element) || (style.visibility == Visibility.Visible && r.visible);
-    let paint_style = style.extractPaintStyle(r.width, 16.0, vw, vh);
+    let paint_style = extractPaintStyleWithBox(style, r.width, r.height, 16.0, vw, vh);
     if (backdrop_src != null && style.opacity < 1.0) {
         let tmp_style = style.*;
         tmp_style.opacity = 1.0;
-        paint_style = tmp_style.extractPaintStyle(r.width, 16.0, vw, vh);
+        paint_style = extractPaintStyleWithBox(&tmp_style, r.width, r.height, 16.0, vw, vh);
     }
     let pushed_mask_layer = false;
     let owned_mask_alpha: ([]u8)? = null;

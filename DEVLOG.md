@@ -893,3 +893,11 @@
   - `src/layout/taffy_driver.cp`：`td_projectSubtree` 严格收窄 Block-in-Inline 空内联包含块 `abs_width`/`abs_height`（`position-absolute-dynamic-relayout-005/006.html` **1/1 PASS**）。
   - `src/js/impl/editing_modelcontext_impl.cp`：`qjs_edit_query_command_indeterm` 新增 `"formatblock"` 选区块标签差异检测。
 - **验证**：6/6 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,078 / 11,795 = 93.9%`（`FAIL = 717`，Subtests PASS `1,652,851`）**。
+
+### Phase 1907 (2026-12-19)
+- **目标**：突破 **94.0%** 大关：收口垂直圆角百分比基准高度、不定包含块宽度下 `calc(%)` 内在尺寸回退与 `lh`/`rlh` 同元素声明依赖重放。
+- **关键修复**：
+  - `src/render/painter.cp`：`extractPaintStyleWithBox` 使用 `r.height` 重新解析垂直圆角 `border_*_radius_y`（`calc-border-radius-1.html` **1/1 PASS**）。
+  - `src/layout/taffy_driver.cp`：`td_buildTaffySubtree` 传播 `parent_cb_w_indefinite`，在不定包含块宽度下对含百分比 `calc(...)` 回退 `auto`（`calc-width-block-intrinsic-1.html` & `calc-max-width-block-intrinsic-1.html` **1/1 PASS**）。
+  - `src/css/cascade.cp`：新增 `g_cascade_current_lh_px` 并按 `font-size` -> `font` -> `line-height` 顺序重放后解析 `lh` 与 `background-size: 1lh`（`lh-unit-same-element-font-size-dependency.html` & `ic-unit-016.html` **1/1 PASS**）。
+- **验证**：11/11 全绿（1.18s），0 回归；`stats.db` 突破 **`11,083 / 11,795 = 94.0%`（`FAIL = 712`，Subtests PASS `1,652,856`）**。

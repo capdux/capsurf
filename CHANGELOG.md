@@ -1052,3 +1052,11 @@
   - Restored empty inline containing block `abs_width`/`abs_height` (and fallback `0.0` when `anc_lbox_id == NULL_BOX`) for Block-in-Inline lifted nodes in `td_projectSubtree` (`position-absolute-dynamic-relayout-005.html` & `006.html` **0/1 → 1/1 PASS**).
 - `src/js/impl/editing_modelcontext_impl.cp`:
   - Added `"formatblock"` branch in `qjs_edit_query_command_indeterm` comparing `getNodeFormatBlockValue` across editable selection text nodes.
+
+## Phase 1907 (2026-12-19)
+- `src/render/painter.cp`:
+  - Added `extractPaintStyleWithBox` and resolved `border_*_radius_y` against `r.height` in `paintNodeCore` (`css/css-values/calc-border-radius-1.html` **0/1 → 1/1 PASS**).
+- `src/layout/taffy_driver.cp`:
+  - Tracked `parent_cb_w_indefinite` in `td_buildTaffySubtree` and fell back to `taffy.Dimension.auto()` when percentage-dependent `calc(...)` (`width`/`min-width`/`max-width`) has an indefinite containing-block width (`css/css-values/calc-width-block-intrinsic-1.html` & `calc-max-width-block-intrinsic-1.html` **0/1 → 1/1 PASS**).
+- `src/css/cascade.cp`:
+  - Added `g_cascade_current_lh_px`, `lh`/`rlh` resolution against live `resolvedLineHeight()`/`g_cascade_root_lh_px`, `background-size` length parsing (`1lh`), and fast-path `font-size`/`font`/`line-height` dependency replay (`css/css-values/lh-unit-same-element-font-size-dependency.html` & `ic-unit-016.html` **1/1 PASS**).

@@ -9014,6 +9014,7 @@ fn td_buildTaffySubtree(
     parent_stretched_box_id: u32,
     parent_grid_flags: u8,
     parent_quirk_avail_h: f32?,
+    parent_cb_w_indefinite: bool,
     depth: u32,
 ): taffy.NodeId! {
     const node = &ctx.box_tree.nodes.items[@as(usize, box_id)];
@@ -9826,25 +9827,38 @@ fn td_buildTaffySubtree(
                 style.size.width = taffy.Dimension.percent(1.0);
             }
         }
+        const cb_w_definite = !parent_cb_w_indefinite && std.math.isFinite(parent_avail_w);
         if (gp_val.width_calc.has_calc) {
-            if (std.math.isFinite(parent_avail_w)) {
-                style.size.width = taffy.Dimension.length(gp_val.width_calc.resolve(parent_avail_w));
-            } else if (gp_val.width_calc.hasPctDependency()) {
-                style.size.width = taffy.Dimension.auto();
+            if (gp_val.width_calc.hasPctDependency()) {
+                if (cb_w_definite) {
+                    style.size.width = taffy.Dimension.length(gp_val.width_calc.resolve(parent_avail_w));
+                } else {
+                    style.size.width = taffy.Dimension.auto();
+                }
+            } else {
+                style.size.width = taffy.Dimension.length(gp_val.width_calc.resolve(if (std.math.isFinite(parent_avail_w)) parent_avail_w else 0.0));
             }
         }
         if (gp_val.min_width_calc.has_calc) {
-            if (std.math.isFinite(parent_avail_w)) {
-                style.min_size.width = taffy.Dimension.length(gp_val.min_width_calc.resolve(parent_avail_w));
-            } else if (gp_val.min_width_calc.hasPctDependency()) {
-                style.min_size.width = taffy.Dimension.auto();
+            if (gp_val.min_width_calc.hasPctDependency()) {
+                if (cb_w_definite) {
+                    style.min_size.width = taffy.Dimension.length(gp_val.min_width_calc.resolve(parent_avail_w));
+                } else {
+                    style.min_size.width = taffy.Dimension.auto();
+                }
+            } else {
+                style.min_size.width = taffy.Dimension.length(gp_val.min_width_calc.resolve(if (std.math.isFinite(parent_avail_w)) parent_avail_w else 0.0));
             }
         }
         if (gp_val.max_width_calc.has_calc) {
-            if (std.math.isFinite(parent_avail_w)) {
-                style.max_size.width = taffy.Dimension.length(gp_val.max_width_calc.resolve(parent_avail_w));
-            } else if (gp_val.max_width_calc.hasPctDependency()) {
-                style.max_size.width = taffy.Dimension.auto();
+            if (gp_val.max_width_calc.hasPctDependency()) {
+                if (cb_w_definite) {
+                    style.max_size.width = taffy.Dimension.length(gp_val.max_width_calc.resolve(parent_avail_w));
+                } else {
+                    style.max_size.width = taffy.Dimension.auto();
+                }
+            } else {
+                style.max_size.width = taffy.Dimension.length(gp_val.max_width_calc.resolve(if (std.math.isFinite(parent_avail_w)) parent_avail_w else 0.0));
             }
         }
         let margin_cb_w = if (std.math.isFinite(parent_cb_w)) parent_cb_w else parent_avail_w;
@@ -10408,6 +10422,47 @@ fn td_buildTaffySubtree(
     }
 
     const cur_avail_w = td_resolveSubtreeAvailWidth(&style, parent_avail_w);
+    let cur_cb_w_indefinite = false;
+    if (box_id == ctx.box_tree.root) {
+        if (has_gp && (gp_val.width_intrinsic == .MinContent || gp_val.width_intrinsic == .MaxContent || gp_val.width_intrinsic == .FitContent)) {
+            cur_cb_w_indefinite = true;
+        }
+    } else if (style.size.width.kind == .Length) {
+        cur_cb_w_indefinite = false;
+    } else if (style.size.width.kind == .Percent) {
+        cur_cb_w_indefinite = parent_cb_w_indefinite || !std.math.isFinite(parent_avail_w);
+    } else if (has_gp && (gp_val.width_intrinsic == .MinContent || gp_val.width_intrinsic == .MaxContent || gp_val.width_intrinsic == .FitContent)) {
+        cur_cb_w_indefinite = true;
+    } else if (has_gp && gp_val.width_calc.has_calc && gp_val.width_calc.hasPctDependency()) {
+        cur_cb_w_indefinite = parent_cb_w_indefinite || !std.math.isFinite(parent_avail_w);
+    } else if (style.float != .None
+        || node.style.display == .InlineBlock
+        || node.style.display == .InlineFlex
+        || node.style.display == .InlineGrid
+        || node.style.display == .InlineTable
+        || node.style.display == .Table
+        || node.style.display == .TableCell)
+    {
+        cur_cb_w_indefinite = true;
+    } else if (style.position == .Absolute || style.position == .Fixed) {
+        if (!style.inset.left.isAuto() && !style.inset.right.isAuto()) {
+            cur_cb_w_indefinite = parent_cb_w_indefinite || !std.math.isFinite(parent_avail_w);
+        } else {
+            cur_cb_w_indefinite = true;
+        }
+    } else if (parent_is_flex) {
+        if (parent_flex_is_row) {
+            cur_cb_w_indefinite = true;
+        } else {
+            const col_stretch = (style.align_self == .Stretch)
+                || (style.align_self == .Auto && (parent_align_items == null || parent_align_items == .Stretch));
+            cur_cb_w_indefinite = if (col_stretch) (parent_cb_w_indefinite || !std.math.isFinite(parent_avail_w)) else true;
+        }
+    } else if (parent_in_grid && style.position != .Absolute && style.position != .Fixed) {
+        cur_cb_w_indefinite = ((parent_grid_flags & 1) == 0);
+    } else {
+        cur_cb_w_indefinite = parent_cb_w_indefinite || !std.math.isFinite(parent_avail_w);
+    }
     let cur_cb_w = parent_cb_w;
     if (std.math.isFinite(parent_cb_w)) {
         const pad_l = style.padding.left.resolveOrZero(parent_cb_w);
@@ -10710,6 +10765,7 @@ fn td_buildTaffySubtree(
                 child_stretched_parent_box_id,
                 child_grid_flags,
                 child_quirk_avail_h,
+                cur_cb_w_indefinite && !(is_multicol_container && !c_node.style.position.isOutOfFlow() && !mcol_is_vert),
                 depth + 1,
             )?;
             if (fr_w := multi_flex_fr_col_w) {
@@ -19678,7 +19734,7 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
         ctx.box_va_shift.items[k] = 0.0;
     }
 
-    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, 0, 0, [], [], false, false, false, false, true, null, .Normal, false, .Normal, false, false, NULL_BOX_ID, 0, eff_vh, 0)?;
+    const root_taffy = td_buildTaffySubtree(&ctx, box_tree.root, eff_vw, eff_vw, eff_vh, 0, 0, 0, 0, [], [], false, false, false, false, true, null, .Normal, false, .Normal, false, false, NULL_BOX_ID, 0, eff_vh, false, 0)?;
 
     // Step 2b: Inject CSS Grid Level 2 subgrid track-sizing proxies before Pass 1.
     if (ctx.subgrids.items.len > 0) {

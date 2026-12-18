@@ -1763,6 +1763,7 @@ pub enum AlignSelf {
 @tls let g_cascade_viewport_w: f32 = 800.0;
 @tls let g_cascade_viewport_h: f32 = 600.0;
 @tls let g_cascade_root_lh_px: f32 = 19.2;
+@tls let g_cascade_current_lh_px: f32 = 0.0;
 @tls let g_resolved_cp_pool: [65536]u8 = [0; 65536];
 @tls let g_resolved_cp_pos: usize = 0;
 
@@ -2281,6 +2282,9 @@ pub struct LengthPercentageOrAuto {
         if (s.len > 3 && std.ascii.endsWithIgnoreCase(s, "rlh")) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n");
             if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                if (g_cascade_root_lh_px > 0.0) {
+                    return LengthPercentageOrAuto.px(v * g_cascade_root_lh_px);
+                }
                 return LengthPercentageOrAuto {
                     is_auto: false,
                     length: CssLength { value: v, unit: CssUnit.Rem },
@@ -2290,6 +2294,9 @@ pub struct LengthPercentageOrAuto {
         if (s.len > 2 && std.ascii.endsWithIgnoreCase(s, "lh") && !std.ascii.isAlphabetic(s[s.len - 3])) {
             const num_s = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
             if (v := std.fmt.parseFloat(f32, num_s) catch null) {
+                if (g_cascade_current_lh_px > 0.0) {
+                    return LengthPercentageOrAuto.px(v * g_cascade_current_lh_px);
+                }
                 return LengthPercentageOrAuto {
                     is_auto: false,
                     length: CssLength { value: v * 1.2, unit: CssUnit.Em },
@@ -2820,7 +2827,10 @@ struct CalcEvalParser {
         if (std.ascii.eqlIgnoreCase(unit, "rcap")) return num * @as(f64, _.root_font_px) * 0.8;
         if (std.ascii.eqlIgnoreCase(unit, "ic")) return num * @as(f64, _.element_font_px);
         if (std.ascii.eqlIgnoreCase(unit, "ric")) return num * @as(f64, _.root_font_px);
-        if (std.ascii.eqlIgnoreCase(unit, "lh")) return num * @as(f64, _.element_font_px) * 1.2;
+        if (std.ascii.eqlIgnoreCase(unit, "lh")) {
+            const lh_base = if (g_cascade_current_lh_px > 0.0) @as(f64, g_cascade_current_lh_px) else (@as(f64, _.element_font_px) * 1.2);
+            return num * lh_base;
+        }
         if (std.ascii.eqlIgnoreCase(unit, "rlh")) return num * @as(f64, g_cascade_root_lh_px);
         if (std.ascii.eqlIgnoreCase(unit, "in")) return num * 96.0;
         if (std.ascii.eqlIgnoreCase(unit, "cm")) return num * (96.0 / 2.54);
@@ -12019,7 +12029,7 @@ pub struct ComputedStyle {
                                     _.bg_gradient.tile_h = v0;
                                 }
                             }
-                        } else if (c0 := evalCalcLinearPxPct(s0, _.font_size_px, 16.0)) {
+                        } else if (c0 := evalCalcLinearPxPct(s0, _.font_size_px, root_font_px)) {
                             if (c0.pct_ratio == 0.0) {
                                 const cv0 = @max(0.0, c0.px);
                                 _.bg_size_w_kind = 1;
@@ -12031,6 +12041,16 @@ pub struct ComputedStyle {
                             } else if (c0.px == 0.0) {
                                 _.bg_size_w_kind = 2;
                                 _.bg_size_w_val = @max(0.0, c0.pct_ratio * 100.0);
+                            }
+                        } else if (lpa0 := LengthPercentageOrAuto.parse(s0)) {
+                            if (!lpa0.is_auto && !lpa0.is_none && !lpa0.is_calc) {
+                                const px0 = @max(0.0, lpa0.resolvePxWithWritingMode(0.0, _.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
+                                _.bg_size_w_kind = 1;
+                                _.bg_size_w_val = px0;
+                                if (px0 > 0.0) {
+                                    _.bg_gradient.tile_w = px0;
+                                    _.bg_gradient.tile_h = px0;
+                                }
                             }
                         }
                     }
@@ -12052,7 +12072,7 @@ pub struct ComputedStyle {
                                     _.bg_gradient.tile_h = v1;
                                 }
                             }
-                        } else if (c1 := evalCalcLinearPxPct(s1, _.font_size_px, 16.0)) {
+                        } else if (c1 := evalCalcLinearPxPct(s1, _.font_size_px, root_font_px)) {
                             if (c1.pct_ratio == 0.0) {
                                 const cv1 = @max(0.0, c1.px);
                                 _.bg_size_h_kind = 1;
@@ -12063,6 +12083,15 @@ pub struct ComputedStyle {
                             } else if (c1.px == 0.0) {
                                 _.bg_size_h_kind = 2;
                                 _.bg_size_h_val = @max(0.0, c1.pct_ratio * 100.0);
+                            }
+                        } else if (lpa1 := LengthPercentageOrAuto.parse(s1)) {
+                            if (!lpa1.is_auto && !lpa1.is_none && !lpa1.is_calc) {
+                                const px1 = @max(0.0, lpa1.resolvePxWithWritingMode(0.0, _.font_size_px, root_font_px, g_cascade_viewport_w, g_cascade_viewport_h, _.writing_mode.isVertical()));
+                                _.bg_size_h_kind = 1;
+                                _.bg_size_h_val = px1;
+                                if (px1 > 0.0) {
+                                    _.bg_gradient.tile_h = px1;
+                                }
                             }
                         }
                     }
@@ -18356,7 +18385,54 @@ pub struct Cascade {
                     }
                 }
 
-                // Pass 2: regular declarations across all matched rules
+                // Pass 2a: resolve font-size, font shorthand, and line-height before other properties
+                // so same-element em/lh/ic dependencies resolve against the element's own font-size & line-height.
+                g_cascade_current_lh_px = style.parent_line_height_px;
+                let fs_pass: u8 = 0;
+                while (fs_pass < 3) : (fs_pass += 1) {
+                    const target_prop = if (fs_pass == 0) "font-size" else if (fs_pass == 1) "font" else "line-height";
+                    let fs_order: u32 = source_order;
+                    let fs_mr_i: usize = 0;
+                    while (fs_mr_i < matched_rule_cnt) : (fs_mr_i += 1) {
+                        const rule = &sheet.rules[matched_rules[fs_mr_i]];
+                        const best_spec = matched_specs[fs_mr_i];
+                        const rule_vis_only = matched_visited[fs_mr_i];
+                        let d_i: usize = 0;
+                        while (d_i < rule.decl_count) : (d_i += 1) {
+                            const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, fs_order);
+                            fs_order += 1;
+                            const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
+                            if (std.ascii.eqlIgnoreCase(dname, target_prop) && (!rule_vis_only || Cascade.isVisitedAllowedProp(dname))) {
+                                Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
+                            }
+                        }
+                        let imp_i: usize = 0;
+                        while (imp_i < rule.important_count) : (imp_i += 1) {
+                            const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, fs_order);
+                            fs_order += 1;
+                            const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
+                            if (std.ascii.eqlIgnoreCase(iname, target_prop) && (!rule_vis_only || Cascade.isVisitedAllowedProp(iname))) {
+                                Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
+                            }
+                        }
+                    }
+                    if (clean_inline_style.len > 0) {
+                        let it_fs = std.mem.splitScalar(u8, clean_inline_style, ';');
+                        while (raw_decl := it_fs.next()) {
+                            if (prop := StyleSheet.parsePropertyNormalized(raw_decl)) {
+                                const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, fs_order);
+                                fs_order += 1;
+                                const pname = std.mem.trim(u8, prop.name, " \t\r\n");
+                                if (std.ascii.eqlIgnoreCase(pname, target_prop)) {
+                                    Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
+                                }
+                            }
+                        }
+                    }
+                }
+                g_cascade_current_lh_px = style.resolvedLineHeight();
+
+                // Pass 2b: regular declarations across all matched rules
                 let mr_i: usize = 0;
                 while (mr_i < matched_rule_cnt) : (mr_i += 1) {
                     const rule = &sheet.rules[matched_rules[mr_i]];
@@ -18368,7 +18444,12 @@ pub struct Cascade {
                         const w = Cascade.packWeightLayeredScoped(false, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const dname = std.mem.trim(u8, rule.declarations[d_i].name, " \t\r\n");
-                        if (!ComputedStyle.isCustomPropName(dname) && (!rule_vis_only || Cascade.isVisitedAllowedProp(dname))) {
+                        if (!ComputedStyle.isCustomPropName(dname) &&
+                            !std.ascii.eqlIgnoreCase(dname, "font-size") &&
+                            !std.ascii.eqlIgnoreCase(dname, "font") &&
+                            !std.ascii.eqlIgnoreCase(dname, "line-height") &&
+                            (!rule_vis_only || Cascade.isVisitedAllowedProp(dname)))
+                        {
                             Cascade.applyPropertyWithCq(&style, &rule.declarations[d_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                         }
                     }
@@ -18378,7 +18459,12 @@ pub struct Cascade {
                         const w = Cascade.packWeightLayeredScoped(true, false, rule.scope_shadow_root != NULL_NODE, rule.layer_order, best_spec, source_order);
                         source_order += 1;
                         const iname = std.mem.trim(u8, rule.important_declarations[imp_i].name, " \t\r\n");
-                        if (!ComputedStyle.isCustomPropName(iname) && (!rule_vis_only || Cascade.isVisitedAllowedProp(iname))) {
+                        if (!ComputedStyle.isCustomPropName(iname) &&
+                            !std.ascii.eqlIgnoreCase(iname, "font-size") &&
+                            !std.ascii.eqlIgnoreCase(iname, "font") &&
+                            !std.ascii.eqlIgnoreCase(iname, "line-height") &&
+                            (!rule_vis_only || Cascade.isVisitedAllowedProp(iname)))
+                        {
                             Cascade.applyPropertyWithCq(&style, &rule.important_declarations[imp_i], w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                         }
                     }
@@ -18392,12 +18478,17 @@ pub struct Cascade {
                             const w = Cascade.packWeightLayered(prop.important, true, UNLAYERED_ORDER, 0, source_order);
                             source_order += 1;
                             const pname = std.mem.trim(u8, prop.name, " \t\r\n");
-                            if (!ComputedStyle.isCustomPropName(pname)) {
+                            if (!ComputedStyle.isCustomPropName(pname) &&
+                                !std.ascii.eqlIgnoreCase(pname, "font-size") &&
+                                !std.ascii.eqlIgnoreCase(pname, "font") &&
+                                !std.ascii.eqlIgnoreCase(pname, "line-height"))
+                            {
                                 Cascade.applyPropertyWithCq(&style, &prop, w, doc, node_id_u32, out_styles, box_widths, box_heights, effective_root_font_px);
                             }
                         }
                     }
                 }
+                g_cascade_current_lh_px = 0.0;
             } else {
                 // Revert / All path: collect, sort by weight ascending, resolve revert/revert-layer/revert-rule/all, and replay
                 let decls: [256]MatchedDeclEntry = [MatchedDeclEntry{}; 256];
