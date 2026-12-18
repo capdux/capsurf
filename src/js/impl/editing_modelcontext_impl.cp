@@ -409,33 +409,10 @@ fn getOrInitModelContextData(ctx: *JSContext, obj: JSValue): (*ModelContextData)
 }
 
 @c fn qjs_modelcontext_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target;
     * = argc;
     * = argv;
-    let obj = jsUndefined();
-    if (!jsIsUndefined(new_target)) {
-        const proto = getPropCStr(ctx, new_target, "prototype");
-        defer JS_FreeValue(ctx, proto);
-        obj = JS_NewObjectClass(ctx, g_modelcontext_class_id);
-        if (jsIsException(obj)) return obj;
-        if (jsIsObj(proto)) {
-            * = JS_SetPrototype(ctx, obj, proto);
-        }
-    } else {
-        obj = JS_NewObjectClass(ctx, g_modelcontext_class_id);
-        if (jsIsException(obj)) return obj;
-    }
-
-    const alloc = std.heap.c_allocator;
-    let data = alloc.create(ModelContextData) catch {
-        JS_FreeValue(ctx, obj);
-        return jsException();
-    };
-    data.tools = std.ArrayListUnmanaged(ToolEntry).empty;
-    data.ontoolchange_fn = jsNull();
-    data.ontoolchange_wrapper = jsNull();
-    * = JS_SetOpaque(obj, data);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "_isEventTarget", jsBool(true), JS_PROP_CONFIGURABLE); }
-    return obj;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
 }
 
 fn mcGetDoc(ctx: *JSContext, mc: JSValue): JSValue {
@@ -2441,22 +2418,41 @@ fn mcClearWatchTimer(ctx: *JSContext, state_obj: JSValue) {
     return promise;
 }
 
+fn mcIsDocumentInstance(ctx: *JSContext, val: JSValue): bool {
+    if (!jsIsObj(val)) return false;
+    const nt = getPropCStr(ctx, val, "nodeType");
+    if (jsIsException(nt)) {
+        * = JS_GetException(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, nt);
+    let nt_val: i32 = 0;
+    if (nt.tag == JS_TAG_INT && JS_ToInt32(ctx, &nt_val, nt) == 0) {
+        return nt_val == 9;
+    }
+    return false;
+}
+
 fn getOrCreateDocModelContextInternal(ctx: *JSContext, doc: JSValue): JSValue {
     if (!jsIsObj(doc)) return jsUndefined();
     const existing = getPropCStr(ctx, doc, "_modelContext");
     if (jsToBool(ctx, existing)) return existing;
     JS_FreeValue(ctx, existing);
 
-    const g = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, g);
-    const mc_ctor = getPropCStr(ctx, g, "ModelContext");
-    defer JS_FreeValue(ctx, mc_ctor);
-    if (!JS_IsFunction(ctx, mc_ctor)) return jsUndefined();
-
-    let dummy_mc: [1]JSValue = [jsUndefined()];
-    const mc = unsafe { JS_CallConstructor(ctx, mc_ctor, 0, @ptrCast(&dummy_mc[0])) };
+    const mc = JS_NewObjectClass(ctx, g_modelcontext_class_id);
     if (jsIsException(mc)) return mc;
+
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(ModelContextData) catch {
+        JS_FreeValue(ctx, mc);
+        return jsException();
+    };
+    data.tools = std.ArrayListUnmanaged(ToolEntry).empty;
+    data.ontoolchange_fn = jsNull();
+    data.ontoolchange_wrapper = jsNull();
+    * = JS_SetOpaque(mc, data);
     unsafe {
+        * = JS_DefinePropertyValueStr(ctx, mc, "_isEventTarget", jsBool(true), JS_PROP_CONFIGURABLE);
         * = JS_DefinePropertyValueStr(ctx, mc, "_document", JS_DupValue(ctx, doc), JS_PROP_CONFIGURABLE);
         * = JS_SetPropertyStr(ctx, doc, "_modelContext", JS_DupValue(ctx, mc));
     }
@@ -2466,25 +2462,18 @@ fn getOrCreateDocModelContextInternal(ctx: *JSContext, doc: JSValue): JSValue {
 
 @c fn qjs_get_or_create_doc_model_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
-    if (argc < 1) return jsUndefined();
-    return getOrCreateDocModelContextInternal(ctx, unsafe { argv[0] });
+    if (argc < 1) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const doc = unsafe { argv[0] };
+    if (!mcIsDocumentInstance(ctx, doc)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    return getOrCreateDocModelContextInternal(ctx, doc);
 }
 
 @c fn qjs_doc_get_model_context(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    if (!jsIsObj(this_val)) {
-        return webidlThrowTypeError(ctx, "Illegal invocation");
-    }
-    const nt = getPropCStr(ctx, this_val, "nodeType");
-    if (jsIsException(nt)) {
-        * = JS_GetException(ctx);
-        return webidlThrowTypeError(ctx, "Illegal invocation");
-    }
-    let nt_val: i32 = 0;
-    const has_nt = nt.tag == JS_TAG_INT && JS_ToInt32(ctx, &nt_val, nt) == 0;
-    JS_FreeValue(ctx, nt);
-    if (!has_nt || nt_val != 9) {
+    if (!mcIsDocumentInstance(ctx, this_val)) {
         return webidlThrowTypeError(ctx, "Illegal invocation");
     }
     const g = JS_GetGlobalObject(ctx);
@@ -18655,7 +18644,8 @@ fn installEditingCommandsOnTarget(ctx: *JSContext, target: JSValue) {
             ent.has_schema = false;
             ent.input_schema_json = [];
         }
-        dispatchToolChangeEvent(ctx, this_val);
+        let empty_exp = std.ArrayListUnmanaged([]u8).empty;
+        mcBroadcastToolChange(ctx, this_val, ent.origin, &empty_exp);
         return jsBool(true);
     }
 
@@ -18711,7 +18701,8 @@ fn installEditingCommandsOnTarget(ctx: *JSContext, target: JSValue) {
     };
 
     mcRegisterInFrameTree(ctx, this_val);
-    dispatchToolChangeEvent(ctx, this_val);
+    let empty_exp = std.ArrayListUnmanaged([]u8).empty;
+    mcBroadcastToolChange(ctx, this_val, doc_origin, &empty_exp);
     return jsBool(true);
 }
 
@@ -18810,7 +18801,15 @@ fn installEditingCommandsOnTarget(ctx: *JSContext, target: JSValue) {
     const name_s = valueToSlice(ctx, unsafe { argv[0] }, alloc) orelse return jsBool(false);
     defer alloc.free(name_s);
     if (mcDeleteTool(ctx, data, name_s)) {
-        dispatchToolChangeEvent(ctx, this_val);
+        const doc = mcGetDoc(ctx, this_val);
+        defer JS_FreeValue(ctx, doc);
+        const doc_origin = mcGetDocOrigin(ctx, doc, alloc) orelse (alloc.dupe(u8, "null") catch {
+            dispatchToolChangeEvent(ctx, this_val);
+            return jsBool(true);
+        });
+        defer alloc.free(doc_origin);
+        let empty_exp = std.ArrayListUnmanaged([]u8).empty;
+        mcBroadcastToolChange(ctx, this_val, doc_origin, &empty_exp);
         return jsBool(true);
     }
     return jsBool(false);

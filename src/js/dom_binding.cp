@@ -3609,6 +3609,81 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
     return jsFloat(0.0);
 }
 
+fn isTableDisplayBox(dom_ctx: *JsDomContext, nid_u: usize): bool {
+    if (styles_tbl := ensureComputedStylesCached(dom_ctx)) {
+        if (nid_u < styles_tbl.len) {
+            return styles_tbl[nid_u].display.isTable();
+        }
+    }
+    if (nid_u < dom_ctx.doc.nodes.items.len) {
+        return dom_ctx.doc.nodes.items[nid_u].hasTag("table");
+    }
+    return false;
+}
+
+fn computeCollapsedTableClientExtent(dom_ctx: *JsDomContext, lt: *LayoutTree, nid_u: usize, is_height: bool): f32? {
+    if (nid_u >= lt.boxes.items.len || nid_u >= dom_ctx.doc.nodes.items.len) return null;
+    if (styles_tbl := ensureComputedStylesCached(dom_ctx)) {
+        if (nid_u >= styles_tbl.len) return null;
+        const tst = &styles_tbl[nid_u];
+        if (!tst.display.isTable()) return null;
+        if (tst.border_collapse != BorderCollapse.Collapse || tst.box_sizing != BoxSizing.ContentBox) return null;
+
+        const box = &lt.boxes.items[nid_u];
+        const node = &dom_ctx.doc.nodes.items[nid_u];
+        let eff: f32 = 0.0;
+        if (!is_height) {
+            const half_bw = (tst.border_left_width + tst.border_right_width) * 0.5;
+            let base_cw: f32 = box.content_width + box.padding_left + box.padding_right;
+            if (!tst.width.is_auto && !tst.width.is_none && tst.width.length.unit != CssUnit.Percent) {
+                const spec_w = tst.width.resolvePx(box.rect.width, tst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                if (spec_w > base_cw) base_cw = spec_w;
+            }
+            eff = base_cw + half_bw;
+            let ch_nid = node.first_child;
+            while (ch_nid != NULL_NODE && @as(usize, ch_nid) < dom_ctx.doc.nodes.items.len) {
+                const ch_u = @as(usize, ch_nid);
+                const ch_node = &dom_ctx.doc.nodes.items[ch_u];
+                if (ch_node.node_type == NodeType.Element && ch_node.hasTag("caption") && ch_u < lt.boxes.items.len) {
+                    const cbox = &lt.boxes.items[ch_u];
+                    if (!cbox.no_box) {
+                        const cw_cap = cbox.rect.width + cbox.margin_left + cbox.margin_right;
+                        if (cw_cap > eff) eff = cw_cap;
+                    }
+                }
+                ch_nid = ch_node.next_sibling;
+            }
+        } else {
+            const half_bh = (tst.border_top_width + tst.border_bottom_width) * 0.5;
+            let base_ch: f32 = box.content_height + box.padding_top + box.padding_bottom;
+            if (!tst.height.is_auto && !tst.height.is_none && tst.height.length.unit != CssUnit.Percent) {
+                const spec_h = tst.height.resolvePx(box.rect.height, tst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
+                if (spec_h > base_ch) base_ch = spec_h;
+            }
+            eff = base_ch + half_bh;
+            let ch_nid = node.first_child;
+            while (ch_nid != NULL_NODE && @as(usize, ch_nid) < dom_ctx.doc.nodes.items.len) {
+                const ch_u = @as(usize, ch_nid);
+                const ch_node = &dom_ctx.doc.nodes.items[ch_u];
+                if (ch_node.node_type == NodeType.Element && ch_node.hasTag("caption") && ch_u < lt.boxes.items.len) {
+                    const cbox = &lt.boxes.items[ch_u];
+                    if (!cbox.no_box) {
+                        const cap_top = cbox.rect.y - cbox.margin_top;
+                        const cap_bot = cbox.rect.y + cbox.rect.height + cbox.margin_bottom;
+                        const tbl_top = box.rect.y;
+                        const tbl_bot = box.rect.y + eff;
+                        const union_h = @max(tbl_bot, cap_bot) - @min(tbl_top, cap_top);
+                        if (union_h > eff) eff = union_h;
+                    }
+                }
+                ch_nid = ch_node.next_sibling;
+            }
+        }
+        return eff;
+    }
+    return null;
+}
+
 @c fn js_element_get_client_left(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = ctx;
     * = argc;
@@ -3624,6 +3699,7 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
+            if (isTableDisplayBox(el.dom_ctx, nid_u)) return jsFloat(0.0);
             return jsFloat(@floatCast(@round(box.border_left)));
         }
     }
@@ -3645,6 +3721,7 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
+            if (isTableDisplayBox(el.dom_ctx, nid_u)) return jsFloat(0.0);
             return jsFloat(@floatCast(@round(box.border_top)));
         }
     }
@@ -3675,6 +3752,9 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
+            if (tbl_cw := computeCollapsedTableClientExtent(el.dom_ctx, lt, nid_u, false)) {
+                return jsFloat(@floatCast(@round(tbl_cw)));
+            }
             const raw_w = if (box.client_width >= 0.0) box.client_width else (box.rect.width - box.border_left - box.border_right);
             const cw: f32 = if (raw_w > 0.0) raw_w else 0.0;
             return jsFloat(@floatCast(@round(cw)));
@@ -3709,6 +3789,9 @@ fn computeRootScrollExtentsNative(dom_ctx: *JsDomContext, lt: *LayoutTree, root_
         if (nid_u < lt.boxes.items.len) {
             const box = &lt.boxes.items[nid_u];
             if (box.no_box) return jsFloat(0.0);
+            if (tbl_ch := computeCollapsedTableClientExtent(el.dom_ctx, lt, nid_u, true)) {
+                return jsFloat(@floatCast(@round(tbl_ch)));
+            }
             const raw_h = if (box.client_height >= 0.0) box.client_height else (box.rect.height - box.border_top - box.border_bottom);
             const ch: f32 = if (raw_h > 0.0) raw_h else 0.0;
             return jsFloat(@floatCast(@round(ch)));

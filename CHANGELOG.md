@@ -757,3 +757,11 @@
   - Allowed ASCII `xn--` labels under `beStrict = false`, added RFC 5892 CONTEXTJ (`U+200C`/`U+200D`) + `U+2027` + UTS #46 mappings + Bidi label check (`url/toascii.window.html` `631→775/784` `+144`).
 - `src/js/impl/editing_modelcontext_impl.cp`:
   - Added native `ModelContext.prototype.ontoolchange`, WebIDL `registerTool.length = 1` / `EventTarget` inheritance / `Document` brand check, microtask `MutationObserver` registration, and `__capsurf_raw_win` unwrapping (`duplicate-tool-name` **2/2 PASS**, `toolchange-on-name-change` **1/1 PASS**, `webmcp/idlharness` `16→18/20`).
+
+## Phase 1865 (2026-12-18) — **93.3% (`11,005 / 11,795`, `FAIL = 790`, `+1 PASS`, `+469 subtests`, 0 reg)**
+- `src/js/impl/url_impl.cp`:
+  - Validated `xn--` ASCII labels in mixed non-ASCII domains (`domain_has_non_ascii`), rejected leading combining marks (`isCombiningMarkCp`), refined `isRtlBidiCp` to exclude NSM/AN/EN digits, and added `s` NFC combining (`url/toascii.window.html` **775/784 → 784/784 PASS**, `url/IdnaTestV2.any.html` `1630→2086/2671` `+456`).
+- `src/js/dom_binding.cp`:
+  - Returned `0.0` for table wrapper `clientLeft`/`clientTop` and computed collapsed-border `clientWidth`/`clientHeight` (`css/cssom-view/table-client-props.html` `11→14/15`).
+- `src/js/impl/editing_modelcontext_impl.cp`:
+  - Made `ModelContext` non-constructible, added `mcIsDocumentInstance` brand check, and broadcast declarative `toolchange` across same-origin frames (`webmcp/idlharness` `18→19/20`).

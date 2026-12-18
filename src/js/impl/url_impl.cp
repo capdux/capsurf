@@ -712,6 +712,11 @@ fn uts46MapDomain(alloc: std.mem.Allocator, input: []const u8): []u8 {
                 else if (eff_cp == 0x0302) composed = 0x00F4
                 else if (eff_cp == 0x0303) composed = 0x00F5
                 else if (eff_cp == 0x0308) composed = 0x00F6;
+            } else if (prev == 's') {
+                if (eff_cp == 0x0301) composed = 0x015B
+                else if (eff_cp == 0x0302) composed = 0x015D
+                else if (eff_cp == 0x030C) composed = 0x0161
+                else if (eff_cp == 0x0327) composed = 0x015F;
             } else if (prev == 'u') {
                 if (eff_cp == 0x0300) composed = 0x00F9
                 else if (eff_cp == 0x0301) composed = 0x00FA
@@ -839,9 +844,11 @@ fn punycodeValidateAsciiLabel(alloc: std.mem.Allocator, label: []const u8): bool
     }
 
     if (!has_non_ascii) return false;
+    if (out.items.len > 0 && isCombiningMarkCp(out.items[0])) return false;
     for (cp of out.items) {
         if (isDisallowedIdnaCp(cp)) return false;
     }
+    if (!checkIdnaContextJ(out.items) || !checkIdnaBidiLabel(out.items)) return false;
     return true;
 }
 
@@ -916,8 +923,62 @@ fn checkIdnaContextJ(cps: []const u32): bool {
     return true;
 }
 
+fn isCombiningMarkCp(cp: u32): bool {
+    return (cp >= 0x0300 && cp <= 0x036F) || (cp >= 0x0483 && cp <= 0x0489) ||
+        (cp >= 0x0591 && cp <= 0x05BD) || cp == 0x05BF || cp == 0x05C1 || cp == 0x05C2 ||
+        cp == 0x05C4 || cp == 0x05C5 || cp == 0x05C7 ||
+        (cp >= 0x0610 && cp <= 0x061A) || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670 ||
+        (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4) ||
+        cp == 0x06E7 || cp == 0x06E8 || (cp >= 0x06EA && cp <= 0x06ED) ||
+        cp == 0x0711 || (cp >= 0x0730 && cp <= 0x074A) || (cp >= 0x07A6 && cp <= 0x07B0) ||
+        (cp >= 0x07EB && cp <= 0x07F3) || (cp >= 0x0900 && cp <= 0x0903) ||
+        (cp >= 0x093A && cp <= 0x093C) || (cp >= 0x093E && cp <= 0x094F) ||
+        (cp >= 0x0951 && cp <= 0x0957) || cp == 0x0962 || cp == 0x0963 ||
+        (cp >= 0x0981 && cp <= 0x0983) || cp == 0x09BC || (cp >= 0x09BE && cp <= 0x09C4) ||
+        cp == 0x09C7 || cp == 0x09C8 || (cp >= 0x09CB && cp <= 0x09CD) ||
+        (cp >= 0x0A01 && cp <= 0x0A03) || (cp >= 0x0A3E && cp <= 0x0A42) ||
+        cp == 0x0A47 || cp == 0x0A48 || (cp >= 0x0A4B && cp <= 0x0A4D) ||
+        (cp >= 0x0A81 && cp <= 0x0A83) || (cp >= 0x0ABE && cp <= 0x0AC5) ||
+        (cp >= 0x0AC7 && cp <= 0x0AC9) || (cp >= 0x0ACB && cp <= 0x0ACD) ||
+        (cp >= 0x0B01 && cp <= 0x0B03) || (cp >= 0x0B3E && cp <= 0x0B44) ||
+        (cp >= 0x0B4B && cp <= 0x0B4D) || (cp >= 0x0BBE && cp <= 0x0BC2) ||
+        (cp >= 0x0BCA && cp <= 0x0BCD) || (cp >= 0x0C00 && cp <= 0x0C04) ||
+        (cp >= 0x0C3E && cp <= 0x0C44) || (cp >= 0x0C4A && cp <= 0x0C4D) ||
+        (cp >= 0x0C81 && cp <= 0x0C83) || (cp >= 0x0CBE && cp <= 0x0CC4) ||
+        (cp >= 0x0CCA && cp <= 0x0CCD) || (cp >= 0x0D00 && cp <= 0x0D03) ||
+        (cp >= 0x0D3E && cp <= 0x0D44) || (cp >= 0x0D4A && cp <= 0x0D4D) ||
+        (cp >= 0x0DCF && cp <= 0x0DD4) || (cp >= 0x0DD8 && cp <= 0x0DDF) ||
+        cp == 0x0E31 || (cp >= 0x0E34 && cp <= 0x0E3A) || (cp >= 0x0E47 && cp <= 0x0E4E) ||
+        cp == 0x0EB1 || (cp >= 0x0EB4 && cp <= 0x0EBC) || (cp >= 0x0EC8 && cp <= 0x0ECD) ||
+        (cp >= 0x0F71 && cp <= 0x0F84) || (cp >= 0x0F86 && cp <= 0x0F87) ||
+        (cp >= 0x0F8D && cp <= 0x0F97) || (cp >= 0x0F99 && cp <= 0x0FBC) ||
+        (cp >= 0x102B && cp <= 0x103E) || (cp >= 0x17B4 && cp <= 0x17D3) ||
+        (cp >= 0x1AB0 && cp <= 0x1ACE) || (cp >= 0x1DC0 && cp <= 0x1DFF) ||
+        (cp >= 0x20D0 && cp <= 0x20F0) || (cp >= 0x2DE0 && cp <= 0x2DFF) ||
+        cp == 0x302A || cp == 0x3099 || cp == 0x309A ||
+        (cp >= 0xFE20 && cp <= 0xFE2F);
+}
+
 fn isRtlBidiCp(cp: u32): bool {
-    return (cp >= 0x0590 && cp <= 0x08FF) || (cp >= 0xFB1D && cp <= 0xFDFF) ||
+    if (cp >= 0x0590 && cp <= 0x08FF) {
+        if ((cp >= 0x0591 && cp <= 0x05BD) || cp == 0x05BF || cp == 0x05C1 || cp == 0x05C2 ||
+            cp == 0x05C4 || cp == 0x05C5 || cp == 0x05C7 ||
+            (cp >= 0x0600 && cp <= 0x0605) || cp == 0x060C || (cp >= 0x0610 && cp <= 0x061A) ||
+            (cp >= 0x064B && cp <= 0x065F) || (cp >= 0x0660 && cp <= 0x0669) ||
+            cp == 0x066B || cp == 0x066C || cp == 0x0670 ||
+            (cp >= 0x06D6 && cp <= 0x06E4) || cp == 0x06E7 || cp == 0x06E8 ||
+            (cp >= 0x06EA && cp <= 0x06ED) || (cp >= 0x06F0 && cp <= 0x06F9) ||
+            cp == 0x0711 || (cp >= 0x0730 && cp <= 0x074A) || (cp >= 0x07A6 && cp <= 0x07B0) ||
+            (cp >= 0x07EB && cp <= 0x07F3) || cp == 0x07FD ||
+            (cp >= 0x0816 && cp <= 0x0819) || (cp >= 0x081B && cp <= 0x0823) ||
+            (cp >= 0x0825 && cp <= 0x082D) || (cp >= 0x0859 && cp <= 0x085B) ||
+            (cp >= 0x0897 && cp <= 0x089F) || (cp >= 0x08CA && cp <= 0x08E1) ||
+            (cp >= 0x08E3 && cp <= 0x08FF)) {
+            return false;
+        }
+        return true;
+    }
+    return (cp >= 0xFB1D && cp <= 0xFDFF) ||
         (cp >= 0xFE70 && cp <= 0xFEFF) || (cp >= 0x10800 && cp <= 0x10FFF) ||
         (cp >= 0x1E800 && cp <= 0x1EFFF);
 }
@@ -940,6 +1001,7 @@ fn checkIdnaBidiLabel(cps: []const u32): bool {
 fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
     const mapped = uts46MapDomain(alloc, domain);
     defer alloc.free(mapped);
+    const domain_has_non_ascii = hasNonAscii(domain) || hasNonAscii(mapped);
 
     let out = std.ArrayListUnmanaged(u8).empty;
     let start: usize = 0;
@@ -979,7 +1041,8 @@ fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
                         return null;
                     }
                 }
-                if (!checkIdnaContextJ(cps.items) || !checkIdnaBidiLabel(cps.items)) {
+                if ((cps.items.len > 0 && isCombiningMarkCp(cps.items[0])) ||
+                    !checkIdnaContextJ(cps.items) || !checkIdnaBidiLabel(cps.items)) {
                     out.deinit(alloc);
                     return null;
                 }
@@ -987,6 +1050,12 @@ fn domainToAscii(alloc: std.mem.Allocator, domain: []const u8): ([]u8)? {
                 out.appendSlice(alloc, enc) catch {};
                 alloc.free(enc);
             } else {
+                if (domain_has_non_ascii && label.len >= 4 && std.mem.eql(u8, label[0..4], "xn--")) {
+                    if (!punycodeValidateAsciiLabel(alloc, label)) {
+                        out.deinit(alloc);
+                        return null;
+                    }
+                }
                 out.appendSlice(alloc, label) catch {};
             }
             start = i + 1;

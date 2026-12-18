@@ -628,3 +628,11 @@
   - `src/js/impl/url_impl.cp`：放行 `beStrict=false` `xn--` 标签并补齐 RFC 5892 CONTEXTJ / UTS #46 / Bidi 校验（`toascii.window.html` `631→775/784` `+144`）。
   - `src/js/impl/editing_modelcontext_impl.cp`：原生 `ontoolchange`、WebIDL 规范补全与微任务 `MutationObserver` 挂载（`duplicate-tool-name` **2/2**、`toolchange-on-name-change` **1/1**、`webmcp/idlharness` `16→18/20`）。
 - **验证**：4/4 冒烟 0 回归；总计 **`+5 PASS, +261 subtests -> 11,004 / 11,795 = 93.3%`（`FAIL = 791`，Subtests PASS `1,651,619`）**！
+
+### Phase 1865 (2026-12-18)
+- **目标**：收割 `url/toascii.window.html` 满贯、`IdnaTestV2`、`table-client-props` 与 `webmcp/idlharness`。
+- **关键修复**：
+  - `src/js/impl/url_impl.cp`：混合域名 `xn--` 校验、首字符组合标记校验、精准化 `isRtlBidiCp` 与 `s` NFC 合成（`toascii.window.html` **784/784 PASS**，`IdnaTestV2` **`+456`** subtests）。
+  - `src/js/dom_binding.cp`：table 盒 `clientLeft`/`clientTop` 归零与折叠边框 `clientWidth`/`clientHeight`（`table-client-props.html` `11→14/15`）。
+  - `src/js/impl/editing_modelcontext_impl.cp`：`ModelContext` 非构造器语义、`mcIsDocumentInstance` 品牌校验与跨帧 `toolchange` 广播（`webmcp/idlharness` `18→19/20`）。
+- **验证**：2/2 冒烟 0 回归；总计 **`+1 PASS, +469 subtests -> 11,005 / 11,795 = 93.3%`（`FAIL = 790`，Subtests PASS `1,652,088`）**！
