@@ -3080,7 +3080,8 @@ pub const PROP_BORDER_IMAGE_SLICE: usize = 178;
 pub const PROP_BORDER_IMAGE_WIDTH: usize = 179;
 pub const PROP_BORDER_IMAGE_OUTSET: usize = 180;
 pub const PROP_BORDER_IMAGE_REPEAT: usize = 181;
-pub const TOTAL_PROP_SLOTS: usize = 182;
+pub const PROP_TRANSFORM_ORIGIN: usize = 182;
+pub const TOTAL_PROP_SLOTS: usize = 183;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5385,6 +5386,14 @@ pub struct ResolvedPaintStyle {
     padding_left: f32 = 0.0;
     bg_size_w_pct: f32 = 0.0; // used when bg_size_w_kind == 5 (mixed calc): percentage in [0..100] (ratio * 100.0), paired with bg_size_w_val (px)
     bg_size_h_pct: f32 = 0.0; // used when bg_size_h_kind == 5 (mixed calc): percentage in [0..100] (ratio * 100.0), paired with bg_size_h_val (px)
+    transform_sx: f32 = 1.0;
+    transform_sy: f32 = 1.0;
+    has_transform_scale: bool = false;
+    transform_origin_x: f32 = 0.5;
+    transform_origin_y: f32 = 0.5;
+    transform_origin_x_is_px: bool = false;
+    transform_origin_y_is_px: bool = false;
+    has_transform_origin: bool = false;
 }
 
 /// Paren-aware CSS value tokenizer: splits on whitespace at parenthesis depth 0.
@@ -5815,6 +5824,14 @@ pub struct ComputedStyle {
     webkit_scrollbar_hidden: bool = false;
     transform_tx: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     transform_ty: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
+    transform_sx: f32 = 1.0;
+    transform_sy: f32 = 1.0;
+    has_transform_scale: bool = false;
+    transform_origin_x: f32 = 0.5;
+    transform_origin_y: f32 = 0.5;
+    transform_origin_x_is_px: bool = false;
+    transform_origin_y_is_px: bool = false;
+    has_transform_origin: bool = false;
     has_filter_effect: bool = false;
     filter_chain: FilterChain = FilterChain{};
     parent_has_filter_effect: bool = false;
@@ -7365,6 +7382,14 @@ pub struct ComputedStyle {
             padding_left: pad_l,
             bg_size_w_pct: _.bg_size_w_pct,
             bg_size_h_pct: _.bg_size_h_pct,
+            transform_sx: _.transform_sx,
+            transform_sy: _.transform_sy,
+            has_transform_scale: _.has_transform_scale,
+            transform_origin_x: _.transform_origin_x,
+            transform_origin_y: _.transform_origin_y,
+            transform_origin_x_is_px: _.transform_origin_x_is_px,
+            transform_origin_y_is_px: _.transform_origin_y_is_px,
+            has_transform_origin: _.has_transform_origin,
         };
     }
 
@@ -13270,6 +13295,12 @@ pub struct ComputedStyle {
             }
             return;
         }
+        if (std.ascii.eqlIgnoreCase(name, "transform-origin") || std.ascii.eqlIgnoreCase(name, "-webkit-transform-origin")) {
+            if (_.tryClaimSlot(PROP_TRANSFORM_ORIGIN, weight)) {
+                _.parseTransformOrigin(val);
+            }
+            return;
+        }
         if (std.ascii.eqlIgnoreCase(name, "filter")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (tv.len > 0 && _.tryClaimSlot(PROP_FILTER, weight)) {
@@ -14518,37 +14549,200 @@ pub struct ComputedStyle {
 
     fn parseTransform(*_, val: []const u8) {
         const s = std.mem.trim(u8, val, " \t\r\n");
+        _.transform_tx = LengthPercentageOrAuto.zeroPx();
+        _.transform_ty = LengthPercentageOrAuto.zeroPx();
+        _.transform_sx = 1.0;
+        _.transform_sy = 1.0;
+        _.has_transform_scale = false;
         if (std.ascii.eqlIgnoreCase(s, "none") || s.len == 0) {
-            _.transform_tx = LengthPercentageOrAuto.zeroPx();
-            _.transform_ty = LengthPercentageOrAuto.zeroPx();
             return;
         }
-        if (open_idx := std.mem.indexOfScalar(u8, s, '(')) {
-            if (close_idx := std.mem.lastIndexOfScalar(u8, s, ')')) {
-                if (close_idx > open_idx) {
-                    const fn_name = std.mem.trim(u8, s[0..open_idx], " \t\r\n");
-                    const args = s[open_idx + 1 .. close_idx];
-                    let it = std.mem.splitScalar(u8, args, ',');
-                    if (std.ascii.eqlIgnoreCase(fn_name, "translate3d") || std.ascii.eqlIgnoreCase(fn_name, "translate")) {
-                        if (x_str := it.next()) {
-                            if (p1 := LengthPercentageOrAuto.parse(x_str)) _.transform_tx = p1;
+        let pos: usize = 0;
+        while (pos < s.len) {
+            const open_opt = std.mem.indexOfScalarPos(u8, s, pos, '(');
+            if (open_opt == null) break;
+            const open_idx = open_opt.?;
+            const close_opt = findClipClosingParen(s, open_idx);
+            if (close_opt == null) break;
+            const close_idx = close_opt.?;
+            const fn_name = std.mem.trim(u8, s[pos..open_idx], " \t\r\n");
+            const args = s[open_idx + 1 .. close_idx];
+            pos = close_idx + 1;
+            let it = std.mem.splitScalar(u8, args, ',');
+            if (std.ascii.eqlIgnoreCase(fn_name, "translate3d") || std.ascii.eqlIgnoreCase(fn_name, "translate")) {
+                if (x_str := it.next()) {
+                    if (p1 := LengthPercentageOrAuto.parse(x_str)) _.transform_tx = p1;
+                }
+                if (y_str := it.next()) {
+                    if (p2 := LengthPercentageOrAuto.parse(y_str)) _.transform_ty = p2;
+                }
+            } else if (std.ascii.eqlIgnoreCase(fn_name, "translateX")) {
+                if (x_str := it.next()) {
+                    if (p1 := LengthPercentageOrAuto.parse(x_str)) _.transform_tx = p1;
+                }
+            } else if (std.ascii.eqlIgnoreCase(fn_name, "translateY")) {
+                if (y_str := it.next()) {
+                    if (p2 := LengthPercentageOrAuto.parse(y_str)) _.transform_ty = p2;
+                }
+            } else if (std.ascii.eqlIgnoreCase(fn_name, "scale") || std.ascii.eqlIgnoreCase(fn_name, "scale3d")) {
+                if (sx_str := it.next()) {
+                    const sx_trim = std.mem.trim(u8, sx_str, " \t\r\n");
+                    if (sx_val := std.fmt.parseFloat(f32, sx_trim) catch null) {
+                        let sy_val = sx_val;
+                        if (sy_str := it.next()) {
+                            const sy_trim = std.mem.trim(u8, sy_str, " \t\r\n");
+                            if (parsed_sy := std.fmt.parseFloat(f32, sy_trim) catch null) {
+                                sy_val = parsed_sy;
+                            }
                         }
-                        if (y_str := it.next()) {
-                            if (p2 := LengthPercentageOrAuto.parse(y_str)) _.transform_ty = p2;
-                        }
-                    } else if (std.ascii.eqlIgnoreCase(fn_name, "translateX")) {
-                        if (x_str := it.next()) {
-                            if (p1 := LengthPercentageOrAuto.parse(x_str)) _.transform_tx = p1;
-                        }
-                    } else if (std.ascii.eqlIgnoreCase(fn_name, "translateY")) {
-                        if (y_str := it.next()) {
-                            if (p2 := LengthPercentageOrAuto.parse(y_str)) _.transform_ty = p2;
-                        }
+                        _.transform_sx *= sx_val;
+                        _.transform_sy *= sy_val;
+                    }
+                }
+            } else if (std.ascii.eqlIgnoreCase(fn_name, "scaleX")) {
+                if (sx_str := it.next()) {
+                    const sx_trim = std.mem.trim(u8, sx_str, " \t\r\n");
+                    if (sx_val := std.fmt.parseFloat(f32, sx_trim) catch null) {
+                        _.transform_sx *= sx_val;
+                    }
+                }
+            } else if (std.ascii.eqlIgnoreCase(fn_name, "scaleY")) {
+                if (sy_str := it.next()) {
+                    const sy_trim = std.mem.trim(u8, sy_str, " \t\r\n");
+                    if (sy_val := std.fmt.parseFloat(f32, sy_trim) catch null) {
+                        _.transform_sy *= sy_val;
                     }
                 }
             }
         }
+        _.has_transform_scale = (_.transform_sx != 1.0 || _.transform_sy != 1.0);
     }
+
+    fn parseTransformOrigin(*_, val: []const u8) {
+        const s = std.mem.trim(u8, val, " \t\r\n");
+        _.transform_origin_x = 0.5;
+        _.transform_origin_y = 0.5;
+        _.transform_origin_x_is_px = false;
+        _.transform_origin_y_is_px = false;
+        _.has_transform_origin = false;
+        if (s.len == 0) return;
+
+        let pos: usize = 0;
+        const tok1_opt = nextCssValueToken(s, &pos);
+        if (tok1_opt == null) return;
+        const tok1 = tok1_opt.?;
+        const tok2_opt = nextCssValueToken(s, &pos);
+
+        if (tok2_opt == null) {
+            if (std.ascii.eqlIgnoreCase(tok1, "top")) {
+                _.transform_origin_y = 0.0;
+                _.has_transform_origin = true;
+            } else if (std.ascii.eqlIgnoreCase(tok1, "bottom")) {
+                _.transform_origin_y = 1.0;
+                _.has_transform_origin = true;
+            } else {
+                let ox: f32 = 0.5;
+                let ox_px: bool = false;
+                if (parseTransformOriginToken(tok1, false, &ox, &ox_px)) {
+                    _.transform_origin_x = ox;
+                    _.transform_origin_x_is_px = ox_px;
+                    _.has_transform_origin = true;
+                }
+            }
+            return;
+        }
+
+        let t1 = tok1;
+        let t2 = tok2_opt.?;
+        // Handle vertical-then-horizontal keyword ordering (e.g. `top left`)
+        if ((std.ascii.eqlIgnoreCase(t1, "top") || std.ascii.eqlIgnoreCase(t1, "bottom"))
+            || (std.ascii.eqlIgnoreCase(t2, "left") || std.ascii.eqlIgnoreCase(t2, "right")))
+        {
+            const tmp = t1;
+            t1 = t2;
+            t2 = tmp;
+        }
+
+        let ox: f32 = 0.5;
+        let ox_px: bool = false;
+        let oy: f32 = 0.5;
+        let oy_px: bool = false;
+        const ok1 = parseTransformOriginToken(t1, false, &ox, &ox_px);
+        const ok2 = parseTransformOriginToken(t2, true, &oy, &oy_px);
+        if (ok1) {
+            _.transform_origin_x = ox;
+            _.transform_origin_x_is_px = ox_px;
+        }
+        if (ok2) {
+            _.transform_origin_y = oy;
+            _.transform_origin_y_is_px = oy_px;
+        }
+        if (ok1 || ok2) {
+            _.has_transform_origin = true;
+        }
+    }
+}
+
+fn parseTransformOriginToken(tok: []const u8, is_y: bool, out_val: *f32, out_is_px: *bool): bool {
+    const s = std.mem.trim(u8, tok, " \t\r\n");
+    if (s.len == 0) return false;
+    if (std.ascii.eqlIgnoreCase(s, "center")) {
+        out_val.* = 0.5;
+        out_is_px.* = false;
+        return true;
+    }
+    if (!is_y) {
+        if (std.ascii.eqlIgnoreCase(s, "left")) {
+            out_val.* = 0.0;
+            out_is_px.* = false;
+            return true;
+        }
+        if (std.ascii.eqlIgnoreCase(s, "right")) {
+            out_val.* = 1.0;
+            out_is_px.* = false;
+            return true;
+        }
+    } else {
+        if (std.ascii.eqlIgnoreCase(s, "top")) {
+            out_val.* = 0.0;
+            out_is_px.* = false;
+            return true;
+        }
+        if (std.ascii.eqlIgnoreCase(s, "bottom")) {
+            out_val.* = 1.0;
+            out_is_px.* = false;
+            return true;
+        }
+    }
+    if (s[s.len - 1] == '%') {
+        if (pct := std.fmt.parseFloat(f32, s[0 .. s.len - 1]) catch null) {
+            out_val.* = pct / 100.0;
+            out_is_px.* = false;
+            return true;
+        }
+        return false;
+    }
+    if (s.len > 2 && std.ascii.eqlIgnoreCase(s[s.len - 2 ..], "px")) {
+        if (px := std.fmt.parseFloat(f32, s[0 .. s.len - 2]) catch null) {
+            out_val.* = px;
+            out_is_px.* = true;
+            return true;
+        }
+        return false;
+    }
+    if (std.mem.eql(u8, s, "0")) {
+        out_val.* = 0.0;
+        out_is_px.* = true;
+        return true;
+    }
+    if (v := std.fmt.parseFloat(f32, s) catch null) {
+        if (v == 0.0) {
+            out_val.* = 0.0;
+            out_is_px.* = true;
+            return true;
+        }
+    }
+    return false;
 }
 
 fn findClipClosingParen(s: []const u8, open_idx: usize): usize? {

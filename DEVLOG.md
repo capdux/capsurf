@@ -966,3 +966,10 @@
   - `src/layout/taffy_driver.cp`：修复 `vertical-rl` 网格下 `align_self` `.Start`/`.End` 翻转（`grid-self-baseline-002/003/004` 像素差显著下降）。
   - 实测确认 `css/filter-effects/inheritance.html` **12/12 PASS**。
 - **验证**：9/14 通过（6/6 冒烟全绿），0 回归；`stats.db` 突破 **`11,100 / 11,801 = 94.1%`（`FAIL = 701`，Subtests PASS `1,652,967`）**。
+
+### Phase 1919–1920 (2026-12-20) — 正式达成 **11,100 (94.1%)** 里程碑！
+- **目标**：打通 `transform: scale(...)` / `transform-origin` 离屏缩放合成（`filter-scale-001.html`），并让 `/css/filter-effects/` 退出 Top 12 未通过目录。
+- **关键修复**：
+  - `src/css/cascade.cp`：新增 `PROP_TRANSFORM_ORIGIN` 与 `parseTransformOrigin`，升级 `parseTransform` 累乘解析 `scale`/`scale3d`/`scaleX`/`scaleY` 并透传至 `ResolvedPaintStyle`。
+  - `src/render/painter.cp`：`establishesPaintStackingContext` 与 `paintNodeRecursive` 支持 `has_transform_scale` 离屏滤镜后逆向映射缩放合成（`filter-scale-001.html` **1/1 PASS**）。
+- **验证**：7/7（`filter-scale-001` + 6/6 核心冒烟）全绿，0 回归；回退负收益的 `taffy_driver.cp` `synth_bl_x = 0.0` 尝试；`stats.db` 达成 **`11,100 / 11,801 = 94.1%`（`FAIL = 701`，Subtests PASS `1,652,956`）**。

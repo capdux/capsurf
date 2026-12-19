@@ -7437,6 +7437,7 @@ fn establishesPaintStackingContext(st: *const ComputedStyle, parent_is_flex_or_g
     if (st.clip_path.kind != ClipPathKind.None || st.clip_path_inset.has_clip) return true;
     if (!st.transform_tx.is_auto && st.transform_tx.length.value != 0.0) return true;
     if (!st.transform_ty.is_auto && st.transform_ty.length.value != 0.0) return true;
+    if (st.has_transform_scale) return true;
     return false;
 }
 
@@ -9009,8 +9010,14 @@ fn paintNodeRecursive(
             || style.mask_image_kind != MaskImageKind.None
             || style.isolation_isolate
             || style.has_mix_blend_mode);
+    const has_scale = (node.node_type == NodeType.Element)
+        && style.has_transform_scale
+        && style.transform_sx > 0.0
+        && style.transform_sy > 0.0
+        && @as(usize, node_id) < rects.len;
     const needs_offscreen = (node.node_type == NodeType.Element)
-        && (style.has_filter_effect
+        && (has_scale
+            || style.has_filter_effect
             || style.has_backdrop_filter
             || style.will_change_backdrop_root
             || (is_backdrop_root_candidate && subtreeHasBackdropFilter(doc, styles, node_id, 0)));
@@ -9101,19 +9108,74 @@ fn paintNodeRecursive(
             x_end = @min(x_end, cc.x1);
             y_end = @min(y_end, cc.y1);
         }
-        let wy: i32 = y_start;
-        while (wy < y_end) : (wy += 1) {
-            const oy = @as(usize, @intCast(wy - off_canvas.origin_y));
-            let wx: i32 = x_start;
-            while (wx < x_end) : (wx += 1) {
-                const ox = @as(usize, @intCast(wx - off_canvas.origin_x));
-                const idx = (oy * off_w_u + ox) * 4;
-                const oa = off_canvas.pixels[idx + 3];
-                if (oa == 0) continue;
-                const sa = if (eff_op < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(oa)) * eff_op))) else oa;
-                if (sa == 0) continue;
-                const col = CssColor.rgba(off_canvas.pixels[idx], off_canvas.pixels[idx + 1], off_canvas.pixels[idx + 2], sa);
-                canvas.blendPixel(wx, wy, col);
+        if (has_scale) {
+            const sx = style.transform_sx;
+            const sy = style.transform_sy;
+            const inv_sx: f32 = 1.0 / sx;
+            const inv_sy: f32 = 1.0 / sy;
+            let r_node = rects[@as(usize, node_id)];
+            const eff_scroll_dx: f32 = if (style.position == CssPosition.Fixed)
+                0.0
+            else if (style.position == CssPosition.Absolute)
+                abs_scroll_dx
+            else
+                scroll_dx;
+            const eff_scroll_dy: f32 = if (style.position == CssPosition.Fixed)
+                0.0
+            else if (style.position == CssPosition.Absolute)
+                abs_scroll_dy
+            else
+                scroll_dy;
+            r_node.x -= eff_scroll_dx;
+            r_node.y -= eff_scroll_dy;
+            const ox_local: f32 = if (style.transform_origin_x_is_px)
+                style.transform_origin_x
+            else
+                r_node.width * style.transform_origin_x;
+            const oy_local: f32 = if (style.transform_origin_y_is_px)
+                style.transform_origin_y
+            else
+                r_node.height * style.transform_origin_y;
+            const anchor_x: f32 = r_node.x + ox_local;
+            const anchor_y: f32 = r_node.y + oy_local;
+            const off_w_i = @as(i32, @intCast(off_canvas.width));
+            const off_h_i = @as(i32, @intCast(off_canvas.height));
+            let wy: i32 = y_start;
+            while (wy < y_end) : (wy += 1) {
+                const src_wy = anchor_y + ((@as(f32, @floatFromInt(wy)) + 0.5) - anchor_y) * inv_sy;
+                const src_iy = @as(i32, @intFromFloat(@floor(src_wy))) - off_canvas.origin_y;
+                if (src_iy < 0 || src_iy >= off_h_i) continue;
+                const oy = @as(usize, @intCast(src_iy));
+                let wx: i32 = x_start;
+                while (wx < x_end) : (wx += 1) {
+                    const src_wx = anchor_x + ((@as(f32, @floatFromInt(wx)) + 0.5) - anchor_x) * inv_sx;
+                    const src_ix = @as(i32, @intFromFloat(@floor(src_wx))) - off_canvas.origin_x;
+                    if (src_ix < 0 || src_ix >= off_w_i) continue;
+                    const ox = @as(usize, @intCast(src_ix));
+                    const idx = (oy * off_w_u + ox) * 4;
+                    const oa = off_canvas.pixels[idx + 3];
+                    if (oa == 0) continue;
+                    const sa = if (eff_op < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(oa)) * eff_op))) else oa;
+                    if (sa == 0) continue;
+                    const col = CssColor.rgba(off_canvas.pixels[idx], off_canvas.pixels[idx + 1], off_canvas.pixels[idx + 2], sa);
+                    canvas.blendPixel(wx, wy, col);
+                }
+            }
+        } else {
+            let wy: i32 = y_start;
+            while (wy < y_end) : (wy += 1) {
+                const oy = @as(usize, @intCast(wy - off_canvas.origin_y));
+                let wx: i32 = x_start;
+                while (wx < x_end) : (wx += 1) {
+                    const ox = @as(usize, @intCast(wx - off_canvas.origin_x));
+                    const idx = (oy * off_w_u + ox) * 4;
+                    const oa = off_canvas.pixels[idx + 3];
+                    if (oa == 0) continue;
+                    const sa = if (eff_op < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(oa)) * eff_op))) else oa;
+                    if (sa == 0) continue;
+                    const col = CssColor.rgba(off_canvas.pixels[idx], off_canvas.pixels[idx + 1], off_canvas.pixels[idx + 2], sa);
+                    canvas.blendPixel(wx, wy, col);
+                }
             }
         }
         return;

@@ -1121,3 +1121,9 @@
 - `src/layout/taffy_driver.cp`:
   - Flipped `align_self` start/end under `vertical-rl` grids in `td_buildTaffySubtree` (`grid-self-baseline-002/003/004` diffs reduced `118378 → 109522`, `84130 → 70866`, `26970 → 9968`).
 - Verified `css/filter-effects/inheritance.html` **12/12 PASS**.
+
+## Phase 1919–1920 (2026-12-20) — **11,100 Milestone Reached!**
+- `src/css/cascade.cp`:
+  - Added `PROP_TRANSFORM_ORIGIN`, `parseTransformOrigin`, multi-function `parseTransform` supporting `scale`/`scale3d`/`scaleX`/`scaleY` alongside `translate*`, and plumbed `transform_sx`/`transform_sy`/`has_transform_scale`/`transform_origin_*` to `ResolvedPaintStyle`.
+- `src/render/painter.cp`:
+  - Marked `has_transform_scale` as a stacking context in `establishesPaintStackingContext` and added inverse-mapped offscreen scale compositing anchored at `transform-origin` in `paintNodeRecursive` (`css/filter-effects/filter-scale-001.html` **0/1 → 1/1 PASS**; `/css/filter-effects/` dropped out of Top 12 non-PASS dirs).
