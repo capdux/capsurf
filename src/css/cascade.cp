@@ -3071,7 +3071,16 @@ pub const PROP_WORD_SPACING: usize = 169;
 pub const PROP_TEXT_ORIENTATION: usize = 170;
 pub const PROP_WILL_CHANGE: usize = 171;
 pub const PROP_MIX_BLEND_MODE: usize = 172;
-pub const TOTAL_PROP_SLOTS: usize = 173;
+pub const PROP_COLOR_INTERPOLATION_FILTERS: usize = 173;
+pub const PROP_FLOOD_COLOR: usize = 174;
+pub const PROP_FLOOD_OPACITY: usize = 175;
+pub const PROP_LIGHTING_COLOR: usize = 176;
+pub const PROP_BORDER_IMAGE_SOURCE: usize = 177;
+pub const PROP_BORDER_IMAGE_SLICE: usize = 178;
+pub const PROP_BORDER_IMAGE_WIDTH: usize = 179;
+pub const PROP_BORDER_IMAGE_OUTSET: usize = 180;
+pub const PROP_BORDER_IMAGE_REPEAT: usize = 181;
+pub const TOTAL_PROP_SLOTS: usize = 182;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5804,8 +5813,33 @@ pub struct ComputedStyle {
     transform_ty: LengthPercentageOrAuto = LengthPercentageOrAuto.zeroPx();
     has_filter_effect: bool = false;
     filter_chain: FilterChain = FilterChain{};
+    parent_has_filter_effect: bool = false;
+    parent_filter_chain: FilterChain = FilterChain{};
     has_backdrop_filter: bool = false;
     backdrop_filter_chain: FilterChain = FilterChain{};
+    parent_has_backdrop_filter: bool = false;
+    parent_backdrop_filter_chain: FilterChain = FilterChain{};
+    color_interpolation_filters: u8 = 0; // 0=linearrgb, 1=srgb, 2=auto
+    parent_color_interpolation_filters: u8 = 0;
+    flood_color: CssColor = CssColor.rgb(0, 0, 0);
+    parent_flood_color: CssColor = CssColor.rgb(0, 0, 0);
+    flood_opacity: f32 = 1.0;
+    parent_flood_opacity: f32 = 1.0;
+    lighting_color: CssColor = CssColor.rgb(255, 255, 255);
+    parent_lighting_color: CssColor = CssColor.rgb(255, 255, 255);
+    border_image_source_url: []const u8 = "";
+    border_image_filter_chain: FilterChain = FilterChain{};
+    border_image_gradient: BgGradient = BgGradient{};
+    has_border_image_gradient: bool = false;
+    border_image_slice: [4]f32 = [100.0; 4];
+    border_image_slice_is_pct: [4]bool = [true; 4];
+    border_image_slice_fill: bool = false;
+    border_image_width: [4]f32 = [1.0; 4];
+    border_image_width_kind: [4]u8 = [1; 4]; // 0=auto, 1=number, 2=px, 3=pct
+    border_image_outset: [4]f32 = [0.0; 4];
+    border_image_outset_is_px: [4]bool = [false; 4];
+    border_image_repeat_x: u8 = 0; // 0=stretch, 1=repeat, 2=round, 3=space
+    border_image_repeat_y: u8 = 0;
     will_change_backdrop_root: bool = false;
     has_mix_blend_mode: bool = false;
     mask_image_kind: MaskImageKind = MaskImageKind.None;
@@ -6846,6 +6880,15 @@ pub struct ComputedStyle {
             _.parent_ruby_position = p.ruby_position;
             _.text_orientation = p.text_orientation;
             _.parent_text_orientation = p.text_orientation;
+            _.parent_has_filter_effect = p.has_filter_effect;
+            _.parent_filter_chain = p.filter_chain;
+            _.parent_has_backdrop_filter = p.has_backdrop_filter;
+            _.parent_backdrop_filter_chain = p.backdrop_filter_chain;
+            _.color_interpolation_filters = p.color_interpolation_filters;
+            _.parent_color_interpolation_filters = p.color_interpolation_filters;
+            _.parent_flood_color = p.flood_color;
+            _.parent_flood_opacity = p.flood_opacity;
+            _.parent_lighting_color = p.lighting_color;
             _.list_style_type = p.list_style_type;
             _.list_style_position = p.list_style_position;
             _.has_list_style_image = p.has_list_style_image;
@@ -13198,9 +13241,14 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "filter")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (tv.len > 0 && _.tryClaimSlot(PROP_FILTER, weight)) {
-                if (std.ascii.eqlIgnoreCase(tv, "none")
+                if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                    _.has_filter_effect = _.parent_has_filter_effect;
+                    _.filter_chain = _.parent_filter_chain;
+                } else if (std.ascii.eqlIgnoreCase(tv, "none")
                     || std.ascii.eqlIgnoreCase(tv, "initial")
-                    || std.ascii.eqlIgnoreCase(tv, "unset"))
+                    || std.ascii.eqlIgnoreCase(tv, "unset")
+                    || std.ascii.eqlIgnoreCase(tv, "revert")
+                    || std.ascii.eqlIgnoreCase(tv, "revert-layer"))
                 {
                     _.has_filter_effect = false;
                     _.filter_chain = FilterChain{};
@@ -13214,15 +13262,396 @@ pub struct ComputedStyle {
         if (std.ascii.eqlIgnoreCase(name, "backdrop-filter")) {
             const tv = std.mem.trim(u8, val, " \t\r\n");
             if (tv.len > 0 && _.tryClaimSlot(PROP_BACKDROP_FILTER, weight)) {
-                if (std.ascii.eqlIgnoreCase(tv, "none")
+                if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                    _.has_backdrop_filter = _.parent_has_backdrop_filter;
+                    _.backdrop_filter_chain = _.parent_backdrop_filter_chain;
+                } else if (std.ascii.eqlIgnoreCase(tv, "none")
                     || std.ascii.eqlIgnoreCase(tv, "initial")
-                    || std.ascii.eqlIgnoreCase(tv, "unset"))
+                    || std.ascii.eqlIgnoreCase(tv, "unset")
+                    || std.ascii.eqlIgnoreCase(tv, "revert")
+                    || std.ascii.eqlIgnoreCase(tv, "revert-layer"))
                 {
                     _.has_backdrop_filter = false;
                     _.backdrop_filter_chain = FilterChain{};
                 } else {
                     _.has_backdrop_filter = true;
                     _.backdrop_filter_chain = parseFilterChain(tv);
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "color-interpolation-filters")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_COLOR_INTERPOLATION_FILTERS, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "inherit") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                    _.color_interpolation_filters = _.parent_color_interpolation_filters;
+                } else if (std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "revert")
+                    || std.ascii.eqlIgnoreCase(tv, "revert-layer")
+                    || std.ascii.eqlIgnoreCase(tv, "linearrgb"))
+                {
+                    _.color_interpolation_filters = 0;
+                } else if (std.ascii.eqlIgnoreCase(tv, "srgb")) {
+                    _.color_interpolation_filters = 1;
+                } else if (std.ascii.eqlIgnoreCase(tv, "auto")) {
+                    _.color_interpolation_filters = 2;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "flood-color")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_FLOOD_COLOR, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                    _.flood_color = _.parent_flood_color;
+                } else if (std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "unset")
+                    || std.ascii.eqlIgnoreCase(tv, "revert")
+                    || std.ascii.eqlIgnoreCase(tv, "revert-layer"))
+                {
+                    _.flood_color = CssColor.rgb(0, 0, 0);
+                } else if (std.ascii.eqlIgnoreCase(tv, "currentcolor")) {
+                    _.flood_color = _.color;
+                } else if (c := CssColor.parse(tv)) {
+                    _.flood_color = c;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "flood-opacity")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_FLOOD_OPACITY, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                    _.flood_opacity = _.parent_flood_opacity;
+                } else if (std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "unset")
+                    || std.ascii.eqlIgnoreCase(tv, "revert")
+                    || std.ascii.eqlIgnoreCase(tv, "revert-layer"))
+                {
+                    _.flood_opacity = 1.0;
+                } else if (tv[tv.len - 1] == '%') {
+                    if (pv := std.fmt.parseFloat(f32, tv[0 .. tv.len - 1]) catch null) {
+                        if (std.math.isFinite(pv)) {
+                            _.flood_opacity = std.math.clamp(pv / 100.0, 0.0, 1.0);
+                        }
+                    }
+                } else if (fv := std.fmt.parseFloat(f32, tv) catch null) {
+                    if (std.math.isFinite(fv)) {
+                        _.flood_opacity = std.math.clamp(fv, 0.0, 1.0);
+                    }
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "lighting-color")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_LIGHTING_COLOR, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "inherit")) {
+                    _.lighting_color = _.parent_lighting_color;
+                } else if (std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "unset")
+                    || std.ascii.eqlIgnoreCase(tv, "revert")
+                    || std.ascii.eqlIgnoreCase(tv, "revert-layer"))
+                {
+                    _.lighting_color = CssColor.rgb(255, 255, 255);
+                } else if (std.ascii.eqlIgnoreCase(tv, "currentcolor")) {
+                    _.lighting_color = _.color;
+                } else if (c := CssColor.parse(tv)) {
+                    _.lighting_color = c;
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-image-source")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len > 0 && _.tryClaimSlot(PROP_BORDER_IMAGE_SOURCE, weight)) {
+                if (std.ascii.eqlIgnoreCase(tv, "none")
+                    || std.ascii.eqlIgnoreCase(tv, "initial")
+                    || std.ascii.eqlIgnoreCase(tv, "unset")
+                    || std.ascii.eqlIgnoreCase(tv, "revert")
+                    || std.ascii.eqlIgnoreCase(tv, "revert-layer"))
+                {
+                    _.border_image_source_url = "";
+                    _.border_image_filter_chain = FilterChain{};
+                    _.border_image_gradient = BgGradient{};
+                    _.has_border_image_gradient = false;
+                } else if (fi := parseCssFilterImage(tv)) {
+                    _.border_image_filter_chain = fi.chain;
+                    if (u := extractFirstCssUrl(fi.image_str)) {
+                        _.border_image_source_url = u;
+                        _.border_image_gradient = BgGradient{};
+                        _.has_border_image_gradient = false;
+                    } else if (gs := extractFirstCssGradient(fi.image_str)) {
+                        if (bg := BgGradient.parse(gs)) {
+                            _.border_image_gradient = bg;
+                            _.has_border_image_gradient = true;
+                            _.border_image_source_url = "";
+                        }
+                    }
+                } else if (u := extractFirstCssUrl(tv)) {
+                    _.border_image_source_url = u;
+                    _.border_image_filter_chain = FilterChain{};
+                    _.border_image_gradient = BgGradient{};
+                    _.has_border_image_gradient = false;
+                } else if (gs := extractFirstCssGradient(tv)) {
+                    if (bg := BgGradient.parse(gs)) {
+                        _.border_image_gradient = bg;
+                        _.has_border_image_gradient = true;
+                        _.border_image_source_url = "";
+                        _.border_image_filter_chain = FilterChain{};
+                    }
+                }
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "border-image")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (tv.len == 0) return;
+            if (std.ascii.eqlIgnoreCase(tv, "none")
+                || std.ascii.eqlIgnoreCase(tv, "initial")
+                || std.ascii.eqlIgnoreCase(tv, "unset")
+                || std.ascii.eqlIgnoreCase(tv, "revert")
+                || std.ascii.eqlIgnoreCase(tv, "revert-layer"))
+            {
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_SOURCE, weight)) {
+                    _.border_image_source_url = "";
+                    _.border_image_filter_chain = FilterChain{};
+                    _.border_image_gradient = BgGradient{};
+                    _.has_border_image_gradient = false;
+                }
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_SLICE, weight)) {
+                    _.border_image_slice = [100.0; 4];
+                    _.border_image_slice_is_pct = [true; 4];
+                    _.border_image_slice_fill = false;
+                }
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_WIDTH, weight)) {
+                    _.border_image_width = [1.0; 4];
+                    _.border_image_width_kind = [1; 4];
+                }
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_OUTSET, weight)) {
+                    _.border_image_outset = [0.0; 4];
+                    _.border_image_outset_is_px = [false; 4];
+                }
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_REPEAT, weight)) {
+                    _.border_image_repeat_x = 0;
+                    _.border_image_repeat_y = 0;
+                }
+                return;
+            }
+            let slash_parts: [3][]const u8 = [""; 3];
+            let slash_n: usize = 0;
+            let sp_start: usize = 0;
+            let pdepth: usize = 0;
+            let si_idx: usize = 0;
+            while (si_idx <= tv.len) : (si_idx += 1) {
+                const is_end = (si_idx == tv.len);
+                const ch: u8 = if (is_end) 0 else tv[si_idx];
+                if (!is_end && ch == '(') {
+                    pdepth += 1;
+                } else if (!is_end && ch == ')') {
+                    if (pdepth > 0) pdepth -= 1;
+                } else if (is_end || (ch == '/' && pdepth == 0)) {
+                    if (slash_n < 3) {
+                        slash_parts[slash_n] = std.mem.trim(u8, tv[sp_start..si_idx], " \t\r\n");
+                        slash_n += 1;
+                    }
+                    sp_start = si_idx + 1;
+                }
+            }
+            if (slash_n > 0 && slash_parts[0].len > 0) {
+                let found_url: []const u8 = "";
+                let found_flt = FilterChain{};
+                let found_grad = BgGradient{};
+                let has_grad = false;
+                let has_src = false;
+                let slice_vals: [4]f32 = [100.0; 4];
+                let slice_pcts: [4]bool = [true; 4];
+                let slice_cnt: usize = 0;
+                let slice_fill = false;
+                let rep_vals: [2]u8 = [0; 2];
+                let rep_cnt: usize = 0;
+                let tok_pos: usize = 0;
+                while (tok := nextCssValueToken(slash_parts[0], &tok_pos)) {
+                    if (tok.len == 0) continue;
+                    if (!has_src) {
+                        if (fi := parseCssFilterImage(tok)) {
+                            found_flt = fi.chain;
+                            if (u := extractFirstCssUrl(fi.image_str)) {
+                                found_url = u;
+                                has_src = true;
+                            } else if (gs := extractFirstCssGradient(fi.image_str)) {
+                                if (bg := BgGradient.parse(gs)) {
+                                    found_grad = bg;
+                                    has_grad = true;
+                                    has_src = true;
+                                }
+                            }
+                            continue;
+                        }
+                        if (u := extractFirstCssUrl(tok)) {
+                            found_url = u;
+                            has_src = true;
+                            continue;
+                        }
+                        if (gs := extractFirstCssGradient(tok)) {
+                            if (bg := BgGradient.parse(gs)) {
+                                found_grad = bg;
+                                has_grad = true;
+                                has_src = true;
+                                continue;
+                            }
+                        }
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "fill")) {
+                        slice_fill = true;
+                        continue;
+                    }
+                    const rk: u8? = if (std.ascii.eqlIgnoreCase(tok, "stretch")) @as(u8, 0)
+                        else if (std.ascii.eqlIgnoreCase(tok, "repeat")) @as(u8, 1)
+                        else if (std.ascii.eqlIgnoreCase(tok, "round")) @as(u8, 2)
+                        else if (std.ascii.eqlIgnoreCase(tok, "space")) @as(u8, 3)
+                        else null;
+                    if (rkv := rk) {
+                        if (rep_cnt < 2) {
+                            rep_vals[rep_cnt] = rkv;
+                            rep_cnt += 1;
+                        }
+                        continue;
+                    }
+                    if (slice_cnt < 4) {
+                        if (tok[tok.len - 1] == '%') {
+                            if (pv := std.fmt.parseFloat(f32, tok[0 .. tok.len - 1]) catch null) {
+                                slice_vals[slice_cnt] = pv;
+                                slice_pcts[slice_cnt] = true;
+                                slice_cnt += 1;
+                            }
+                        } else if (nv := std.fmt.parseFloat(f32, tok) catch null) {
+                            slice_vals[slice_cnt] = nv;
+                            slice_pcts[slice_cnt] = false;
+                            slice_cnt += 1;
+                        }
+                    }
+                }
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_SOURCE, weight)) {
+                    _.border_image_source_url = found_url;
+                    _.border_image_filter_chain = found_flt;
+                    _.border_image_gradient = found_grad;
+                    _.has_border_image_gradient = has_grad;
+                }
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_SLICE, weight)) {
+                    _.border_image_slice_fill = slice_fill;
+                    if (slice_cnt == 1) {
+                        _.border_image_slice = [slice_vals[0]; 4];
+                        _.border_image_slice_is_pct = [slice_pcts[0]; 4];
+                    } else if (slice_cnt == 2) {
+                        _.border_image_slice = [slice_vals[0], slice_vals[1], slice_vals[0], slice_vals[1]];
+                        _.border_image_slice_is_pct = [slice_pcts[0], slice_pcts[1], slice_pcts[0], slice_pcts[1]];
+                    } else if (slice_cnt == 3) {
+                        _.border_image_slice = [slice_vals[0], slice_vals[1], slice_vals[2], slice_vals[1]];
+                        _.border_image_slice_is_pct = [slice_pcts[0], slice_pcts[1], slice_pcts[2], slice_pcts[1]];
+                    } else if (slice_cnt == 4) {
+                        _.border_image_slice = slice_vals;
+                        _.border_image_slice_is_pct = slice_pcts;
+                    } else {
+                        _.border_image_slice = [100.0; 4];
+                        _.border_image_slice_is_pct = [true; 4];
+                    }
+                }
+                if (slash_n >= 2 && slash_parts[1].len > 0 && _.tryClaimSlot(PROP_BORDER_IMAGE_WIDTH, weight)) {
+                    let w_vals: [4]f32 = [1.0; 4];
+                    let w_kinds: [4]u8 = [1; 4];
+                    let w_cnt: usize = 0;
+                    let w_pos: usize = 0;
+                    while (wt := nextCssValueToken(slash_parts[1], &w_pos)) {
+                        if (wt.len == 0) continue;
+                        const rk: u8? = if (std.ascii.eqlIgnoreCase(wt, "stretch")) @as(u8, 0)
+                            else if (std.ascii.eqlIgnoreCase(wt, "repeat")) @as(u8, 1)
+                            else if (std.ascii.eqlIgnoreCase(wt, "round")) @as(u8, 2)
+                            else if (std.ascii.eqlIgnoreCase(wt, "space")) @as(u8, 3)
+                            else null;
+                        if (rkv := rk) {
+                            if (rep_cnt < 2) { rep_vals[rep_cnt] = rkv; rep_cnt += 1; }
+                            continue;
+                        }
+                        if (w_cnt >= 4) continue;
+                        if (std.ascii.eqlIgnoreCase(wt, "auto")) {
+                            w_vals[w_cnt] = 0.0;
+                            w_kinds[w_cnt] = 0;
+                            w_cnt += 1;
+                        } else if (wt[wt.len - 1] == '%') {
+                            if (pv := std.fmt.parseFloat(f32, wt[0 .. wt.len - 1]) catch null) {
+                                w_vals[w_cnt] = pv;
+                                w_kinds[w_cnt] = 3;
+                                w_cnt += 1;
+                            }
+                        } else if (len_v := CssLength.parse(wt)) {
+                            w_vals[w_cnt] = @floatCast(len_v.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                            w_kinds[w_cnt] = if (len_v.unit == CssUnit.Unitless) 1 else 2;
+                            w_cnt += 1;
+                        }
+                    }
+                    if (w_cnt == 1) {
+                        _.border_image_width = [w_vals[0]; 4];
+                        _.border_image_width_kind = [w_kinds[0]; 4];
+                    } else if (w_cnt == 2) {
+                        _.border_image_width = [w_vals[0], w_vals[1], w_vals[0], w_vals[1]];
+                        _.border_image_width_kind = [w_kinds[0], w_kinds[1], w_kinds[0], w_kinds[1]];
+                    } else if (w_cnt == 3) {
+                        _.border_image_width = [w_vals[0], w_vals[1], w_vals[2], w_vals[1]];
+                        _.border_image_width_kind = [w_kinds[0], w_kinds[1], w_kinds[2], w_kinds[1]];
+                    } else if (w_cnt == 4) {
+                        _.border_image_width = w_vals;
+                        _.border_image_width_kind = w_kinds;
+                    }
+                }
+                if (slash_n == 3 && slash_parts[2].len > 0 && _.tryClaimSlot(PROP_BORDER_IMAGE_OUTSET, weight)) {
+                    let o_vals: [4]f32 = [0.0; 4];
+                    let o_px: [4]bool = [false; 4];
+                    let o_cnt: usize = 0;
+                    let o_pos: usize = 0;
+                    while (ot := nextCssValueToken(slash_parts[2], &o_pos)) {
+                        if (ot.len == 0) continue;
+                        const rk: u8? = if (std.ascii.eqlIgnoreCase(ot, "stretch")) @as(u8, 0)
+                            else if (std.ascii.eqlIgnoreCase(ot, "repeat")) @as(u8, 1)
+                            else if (std.ascii.eqlIgnoreCase(ot, "round")) @as(u8, 2)
+                            else if (std.ascii.eqlIgnoreCase(ot, "space")) @as(u8, 3)
+                            else null;
+                        if (rkv := rk) {
+                            if (rep_cnt < 2) { rep_vals[rep_cnt] = rkv; rep_cnt += 1; }
+                            continue;
+                        }
+                        if (o_cnt >= 4) continue;
+                        if (len_v := CssLength.parse(ot)) {
+                            o_vals[o_cnt] = @floatCast(len_v.toPx(@as(f64, root_font_px), @as(f64, g_cascade_viewport_w), @as(f64, g_cascade_viewport_h)));
+                            o_px[o_cnt] = (len_v.unit != CssUnit.Unitless);
+                            o_cnt += 1;
+                        }
+                    }
+                    if (o_cnt == 1) {
+                        _.border_image_outset = [o_vals[0]; 4];
+                        _.border_image_outset_is_px = [o_px[0]; 4];
+                    } else if (o_cnt == 2) {
+                        _.border_image_outset = [o_vals[0], o_vals[1], o_vals[0], o_vals[1]];
+                        _.border_image_outset_is_px = [o_px[0], o_px[1], o_px[0], o_px[1]];
+                    } else if (o_cnt == 3) {
+                        _.border_image_outset = [o_vals[0], o_vals[1], o_vals[2], o_vals[1]];
+                        _.border_image_outset_is_px = [o_px[0], o_px[1], o_px[2], o_px[1]];
+                    } else if (o_cnt == 4) {
+                        _.border_image_outset = o_vals;
+                        _.border_image_outset_is_px = o_px;
+                    }
+                }
+                if (_.tryClaimSlot(PROP_BORDER_IMAGE_REPEAT, weight)) {
+                    if (rep_cnt == 1) {
+                        _.border_image_repeat_x = rep_vals[0];
+                        _.border_image_repeat_y = rep_vals[0];
+                    } else if (rep_cnt == 2) {
+                        _.border_image_repeat_x = rep_vals[0];
+                        _.border_image_repeat_y = rep_vals[1];
+                    } else {
+                        _.border_image_repeat_x = 0;
+                        _.border_image_repeat_y = 0;
+                    }
                 }
             }
             return;
@@ -15111,7 +15540,9 @@ fn cssIsKnownCssProperty(name: []const u8): bool {
         "border-block-width", "border-bottom", "border-bottom-color",
         "border-bottom-left-radius", "border-bottom-right-radius",
         "border-bottom-style", "border-bottom-width", "border-collapse",
-        "border-color", "border-image", "border-inline", "border-inline-color",
+        "border-color", "border-image", "border-image-outset", "border-image-repeat",
+        "border-image-slice", "border-image-source", "border-image-width",
+        "border-inline", "border-inline-color",
         "border-inline-end", "border-inline-start", "border-inline-style",
         "border-inline-width", "border-left", "border-left-color",
         "border-left-style", "border-left-width", "border-radius",
@@ -15121,14 +15552,16 @@ fn cssIsKnownCssProperty(name: []const u8): bool {
         "border-top-style", "border-top-width", "border-width", "bottom",
         "box-decoration-break", "box-orient", "box-shadow", "box-sizing",
         "break-after", "break-before", "break-inside", "caption-side",
-        "caret-color", "clear", "clip", "clip-path", "color", "color-scheme",
+        "caret-color", "clear", "clip", "clip-path", "color",
+        "color-interpolation-filters", "color-scheme",
         "column-count", "column-gap", "column-rule", "column-width", "columns",
         "contain", "container", "container-name", "container-type", "content",
         "content-visibility", "corner-shape", "counter-increment",
         "counter-reset", "counter-set", "css-float", "cssfloat", "cursor",
         "direction", "display", "empty-cells", "fill", "filter", "flex",
         "flex-basis", "flex-direction", "flex-flow", "flex-grow",
-        "flex-shrink", "flex-wrap", "float", "font", "font-family",
+        "flex-shrink", "flex-wrap", "float", "flood-color", "flood-opacity",
+        "font", "font-family",
         "font-feature-settings", "font-size", "font-stretch", "font-style",
         "font-variant", "font-weight", "gap", "grid", "grid-area",
         "grid-auto-columns", "grid-auto-flow", "grid-auto-rows", "grid-column",
@@ -15139,7 +15572,7 @@ fn cssIsKnownCssProperty(name: []const u8): bool {
         "inline-size", "inset", "inset-block", "inset-block-end",
         "inset-block-start", "inset-inline", "inset-inline-end",
         "inset-inline-start", "isolation", "justify-content", "justify-items",
-        "justify-self", "left", "letter-spacing", "line-clamp", "line-height",
+        "justify-self", "left", "letter-spacing", "lighting-color", "line-clamp", "line-height",
         "list-style", "list-style-image", "list-style-position",
         "list-style-type", "margin", "margin-block", "margin-block-end",
         "margin-block-start", "margin-bottom", "margin-inline",
@@ -15186,7 +15619,7 @@ fn cssIsKnownCssFunction(name: []const u8): bool {
         "abs", "acos", "anchor", "anchor-size", "asin", "atan", "atan2", "attr",
         "blur", "brightness", "calc", "circle", "clamp", "color", "color-mix",
         "conic-gradient", "contrast", "cos", "counter", "counters", "cross-fade",
-        "cubic-bezier", "drop-shadow", "ellipse", "env", "exp", "fit-content",
+        "cubic-bezier", "drop-shadow", "ellipse", "env", "exp", "filter", "fit-content",
         "format", "grayscale", "hsl", "hsla", "hue-rotate", "hwb", "hypot",
         "image-set", "inset", "invert", "lab", "lch", "light-dark", "linear",
         "linear-gradient", "local", "log", "matrix", "matrix3d", "max", "min",
@@ -21511,6 +21944,9 @@ pub struct Cascade {
                 }
                 if (st.weights[PROP_EMPTY_CELLS] == 0) {
                     st.empty_cells_hide = p_st.empty_cells_hide;
+                }
+                if (st.weights[PROP_COLOR_INTERPOLATION_FILTERS] == 0) {
+                    st.color_interpolation_filters = p_st.color_interpolation_filters;
                 }
                 let p_cpi: usize = 0;
                 while (p_cpi < p_st.custom_prop_count && p_cpi < 16) : (p_cpi += 1) {

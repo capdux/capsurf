@@ -7579,6 +7579,7 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
         }
         if (rec_subgrid_cols) {
             mut_s.size.width = taffy.Dimension.length(0.0);
+            mut_s.min_size.width = taffy.Dimension.length(0.0);
         } else if (rec_orig_size_w.kind == .Percent && s_style.min_size.width.isAuto()) {
             // CSS Grid §6.6 / CSS Sizing 3 §5.2.1: cyclic percentage size on a standalone subgrid axis
             // in an `auto`-min track with a fixed max (e.g. `minmax(auto, 100px)`) has 0 automatic minimum size
@@ -7603,6 +7604,7 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
         if (rec_subgrid_rows) {
             if (!(!rec_subgrid_cols && rec_row_span == 1 && sub_inner_w == null)) {
                 mut_s.size.height = taffy.Dimension.length(0.0);
+                mut_s.min_size.height = taffy.Dimension.length(0.0);
             }
         } else if (rec_orig_size_h.kind == .Percent && s_style.min_size.height.isAuto()) {
             if (p_style.grid_template_rows.len > @as(usize, rec_row_start_0)) {
@@ -7987,6 +7989,7 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
         let resolved_sub_rows: [64]f32 = [0.0; 64];
         if (rec.subgrid_cols) {
             s_st.size.width = taffy.Dimension.auto();
+            s_st.min_size.width = taffy.Dimension.length(0.0);
             let sub_cols = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
             defer sub_cols.deinit(ctx.allocator);
             const s_is_rtl_c = (s_st.direction == .Rtl);
@@ -8050,6 +8053,7 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
         }
         if (rec.subgrid_rows) {
             s_st.size.height = taffy.Dimension.auto();
+            s_st.min_size.height = taffy.Dimension.length(0.0);
             let sub_rows = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
             defer sub_rows.deinit(ctx.allocator);
             let can_fold_row_gap = (half_diff_row != 0.0 && rec.row_span > 1);

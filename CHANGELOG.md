@@ -1084,3 +1084,12 @@
   - Added `applyDropShadowToBuffer` and applied `mask_filter_chain` / `bg_filter_chain` in `buildUrlMaskAlphaLayer` and `paintPngBg` (`css/filter-effects/filter-function/filter-function-003.html` & `004.html` **1/1 PASS**).
 - `src/layout/taffy_driver.cp`:
   - Clamped `td_prepareSubgridProxies` `p_inner_w_opt`/`p_inner_h_opt` by `max_size`, stopped zeroing single-row row-subgrid proxy height when `sub_inner_w == null`, and propagated standalone axis sizes into nested subgrid tracks (`auto-track-sizing-001/002` diff reduced `68171 → 38032` and `9205 → 7324`).
+
+## Phase 1913 (2026-12-20)
+- `src/render/painter.cp`:
+  - Added `Canvas.origin_x`/`origin_y` offsets and expanded offscreen filter canvases by `filter_pad` so negative-coordinate filtered boxes render before blur (`css/filter-effects/fixed-pos-filter-clip-001.html` **0/1 → 1/1 PASS**).
+  - Added `paintFilteredReplacedContent` consuming `content_filter_chain` for replaced images (`css/filter-effects/filter-function/filter-function-001.html` & `005.html` **0/1 → 1/1 PASS**).
+- `src/css/cascade.cp`:
+  - Added `color-interpolation-filters` inheritance, `flood-color`/`flood-opacity`/`lighting-color`, `filter`/`backdrop-filter` `inherit`/`revert` handling, `border-image*` `filter(...)` parsing, and `cssIsKnownCssFunction("filter")` (`css/filter-effects/parsing/filter-computed.html` **82/83 → 83/83 PASS**).
+- `src/layout/taffy_driver.cp`:
+  - Zeroed `min_size` to `0.0` on subgrid axes in `td_prepareSubgridProxies` and `td_resolveSubgridTracks` per CSS Grid Level 2 §2.6.

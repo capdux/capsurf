@@ -928,3 +928,11 @@
   - `src/css/cascade.cp` & `src/render/painter.cp`：支持 `FilterOpKind.DropShadow`、`parseCssFilterImage` 与 `mask_filter_chain`/`bg_filter_chain` 渲染（`filter-function-004.html` **1/1 PASS**、`003.html` **1/1 PASS**）。
   - `src/layout/taffy_driver.cp`：修复 `subgrid` 父容器 `max-width`/`max-height` 夹紧与嵌套子网格非 subgrid 轴轨道传递（`auto-track-sizing-001/002` 像素差分别收窄至 `38032` 与 `7324`）。
 - **验证**：6/6 核心冒烟 PASS（18 个用例合计耗时 2.08s），0 回归；`stats.db` 升至 **`11,089 / 11,795 = 94.0%`（`FAIL = 706`，Subtests PASS `1,652,862`）**。
+
+### Phase 1913 (2026-12-20)
+- **目标**：修复负坐标离屏滤镜裁剪、`content: filter(...)` 替换内容渲染、`filter-effects` 属性继承/解析与 `subgrid` 轴最小尺寸清零。
+- **关键修复**：
+  - `src/render/painter.cp`：`Canvas` 新增 `origin_x`/`origin_y` 与 `filter_pad` 扩边渲染（`fixed-pos-filter-clip-001.html` **1/1 PASS**）；`paintFilteredReplacedContent` 消费 `content_filter_chain`（`filter-function-001.html` & `005.html` **1/1 PASS**）。
+  - `src/css/cascade.cp`：补齐 `color-interpolation-filters`、`flood-*`、`lighting-color`、`border-image: filter(...)` 与 `cssIsKnownCssFunction("filter")`（`filter-computed.html` **83/83 PASS**）。
+  - `src/layout/taffy_driver.cp`：`subgrid` 轴 `min_size` 清零为 `0.0`。
+- **验证**：6/6 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,094 / 11,801 = 94.0%`（`FAIL = 707`，Subtests PASS `1,652,867`）**。

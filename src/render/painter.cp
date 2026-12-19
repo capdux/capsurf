@@ -784,6 +784,8 @@ struct CanvasMaskLayer {
 pub struct Canvas {
     width: u32;
     height: u32;
+    origin_x: i32 = 0;
+    origin_y: i32 = 0;
     pixels: []u8;
     allocator: std.mem.Allocator;
     clip_shapes: [8]ResolvedClipShape = [ResolvedClipShape{}; 8];
@@ -814,10 +816,12 @@ pub struct Canvas {
     }
 
     fn getPixel(x: i32, y: i32): CssColor {
-        if (x < 0 || y < 0 || x >= @as(i32, _.width) || y >= @as(i32, _.height)) {
+        const lx = x - _.origin_x;
+        const ly = y - _.origin_y;
+        if (lx < 0 || ly < 0 || lx >= @as(i32, _.width) || ly >= @as(i32, _.height)) {
             return CssColor.rgba(0, 0, 0, 0);
         }
-        const idx = (@as(usize, @intCast(y)) * @as(usize, _.width) + @as(usize, @intCast(x))) * 4;
+        const idx = (@as(usize, @intCast(ly)) * @as(usize, _.width) + @as(usize, @intCast(lx))) * 4;
         return CssColor.rgba(_.pixels[idx], _.pixels[idx + 1], _.pixels[idx + 2], _.pixels[idx + 3]);
     }
 
@@ -887,7 +891,9 @@ pub struct Canvas {
     }
 
     fn blendPixel(*_, x: i32, y: i32, src: CssColor) {
-        if (x < 0 || y < 0 || x >= @as(i32, _.width) || y >= @as(i32, _.height) || src.a == 0) {
+        const lx = x - _.origin_x;
+        const ly = y - _.origin_y;
+        if (lx < 0 || ly < 0 || lx >= @as(i32, _.width) || ly >= @as(i32, _.height) || src.a == 0) {
             return;
         }
         let eff_a: u8 = src.a;
@@ -905,7 +911,7 @@ pub struct Canvas {
                 if (eff_a == 0) return;
             }
         }
-        const idx = (@as(usize, @intCast(y)) * @as(usize, _.width) + @as(usize, @intCast(x))) * 4;
+        const idx = (@as(usize, @intCast(ly)) * @as(usize, _.width) + @as(usize, @intCast(lx))) * 4;
         if (eff_a == 255) {
             _.pixels[idx] = src.r;
             _.pixels[idx + 1] = src.g;
@@ -925,11 +931,13 @@ pub struct Canvas {
     }
 
     fn invertPixel(*_, x: i32, y: i32, amount: f32) {
-        if (x < 0 || y < 0 || x >= @as(i32, _.width) || y >= @as(i32, _.height) || amount <= 0.0) {
+        const lx = x - _.origin_x;
+        const ly = y - _.origin_y;
+        if (lx < 0 || ly < 0 || lx >= @as(i32, _.width) || ly >= @as(i32, _.height) || amount <= 0.0) {
             return;
         }
         const amt = @min(1.0, amount);
-        const idx = (@as(usize, @intCast(y)) * @as(usize, _.width) + @as(usize, @intCast(x))) * 4;
+        const idx = (@as(usize, @intCast(ly)) * @as(usize, _.width) + @as(usize, @intCast(lx))) * 4;
         let ch: usize = 0;
         while (ch < 3) : (ch += 1) {
             const c = @as(f32, @floatFromInt(_.pixels[idx + ch]));
@@ -1033,10 +1041,10 @@ pub struct Canvas {
         const sh_h = rect.height + sh.spread * 2.0;
         if (sw <= 0.0 || sh_h <= 0.0) return;
 
-        let x0 = @max(0, @as(i32, @intFromFloat(@floor(sx))));
-        let y0 = @max(0, @as(i32, @intFromFloat(@floor(sy))));
-        let x1 = @min(@as(i32, _.width), @as(i32, @intFromFloat(@ceil(sx + sw))));
-        let y1 = @min(@as(i32, _.height), @as(i32, @intFromFloat(@ceil(sy + sh_h))));
+        let x0 = @max(_.origin_x, @as(i32, @intFromFloat(@floor(sx))));
+        let y0 = @max(_.origin_y, @as(i32, @intFromFloat(@floor(sy))));
+        let x1 = @min(_.origin_x + @as(i32, _.width), @as(i32, @intFromFloat(@ceil(sx + sw))));
+        let y1 = @min(_.origin_y + @as(i32, _.height), @as(i32, @intFromFloat(@ceil(sy + sh_h))));
         if (c := clip) {
             x0 = @max(x0, c.x0);
             y0 = @max(y0, c.y0);
@@ -1107,10 +1115,10 @@ pub struct Canvas {
             _.paintOutsetShadow(rect, style, clip);
         }
 
-        let x0 = @max(0, @as(i32, @intFromFloat(@floor(rect.x))));
-        let y0 = @max(0, @as(i32, @intFromFloat(@floor(rect.y))));
-        let x1 = @min(@as(i32, _.width), @as(i32, @intFromFloat(@ceil(rect.x + rect.width - 0.001))));
-        let y1 = @min(@as(i32, _.height), @as(i32, @intFromFloat(@ceil(rect.y + rect.height - 0.001))));
+        let x0 = @max(_.origin_x, @as(i32, @intFromFloat(@floor(rect.x))));
+        let y0 = @max(_.origin_y, @as(i32, @intFromFloat(@floor(rect.y))));
+        let x1 = @min(_.origin_x + @as(i32, _.width), @as(i32, @intFromFloat(@ceil(rect.x + rect.width - 0.001))));
+        let y1 = @min(_.origin_y + @as(i32, _.height), @as(i32, @intFromFloat(@ceil(rect.y + rect.height - 0.001))));
 
         if (c := clip) {
             x0 = @max(x0, c.x0);
@@ -1386,10 +1394,10 @@ pub struct Canvas {
 
     fn fillRectClipped(*_, rx: f32, ry: f32, rw: f32, rh: f32, color: CssColor, clip: ClipRect?) {
         if (color.a == 0 || rw <= 0.0 || rh <= 0.0) return;
-        let x0 = @max(0, @as(i32, @intFromFloat(@floor(rx))));
-        let y0 = @max(0, @as(i32, @intFromFloat(@floor(ry))));
-        let x1 = @min(@as(i32, _.width), @as(i32, @intFromFloat(@ceil(rx + rw))));
-        let y1 = @min(@as(i32, _.height), @as(i32, @intFromFloat(@ceil(ry + rh))));
+        let x0 = @max(_.origin_x, @as(i32, @intFromFloat(@floor(rx))));
+        let y0 = @max(_.origin_y, @as(i32, @intFromFloat(@floor(ry))));
+        let x1 = @min(_.origin_x + @as(i32, _.width), @as(i32, @intFromFloat(@ceil(rx + rw))));
+        let y1 = @min(_.origin_y + @as(i32, _.height), @as(i32, @intFromFloat(@ceil(ry + rh))));
         if (c := clip) {
             x0 = @max(x0, c.x0);
             y0 = @max(y0, c.y0);
@@ -2052,18 +2060,20 @@ pub struct Canvas {
         let sy: u32 = 0;
         while (sy < src_h) : (sy += 1) {
             let py = dst_y + @as(i32, @intCast(sy));
-            if (py < 0 || py >= @as(i32, @intCast(_.height))) continue;
+            let ly = py - _.origin_y;
+            if (ly < 0 || ly >= @as(i32, @intCast(_.height))) continue;
             let sx: u32 = 0;
             while (sx < src_w) : (sx += 1) {
                 let px = dst_x + @as(i32, @intCast(sx));
-                if (px < 0 || px >= @as(i32, @intCast(_.width))) continue;
+                let lx = px - _.origin_x;
+                if (lx < 0 || lx >= @as(i32, @intCast(_.width))) continue;
                 let s_idx = (@as(usize, sy) * @as(usize, src_w) + @as(usize, sx)) * 4;
                 if (s_idx + 3 >= src_pixels.len) break;
                 let a = src_pixels[s_idx + 3];
                 if (a == 0) continue;
                 if (_.clip_shape_depth > 0 && !_.passesClipShapes(px, py)) continue;
                 if (a == 255) {
-                    let d_idx = (@as(usize, @intCast(py)) * @as(usize, _.width) + @as(usize, @intCast(px))) * 4;
+                    let d_idx = (@as(usize, @intCast(ly)) * @as(usize, _.width) + @as(usize, @intCast(lx))) * 4;
                     _.pixels[d_idx] = src_pixels[s_idx];
                     _.pixels[d_idx + 1] = src_pixels[s_idx + 1];
                     _.pixels[d_idx + 2] = src_pixels[s_idx + 2];
@@ -2085,12 +2095,14 @@ pub struct Canvas {
         let dy: u32 = 0;
         while (dy < dst_h) : (dy += 1) {
             let py = dst_y + @as(i32, @intCast(dy));
-            if (py < 0 || py >= @as(i32, @intCast(_.height))) continue;
+            let ly = py - _.origin_y;
+            if (ly < 0 || ly >= @as(i32, @intCast(_.height))) continue;
             let sy = (dy * src_h) / dst_h;
             let dx: u32 = 0;
             while (dx < dst_w) : (dx += 1) {
                 let px = dst_x + @as(i32, @intCast(dx));
-                if (px < 0 || px >= @as(i32, @intCast(_.width))) continue;
+                let lx = px - _.origin_x;
+                if (lx < 0 || lx >= @as(i32, @intCast(_.width))) continue;
                 let sx = (dx * src_w) / dst_w;
                 let s_idx = (@as(usize, sy) * @as(usize, src_w) + @as(usize, sx)) * 4;
                 if (s_idx + 3 >= src_pixels.len) break;
@@ -2098,7 +2110,7 @@ pub struct Canvas {
                 if (a == 0) continue;
                 if (_.clip_shape_depth > 0 && !_.passesClipShapes(px, py)) continue;
                 if (a == 255) {
-                    let d_idx = (@as(usize, @intCast(py)) * @as(usize, _.width) + @as(usize, @intCast(px))) * 4;
+                    let d_idx = (@as(usize, @intCast(ly)) * @as(usize, _.width) + @as(usize, @intCast(lx))) * 4;
                     _.pixels[d_idx] = src_pixels[s_idx];
                     _.pixels[d_idx + 1] = src_pixels[s_idx + 1];
                     _.pixels[d_idx + 2] = src_pixels[s_idx + 2];
@@ -2134,7 +2146,8 @@ pub struct Canvas {
         let dy: u32 = 0;
         while (dy < dst_h) : (dy += 1) {
             let py = dst_y + @as(i32, @intCast(dy));
-            if (py < 0 || py >= @as(i32, @intCast(_.height))) continue;
+            let ly = py - _.origin_y;
+            if (ly < 0 || ly >= @as(i32, @intCast(_.height))) continue;
             if (c := clip) {
                 if (py < c.y0 || py >= c.y1) continue;
             }
@@ -2145,7 +2158,8 @@ pub struct Canvas {
             let dx: u32 = 0;
             while (dx < dst_w) : (dx += 1) {
                 let px = dst_x + @as(i32, @intCast(dx));
-                if (px < 0 || px >= @as(i32, @intCast(_.width))) continue;
+                let lx = px - _.origin_x;
+                if (lx < 0 || lx >= @as(i32, @intCast(_.width))) continue;
                 if (c := clip) {
                     if (px < c.x0 || px >= c.x1) continue;
                 }
@@ -2159,7 +2173,7 @@ pub struct Canvas {
                 if (a == 0) continue;
                 if (_.clip_shape_depth > 0 && !_.passesClipShapes(px, py)) continue;
                 if (a == 255) {
-                    let d_idx = (@as(usize, @intCast(py)) * @as(usize, _.width) + @as(usize, @intCast(px))) * 4;
+                    let d_idx = (@as(usize, @intCast(ly)) * @as(usize, _.width) + @as(usize, @intCast(lx))) * 4;
                     _.pixels[d_idx] = src_pixels[s_idx];
                     _.pixels[d_idx + 1] = src_pixels[s_idx + 1];
                     _.pixels[d_idx + 2] = src_pixels[s_idx + 2];
@@ -4981,7 +4995,7 @@ fn paintBackdropFilterToCanvas(
             const sa = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(bf_buf[sidx + 3])) * std.math.clamp(cov, 0.0, 1.0))));
             if (sa == 0) continue;
             const col = CssColor.rgba(bf_buf[sidx], bf_buf[sidx + 1], bf_buf[sidx + 2], sa);
-            if (!same_buf && cov >= 0.999) {
+            if (!same_buf && cov >= 0.999 && dst_canvas.origin_x == 0 && dst_canvas.origin_y == 0) {
                 const didx = (@as(usize, @intCast(py)) * dw + @as(usize, @intCast(px))) * 4;
                 dst_canvas.pixels[didx] = col.r;
                 dst_canvas.pixels[didx + 1] = col.g;
@@ -8668,8 +8682,28 @@ fn paintNodeRecursive(
             || style.will_change_backdrop_root
             || (is_backdrop_root_candidate && subtreeHasBackdropFilter(doc, styles, node_id, 0)));
     if (needs_offscreen) {
-        let off_canvas = Canvas.init(canvas.allocator, canvas.width, canvas.height, CssColor.rgba(0, 0, 0, 0)) catch return;
+        let filter_pad: i32 = 0;
+        if (style.has_filter_effect && style.filter_chain.count > 0) {
+            let max_blur_pre: f32 = 0.0;
+            let fi_pre: usize = 0;
+            while (fi_pre < @as(usize, style.filter_chain.count)) : (fi_pre += 1) {
+                const fop = style.filter_chain.ops[fi_pre];
+                if (fop.kind == FilterOpKind.Blur) {
+                    max_blur_pre = @max(max_blur_pre, fop.amount);
+                } else if (fop.kind == FilterOpKind.DropShadow) {
+                    max_blur_pre = @max(max_blur_pre, fop.blur_radius + @max(@abs(fop.offset_x), @abs(fop.offset_y)));
+                }
+            }
+            if (max_blur_pre > 0.0) {
+                filter_pad = @as(i32, @intCast(@min(@as(u32, 128), @as(u32, @intFromFloat(@ceil(max_blur_pre * 3.0))) + 4)));
+            }
+        }
+        const off_w = canvas.width + @as(u32, @intCast(filter_pad * 2));
+        const off_h = canvas.height + @as(u32, @intCast(filter_pad * 2));
+        let off_canvas = Canvas.init(canvas.allocator, off_w, off_h, CssColor.rgba(0, 0, 0, 0)) catch return;
         defer off_canvas.deinit();
+        off_canvas.origin_x = canvas.origin_x - filter_pad;
+        off_canvas.origin_y = canvas.origin_y - filter_pad;
         off_canvas.clip_shapes = canvas.clip_shapes;
         off_canvas.clip_shape_depth = canvas.clip_shape_depth;
         off_canvas.mask_layers = canvas.mask_layers;
@@ -8717,35 +8751,36 @@ fn paintNodeRecursive(
             }
         }
 
-        const cw_u = @as(usize, off_canvas.width);
-        const ch_u = @as(usize, off_canvas.height);
+        const off_w_u = @as(usize, off_canvas.width);
         const comp_clip: ClipRect? = if (style.position == CssPosition.Fixed)
             null
         else if (style.position == CssPosition.Absolute)
             abs_clip
         else
             clip;
-        let y_start: usize = 0;
-        let y_end: usize = ch_u;
-        let x_start: usize = 0;
-        let x_end: usize = cw_u;
+        let y_start: i32 = canvas.origin_y;
+        let y_end: i32 = canvas.origin_y + @as(i32, @intCast(canvas.height));
+        let x_start: i32 = canvas.origin_x;
+        let x_end: i32 = canvas.origin_x + @as(i32, @intCast(canvas.width));
         if (cc := comp_clip) {
-            if (cc.x0 > 0) x_start = @min(cw_u, @as(usize, @intCast(cc.x0)));
-            if (cc.y0 > 0) y_start = @min(ch_u, @as(usize, @intCast(cc.y0)));
-            x_end = if (cc.x1 <= 0) 0 else @min(cw_u, @as(usize, @intCast(cc.x1)));
-            y_end = if (cc.y1 <= 0) 0 else @min(ch_u, @as(usize, @intCast(cc.y1)));
+            x_start = @max(x_start, cc.x0);
+            y_start = @max(y_start, cc.y0);
+            x_end = @min(x_end, cc.x1);
+            y_end = @min(y_end, cc.y1);
         }
-        let cy: usize = y_start;
-        while (cy < y_end) : (cy += 1) {
-            let cx: usize = x_start;
-            while (cx < x_end) : (cx += 1) {
-                const idx = (cy * cw_u + cx) * 4;
+        let wy: i32 = y_start;
+        while (wy < y_end) : (wy += 1) {
+            const oy = @as(usize, @intCast(wy - off_canvas.origin_y));
+            let wx: i32 = x_start;
+            while (wx < x_end) : (wx += 1) {
+                const ox = @as(usize, @intCast(wx - off_canvas.origin_x));
+                const idx = (oy * off_w_u + ox) * 4;
                 const oa = off_canvas.pixels[idx + 3];
                 if (oa == 0) continue;
                 const sa = if (eff_op < 1.0) @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(oa)) * eff_op))) else oa;
                 if (sa == 0) continue;
                 const col = CssColor.rgba(off_canvas.pixels[idx], off_canvas.pixels[idx + 1], off_canvas.pixels[idx + 2], sa);
-                canvas.blendPixel(@as(i32, @intCast(cx)), @as(i32, @intCast(cy)), col);
+                canvas.blendPixel(wx, wy, col);
             }
         }
         return;
@@ -8783,6 +8818,69 @@ fn extractPaintStyleWithBox(
             ps.border_bl_radius_y != ps.border_bl_radius);
     }
     return ps;
+}
+
+fn paintFilteredReplacedContent(
+    canvas: *Canvas,
+    src: []const u8,
+    doc_url: []const u8,
+    content_rect: Rect,
+    active_clip: ClipRect?,
+    style: *const ComputedStyle,
+    chain: FilterChain,
+) {
+    if (!content_rect.visible || content_rect.width <= 0.0 || content_rect.height <= 0.0 || chain.count == 0) return;
+    let cfc_pad: i32 = 0;
+    let max_blur: f32 = 0.0;
+    let fi: usize = 0;
+    while (fi < @as(usize, chain.count)) : (fi += 1) {
+        const fop = chain.ops[fi];
+        if (fop.kind == FilterOpKind.Blur) {
+            max_blur = @max(max_blur, fop.amount);
+        } else if (fop.kind == FilterOpKind.DropShadow) {
+            max_blur = @max(max_blur, fop.blur_radius + @max(@abs(fop.offset_x), @abs(fop.offset_y)));
+        }
+    }
+    if (max_blur > 0.0) {
+        cfc_pad = @as(i32, @intCast(@min(@as(u32, 128), @as(u32, @intFromFloat(@ceil(max_blur * 3.0))) + 4)));
+    }
+    const cr_x0 = @as(i32, @intFromFloat(@floor(content_rect.x))) - cfc_pad;
+    const cr_y0 = @as(i32, @intFromFloat(@floor(content_rect.y))) - cfc_pad;
+    const cr_x1 = @as(i32, @intFromFloat(@ceil(content_rect.x + content_rect.width))) + cfc_pad;
+    const cr_y1 = @as(i32, @intFromFloat(@ceil(content_rect.y + content_rect.height))) + cfc_pad;
+    if (cr_x1 <= cr_x0 || cr_y1 <= cr_y0) return;
+    const img_w_u = @as(u32, @intCast(cr_x1 - cr_x0));
+    const img_h_u = @as(u32, @intCast(cr_y1 - cr_y0));
+    if (img_w_u > 4096 || img_h_u > 4096) return;
+    let img_canvas = Canvas.init(canvas.allocator, img_w_u, img_h_u, CssColor.rgba(0, 0, 0, 0)) catch return;
+    defer img_canvas.deinit();
+    img_canvas.origin_x = cr_x0;
+    img_canvas.origin_y = cr_y0;
+    if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
+        paintImgSvgBg(&img_canvas, img_canvas.allocator, src, doc_url, content_rect, content_rect, null, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+    } else {
+        paintBackgroundImage(&img_canvas, img_canvas.allocator, src, doc_url, content_rect, null, style.object_fit, style.object_pos, style.object_view_box);
+    }
+    applyFilterChainToBuffer(img_canvas.allocator, img_canvas.pixels, img_w_u, img_h_u, 0, 0, img_w_u, img_h_u, chain, false);
+    let wy: i32 = cr_y0;
+    while (wy < cr_y1) : (wy += 1) {
+        if (ac := active_clip) {
+            if (wy < ac.y0 || wy >= ac.y1) continue;
+        }
+        const oy = @as(usize, @intCast(wy - cr_y0));
+        let wx: i32 = cr_x0;
+        while (wx < cr_x1) : (wx += 1) {
+            if (ac := active_clip) {
+                if (wx < ac.x0 || wx >= ac.x1) continue;
+            }
+            const ox = @as(usize, @intCast(wx - cr_x0));
+            const idx = (oy * @as(usize, img_w_u) + ox) * 4;
+            const oa = img_canvas.pixels[idx + 3];
+            if (oa == 0) continue;
+            const col = CssColor.rgba(img_canvas.pixels[idx], img_canvas.pixels[idx + 1], img_canvas.pixels[idx + 2], oa);
+            canvas.blendPixel(wx, wy, col);
+        }
+    }
 }
 
 fn paintNodeCore(
@@ -9444,7 +9542,13 @@ fn paintNodeCore(
         }
         if (src := replaced_src) {
             const content_rect = computeNodeContentRect(r, style, effective_paint_style, vw, vh);
-            if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
+            let eff_cfc = style.content_filter_chain;
+            if (eff_cfc.count == 0 && eff_cfc.url_id.len > 0) {
+                eff_cfc = resolveSvgFilterChainFromDoc(doc, eff_cfc);
+            }
+            if (eff_cfc.count > 0) {
+                paintFilteredReplacedContent(canvas, src, opts.doc_url, content_rect, active_clip, style, eff_cfc);
+            } else if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
                 paintImgSvgBg(canvas, canvas.allocator, src, opts.doc_url, content_rect, content_rect, active_clip, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
             } else {
                 paintBackgroundImage(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, style.object_view_box);
