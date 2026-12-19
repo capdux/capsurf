@@ -1111,3 +1111,13 @@
   - Added paren-safe top-level `/` splitting, `/ <mask-size>`, and `mask-mode` parsing in `mask` / `-webkit-mask` shorthand (`css/filter-effects/filter-function/filter-function-008.html` **0/1 → 1/1 PASS**; **`filter-function-001..008.html` 8/8 = 100% PASS**).
 - `src/layout/taffy_driver.cp`:
   - Added `td_textIsVerticalSidewaysOnly` so `vertical-rl` `mixed` Latin/ASCII-only text uses alphabetic baseline in `td_findVerticalBaselineOffset` (`grid-baseline-justify-001.html` diff reduced `14590 → 13500`).
+
+## Phase 1917–1918 (2026-12-20) — **11,100 Milestone!**
+- `src/css/cascade.cp`:
+  - Added `bg_size_w_pct` / `bg_size_h_pct` (`kind = 5` mixed `calc(px + pct)`) on `ComputedStyle` and `ResolvedPaintStyle` and plumbed them through `extractPaintStyle` and `background-size` parsing (`css/css-values/calc-background-size-1.html` **0/1 → 1/1 PASS**).
+- `src/render/painter.cp`:
+  - Added `extractSvgRootFilterChain` and offscreen filter rendering in `paintImgSvgBg` (`css/filter-effects/svg-image-root-filter.html` **0/1 → 1/1 PASS**).
+  - Consumed `bg_size_w_pct` / `bg_size_h_pct` (`kind == 5`) in `computeBgTileSize` & `computeBgSvgTileSize` with `<= 0` early-out (`css/css-values/calc-background-size-1.html` **1/1 PASS**).
+- `src/layout/taffy_driver.cp`:
+  - Flipped `align_self` start/end under `vertical-rl` grids in `td_buildTaffySubtree` (`grid-self-baseline-002/003/004` diffs reduced `118378 → 109522`, `84130 → 70866`, `26970 → 9968`).
+- Verified `css/filter-effects/inheritance.html` **12/12 PASS**.

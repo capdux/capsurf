@@ -958,3 +958,11 @@
   - `src/css/cascade.cp`：`mask` / `-webkit-mask` 简写支持顶层 `/` 分隔、`/ <mask-size>` 与 `mask-mode`（`filter-function-008.html` **1/1 PASS**，全套 **8/8 PASS**）。
   - `src/layout/taffy_driver.cp`：`td_textIsVerticalSidewaysOnly` 修复 `vertical-rl` `mixed` 纯侧排字符基线（`grid-baseline-justify-001.html` 像素差 `14590 → 13500`）。
 - **验证**：14/16 通过（6/6 冒烟全绿，1.43s），0 回归；`stats.db` 跃升至 **`11,097 / 11,801 = 94.0%`（`FAIL = 704`，Subtests PASS `1,652,953`）**。
+
+### Phase 1917–1918 (2026-12-20) — 突破 **11,100** 大关！
+- **目标**：打通 `background-size` 混合 `calc(px + pct)`、SVG `<img>` 根滤镜与 `vertical-rl` 网格 `align-self` 方向修正。
+- **关键修复**：
+  - `src/css/cascade.cp` & `src/render/painter.cp`：新增 `bg_size_{w,h}_pct` (`kind == 5`) 并在 `computeBgTileSize`/`computeBgSvgTileSize` 消费（`calc-background-size-1.html` **1/1 PASS**）；新增 `extractSvgRootFilterChain` 支持 SVG 根元素滤镜（`svg-image-root-filter.html` **1/1 PASS**）。
+  - `src/layout/taffy_driver.cp`：修复 `vertical-rl` 网格下 `align_self` `.Start`/`.End` 翻转（`grid-self-baseline-002/003/004` 像素差显著下降）。
+  - 实测确认 `css/filter-effects/inheritance.html` **12/12 PASS**。
+- **验证**：9/14 通过（6/6 冒烟全绿），0 回归；`stats.db` 突破 **`11,100 / 11,801 = 94.1%`（`FAIL = 701`，Subtests PASS `1,652,967`）**。

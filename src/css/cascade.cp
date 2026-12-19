@@ -5383,6 +5383,8 @@ pub struct ResolvedPaintStyle {
     padding_right: f32 = 0.0;
     padding_bottom: f32 = 0.0;
     padding_left: f32 = 0.0;
+    bg_size_w_pct: f32 = 0.0; // used when bg_size_w_kind == 5 (mixed calc): percentage in [0..100] (ratio * 100.0), paired with bg_size_w_val (px)
+    bg_size_h_pct: f32 = 0.0; // used when bg_size_h_kind == 5 (mixed calc): percentage in [0..100] (ratio * 100.0), paired with bg_size_h_val (px)
 }
 
 /// Paren-aware CSS value tokenizer: splits on whitespace at parenthesis depth 0.
@@ -5771,10 +5773,12 @@ pub struct ComputedStyle {
     content_url: []const u8 = "";
     content_filter_chain: FilterChain = FilterChain{};
     bg_size_kw: BgSizeKeyword = BgSizeKeyword.Auto;
-    bg_size_w_kind: u8 = 0; // 0=auto, 1=px, 2=pct
+    bg_size_w_kind: u8 = 0; // 0=auto, 1=px, 2=pct, 5=mixed calc (val=px, pct=ratio*100.0)
     bg_size_w_val: f32 = 0.0;
+    bg_size_w_pct: f32 = 0.0; // used when bg_size_w_kind == 5: percentage in [0..100] (ratio * 100.0)
     bg_size_h_kind: u8 = 0;
     bg_size_h_val: f32 = 0.0;
+    bg_size_h_pct: f32 = 0.0; // used when bg_size_h_kind == 5: percentage in [0..100] (ratio * 100.0)
     bg_repeat_x: BgRepeatMode = BgRepeatMode.Repeat;
     bg_repeat_y: BgRepeatMode = BgRepeatMode.Repeat;
     bg_attachment_fixed: bool = false;
@@ -5943,8 +5947,10 @@ pub struct ComputedStyle {
     parent_bg_size_kw: BgSizeKeyword = BgSizeKeyword.Auto;
     parent_bg_size_w_kind: u8 = 0;
     parent_bg_size_w_val: f32 = 0.0;
+    parent_bg_size_w_pct: f32 = 0.0;
     parent_bg_size_h_kind: u8 = 0;
     parent_bg_size_h_val: f32 = 0.0;
+    parent_bg_size_h_pct: f32 = 0.0;
     parent_bg_clip: BackgroundClip = BackgroundClip.BorderBox;
     parent_border_top_color: CssColor = CssColor.rgba(0, 0, 0, 255);
     parent_border_right_color: CssColor = CssColor.rgba(0, 0, 0, 255);
@@ -6855,8 +6861,10 @@ pub struct ComputedStyle {
             _.parent_bg_size_kw = p.bg_size_kw;
             _.parent_bg_size_w_kind = p.bg_size_w_kind;
             _.parent_bg_size_w_val = p.bg_size_w_val;
+            _.parent_bg_size_w_pct = p.bg_size_w_pct;
             _.parent_bg_size_h_kind = p.bg_size_h_kind;
             _.parent_bg_size_h_val = p.bg_size_h_val;
+            _.parent_bg_size_h_pct = p.bg_size_h_pct;
             _.parent_bg_clip = p.background_clip;
             _.parent_border_top_color = if (p.has_border_top_color) p.border_top_color else p.color;
             _.parent_border_right_color = if (p.has_border_right_color) p.border_right_color else p.color;
@@ -7355,6 +7363,8 @@ pub struct ComputedStyle {
             padding_right: pad_r,
             padding_bottom: pad_b,
             padding_left: pad_l,
+            bg_size_w_pct: _.bg_size_w_pct,
+            bg_size_h_pct: _.bg_size_h_pct,
         };
     }
 
@@ -12208,8 +12218,10 @@ pub struct ComputedStyle {
                     _.bg_size_kw = BgSizeKeyword.Auto;
                     _.bg_size_w_kind = 0;
                     _.bg_size_w_val = 0.0;
+                    _.bg_size_w_pct = 0.0;
                     _.bg_size_h_kind = 0;
                     _.bg_size_h_val = 0.0;
+                    _.bg_size_h_pct = 0.0;
                     let bs_pos: usize = 0;
                     if (s0 := nextCssValueToken(val, &bs_pos)) {
                         if (std.ascii.eqlIgnoreCase(s0, "auto")) {
@@ -12235,6 +12247,7 @@ pub struct ComputedStyle {
                                 const cv0 = @max(0.0, c0.px);
                                 _.bg_size_w_kind = 1;
                                 _.bg_size_w_val = cv0;
+                                _.bg_size_w_pct = 0.0;
                                 if (cv0 > 0.0) {
                                     _.bg_gradient.tile_w = cv0;
                                     _.bg_gradient.tile_h = cv0;
@@ -12242,6 +12255,12 @@ pub struct ComputedStyle {
                             } else if (c0.px == 0.0) {
                                 _.bg_size_w_kind = 2;
                                 _.bg_size_w_val = @max(0.0, c0.pct_ratio * 100.0);
+                                _.bg_size_w_pct = 0.0;
+                            } else {
+                                // kind = 5: mixed calc(px + pct). val = px offset, pct = percentage in [0..100] (ratio * 100.0).
+                                _.bg_size_w_kind = 5;
+                                _.bg_size_w_val = c0.px;
+                                _.bg_size_w_pct = c0.pct_ratio * 100.0;
                             }
                         } else if (lpa0 := LengthPercentageOrAuto.parse(s0)) {
                             if (!lpa0.is_auto && !lpa0.is_none && !lpa0.is_calc) {
@@ -12278,12 +12297,19 @@ pub struct ComputedStyle {
                                 const cv1 = @max(0.0, c1.px);
                                 _.bg_size_h_kind = 1;
                                 _.bg_size_h_val = cv1;
+                                _.bg_size_h_pct = 0.0;
                                 if (cv1 > 0.0) {
                                     _.bg_gradient.tile_h = cv1;
                                 }
                             } else if (c1.px == 0.0) {
                                 _.bg_size_h_kind = 2;
                                 _.bg_size_h_val = @max(0.0, c1.pct_ratio * 100.0);
+                                _.bg_size_h_pct = 0.0;
+                            } else {
+                                // kind = 5: mixed calc(px + pct). val = px offset, pct = percentage in [0..100] (ratio * 100.0).
+                                _.bg_size_h_kind = 5;
+                                _.bg_size_h_val = c1.px;
+                                _.bg_size_h_pct = c1.pct_ratio * 100.0;
                             }
                         } else if (lpa1 := LengthPercentageOrAuto.parse(s1)) {
                             if (!lpa1.is_auto && !lpa1.is_none && !lpa1.is_calc) {
@@ -12719,8 +12745,10 @@ pub struct ComputedStyle {
                             _.bg_size_kw = _.parent_bg_size_kw;
                             _.bg_size_w_kind = _.parent_bg_size_w_kind;
                             _.bg_size_w_val = _.parent_bg_size_w_val;
+                            _.bg_size_w_pct = _.parent_bg_size_w_pct;
                             _.bg_size_h_kind = _.parent_bg_size_h_kind;
                             _.bg_size_h_val = _.parent_bg_size_h_val;
+                            _.bg_size_h_pct = _.parent_bg_size_h_pct;
                         }
                         if (_.tryClaimSlot(PROP_BG_CLIP, weight)) {
                             _.background_clip = _.parent_bg_clip;
@@ -12750,8 +12778,10 @@ pub struct ComputedStyle {
                             _.bg_size_kw = BgSizeKeyword.Auto;
                             _.bg_size_w_kind = 0;
                             _.bg_size_w_val = 0.0;
+                            _.bg_size_w_pct = 0.0;
                             _.bg_size_h_kind = 0;
                             _.bg_size_h_val = 0.0;
+                            _.bg_size_h_pct = 0.0;
                         }
                         if (_.tryClaimSlot(PROP_BG_CLIP, weight)) {
                             _.background_clip = BackgroundClip.BorderBox;
@@ -13014,8 +13044,10 @@ pub struct ComputedStyle {
                         _.bg_size_kw = BgSizeKeyword.Auto;
                         _.bg_size_w_kind = 0;
                         _.bg_size_w_val = 0.0;
+                        _.bg_size_w_pct = 0.0;
                         _.bg_size_h_kind = 0;
                         _.bg_size_h_val = 0.0;
+                        _.bg_size_h_pct = 0.0;
                         if (sp := slash_pos) {
                             const after_s = std.mem.trim(u8, trimmed_bg[sp + 1 ..], " \t\r\n");
                             let bsit = std.mem.tokenizeAny(u8, after_s, " \t\r\n,");

@@ -26,7 +26,7 @@ import {
 import { Rect, LayoutTree } from "../layout/layout.cp";
 import { LayoutRect } from "../layout/layout_model.cp";
 import { StickyConstraints, computeStickyOffsetWithMarginsDir } from "../layout/paint_list.cp";
-import { CssColor } from "cap:css";
+import { CssColor, CssProperty } from "cap:css";
 import { PngCodec } from "./png.cp";
 import { Png } from "cap:image";
 import { getHostNowMs } from "../eval/host_clock.cp";
@@ -3842,8 +3842,10 @@ fn computeBgTileSize(
     fit: ObjectFit,
     w_kind: u8,
     w_val: f32,
+    w_pct: f32,
     h_kind: u8,
     h_val: f32,
+    h_pct: f32,
 ): ObjectViewBoxRect {
     if (fit == ObjectFit.Contain || fit == ObjectFit.Cover) {
         const eff_ratio = if (ratio > 0.0) ratio else (if (box_h > 0.0) (box_w / box_h) else 1.0);
@@ -3868,12 +3870,18 @@ fn computeBgTileSize(
     } else if (w_kind == 2) {
         out_w = (w_val / 100.0) * box_w;
         has_w = true;
+    } else if (w_kind == 5) {
+        out_w = @max(0.0, box_w * (w_pct / 100.0) + w_val);
+        has_w = true;
     }
     if (h_kind == 1) {
         out_h = h_val;
         has_h = true;
     } else if (h_kind == 2) {
         out_h = (h_val / 100.0) * box_h;
+        has_h = true;
+    } else if (h_kind == 5) {
+        out_h = @max(0.0, box_h * (h_pct / 100.0) + h_val);
         has_h = true;
     }
     if (has_w && !has_h) {
@@ -3925,8 +3933,10 @@ fn computeBgSvgTileSize(
     fit: ObjectFit,
     w_kind: u8,
     w_val: f32,
+    w_pct: f32,
     h_kind: u8,
     h_val: f32,
+    h_pct: f32,
 ): ObjectViewBoxRect {
     let nat_w: f32 = 0.0;
     let nat_h: f32 = 0.0;
@@ -3966,7 +3976,7 @@ fn computeBgSvgTileSize(
             }
         }
     }
-    return computeBgTileSize(box_w, box_h, nat_w, nat_h, has_nat_w, has_nat_h, ratio, fit, w_kind, w_val, h_kind, h_val);
+    return computeBgTileSize(box_w, box_h, nat_w, nat_h, has_nat_w, has_nat_h, ratio, fit, w_kind, w_val, w_pct, h_kind, h_val, h_pct);
 }
 
 const BgAxisTiling = struct {
@@ -4040,6 +4050,37 @@ fn computeBgAxisTilingClipped(area_origin: f32, area_len: f32, clip_origin: f32,
     }
 }
 
+fn extractSvgRootFilterChain(svg_doc: *const Document, svg_node: *const NodeData): FilterChain {
+    let root_style = ComputedStyle{};
+    let weight: u64 = 1;
+    if (style_attr := svg_node.getAttribute("style")) {
+        let it = std.mem.splitScalar(u8, style_attr, ';');
+        while (decl := it.next()) {
+            if (prop := CssProperty.parse(decl)) {
+                if (std.ascii.eqlIgnoreCase(std.mem.trim(u8, prop.name, " \t\r\n"), "filter")) {
+                    const eff_w = if (prop.important) ((@as(u64, 1) << 63) | weight) else weight;
+                    root_style.applyProperty(&prop, eff_w, 16.0);
+                    weight += 1;
+                }
+            }
+        }
+    }
+    if (root_style.filter_chain.count == 0 && root_style.filter_chain.url_id.len == 0) {
+        if (filter_attr := svg_node.getAttribute("filter")) {
+            const tv = std.mem.trim(u8, filter_attr, " \t\r\n");
+            if (tv.len > 0) {
+                const prop = CssProperty{ name: "filter", value: tv, important: false };
+                root_style.applyProperty(&prop, 1, 16.0);
+            }
+        }
+    }
+    let chain = root_style.filter_chain;
+    if (chain.count == 0 && chain.url_id.len > 0) {
+        chain = resolveSvgFilterChainFromDoc(svg_doc, chain);
+    }
+    return chain;
+}
+
 fn paintImgSvgBg(
     canvas: *Canvas,
     allocator: std.mem.Allocator,
@@ -4052,8 +4093,10 @@ fn paintImgSvgBg(
     pos: ObjectPos,
     w_kind: u8,
     w_val: f32,
+    w_pct: f32,
     h_kind: u8,
     h_val: f32,
+    h_pct: f32,
     repeat_x: BgRepeatMode,
     repeat_y: BgRepeatMode,
     is_img_elem: bool,
@@ -4082,7 +4125,7 @@ fn paintImgSvgBg(
     const tile = if (is_img_elem)
         ObjectViewBoxRect{ width: box_rect.width, height: box_rect.height }
     else
-        computeBgSvgTileSize(pos_rect.width, pos_rect.height, svg_node, fit, w_kind, w_val, h_kind, h_val);
+        computeBgSvgTileSize(pos_rect.width, pos_rect.height, svg_node, fit, w_kind, w_val, w_pct, h_kind, h_val, h_pct);
     if (!std.math.isFinite(tile.width) || !std.math.isFinite(tile.height) || tile.width <= 0.0 || tile.height <= 0.0) return;
 
     let img_clip = ClipRect.fromRect(box_rect);
@@ -4115,6 +4158,48 @@ fn paintImgSvgBg(
                 }
             }
         }
+        const root_filter = extractSvgRootFilterChain(&svg_doc, svg_node);
+        if (root_filter.count > 0) {
+            const pad_raw = computeFilterChainPadPx(root_filter);
+            const pad: i32 = @min(pad_raw, @as(i32, 128));
+            const off_ox = @as(i32, @intFromFloat(@floor(box_rect.x))) - pad;
+            const off_oy = @as(i32, @intFromFloat(@floor(box_rect.y))) - pad;
+            const base_w = @as(i32, @intFromFloat(@ceil(tile.width)));
+            const base_h = @as(i32, @intFromFloat(@ceil(tile.height)));
+            const off_w_i = base_w + pad * 2;
+            const off_h_i = base_h + pad * 2;
+            if (off_w_i > 0 && off_h_i > 0) {
+                const off_w = @as(u32, @intCast(off_w_i));
+                const off_h = @as(u32, @intCast(off_h_i));
+                let off_canvas = Canvas.init(canvas.allocator, off_w, off_h, CssColor.rgba(0, 0, 0, 0)) catch return;
+                defer off_canvas.deinit();
+                off_canvas.origin_x = off_ox;
+                off_canvas.origin_y = off_oy;
+                const off_clip = ClipRect.fromRect(Rect{ x: box_rect.x, y: box_rect.y, width: tile.width, height: tile.height });
+                paintSvgContainerRefWithViewBox(&off_canvas, &svg_doc, null, svg_root, box_rect.x, box_rect.y, tile.width, tile.height, CssColor.rgb(0, 0, 0), CssColor.rgb(0, 0, 0), off_clip, 0, override_vb, override_par);
+                applyFilterChainToBuffer(off_canvas.allocator, off_canvas.pixels, off_w, off_h, 0, 0, off_w, off_h, root_filter, false);
+
+                let x_start = @max(img_clip.x0, @max(canvas.origin_x, off_ox));
+                let y_start = @max(img_clip.y0, @max(canvas.origin_y, off_oy));
+                let x_end = @min(img_clip.x1, @min(canvas.origin_x + @as(i32, @intCast(canvas.width)), off_ox + off_w_i));
+                let y_end = @min(img_clip.y1, @min(canvas.origin_y + @as(i32, @intCast(canvas.height)), off_oy + off_h_i));
+                const off_w_u = @as(usize, off_w);
+                let wy: i32 = y_start;
+                while (wy < y_end) : (wy += 1) {
+                    const oy = @as(usize, @intCast(wy - off_oy));
+                    let wx: i32 = x_start;
+                    while (wx < x_end) : (wx += 1) {
+                        const ox = @as(usize, @intCast(wx - off_ox));
+                        const idx = (oy * off_w_u + ox) * 4;
+                        const oa = off_canvas.pixels[idx + 3];
+                        if (oa == 0) continue;
+                        const col = CssColor.rgba(off_canvas.pixels[idx], off_canvas.pixels[idx + 1], off_canvas.pixels[idx + 2], oa);
+                        canvas.blendPixel(wx, wy, col);
+                    }
+                }
+                return;
+            }
+        }
         paintSvgContainerRefWithViewBox(canvas, &svg_doc, null, svg_root, box_rect.x, box_rect.y, tile.width, tile.height, CssColor.rgb(0, 0, 0), CssColor.rgb(0, 0, 0), img_clip, 0, override_vb, override_par);
         return;
     }
@@ -4139,7 +4224,7 @@ fn paintImgSvg(
     img_rect: Rect,
     parent_clip: ClipRect?,
 ) {
-    paintImgSvgBg(canvas, allocator, src, "", img_rect, img_rect, parent_clip, ObjectFit.Fill, ObjectPos{}, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+    paintImgSvgBg(canvas, allocator, src, "", img_rect, img_rect, parent_clip, ObjectFit.Fill, ObjectPos{}, 0, 0.0, 0.0, 0, 0.0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
 }
 
 pub fn loadBgPngBytes(src: []const u8, out_buf: []u8): ([]const u8)? {
@@ -4556,8 +4641,10 @@ fn paintPngBg(
     pos: ObjectPos,
     w_kind: u8,
     w_val: f32,
+    w_pct: f32,
     h_kind: u8,
     h_val: f32,
+    h_pct: f32,
     repeat_x: BgRepeatMode,
     repeat_y: BgRepeatMode,
     filter_chain: FilterChain,
@@ -4579,7 +4666,7 @@ fn paintPngBg(
     }
     const nw: f32 = @floatFromInt(img_w);
     const nh: f32 = @floatFromInt(img_h);
-    const tile = computeBgTileSize(pos_rect.width, pos_rect.height, nw, nh, true, true, nw / nh, fit, w_kind, w_val, h_kind, h_val);
+    const tile = computeBgTileSize(pos_rect.width, pos_rect.height, nw, nh, true, true, nw / nh, fit, w_kind, w_val, w_pct, h_kind, h_val, h_pct);
     if (!std.math.isFinite(tile.width) || !std.math.isFinite(tile.height) || tile.width <= 0.0 || tile.height <= 0.0) return;
     const clip_box = intersectBoxClip(box_rect, parent_clip);
     const tx_info = computeBgAxisTilingClipped(pos_rect.x, pos_rect.width, box_rect.x, box_rect.width, tile.width, pos.x_pct, pos.x_px, repeat_x);
@@ -4630,7 +4717,7 @@ fn paintBackgroundImage(
 ) {
     if (!box_rect.visible || box_rect.width <= 0.0 || box_rect.height <= 0.0 || src.len == 0) return;
     if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
-        paintImgSvgBg(canvas, allocator, src, doc_url, box_rect, box_rect, parent_clip, fit, pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+        paintImgSvgBg(canvas, allocator, src, doc_url, box_rect, box_rect, parent_clip, fit, pos, 0, 0.0, 0.0, 0, 0.0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
         return;
     }
     const file_buf = allocator.alloc(u8, 512 * 1024) catch return;
@@ -7820,9 +7907,9 @@ fn pt_paintSingleTableLayerBg(
         };
         const bg_src = layer_st.bg_image_url_buf[0..layer_st.bg_image_url_len];
         if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
-            paintImgSvgBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_repeat_x, layer_st.bg_repeat_y, false);
+            paintImgSvgBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_w_pct, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_size_h_pct, layer_st.bg_repeat_x, layer_st.bg_repeat_y, false);
         } else {
-            paintPngBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_repeat_x, layer_st.bg_repeat_y, layer_st.bg_filter_chain);
+            paintPngBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_w_pct, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_size_h_pct, layer_st.bg_repeat_x, layer_st.bg_repeat_y, layer_st.bg_filter_chain);
         }
     }
 }
@@ -9103,7 +9190,7 @@ fn paintFilteredReplacedContent(
     img_canvas.origin_x = cr_x0;
     img_canvas.origin_y = cr_y0;
     if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
-        paintImgSvgBg(&img_canvas, img_canvas.allocator, src, doc_url, content_rect, content_rect, null, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+        paintImgSvgBg(&img_canvas, img_canvas.allocator, src, doc_url, content_rect, content_rect, null, style.object_fit, style.object_pos, 0, 0.0, 0.0, 0, 0.0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
     } else {
         paintBackgroundImage(&img_canvas, img_canvas.allocator, src, doc_url, content_rect, null, style.object_fit, style.object_pos, style.object_view_box);
     }
@@ -9779,9 +9866,9 @@ fn paintNodeCore(
                     else
                         computeNodePaddingRect(paint_box_r, effective_paint_style);
                     if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
-                        paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
+                        paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_w_pct, style.bg_size_h_kind, style.bg_size_h_val, style.bg_size_h_pct, style.bg_repeat_x, style.bg_repeat_y, false);
                     } else {
-                        paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, style.bg_filter_chain);
+                        paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_w_pct, style.bg_size_h_kind, style.bg_size_h_val, style.bg_size_h_pct, style.bg_repeat_x, style.bg_repeat_y, style.bg_filter_chain);
                     }
                 }
                 if (style.border_image_source_url.len > 0) {
@@ -9806,7 +9893,7 @@ fn paintNodeCore(
             if (eff_cfc.count > 0) {
                 paintFilteredReplacedContent(canvas, src, opts.doc_url, content_rect, active_clip, style, eff_cfc);
             } else if (std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null) {
-                paintImgSvgBg(canvas, canvas.allocator, src, opts.doc_url, content_rect, content_rect, active_clip, style.object_fit, style.object_pos, 0, 0.0, 0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
+                paintImgSvgBg(canvas, canvas.allocator, src, opts.doc_url, content_rect, content_rect, active_clip, style.object_fit, style.object_pos, 0, 0.0, 0.0, 0, 0.0, 0.0, BgRepeatMode.NoRepeat, BgRepeatMode.NoRepeat, true);
             } else {
                 paintBackgroundImage(canvas, canvas.allocator, src, opts.doc_url, content_rect, active_clip, style.object_fit, style.object_pos, style.object_view_box);
             }
@@ -11837,9 +11924,9 @@ fn renderDocumentToCanvas(
                     };
                     const bg_src = src_style.bg_image_url_buf[0..src_style.bg_image_url_len];
                     if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
-                        paintImgSvgBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y, false);
+                        paintImgSvgBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_w_pct, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_size_h_pct, src_style.bg_repeat_x, src_style.bg_repeat_y, false);
                     } else {
-                        paintPngBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y, src_style.bg_filter_chain);
+                        paintPngBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_w_pct, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_size_h_pct, src_style.bg_repeat_x, src_style.bg_repeat_y, src_style.bg_filter_chain);
                     }
                 }
             }

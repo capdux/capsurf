@@ -10330,7 +10330,7 @@ fn td_buildTaffySubtree(
                     eff_is_last_bl
                 else
                     (if (parent_grid_is_vrl) !eff_is_last_bl else eff_is_last_bl);
-                style.align_self = if (want_phys_right_ab) .End else .Start;
+                style.align_self = if (want_phys_right_ab != parent_grid_is_vrl) .End else .Start;
             } else {
                 style.align_self = if (eff_is_last_bl) .End else .Start;
             }
