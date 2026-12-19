@@ -4378,6 +4378,64 @@ fn paintBorderImageSlice(
     canvas.blitSubScaledRgbaClipped(x0, y0, @as(u32, @intCast(x1 - x0)), @as(u32, @intCast(y1 - y0)), rgba, img_w, img_h, sx, sy, sw, sh, clip);
 }
 
+fn paintBorderImageSlices(
+    canvas: *Canvas,
+    rgba: []const u8,
+    img_w: u32,
+    img_h: u32,
+    area_x: f32,
+    area_y: f32,
+    bw_l: f32,
+    bw_t: f32,
+    bw_r: f32,
+    bw_b: f32,
+    mid_dw: f32,
+    mid_dh: f32,
+    iw_f: f32,
+    ih_f: f32,
+    sl_l: f32,
+    sl_t: f32,
+    sl_r: f32,
+    sl_b: f32,
+    mid_sw: f32,
+    mid_sh: f32,
+    fill: bool,
+    clip: ClipRect?,
+) {
+    // 4 corners
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y, bw_l, bw_t, 0.0, 0.0, sl_l, sl_t, clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y, bw_r, bw_t, iw_f - sl_r, 0.0, sl_r, sl_t, clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y + bw_t + mid_dh, bw_l, bw_b, 0.0, ih_f - sl_b, sl_l, sl_b, clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y + bw_t + mid_dh, bw_r, bw_b, iw_f - sl_r, ih_f - sl_b, sl_r, sl_b, clip);
+
+    // 4 edges
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y, mid_dw, bw_t, sl_l, 0.0, mid_sw, sl_t, clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y + bw_t + mid_dh, mid_dw, bw_b, sl_l, ih_f - sl_b, mid_sw, sl_b, clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y + bw_t, bw_l, mid_dh, 0.0, sl_t, sl_l, mid_sh, clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y + bw_t, bw_r, mid_dh, iw_f - sl_r, sl_t, sl_r, mid_sh, clip);
+
+    // optional center fill
+    if (fill) {
+        paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y + bw_t, mid_dw, mid_dh, sl_l, sl_t, mid_sw, mid_sh, clip);
+    }
+}
+
+fn computeFilterChainPadPx(chain: FilterChain): i32 {
+    let pad: f32 = 0.0;
+    const cnt = @min(@as(usize, chain.count), 12);
+    let i: usize = 0;
+    while (i < cnt) : (i += 1) {
+        const op = chain.ops[i];
+        if (op.kind == FilterOpKind.Blur) {
+            pad = @max(pad, op.amount * 3.0);
+        } else if (op.kind == FilterOpKind.DropShadow) {
+            const reach = @max(@abs(op.offset_x), @abs(op.offset_y)) + op.blur_radius * 3.0;
+            pad = @max(pad, reach);
+        }
+    }
+    return @min(256, @as(i32, @intFromFloat(@ceil(@max(0.0, pad)))));
+}
+
 fn paintBorderImage(
     canvas: *Canvas,
     allocator: std.mem.Allocator,
@@ -4411,9 +4469,6 @@ fn paintBorderImage(
     let rgba = rgba_opt.?;
     defer allocator.free(rgba);
     if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return false;
-    if (style.border_image_filter_chain.count > 0) {
-        applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, style.border_image_filter_chain, false);
-    }
 
     const out_t = resolveBorderImageOutset(style.border_image_outset[0], style.border_image_outset_is_px[0], paint_style.border_top_width);
     const out_r = resolveBorderImageOutset(style.border_image_outset[1], style.border_image_outset_is_px[1], paint_style.border_right_width);
@@ -4460,22 +4515,32 @@ fn paintBorderImage(
     const mid_sw = @max(0.0, iw_f - sl_l - sl_r);
     const mid_sh = @max(0.0, ih_f - sl_t - sl_b);
 
-    // 4 corners
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y, bw_l, bw_t, 0.0, 0.0, sl_l, sl_t, parent_clip);
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y, bw_r, bw_t, iw_f - sl_r, 0.0, sl_r, sl_t, parent_clip);
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y + bw_t + mid_dh, bw_l, bw_b, 0.0, ih_f - sl_b, sl_l, sl_b, parent_clip);
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y + bw_t + mid_dh, bw_r, bw_b, iw_f - sl_r, ih_f - sl_b, sl_r, sl_b, parent_clip);
-
-    // 4 edges
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y, mid_dw, bw_t, sl_l, 0.0, mid_sw, sl_t, parent_clip);
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y + bw_t + mid_dh, mid_dw, bw_b, sl_l, ih_f - sl_b, mid_sw, sl_b, parent_clip);
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y + bw_t, bw_l, mid_dh, 0.0, sl_t, sl_l, mid_sh, parent_clip);
-    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y + bw_t, bw_r, mid_dh, iw_f - sl_r, sl_t, sl_r, mid_sh, parent_clip);
-
-    // optional center fill
-    if (style.border_image_slice_fill) {
-        paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y + bw_t, mid_dw, mid_dh, sl_l, sl_t, mid_sw, mid_sh, parent_clip);
+    if (style.border_image_filter_chain.count > 0) {
+        const ax0 = @as(i32, @intFromFloat(@round(area_x)));
+        const ay0 = @as(i32, @intFromFloat(@round(area_y)));
+        const ax1 = @as(i32, @intFromFloat(@round(area_x + area_w)));
+        const ay1 = @as(i32, @intFromFloat(@round(area_y + area_h)));
+        if (ax1 > ax0 && ay1 > ay0) {
+            const pad_i = computeFilterChainPadPx(style.border_image_filter_chain);
+            const tmp_w = @as(u32, @intCast(ax1 - ax0)) + @as(u32, @intCast(pad_i * 2));
+            const tmp_h = @as(u32, @intCast(ay1 - ay0)) + @as(u32, @intCast(pad_i * 2));
+            if (tmp_w <= 4096 && tmp_h <= 4096) {
+                if (tmp_val := (Canvas.init(allocator, tmp_w, tmp_h, CssColor.rgba(0, 0, 0, 0)) catch null)) {
+                    let tmp = tmp_val;
+                    defer tmp.deinit();
+                    tmp.origin_x = ax0 - pad_i;
+                    tmp.origin_y = ay0 - pad_i;
+                    paintBorderImageSlices(&tmp, rgba, img_w, img_h, area_x, area_y, bw_l, bw_t, bw_r, bw_b, mid_dw, mid_dh, iw_f, ih_f, sl_l, sl_t, sl_r, sl_b, mid_sw, mid_sh, style.border_image_slice_fill, null);
+                    applyFilterChainToBuffer(allocator, tmp.pixels, tmp_w, tmp_h, 0, 0, tmp_w, tmp_h, style.border_image_filter_chain, false);
+                    canvas.blitScaledRgbaClipped(tmp.origin_x, tmp.origin_y, tmp_w, tmp_h, tmp.pixels, tmp_w, tmp_h, parent_clip);
+                    return true;
+                }
+            }
+        }
+        applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, style.border_image_filter_chain, false);
     }
+
+    paintBorderImageSlices(canvas, rgba, img_w, img_h, area_x, area_y, bw_l, bw_t, bw_r, bw_b, mid_dw, mid_dh, iw_f, ih_f, sl_l, sl_t, sl_r, sl_b, mid_sw, mid_sh, style.border_image_slice_fill, parent_clip);
     return true;
 }
 

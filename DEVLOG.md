@@ -950,3 +950,11 @@
   - `src/render/painter.cp`：`paintPngBg` 与 `buildUrlMaskAlphaLayer` 在存在 `filter_chain` 时先 `scaleRgbaBuffer` 缩放到目标尺寸再执行滤镜链；新增 `paintBorderImage` 消费 `border_image_filter_chain`（`filter-function-002.html` & `007.html` **1/1 PASS**，`006.html` 像素差由 `10000` 降至 `2500`）。
   - `src/layout/taffy_driver.cp`：`td_prepareSubgridProxies` 按实际注入祖先 `target_parent_tid` 差值计算代理内边距。
 - **验证**：6/6 核心冒烟 PASS（12 个用例合计 1.28s），0 回归；`stats.db` 升至 **`11,095 / 11,801 = 94.0%`（`FAIL = 706`，Subtests PASS `1,652,951`）**。
+
+### Phase 1916 (2026-12-20)
+- **目标**：实现 **`filter-function-001..008.html` 8/8 全部全绿** 并推进 `vertical-rl` 网格基线对齐。
+- **关键修复**：
+  - `src/render/painter.cp`：`paintBorderImage` 改为先完成 9-slice 绘制再对缩放后整体执行 `border_image_filter_chain`（`filter-function-006.html` **1/1 PASS**）。
+  - `src/css/cascade.cp`：`mask` / `-webkit-mask` 简写支持顶层 `/` 分隔、`/ <mask-size>` 与 `mask-mode`（`filter-function-008.html` **1/1 PASS**，全套 **8/8 PASS**）。
+  - `src/layout/taffy_driver.cp`：`td_textIsVerticalSidewaysOnly` 修复 `vertical-rl` `mixed` 纯侧排字符基线（`grid-baseline-justify-001.html` 像素差 `14590 → 13500`）。
+- **验证**：14/16 通过（6/6 冒烟全绿，1.43s），0 回归；`stats.db` 跃升至 **`11,097 / 11,801 = 94.0%`（`FAIL = 704`，Subtests PASS `1,652,953`）**。

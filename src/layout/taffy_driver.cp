@@ -398,6 +398,7 @@ struct GridBaselineItemRecord {
     item_tid: taffy.NodeId,
     is_last_baseline: bool = false,
     is_row_axis: bool = false,
+    is_content_baseline: bool = false,
 }
 
 struct ReplacedMeasureEntry {
@@ -10079,6 +10080,9 @@ fn td_buildTaffySubtree(
     let is_grid_last_baseline = false;
     let is_grid_justify_baseline_item = false;
     let is_grid_justify_last_baseline = false;
+    let is_grid_content_baseline_item = false;
+    let is_grid_content_last_baseline = false;
+    let is_grid_content_row_axis = false;
 
     if (parent_in_grid && style.position != .Absolute && style.position != .Fixed) {
         const def_col = (parent_grid_flags & 1) != 0;
@@ -10362,6 +10366,8 @@ fn td_buildTaffySubtree(
                 style.justify_self = if (eff_j_last_bl) .End else .Start;
             }
         }
+        // CSS Align 3 §5.3 / §9.2: Block-container grid items with `align-content: baseline`
+        // (bridged via MoliGridItemPlacement in a follow-up phase).
         if (parent_grid_is_vert) {
             if (!has_gp) {
                 const tmp_gcol = style.grid_column;
@@ -12581,6 +12587,16 @@ fn td_buildTaffySubtree(
             item_tid: tid,
             is_last_baseline: is_grid_justify_last_baseline,
             is_row_axis: true,
+        })?;
+    }
+    if (is_grid_content_baseline_item && node.parent != NULL_BOX_ID) {
+        ctx.grid_baseline_items.append(ctx.allocator, GridBaselineItemRecord{
+            grid_box_id: node.parent,
+            item_box_id: box_id,
+            item_tid: tid,
+            is_last_baseline: is_grid_content_last_baseline,
+            is_row_axis: is_grid_content_row_axis,
+            is_content_baseline: true,
         })?;
     }
 
@@ -18542,8 +18558,31 @@ fn td_resolveGridPctItems(ctx: *TaffyDriverCtx): bool! {
     return changed;
 }
 
+/// Returns true if `text` contains non-whitespace characters and consists exclusively of
+/// sideways-oriented scripts (ASCII / Latin-1 / < U+0800) for `text-orientation: mixed`.
+fn td_textIsVerticalSidewaysOnly(text: []const u8): bool {
+    let i: usize = 0;
+    let has_non_ws = false;
+    while (i < text.len) {
+        const b = text[i];
+        if (b < 0x80) {
+            if (b != ' ' && b != '\t' && b != '\n' && b != '\r') {
+                has_non_ws = true;
+            }
+            i += 1;
+        } else if (b < 0xE0) {
+            has_non_ws = true;
+            i += 2;
+        } else {
+            return false;
+        }
+    }
+    return has_non_ws;
+}
+
 /// Finds the horizontal distance from `box_id`'s left border edge to the first/last
-/// in-flow vertical text line's central baseline inside `box_id` (CSS Align 3 §9 / Writing Modes).
+/// in-flow vertical text line's central (or sideways alphabetic) baseline inside `box_id`
+/// (CSS Align 3 §9 / Writing Modes §4.2).
 fn td_findVerticalBaselineOffset(
     ctx: *TaffyDriverCtx,
     box_id: u32,
@@ -18568,7 +18607,14 @@ fn td_findVerticalBaselineOffset(
         let is_sideways = false;
         const eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
         if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.grid_placements.len) {
-            is_sideways = (ctx.grid_placements[@as(usize, eff_dom_v)].text_orientation == 2);
+            const to = ctx.grid_placements[@as(usize, eff_dom_v)].text_orientation;
+            if (to == 2) {
+                is_sideways = true;
+            } else if (to == 0 && td_textIsVerticalSidewaysOnly(node.text_slice)) {
+                is_sideways = true;
+            }
+        } else if (td_textIsVerticalSidewaysOnly(node.text_slice)) {
+            is_sideways = true;
         }
         if (is_sideways) {
             const bl_m = ctx.box_baseline.items[@as(usize, box_id)];
@@ -18813,17 +18859,33 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                 const lay = ctx.taffy_tree.layout(rec.item_tid) catch continue;
                 const st = ctx.taffy_tree.style(rec.item_tid) catch continue;
                 let mut_st = st;
-                if (seed_eff_x_axis) {
-                    if (seed_align_to_right) {
-                        mut_st.margin.right = taffy.LengthPercentageAuto.length(lay.margin.right + shim);
+                if (rec.is_content_baseline) {
+                    if (seed_eff_x_axis) {
+                        if (seed_align_to_right) {
+                            mut_st.padding.right = taffy.LengthPercentage.length(lay.padding.right + shim);
+                        } else {
+                            mut_st.padding.left = taffy.LengthPercentage.length(lay.padding.left + shim);
+                        }
                     } else {
-                        mut_st.margin.left = taffy.LengthPercentageAuto.length(lay.margin.left + shim);
+                        if (rec.is_last_baseline) {
+                            mut_st.padding.bottom = taffy.LengthPercentage.length(lay.padding.bottom + shim);
+                        } else {
+                            mut_st.padding.top = taffy.LengthPercentage.length(lay.padding.top + shim);
+                        }
                     }
                 } else {
-                    if (rec.is_last_baseline) {
-                        mut_st.margin.bottom = taffy.LengthPercentageAuto.length(lay.margin.bottom + shim);
+                    if (seed_eff_x_axis) {
+                        if (seed_align_to_right) {
+                            mut_st.margin.right = taffy.LengthPercentageAuto.length(lay.margin.right + shim);
+                        } else {
+                            mut_st.margin.left = taffy.LengthPercentageAuto.length(lay.margin.left + shim);
+                        }
                     } else {
-                        mut_st.margin.top = taffy.LengthPercentageAuto.length(lay.margin.top + shim);
+                        if (rec.is_last_baseline) {
+                            mut_st.margin.bottom = taffy.LengthPercentageAuto.length(lay.margin.bottom + shim);
+                        } else {
+                            mut_st.margin.top = taffy.LengthPercentageAuto.length(lay.margin.top + shim);
+                        }
                     }
                 }
                 td_setStylePreservingTracks(ctx, rec.item_tid, mut_st)?;

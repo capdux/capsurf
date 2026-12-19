@@ -1103,3 +1103,11 @@
   - Scaled background/mask images to destination size before running `applyFilterChainToBuffer` in `paintPngBg` and `buildUrlMaskAlphaLayer`, and implemented 9-slice `paintBorderImage` consuming `border_image_filter_chain` (`css/filter-effects/filter-function/filter-function-002.html` & `007.html` **0/1 → 1/1 PASS**; `006.html` diff reduced `10000 → 2500`).
 - `src/layout/taffy_driver.cp`:
   - Computed `proxy_half_diff_col`/`proxy_half_diff_row` against `target_parent_tid` in `td_prepareSubgridProxies` when `target_parent_tid != rec_parent_tid`.
+
+## Phase 1916 (2026-12-20)
+- `src/render/painter.cp`:
+  - Applied `border_image_filter_chain` after 9-slice rendering onto a padded offscreen `Canvas` in `paintBorderImage` (`css/filter-effects/filter-function/filter-function-006.html` **0/1 → 1/1 PASS**).
+- `src/css/cascade.cp`:
+  - Added paren-safe top-level `/` splitting, `/ <mask-size>`, and `mask-mode` parsing in `mask` / `-webkit-mask` shorthand (`css/filter-effects/filter-function/filter-function-008.html` **0/1 → 1/1 PASS**; **`filter-function-001..008.html` 8/8 = 100% PASS**).
+- `src/layout/taffy_driver.cp`:
+  - Added `td_textIsVerticalSidewaysOnly` so `vertical-rl` `mixed` Latin/ASCII-only text uses alphabetic baseline in `td_findVerticalBaselineOffset` (`grid-baseline-justify-001.html` diff reduced `14590 → 13500`).

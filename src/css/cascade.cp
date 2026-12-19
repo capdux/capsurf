@@ -13761,12 +13761,22 @@ pub struct ComputedStyle {
                 let sh_pos_x: [4]MaskPosAxis = [MaskPosAxis{}; 4];
                 let sh_pos_y: [4]MaskPosAxis = [MaskPosAxis{}; 4];
                 let any_sh_pos = false;
+                let sh_sw_kind: u8 = 0;
+                let sh_sw_val: f32 = 0.0;
+                let sh_sh_kind: u8 = 0;
+                let sh_sh_val: f32 = 0.0;
+                let any_sh_size = false;
+                let sh_mode: MaskMode = MaskMode.MatchSource;
+                let any_sh_mode = false;
 
                 let li: usize = 0;
                 while (li < layer_n) : (li += 1) {
                     const layer = layers[li];
                     let pos_toks: [4][]const u8 = [""; 4];
                     let pos_n: usize = 0;
+                    let size_toks: [2][]const u8 = [""; 2];
+                    let size_n: usize = 0;
+                    let after_slash = false;
                     let sh_rx: BgRepeatMode? = null;
                     let sh_ry: BgRepeatMode? = null;
                     let paren_depth: usize = 0;
@@ -13774,6 +13784,11 @@ pub struct ComputedStyle {
                     while (pos < layer.len) {
                         while (pos < layer.len && (layer[pos] == ' ' || layer[pos] == '\t' || layer[pos] == '\r' || layer[pos] == '\n')) : (pos += 1) {}
                         if (pos >= layer.len) break;
+                        if (paren_depth == 0 && layer[pos] == '/') {
+                            after_slash = true;
+                            pos += 1;
+                            continue;
+                        }
                         const start = pos;
                         while (pos < layer.len) : (pos += 1) {
                             const ch = layer[pos];
@@ -13781,13 +13796,39 @@ pub struct ComputedStyle {
                                 paren_depth += 1;
                             } else if (ch == ')') {
                                 if (paren_depth > 0) paren_depth -= 1;
-                            } else if (paren_depth == 0 && (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n')) {
+                            } else if (paren_depth == 0 && (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == '/')) {
                                 break;
                             }
                         }
                         const tok = layer[start..pos];
-                        if (std.mem.indexOfScalar(u8, tok, '(') != null) continue;
-                        if (mc := parseCssMaskCompositeSingle(tok)) {
+                        if (std.mem.indexOfScalar(u8, tok, '(') != null) {
+                            after_slash = false;
+                            continue;
+                        }
+                        if (after_slash) {
+                            if (size_n < 2 && (std.ascii.eqlIgnoreCase(tok, "contain")
+                                || std.ascii.eqlIgnoreCase(tok, "cover")
+                                || std.ascii.eqlIgnoreCase(tok, "auto")
+                                || parseMaskPosOffset(tok) != null))
+                            {
+                                size_toks[size_n] = tok;
+                                size_n += 1;
+                                if (std.ascii.eqlIgnoreCase(tok, "contain")
+                                    || std.ascii.eqlIgnoreCase(tok, "cover")
+                                    || size_n >= 2)
+                                {
+                                    after_slash = false;
+                                }
+                                continue;
+                            }
+                            after_slash = false;
+                        }
+                        if (mm := parseMaskMode(tok)) {
+                            if (li == 0 || !any_sh_mode) {
+                                sh_mode = mm;
+                                any_sh_mode = true;
+                            }
+                        } else if (mc := parseCssMaskCompositeSingle(tok)) {
                             sh_comps[li] = mc;
                             any_sh_comp = true;
                         } else if (mclip := parseMaskClipSingle(tok)) {
@@ -13818,6 +13859,34 @@ pub struct ComputedStyle {
                                 pos_n += 1;
                             }
                         }
+                    }
+                    if (size_n > 0 && (li == 0 || !any_sh_size)) {
+                        sh_sw_kind = 0;
+                        sh_sw_val = 0.0;
+                        sh_sh_kind = 0;
+                        sh_sh_val = 0.0;
+                        const t1 = size_toks[0];
+                        if (std.ascii.eqlIgnoreCase(t1, "contain")) {
+                            sh_sw_kind = 3;
+                            sh_sh_kind = 0;
+                        } else if (std.ascii.eqlIgnoreCase(t1, "cover")) {
+                            sh_sw_kind = 4;
+                            sh_sh_kind = 0;
+                        } else {
+                            if (!std.ascii.eqlIgnoreCase(t1, "auto")) {
+                                if (off1 := parseMaskPosOffset(t1)) {
+                                    sh_sw_kind = if (off1.is_percent) 2 else 1;
+                                    sh_sw_val = off1.value;
+                                }
+                            }
+                            if (size_n >= 2 && !std.ascii.eqlIgnoreCase(size_toks[1], "auto")) {
+                                if (off2 := parseMaskPosOffset(size_toks[1])) {
+                                    sh_sh_kind = if (off2.is_percent) 2 else 1;
+                                    sh_sh_val = off2.value;
+                                }
+                            }
+                        }
+                        any_sh_size = true;
                     }
                     if (rx := sh_rx) {
                         sh_rep_x[li] = rx;
@@ -13929,6 +13998,19 @@ pub struct ComputedStyle {
                         _.mask_pos_x_list = sh_pos_x;
                         _.mask_pos_y_list = sh_pos_y;
                         _.mask_pos_count = @as(u8, @intCast(layer_n));
+                    }
+                }
+                if (any_sh_size) {
+                    if (_.tryClaimSlot(PROP_MASK_SIZE, weight)) {
+                        _.mask_size_w_kind = sh_sw_kind;
+                        _.mask_size_w_val = sh_sw_val;
+                        _.mask_size_h_kind = sh_sh_kind;
+                        _.mask_size_h_val = sh_sh_val;
+                    }
+                }
+                if (any_sh_mode) {
+                    if (_.tryClaimSlot(PROP_MASK_MODE, weight)) {
+                        _.mask_mode = sh_mode;
                     }
                 }
             }
