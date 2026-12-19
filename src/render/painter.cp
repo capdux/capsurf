@@ -4337,6 +4337,148 @@ fn computeNodeContentRect(r: Rect, style: *const ComputedStyle, paint_style: Res
     };
 }
 
+fn resolveBorderImageOutset(val: f32, is_px: bool, bdr_w: f32): f32 {
+    if (val <= 0.0) return 0.0;
+    return if (is_px) val else val * bdr_w;
+}
+
+fn resolveBorderImageSlice(val: f32, is_pct: bool, img_dim: f32): f32 {
+    const raw = if (is_pct) (val / 100.0) * img_dim else val;
+    return std.math.clamp(raw, 0.0, img_dim);
+}
+
+fn resolveBorderImageWidth(kind: u8, val: f32, slice_px: f32, bdr_w: f32, area_dim: f32): f32 {
+    if (kind == 0) return @max(0.0, slice_px);
+    if (kind == 1) return @max(0.0, val * bdr_w);
+    if (kind == 2) return @max(0.0, val);
+    return @max(0.0, (val / 100.0) * area_dim);
+}
+
+fn paintBorderImageSlice(
+    canvas: *Canvas,
+    rgba: []const u8,
+    img_w: u32,
+    img_h: u32,
+    dx: f32,
+    dy: f32,
+    dw: f32,
+    dh: f32,
+    sx: f32,
+    sy: f32,
+    sw: f32,
+    sh: f32,
+    clip: ClipRect?,
+) {
+    if (dw <= 0.0 || dh <= 0.0 || sw <= 0.0 || sh <= 0.0) return;
+    const x0 = @as(i32, @intFromFloat(@round(dx)));
+    const y0 = @as(i32, @intFromFloat(@round(dy)));
+    const x1 = @as(i32, @intFromFloat(@round(dx + dw)));
+    const y1 = @as(i32, @intFromFloat(@round(dy + dh)));
+    if (x1 <= x0 || y1 <= y0) return;
+    canvas.blitSubScaledRgbaClipped(x0, y0, @as(u32, @intCast(x1 - x0)), @as(u32, @intCast(y1 - y0)), rgba, img_w, img_h, sx, sy, sw, sh, clip);
+}
+
+fn paintBorderImage(
+    canvas: *Canvas,
+    allocator: std.mem.Allocator,
+    style: *const ComputedStyle,
+    paint_style: PaintStyle,
+    box_rect: Rect,
+    doc_url: []const u8,
+    parent_clip: ClipRect?,
+): bool {
+    if (!box_rect.visible || box_rect.width <= 0.0 || box_rect.height <= 0.0) return false;
+    if (style.border_image_source_url.len == 0) return false;
+    let img_w: u32 = 0;
+    let img_h: u32 = 0;
+    let rgba_opt: ([]u8)? = null;
+    const src = style.border_image_source_url;
+    const is_svg = std.mem.startsWith(u8, src, "data:image/svg+xml") || std.mem.indexOf(u8, src, ".svg") != null;
+    if (is_svg) {
+        const req_w = @as(u32, @intFromFloat(@max(1.0, @round(box_rect.width))));
+        const req_h = @as(u32, @intFromFloat(@max(1.0, @round(box_rect.height))));
+        rgba_opt = renderExternalSvgToRgba(allocator, src, doc_url, req_w, req_h, &img_w, &img_h);
+    } else {
+        const file_buf = allocator.alloc(u8, 512 * 1024) catch return false;
+        defer allocator.free(file_buf);
+        if (png_bytes := loadBgPngBytesWithDoc(src, doc_url, file_buf)) {
+            if (png_bytes.len >= 8) {
+                rgba_opt = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h);
+            }
+        }
+    }
+    if (rgba_opt == null) return false;
+    let rgba = rgba_opt.?;
+    defer allocator.free(rgba);
+    if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return false;
+    if (style.border_image_filter_chain.count > 0) {
+        applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, style.border_image_filter_chain, false);
+    }
+
+    const out_t = resolveBorderImageOutset(style.border_image_outset[0], style.border_image_outset_is_px[0], paint_style.border_top_width);
+    const out_r = resolveBorderImageOutset(style.border_image_outset[1], style.border_image_outset_is_px[1], paint_style.border_right_width);
+    const out_b = resolveBorderImageOutset(style.border_image_outset[2], style.border_image_outset_is_px[2], paint_style.border_bottom_width);
+    const out_l = resolveBorderImageOutset(style.border_image_outset[3], style.border_image_outset_is_px[3], paint_style.border_left_width);
+
+    const area_x = box_rect.x - out_l;
+    const area_y = box_rect.y - out_t;
+    const area_w = box_rect.width + out_l + out_r;
+    const area_h = box_rect.height + out_t + out_b;
+    if (area_w <= 0.0 || area_h <= 0.0) return true;
+
+    const iw_f = @as(f32, @floatFromInt(img_w));
+    const ih_f = @as(f32, @floatFromInt(img_h));
+    let sl_t = resolveBorderImageSlice(style.border_image_slice[0], style.border_image_slice_is_pct[0], ih_f);
+    let sl_r = resolveBorderImageSlice(style.border_image_slice[1], style.border_image_slice_is_pct[1], iw_f);
+    let sl_b = resolveBorderImageSlice(style.border_image_slice[2], style.border_image_slice_is_pct[2], ih_f);
+    let sl_l = resolveBorderImageSlice(style.border_image_slice[3], style.border_image_slice_is_pct[3], iw_f);
+    if (sl_l + sl_r > iw_f && sl_l + sl_r > 0.0) {
+        const sc_x = iw_f / (sl_l + sl_r);
+        sl_l *= sc_x;
+        sl_r *= sc_x;
+    }
+    if (sl_t + sl_b > ih_f && sl_t + sl_b > 0.0) {
+        const sc_y = ih_f / (sl_t + sl_b);
+        sl_t *= sc_y;
+        sl_b *= sc_y;
+    }
+
+    let bw_t = resolveBorderImageWidth(style.border_image_width_kind[0], style.border_image_width[0], sl_t, paint_style.border_top_width, area_h);
+    let bw_r = resolveBorderImageWidth(style.border_image_width_kind[1], style.border_image_width[1], sl_r, paint_style.border_right_width, area_w);
+    let bw_b = resolveBorderImageWidth(style.border_image_width_kind[2], style.border_image_width[2], sl_b, paint_style.border_bottom_width, area_h);
+    let bw_l = resolveBorderImageWidth(style.border_image_width_kind[3], style.border_image_width[3], sl_l, paint_style.border_left_width, area_w);
+    let scale_f: f32 = 1.0;
+    if (bw_l + bw_r > area_w && bw_l + bw_r > 0.0) scale_f = @min(scale_f, area_w / (bw_l + bw_r));
+    if (bw_t + bw_b > area_h && bw_t + bw_b > 0.0) scale_f = @min(scale_f, area_h / (bw_t + bw_b));
+    bw_t *= scale_f;
+    bw_r *= scale_f;
+    bw_b *= scale_f;
+    bw_l *= scale_f;
+
+    const mid_dw = @max(0.0, area_w - bw_l - bw_r);
+    const mid_dh = @max(0.0, area_h - bw_t - bw_b);
+    const mid_sw = @max(0.0, iw_f - sl_l - sl_r);
+    const mid_sh = @max(0.0, ih_f - sl_t - sl_b);
+
+    // 4 corners
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y, bw_l, bw_t, 0.0, 0.0, sl_l, sl_t, parent_clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y, bw_r, bw_t, iw_f - sl_r, 0.0, sl_r, sl_t, parent_clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y + bw_t + mid_dh, bw_l, bw_b, 0.0, ih_f - sl_b, sl_l, sl_b, parent_clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y + bw_t + mid_dh, bw_r, bw_b, iw_f - sl_r, ih_f - sl_b, sl_r, sl_b, parent_clip);
+
+    // 4 edges
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y, mid_dw, bw_t, sl_l, 0.0, mid_sw, sl_t, parent_clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y + bw_t + mid_dh, mid_dw, bw_b, sl_l, ih_f - sl_b, mid_sw, sl_b, parent_clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x, area_y + bw_t, bw_l, mid_dh, 0.0, sl_t, sl_l, mid_sh, parent_clip);
+    paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l + mid_dw, area_y + bw_t, bw_r, mid_dh, iw_f - sl_r, sl_t, sl_r, mid_sh, parent_clip);
+
+    // optional center fill
+    if (style.border_image_slice_fill) {
+        paintBorderImageSlice(canvas, rgba, img_w, img_h, area_x + bw_l, area_y + bw_t, mid_dw, mid_dh, sl_l, sl_t, mid_sw, mid_sh, parent_clip);
+    }
+    return true;
+}
+
 fn paintPngBg(
     canvas: *Canvas,
     allocator: std.mem.Allocator,
@@ -4365,10 +4507,7 @@ fn paintPngBg(
     let rgba = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h) ?? return;
     defer allocator.free(rgba);
     if (img_w == 0 || img_h == 0 || rgba.len == 0) return;
-    if (filter_chain.count > 0) {
-        applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
-    }
-    if (img_w == 1 && img_h == 1 && repeat_x == .Repeat && repeat_y == .Repeat && w_kind == 0 && h_kind == 0 && fit == .Fill) {
+    if (filter_chain.count == 0 && img_w == 1 && img_h == 1 && repeat_x == .Repeat && repeat_y == .Repeat && w_kind == 0 && h_kind == 0 && fit == .Fill) {
         const clip_box_1x1 = intersectBoxClip(box_rect, parent_clip);
         canvas.fillRectClipped(box_rect.x, box_rect.y, box_rect.width, box_rect.height, CssColor.rgba(rgba[0], rgba[1], rgba[2], rgba[3]), clip_box_1x1);
         return;
@@ -4382,13 +4521,33 @@ fn paintPngBg(
     const ty_info = computeBgAxisTilingClipped(pos_rect.y, pos_rect.height, box_rect.y, box_rect.height, tile.height, pos.y_pct, pos.y_px, repeat_y);
     const dst_w = @as(u32, @intFromFloat(@max(1.0, @round(tx_info.tile_len))));
     const dst_h = @as(u32, @intFromFloat(@max(1.0, @round(ty_info.tile_len))));
+    let src_pixels: []const u8 = rgba;
+    let src_w = img_w;
+    let src_h = img_h;
+    let scaled_opt: ([]u8)? = null;
+    defer if (s := scaled_opt) allocator.free(s);
+    if (filter_chain.count > 0) {
+        if ((dst_w != img_w || dst_h != img_h) && dst_w <= 4096 && dst_h <= 4096) {
+            if (scaled := (scaleRgbaBuffer(allocator, rgba, img_w, img_h, dst_w, dst_h) catch null)) {
+                scaled_opt = scaled;
+                applyFilterChainToBuffer(allocator, scaled, dst_w, dst_h, 0, 0, dst_w, dst_h, filter_chain, false);
+                src_pixels = scaled;
+                src_w = dst_w;
+                src_h = dst_h;
+            } else {
+                applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
+            }
+        } else {
+            applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
+        }
+    }
     let yi: usize = 0;
     while (yi < ty_info.count) : (yi += 1) {
         const ty = ty_info.start + @as(f32, @floatFromInt(yi)) * ty_info.step;
         let xi: usize = 0;
         while (xi < tx_info.count) : (xi += 1) {
             const tx = tx_info.start + @as(f32, @floatFromInt(xi)) * tx_info.step;
-            canvas.blitScaledRgbaClipped(@as(i32, @intFromFloat(@round(tx))), @as(i32, @intFromFloat(@round(ty))), dst_w, dst_h, rgba, img_w, img_h, clip_box);
+            canvas.blitScaledRgbaClipped(@as(i32, @intFromFloat(@round(tx))), @as(i32, @intFromFloat(@round(ty))), dst_w, dst_h, src_pixels, src_w, src_h, clip_box);
         }
     }
 }
@@ -5224,9 +5383,6 @@ fn buildUrlMaskAlphaLayer(
     let rgba = rgba_opt.?;
     defer allocator.free(rgba);
     if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return null;
-    if (filter_chain.count > 0) {
-        applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
-    }
 
     const box_wf = @as(f32, @floatFromInt(box_w));
     const box_hf = @as(f32, @floatFromInt(box_h));
@@ -5272,6 +5428,31 @@ fn buildUrlMaskAlphaLayer(
         tile_h = box_hf / ny;
         origin_y = 0.0;
     }
+
+    let sample_pixels: []const u8 = rgba;
+    let sample_w: u32 = img_w;
+    let sample_h: u32 = img_h;
+    let scaled_mask_opt: ([]u8)? = null;
+    defer if (sm := scaled_mask_opt) allocator.free(sm);
+    if (filter_chain.count > 0) {
+        const tw_u32 = @as(u32, @intFromFloat(@max(1.0, @round(tile_w))));
+        const th_u32 = @as(u32, @intFromFloat(@max(1.0, @round(tile_h))));
+        if ((tw_u32 != img_w || th_u32 != img_h) && tw_u32 <= 4096 && th_u32 <= 4096) {
+            if (sm := (scaleRgbaBuffer(allocator, rgba, img_w, img_h, tw_u32, th_u32) catch null)) {
+                scaled_mask_opt = sm;
+                applyFilterChainToBuffer(allocator, sm, tw_u32, th_u32, 0, 0, tw_u32, th_u32, filter_chain, false);
+                sample_pixels = sm;
+                sample_w = tw_u32;
+                sample_h = th_u32;
+            } else {
+                applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
+            }
+        } else {
+            applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
+        }
+    }
+    const sample_wf = @as(f32, @floatFromInt(sample_w));
+    const sample_hf = @as(f32, @floatFromInt(sample_h));
     const repeat_x = rep_x != BgRepeatMode.NoRepeat;
     const repeat_y = rep_y != BgRepeatMode.NoRepeat;
     const use_lum = style.mask_mode == MaskMode.Luminance;
@@ -5306,8 +5487,8 @@ fn buildUrlMaskAlphaLayer(
             ry = @mod(ry, tile_h);
             if (ry < 0.0) ry += tile_h;
         }
-        const sy = @min(img_h - 1, @as(u32, @intFromFloat(@max(0.0, @floor((ry / tile_h) * img_hf)))));
-        const src_row = @as(usize, sy) * @as(usize, img_w) * 4;
+        const sy = @min(sample_h - 1, @as(u32, @intFromFloat(@max(0.0, @floor((ry / tile_h) * sample_hf)))));
+        const src_row = @as(usize, sy) * @as(usize, sample_w) * 4;
         let px: u32 = 0;
         while (px < box_w) : (px += 1) {
             const px_f = @as(f32, @floatFromInt(px)) + 0.5;
@@ -5320,13 +5501,13 @@ fn buildUrlMaskAlphaLayer(
                 rx = @mod(rx, tile_w);
                 if (rx < 0.0) rx += tile_w;
             }
-            const sx = @min(img_w - 1, @as(u32, @intFromFloat(@max(0.0, @floor((rx / tile_w) * img_wf)))));
+            const sx = @min(sample_w - 1, @as(u32, @intFromFloat(@max(0.0, @floor((rx / tile_w) * sample_wf)))));
             const si = src_row + @as(usize, sx) * 4;
-            const sa = rgba[si + 3];
+            const sa = sample_pixels[si + 3];
             if (use_lum) {
-                const rf = @as(f32, @floatFromInt(rgba[si]));
-                const gf = @as(f32, @floatFromInt(rgba[si + 1]));
-                const bf = @as(f32, @floatFromInt(rgba[si + 2]));
+                const rf = @as(f32, @floatFromInt(sample_pixels[si]));
+                const gf = @as(f32, @floatFromInt(sample_pixels[si + 1]));
+                const bf = @as(f32, @floatFromInt(sample_pixels[si + 2]));
                 const af = @as(f32, @floatFromInt(sa)) / 255.0;
                 const lum = std.math.clamp((0.2126 * rf + 0.7152 * gf + 0.0722 * bf) * af, 0.0, 255.0);
                 alpha[dst_row + @as(usize, px)] = @as(u8, @intFromFloat(@round(lum)));
@@ -9488,10 +9669,18 @@ fn paintNodeCore(
                 paintTableLayersBehindCell(canvas, opts.doc_url, doc, styles, rects, node_id, paint_box_r, eff_scroll_dx, eff_scroll_dy, active_clip, group_opacity);
             }
             if (!skip_table_box_paint) {
+                let box_paint_style = effective_paint_style;
+                if (style.border_image_source_url.len > 0) {
+                    box_paint_style.border_color = CssColor.rgba(0, 0, 0, 0);
+                    box_paint_style.border_top_color = CssColor.rgba(0, 0, 0, 0);
+                    box_paint_style.border_right_color = CssColor.rgba(0, 0, 0, 0);
+                    box_paint_style.border_bottom_color = CssColor.rgba(0, 0, 0, 0);
+                    box_paint_style.border_left_color = CssColor.rgba(0, 0, 0, 0);
+                }
                 if (cc := collapsed_cell_corners) {
-                    canvas.paintBoxClippedWithCorners(paint_box_r, effective_paint_style, active_clip, cc);
+                    canvas.paintBoxClippedWithCorners(paint_box_r, box_paint_style, active_clip, cc);
                 } else {
-                    canvas.paintBoxClipped(paint_box_r, effective_paint_style, active_clip);
+                    canvas.paintBoxClipped(paint_box_r, box_paint_style, active_clip);
                 }
                 if (!skip_row_bg_for_cells && node_id != skip_bg_node_id && style.bg_image_url_len > 0) {
                     const bg_fit = switch (style.bg_size_kw) {
@@ -9529,6 +9718,9 @@ fn paintNodeCore(
                     } else {
                         paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, style.bg_filter_chain);
                     }
+                }
+                if (style.border_image_source_url.len > 0) {
+                    * = paintBorderImage(canvas, canvas.allocator, style, effective_paint_style, paint_box_r, opts.doc_url, active_clip);
                 }
                 if (style.border_collapse == BorderCollapse.Collapse && style.display.isTableRow() && !hasTableRowOrGroupContent(doc, styles, node_id, 0) && paint_box_r.height > 0.0) {
                     paintCollapsedEmptyRowBorders(canvas, doc, styles, rects, node_id, paint_box_r, eff_scroll_dx, active_clip, eff_op);

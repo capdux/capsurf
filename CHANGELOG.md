@@ -1097,3 +1097,9 @@
 ## Phase 1914 (2026-12-20)
 - `src/js/impl/cssom_style_decl_impl.cp`:
   - Mapped `-webkit-animation-delay` to `animation-delay` in `lookupLegacyAlias`.
+
+## Phase 1915 (2026-12-20)
+- `src/render/painter.cp`:
+  - Scaled background/mask images to destination size before running `applyFilterChainToBuffer` in `paintPngBg` and `buildUrlMaskAlphaLayer`, and implemented 9-slice `paintBorderImage` consuming `border_image_filter_chain` (`css/filter-effects/filter-function/filter-function-002.html` & `007.html` **0/1 → 1/1 PASS**; `006.html` diff reduced `10000 → 2500`).
+- `src/layout/taffy_driver.cp`:
+  - Computed `proxy_half_diff_col`/`proxy_half_diff_row` against `target_parent_tid` in `td_prepareSubgridProxies` when `target_parent_tid != rec_parent_tid`.

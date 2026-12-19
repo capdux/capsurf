@@ -943,3 +943,10 @@
   - `src/js/impl/cssom_style_decl_impl.cp`：`lookupLegacyAlias` 新增 `-webkit-animation-delay` -> `animation-delay` 映射。
   - 验证发现 `stylesheet-relative-document-variable-image` 需按引用 `var()` 的外链样式表 `win.sheet_href`（而非变量定义所在文档 `<style>`）解析相对 URL。
 - **验证**：6/6 核心冒烟 PASS（`473ms`），0 回归。
+
+### Phase 1915 (2026-12-20)
+- **目标**：修复背景/遮罩 `filter(<image>, drop-shadow)` 先滤波后缩放失配与实现 `border-image` 9-slice 滤镜绘制。
+- **关键修复**：
+  - `src/render/painter.cp`：`paintPngBg` 与 `buildUrlMaskAlphaLayer` 在存在 `filter_chain` 时先 `scaleRgbaBuffer` 缩放到目标尺寸再执行滤镜链；新增 `paintBorderImage` 消费 `border_image_filter_chain`（`filter-function-002.html` & `007.html` **1/1 PASS**，`006.html` 像素差由 `10000` 降至 `2500`）。
+  - `src/layout/taffy_driver.cp`：`td_prepareSubgridProxies` 按实际注入祖先 `target_parent_tid` 差值计算代理内边距。
+- **验证**：6/6 核心冒烟 PASS（12 个用例合计 1.28s），0 回归；`stats.db` 升至 **`11,095 / 11,801 = 94.0%`（`FAIL = 706`，Subtests PASS `1,652,951`）**。

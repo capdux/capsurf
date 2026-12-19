@@ -7306,6 +7306,27 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             break;
         }
 
+        // When proxies are injected into an ancestor grid across nested subgrids,
+        // interior half-diff margins must be computed relative to that target ancestor's gap.
+        let proxy_half_diff_col: f32 = half_diff_col;
+        let proxy_half_diff_row: f32 = half_diff_row;
+        if (target_parent_tid != rec_parent_tid) {
+            if (tp_st := ctx.taffy_tree.style(target_parent_tid) catch null) {
+                let tp_col_gap = tp_st.gap.width.resolveOrZero(p_aw);
+                let tp_row_gap = tp_st.gap.height.resolveOrZero(p_ah);
+                if (tp_sg := td_findSubgridIndexByTid(ctx, target_parent_tid)) {
+                    if (ctx.subgrids.items[tp_sg].subgrid_cols) {
+                        tp_col_gap = ctx.subgrids.items[tp_sg].eff_col_gap;
+                    }
+                    if (ctx.subgrids.items[tp_sg].subgrid_rows) {
+                        tp_row_gap = ctx.subgrids.items[tp_sg].eff_row_gap;
+                    }
+                }
+                proxy_half_diff_col = (s_col_gap - tp_col_gap) * 0.5;
+                proxy_half_diff_row = (s_row_gap - tp_row_gap) * 0.5;
+            }
+        }
+
         // Determine if this subgrid is the sole in-flow non-proxy child of its parent grid.
         // If so, pin any indefinite axis during Pass 1 so injected proxies overlap it instead of
         // pushing the auto-placed subgrid into a phantom implicit track.
@@ -7430,8 +7451,8 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                 if (!use_flex_proxy_w) {
                     px_style.size.width = taffy.Dimension.length(proxy_max_w);
                 }
-                const extra_l: f32 = if (cell.col_start_0 == 0) mbp_l_total else half_diff_col;
-                const extra_r: f32 = if (cell.col_end_0 >= rec_col_span) mbp_r_total else half_diff_col;
+                const extra_l: f32 = if (cell.col_start_0 == 0) mbp_l_total else proxy_half_diff_col;
+                const extra_r: f32 = if (cell.col_end_0 >= rec_col_span) mbp_r_total else proxy_half_diff_col;
                 const ml = cst.margin.left.resolveOrZero(p_aw) + extra_l;
                 const mr = cst.margin.right.resolveOrZero(p_aw) + extra_r;
                 px_style.margin.left = taffy.LengthPercentageAuto.length(ml);
@@ -7447,8 +7468,8 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                 px_style.grid_row.start = taffy.GridPlacement.line(pr0);
                 px_style.grid_row.end = taffy.GridPlacement.line(pr1);
                 px_style.size.height = taffy.Dimension.length(row_proxy_h);
-                const extra_t: f32 = if (cell.row_start_0 == 0) mbp_t_total else half_diff_row;
-                const extra_b: f32 = if (cell.row_end_0 >= rec_row_span) mbp_b_total else half_diff_row;
+                const extra_t: f32 = if (cell.row_start_0 == 0) mbp_t_total else proxy_half_diff_row;
+                const extra_b: f32 = if (cell.row_end_0 >= rec_row_span) mbp_b_total else proxy_half_diff_row;
                 const mt = cst.margin.top.resolveOrZero(p_aw) + extra_t;
                 const mb = cst.margin.bottom.resolveOrZero(p_aw) + extra_b;
                 px_style.margin.top = taffy.LengthPercentageAuto.length(mt);
