@@ -1072,3 +1072,7 @@
 ## Phase 1910 (2026-12-19)
 - `src/render/painter.cp`:
   - Added `CollapsedCornerColors` and `Canvas.paintBoxClippedWithCorners` so `border-collapse: collapse` table cells paint non-miter corner fills ordered by CSS 2.1 grid intersection conflict priority (`css/CSS2/tables/border-conflict-element-001d.xht` & `001e.xht` **0/1 → 1/1 PASS**).
+
+## Phase 1911 (2026-12-20)
+- `src/render/painter.cp`:
+  - Added `paintCollapsedEmptyRowBorders` and cleared independent borders on empty `<tr>` rows in `paintNodeRecursive` so collapsed top/bottom half-borders extending into empty rows are painted per column (`css/CSS2/tables/border-collapse-empty-row.html` **0/1 → 1/1 PASS**).

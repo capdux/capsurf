@@ -915,3 +915,9 @@
 - **关键修复**：
   - `src/render/painter.cp`：新增 `CollapsedCornerColors` 与 `Canvas.paintBoxClippedWithCorners`，按合并边框网格交汇优先级计算并绘制四角矩形色块，消除对角斜接三角色块偏差（`border-conflict-element-001d.xht` & `001e.xht` **1/1 PASS**）。
 - **验证**：11/11 全绿（1.28s），0 回归；`stats.db` 升至 **`11,087 / 11,795 = 94.0%`（`FAIL = 708`，Subtests PASS `1,652,860`）**。
+
+### Phase 1911 (2026-12-20)
+- **目标**：修复空 `<tr>` 合并边框半边未绘制问题。
+- **关键修复**：
+  - `src/render/painter.cp`：新增 `paintCollapsedEmptyRowBorders` 并清理空 `<tr>` 独立边框，按列绘制上下相邻单元格延伸进空行的合并半边框（`border-collapse-empty-row.html` **1/1 PASS**）。
+- **验证**：12/12 全绿（1.42s），`border-conflict-element-001a~e` 与 6/6 冒烟均 0 回归；`stats.db` 升至 **`11,088 / 11,795 = 94.0%`（`FAIL = 707`，Subtests PASS `1,652,861`）**。

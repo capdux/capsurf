@@ -8317,6 +8317,188 @@ fn applyCollapsedBorderPaintToCell(
     };
 }
 
+fn paintCollapsedEmptyRowBorders(
+    canvas: *Canvas,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    row_id: NodeId,
+    row_rect: Rect,
+    scroll_dx: f32,
+    active_clip: ClipRect?,
+    group_opacity: f32,
+) {
+    if (row_rect.height <= 0.0 || group_opacity <= 0.0) return;
+    const table_id = pt_findEnclosingTable(doc, styles, row_id);
+    if (table_id == NULL_NODE || @as(usize, table_id) >= styles.len) return;
+
+    let rows: [128]NodeId = [@as(NodeId, NULL_NODE); 128];
+    let num_rows: usize = 0;
+    let target_r: usize = 128;
+    let pass: u8 = 0;
+    while (pass < 3) : (pass += 1) {
+        let tc = doc.nodes.items[@as(usize, table_id)].first_child;
+        while (tc != NULL_NODE && @as(usize, tc) < doc.nodes.items.len && num_rows < 128) {
+            const tn = &doc.nodes.items[@as(usize, tc)];
+            if (tn.node_type == NodeType.Element && @as(usize, tc) < styles.len) {
+                const tst = &styles[@as(usize, tc)];
+                if (!tst.display.isNone() && !tst.display.isTableCaption() && tst.position != CssPosition.Absolute && tst.position != CssPosition.Fixed) {
+                    const is_head = tst.display.isTableHeaderGroup();
+                    const is_foot = tst.display.isTableFooterGroup();
+                    const is_body = tst.display.isTableRowGroup();
+                    const match_pass = (pass == 0 && is_head) || (pass == 1 && !is_head && !is_foot) || (pass == 2 && is_foot);
+                    if (match_pass) {
+                        if (is_head || is_body || is_foot) {
+                            if (tst.visibility != Visibility.Collapse) {
+                                let rc = tn.first_child;
+                                while (rc != NULL_NODE && @as(usize, rc) < doc.nodes.items.len && num_rows < 128) {
+                                    const rn = &doc.nodes.items[@as(usize, rc)];
+                                    if (rn.node_type == NodeType.Element && @as(usize, rc) < styles.len) {
+                                        const rst = &styles[@as(usize, rc)];
+                                        if (!rst.display.isNone() && rst.display.isTableRow() && rst.visibility != Visibility.Collapse) {
+                                            if (rc == row_id) target_r = num_rows;
+                                            rows[num_rows] = rc;
+                                            num_rows += 1;
+                                        }
+                                    }
+                                    rc = rn.next_sibling;
+                                }
+                            }
+                        } else if (tst.display.isTableRow() && tst.visibility != Visibility.Collapse) {
+                            if (tc == row_id) target_r = num_rows;
+                            rows[num_rows] = tc;
+                            num_rows += 1;
+                        }
+                    }
+                }
+            }
+            tc = tn.next_sibling;
+        }
+    }
+    if (num_rows == 0 || target_r >= num_rows) return;
+
+    const MAX_C: usize = 64;
+    let row_cells: [128][64]NodeId = [[@as(NodeId, NULL_NODE); 64]; 128];
+    let col_x: [64]f32 = [0.0; 64];
+    let col_w: [64]f32 = [0.0; 64];
+    let col_has_rect: [64]bool = [false; 64];
+    let max_cols: usize = 0;
+
+    let ri: usize = 0;
+    while (ri < num_rows) : (ri += 1) {
+        let cur_c: usize = 0;
+        let cc = doc.nodes.items[@as(usize, rows[ri])].first_child;
+        while (cc != NULL_NODE && @as(usize, cc) < doc.nodes.items.len) {
+            const cn = &doc.nodes.items[@as(usize, cc)];
+            if (cn.node_type == NodeType.Element && @as(usize, cc) < styles.len) {
+                const cst = &styles[@as(usize, cc)];
+                if (!cst.display.isNone() && cst.display.isTableCell()) {
+                    while (cur_c < MAX_C && row_cells[ri][cur_c] != NULL_NODE) {
+                        cur_c += 1;
+                    }
+                    if (cur_c >= MAX_C) break;
+                    let cs = pt_parseTableAttrSpan(doc, cc, "colspan");
+                    let rs = pt_parseTableAttrSpan(doc, cc, "rowspan");
+                    if (ri + rs > num_rows) rs = num_rows - ri;
+                    if (cur_c + cs > MAX_C) cs = MAX_C - cur_c;
+                    if (cs == 1 && !col_has_rect[cur_c] && @as(usize, cc) < rects.len) {
+                        const cr = rects[@as(usize, cc)];
+                        if (cr.visible && cr.width > 0.0) {
+                            col_x[cur_c] = cr.x + scroll_dx;
+                            col_w[cur_c] = cr.width;
+                            col_has_rect[cur_c] = true;
+                        }
+                    }
+                    let dr: usize = 0;
+                    while (dr < rs) : (dr += 1) {
+                        let dc: usize = 0;
+                        while (dc < cs) : (dc += 1) {
+                            row_cells[ri + dr][cur_c + dc] = cc;
+                        }
+                    }
+                    if (cur_c + cs > max_cols) max_cols = cur_c + cs;
+                    cur_c += cs;
+                }
+            }
+            cc = cn.next_sibling;
+        }
+    }
+    if (max_cols == 0) return;
+
+    const r_st = &styles[@as(usize, rows[target_r])];
+    let c: usize = 0;
+    while (c < max_cols) : (c += 1) {
+        if (row_cells[target_r][c] != NULL_NODE) continue;
+        if (!col_has_rect[c]) continue;
+        const cx = col_x[c];
+        const cw = col_w[c];
+
+        if (target_r > 0) {
+            let win_w: f32 = 0.0;
+            let win_c = CssColor.rgba(0, 0, 0, 0);
+            let hidden = pt_sideBorderHidden(styles, rows[target_r], 0) || pt_sideBorderHidden(styles, rows[target_r - 1], 2);
+            const above = row_cells[target_r - 1][c];
+            if (above != NULL_NODE && @as(usize, above) < styles.len) {
+                if (pt_sideBorderHidden(styles, above, 2)) {
+                    hidden = true;
+                } else {
+                    const ast = &styles[@as(usize, above)];
+                    if (ast.border_bottom_style == 1 && ast.border_bottom_width > win_w) {
+                        win_w = ast.border_bottom_width;
+                        win_c = pt_resolvedSideBorderColor(ast, 2);
+                    }
+                }
+            }
+            const prev_rst = &styles[@as(usize, rows[target_r - 1])];
+            if (prev_rst.border_bottom_style == 1 && prev_rst.border_bottom_width > win_w) {
+                win_w = prev_rst.border_bottom_width;
+                win_c = pt_resolvedSideBorderColor(prev_rst, 2);
+            }
+            if (r_st.border_top_style == 1 && r_st.border_top_width > win_w) {
+                win_w = r_st.border_top_width;
+                win_c = pt_resolvedSideBorderColor(r_st, 0);
+            }
+            if (!hidden && win_w > 0.0 && win_c.a > 0) {
+                const ext_h = @min(win_w * 0.5, row_rect.height);
+                const col_out = if (group_opacity < 1.0) scaleColorAlpha(win_c, group_opacity) else win_c;
+                canvas.fillRectClipped(cx, row_rect.y, cw, ext_h, col_out, active_clip);
+            }
+        }
+
+        if (target_r + 1 < num_rows) {
+            let win_w: f32 = 0.0;
+            let win_c = CssColor.rgba(0, 0, 0, 0);
+            let hidden = pt_sideBorderHidden(styles, rows[target_r], 2) || pt_sideBorderHidden(styles, rows[target_r + 1], 0);
+            const below = row_cells[target_r + 1][c];
+            if (below != NULL_NODE && @as(usize, below) < styles.len) {
+                if (pt_sideBorderHidden(styles, below, 0)) {
+                    hidden = true;
+                } else {
+                    const bst = &styles[@as(usize, below)];
+                    if (bst.border_top_style == 1 && bst.border_top_width > win_w) {
+                        win_w = bst.border_top_width;
+                        win_c = pt_resolvedSideBorderColor(bst, 0);
+                    }
+                }
+            }
+            if (r_st.border_bottom_style == 1 && r_st.border_bottom_width > win_w) {
+                win_w = r_st.border_bottom_width;
+                win_c = pt_resolvedSideBorderColor(r_st, 2);
+            }
+            const next_rst = &styles[@as(usize, rows[target_r + 1])];
+            if (next_rst.border_top_style == 1 && next_rst.border_top_width > win_w) {
+                win_w = next_rst.border_top_width;
+                win_c = pt_resolvedSideBorderColor(next_rst, 0);
+            }
+            if (!hidden && win_w > 0.0 && win_c.a > 0) {
+                const ext_h = @min(win_w * 0.5, row_rect.height);
+                const col_out = if (group_opacity < 1.0) scaleColorAlpha(win_c, group_opacity) else win_c;
+                canvas.fillRectClipped(cx, row_rect.y + row_rect.height - ext_h, cw, ext_h, col_out, active_clip);
+            }
+        }
+    }
+}
+
 fn subtreeHasBackdropFilter(doc: *const Document, styles: []const ComputedStyle, node_id: NodeId, depth: u32): bool {
     if (depth > 64 || node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len) return false;
     let ch = doc.nodes.items[@as(usize, node_id)].first_child;
@@ -9081,6 +9263,12 @@ fn paintNodeCore(
                 } else if ((style.display.isTableRow() || style.display.isTableRowGroup()) && hasTableRowOrGroupContent(doc, styles, node_id, 0) && pt_findEnclosingTable(doc, styles, node_id) != NULL_NODE) {
                     effective_paint_style.bg_color = CssColor.rgba(0, 0, 0, 0);
                     skip_row_bg_for_cells = true;
+                } else if (style.display.isTableRow()) {
+                    effective_paint_style.border_width = 0.0;
+                    effective_paint_style.border_top_width = 0.0;
+                    effective_paint_style.border_right_width = 0.0;
+                    effective_paint_style.border_bottom_width = 0.0;
+                    effective_paint_style.border_left_width = 0.0;
                 }
             }
             if (style.display.isTableCell() && !skip_table_box_paint) {
@@ -9128,6 +9316,9 @@ fn paintNodeCore(
                     } else {
                         paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
                     }
+                }
+                if (style.border_collapse == BorderCollapse.Collapse && style.display.isTableRow() && !hasTableRowOrGroupContent(doc, styles, node_id, 0) && paint_box_r.height > 0.0) {
+                    paintCollapsedEmptyRowBorders(canvas, doc, styles, rects, node_id, paint_box_r, eff_scroll_dx, active_clip, eff_op);
                 }
             }
         }
