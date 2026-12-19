@@ -1076,3 +1076,11 @@
 ## Phase 1911 (2026-12-20)
 - `src/render/painter.cp`:
   - Added `paintCollapsedEmptyRowBorders` and cleared independent borders on empty `<tr>` rows in `paintNodeRecursive` so collapsed top/bottom half-borders extending into empty rows are painted per column (`css/CSS2/tables/border-collapse-empty-row.html` **0/1 → 1/1 PASS**).
+
+## Phase 1912 (2026-12-20)
+- `src/css/cascade.cp`:
+  - Added `FilterOpKind.DropShadow`, `parseDropShadowFilterOp`, `parseCssFilterImage`, and `mask_filter_chain` / `bg_filter_chain` / `content_filter_chain` fields on `ComputedStyle` / `ResolvedPaintStyle` so CSS `filter(<image>, <filter-function-list>)` is preserved across `mask`, `background`, and `content`.
+- `src/render/painter.cp`:
+  - Added `applyDropShadowToBuffer` and applied `mask_filter_chain` / `bg_filter_chain` in `buildUrlMaskAlphaLayer` and `paintPngBg` (`css/filter-effects/filter-function/filter-function-003.html` & `004.html` **1/1 PASS**).
+- `src/layout/taffy_driver.cp`:
+  - Clamped `td_prepareSubgridProxies` `p_inner_w_opt`/`p_inner_h_opt` by `max_size`, stopped zeroing single-row row-subgrid proxy height when `sub_inner_w == null`, and propagated standalone axis sizes into nested subgrid tracks (`auto-track-sizing-001/002` diff reduced `68171 → 38032` and `9205 → 7324`).

@@ -7056,9 +7056,21 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
         {
             p_inner_w_opt = @max(0.0, p_aw - p_m_w - p_bp_w);
         }
+        if (pmw := p_style.max_size.width.resolve(p_aw)) {
+            const max_p_w = @max(0.0, if (p_style.box_sizing == .BorderBox) (pmw - p_bp_w) else pmw);
+            if (cur_pw := p_inner_w_opt) {
+                p_inner_w_opt = @min(cur_pw, max_p_w);
+            }
+        }
         let p_inner_h_opt: f32? = null;
         if (psh := p_style.size.height.resolve(rec_p_ah_opt)) {
             p_inner_h_opt = @max(0.0, if (p_style.box_sizing == .BorderBox) (psh - p_bp_h) else psh);
+        }
+        if (pmh := p_style.max_size.height.resolve(rec_p_ah_opt)) {
+            const max_p_h = @max(0.0, if (p_style.box_sizing == .BorderBox) (pmh - p_bp_h) else pmh);
+            if (cur_ph := p_inner_h_opt) {
+                p_inner_h_opt = @min(cur_ph, max_p_h);
+            }
         }
 
         // Compute subgrid's definite inner size on standalone axes (and propagate across nested subgrids).
@@ -7075,9 +7087,12 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                             pct_basis = @max(0.0, dmax - mbp_l - mbp_r);
                         }
                     }
-                } else if (psg := parent_sg_opt) {
-                    if (pw := ctx.subgrids.items[psg].eff_standalone_w) {
-                        pct_basis = @max(0.0, pw - mbp_l - mbp_r);
+                }
+                if (pct_basis == null) {
+                    if (psg := parent_sg_opt) {
+                        if (pw := ctx.subgrids.items[psg].eff_standalone_w) {
+                            pct_basis = @max(0.0, pw - mbp_l - mbp_r);
+                        }
                     }
                 }
                 if (sw := rec_orig_size_w.resolve(pct_basis ?? p_aw)) {
@@ -7130,9 +7145,12 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                             pct_basis_h = @max(0.0, dmax - mbp_t - mbp_b);
                         }
                     }
-                } else if (psg := parent_sg_opt) {
-                    if (ph := ctx.subgrids.items[psg].eff_standalone_h) {
-                        pct_basis_h = @max(0.0, ph - mbp_t - mbp_b);
+                }
+                if (pct_basis_h == null) {
+                    if (psg := parent_sg_opt) {
+                        if (ph := ctx.subgrids.items[psg].eff_standalone_h) {
+                            pct_basis_h = @max(0.0, ph - mbp_t - mbp_b);
+                        }
                     }
                 }
                 if (sh := rec_orig_size_h.resolve(pct_basis_h ?? rec_p_ah_opt)) {
@@ -7583,7 +7601,9 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             }
         }
         if (rec_subgrid_rows) {
-            mut_s.size.height = taffy.Dimension.length(0.0);
+            if (!(!rec_subgrid_cols && rec_row_span == 1 && sub_inner_w == null)) {
+                mut_s.size.height = taffy.Dimension.length(0.0);
+            }
         } else if (rec_orig_size_h.kind == .Percent && s_style.min_size.height.isAuto()) {
             if (p_style.grid_template_rows.len > @as(usize, rec_row_start_0)) {
                 const ptf = p_style.grid_template_rows[@as(usize, rec_row_start_0)];
@@ -8096,6 +8116,9 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     while (k < cn) : (k += 1) {
                         child_pt.col_w[k] = resolved_sub_cols[k];
                     }
+                } else {
+                    child_pt.col_n = 1;
+                    child_pt.col_w[0] = s_inner_w;
                 }
                 if (rec.subgrid_rows) {
                     const rn = @min(@as(usize, rec.row_span), 64);
@@ -8104,6 +8127,9 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     while (k < rn) : (k += 1) {
                         child_pt.row_h[k] = resolved_sub_rows[k];
                     }
+                } else {
+                    child_pt.row_n = 1;
+                    child_pt.row_h[0] = s_inner_h;
                 }
                 break;
             }

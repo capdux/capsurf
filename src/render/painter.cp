@@ -4339,6 +4339,7 @@ fn paintPngBg(
     h_val: f32,
     repeat_x: BgRepeatMode,
     repeat_y: BgRepeatMode,
+    filter_chain: FilterChain,
 ) {
     if (!box_rect.visible || box_rect.width <= 0.0 || box_rect.height <= 0.0 || src.len == 0) return;
     const file_buf = allocator.alloc(u8, 512 * 1024) catch return;
@@ -4347,9 +4348,12 @@ fn paintPngBg(
     if (png_bytes.len < 8) return;
     let img_w: u32 = 0;
     let img_h: u32 = 0;
-    const rgba = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h) ?? return;
+    let rgba = decodePngAnyToRgba(allocator, png_bytes, &img_w, &img_h) ?? return;
     defer allocator.free(rgba);
     if (img_w == 0 || img_h == 0 || rgba.len == 0) return;
+    if (filter_chain.count > 0) {
+        applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
+    }
     if (img_w == 1 && img_h == 1 && repeat_x == .Repeat && repeat_y == .Repeat && w_kind == 0 && h_kind == 0 && fit == .Fill) {
         const clip_box_1x1 = intersectBoxClip(box_rect, parent_clip);
         canvas.fillRectClipped(box_rect.x, box_rect.y, box_rect.width, box_rect.height, CssColor.rgba(rgba[0], rgba[1], rgba[2], rgba[3]), clip_box_1x1);
@@ -4605,6 +4609,105 @@ fn applyBlurToBuffer(allocator: std.mem.Allocator, buf: []u8, buf_w: u32, buf_h:
     }
 }
 
+fn applyDropShadowToBuffer(
+    allocator: std.mem.Allocator,
+    buf: []u8,
+    buf_w: u32,
+    buf_h: u32,
+    x0: u32,
+    y0: u32,
+    x1: u32,
+    y1: u32,
+    op: FilterOp,
+) {
+    if (x1 <= x0 || y1 <= y0) return;
+    const rw = @as(usize, x1 - x0);
+    const rh = @as(usize, y1 - y0);
+    const total = rw * rh * 4;
+    let shadow_buf = allocator.alloc(u8, total) catch return;
+    defer allocator.free(shadow_buf);
+    @memset(shadow_buf, 0);
+
+    const dx = @as(i32, @intFromFloat(@round(op.offset_x)));
+    const dy = @as(i32, @intFromFloat(@round(op.offset_y)));
+    const sr: u8 = if (op.has_color) op.color.r else 0;
+    const sg: u8 = if (op.has_color) op.color.g else 0;
+    const sb: u8 = if (op.has_color) op.color.b else 0;
+    const sa_u8: u8 = if (op.has_color) op.color.a else 255;
+
+    const bw = @as(usize, buf_w);
+    const bw_i = @as(i32, @intCast(buf_w));
+    const bh_i = @as(i32, @intCast(buf_h));
+    const x0_i = @as(i32, @intCast(x0));
+    const y0_i = @as(i32, @intCast(y0));
+
+    let ry: usize = 0;
+    while (ry < rh) : (ry += 1) {
+        const sy_i = y0_i + @as(i32, @intCast(ry)) - dy;
+        if (sy_i < 0 || sy_i >= bh_i) continue;
+        const sy = @as(usize, @intCast(sy_i));
+        let rx: usize = 0;
+        while (rx < rw) : (rx += 1) {
+            const sx_i = x0_i + @as(i32, @intCast(rx)) - dx;
+            if (sx_i < 0 || sx_i >= bw_i) continue;
+            const sx = @as(usize, @intCast(sx_i));
+            const src_a = buf[(sy * bw + sx) * 4 + 3];
+            if (src_a == 0 || sa_u8 == 0) continue;
+            const out_a: u8 = if (sa_u8 == 255)
+                src_a
+            else
+                @as(u8, @intCast((@as(u32, src_a) * @as(u32, sa_u8) + 127) / 255));
+            const si = (ry * rw + rx) * 4;
+            shadow_buf[si] = sr;
+            shadow_buf[si + 1] = sg;
+            shadow_buf[si + 2] = sb;
+            shadow_buf[si + 3] = out_a;
+        }
+    }
+
+    if (op.blur_radius > 0.25) {
+        applyBlurToBuffer(allocator, shadow_buf, @as(u32, @intCast(rw)), @as(u32, @intCast(rh)), 0, 0, @as(u32, @intCast(rw)), @as(u32, @intCast(rh)), op.blur_radius, false);
+    }
+
+    ry = 0;
+    while (ry < rh) : (ry += 1) {
+        const py = @as(usize, y0) + ry;
+        let rx: usize = 0;
+        while (rx < rw) : (rx += 1) {
+            const px = @as(usize, x0) + rx;
+            const bi = (py * bw + px) * 4;
+            const si = (ry * rw + rx) * 4;
+            const fa = buf[bi + 3];
+            const sa = shadow_buf[si + 3];
+            if (fa == 255 || sa == 0) continue;
+            if (fa == 0) {
+                buf[bi] = shadow_buf[si];
+                buf[bi + 1] = shadow_buf[si + 1];
+                buf[bi + 2] = shadow_buf[si + 2];
+                buf[bi + 3] = sa;
+                continue;
+            }
+            const fa_f = @as(f32, @floatFromInt(fa)) / 255.0;
+            const sa_f = @as(f32, @floatFromInt(sa)) / 255.0;
+            const inv_fa = 1.0 - fa_f;
+            const out_a = fa_f + sa_f * inv_fa;
+            if (out_a > 0.0001) {
+                const fr_f = @as(f32, @floatFromInt(buf[bi]));
+                const fg_f = @as(f32, @floatFromInt(buf[bi + 1]));
+                const fb_f = @as(f32, @floatFromInt(buf[bi + 2]));
+                const sr_f = @as(f32, @floatFromInt(shadow_buf[si]));
+                const sg_f = @as(f32, @floatFromInt(shadow_buf[si + 1]));
+                const sb_f = @as(f32, @floatFromInt(shadow_buf[si + 2]));
+                const w_s = sa_f * inv_fa;
+                buf[bi] = @as(u8, @intFromFloat(@round(std.math.clamp((fr_f * fa_f + sr_f * w_s) / out_a, 0.0, 255.0))));
+                buf[bi + 1] = @as(u8, @intFromFloat(@round(std.math.clamp((fg_f * fa_f + sg_f * w_s) / out_a, 0.0, 255.0))));
+                buf[bi + 2] = @as(u8, @intFromFloat(@round(std.math.clamp((fb_f * fa_f + sb_f * w_s) / out_a, 0.0, 255.0))));
+                buf[bi + 3] = @as(u8, @intFromFloat(@round(std.math.clamp(out_a * 255.0, 0.0, 255.0))));
+            }
+        }
+    }
+}
+
 fn applyFilterChainToBuffer(
     allocator: std.mem.Allocator,
     buf: []u8,
@@ -4625,6 +4728,10 @@ fn applyFilterChainToBuffer(
         const op = chain.ops[oi];
         if (op.kind == FilterOpKind.Blur) {
             applyBlurToBuffer(allocator, buf, buf_w, buf_h, x0, y0, x1, y1, op.amount, clamp_edges);
+            continue;
+        }
+        if (op.kind == FilterOpKind.DropShadow) {
+            applyDropShadowToBuffer(allocator, buf, buf_w, buf_h, x0, y0, x1, y1, op);
             continue;
         }
         let m: [9]f32 = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
@@ -5077,6 +5184,7 @@ fn buildUrlMaskAlphaLayer(
     rep_x: BgRepeatMode,
     rep_y: BgRepeatMode,
     clip_box: MaskClip,
+    filter_chain: FilterChain,
 ): ([]u8)? {
     if (box_w == 0 || box_h == 0 || box_w > 4096 || box_h > 4096) return null;
     let img_w: u32 = 0;
@@ -5099,9 +5207,12 @@ fn buildUrlMaskAlphaLayer(
         }
     }
     if (rgba_opt == null) return null;
-    const rgba = rgba_opt.?;
+    let rgba = rgba_opt.?;
     defer allocator.free(rgba);
     if (img_w == 0 || img_h == 0 || rgba.len < @as(usize, img_w) * @as(usize, img_h) * 4) return null;
+    if (filter_chain.count > 0) {
+        applyFilterChainToBuffer(allocator, rgba, img_w, img_h, 0, 0, img_w, img_h, filter_chain, false);
+    }
 
     const box_wf = @as(f32, @floatFromInt(box_w));
     const box_hf = @as(f32, @floatFromInt(box_h));
@@ -5221,7 +5332,7 @@ fn buildUrlMaskAlpha(
     box_h: u32,
     style: *const ComputedStyle,
 ): ([]u8)? {
-    return buildUrlMaskAlphaLayer(allocator, src, doc_url, box_w, box_h, style, style.mask_pos_x, style.mask_pos_y, style.mask_repeat_x, style.mask_repeat_y, MaskClip.BorderBox);
+    return buildUrlMaskAlphaLayer(allocator, src, doc_url, box_w, box_h, style, style.mask_pos_x, style.mask_pos_y, style.mask_repeat_x, style.mask_repeat_y, MaskClip.BorderBox, style.mask_filter_chain);
 }
 
 fn buildGradientMaskAlphaLayer(
@@ -5331,10 +5442,11 @@ fn buildComposedMaskAlpha(
         if (l_kind == MaskImageKind.Url) {
             const murl = if (li == 0) style.mask_image_url else style.mask_extra_urls[li - 1];
             if (murl.len == 0) continue;
+            const l_filter = if (li == 0) style.mask_filter_chain else style.mask_extra_filters[li - 1];
             layer_alpha_opt = if (murl[0] == '#')
                 buildSvgMaskAlpha(allocator, doc, murl[1..], box_w, box_h)
             else
-                buildUrlMaskAlphaLayer(allocator, murl, doc_url, box_w, box_h, style, l_pos_x, l_pos_y, l_rep_x, l_rep_y, l_clip);
+                buildUrlMaskAlphaLayer(allocator, murl, doc_url, box_w, box_h, style, l_pos_x, l_pos_y, l_rep_x, l_rep_y, l_clip, l_filter);
         } else if (l_kind == MaskImageKind.Gradient) {
             const grad_ptr = if (li == 0) &style.mask_gradient else &style.mask_extra_grads[li - 1];
             layer_alpha_opt = buildGradientMaskAlphaLayer(allocator, grad_ptr, box_w, box_h, style, l_clip);
@@ -7450,7 +7562,7 @@ fn pt_paintSingleTableLayerBg(
         if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
             paintImgSvgBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_repeat_x, layer_st.bg_repeat_y, false);
         } else {
-            paintPngBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_repeat_x, layer_st.bg_repeat_y);
+            paintPngBg(canvas, canvas.allocator, bg_src, doc_url, cell_rect, layer_pos_rect, active_clip, bg_fit, layer_st.bg_pos, layer_st.bg_size_w_kind, layer_st.bg_size_w_val, layer_st.bg_size_h_kind, layer_st.bg_size_h_val, layer_st.bg_repeat_x, layer_st.bg_repeat_y, layer_st.bg_filter_chain);
         }
     }
 }
@@ -8589,8 +8701,11 @@ fn paintNodeRecursive(
                 let max_blur: f32 = 0.0;
                 let fi: usize = 0;
                 while (fi < @as(usize, style.filter_chain.count)) : (fi += 1) {
-                    if (style.filter_chain.ops[fi].kind == FilterOpKind.Blur) {
-                        max_blur = @max(max_blur, style.filter_chain.ops[fi].amount);
+                    const fop = style.filter_chain.ops[fi];
+                    if (fop.kind == FilterOpKind.Blur) {
+                        max_blur = @max(max_blur, fop.amount);
+                    } else if (fop.kind == FilterOpKind.DropShadow) {
+                        max_blur = @max(max_blur, fop.blur_radius + @max(@abs(fop.offset_x), @abs(fop.offset_y)));
                     }
                 }
                 const pad = @min(@as(u32, 128), @as(u32, @intFromFloat(@ceil(max_blur * 3.0))));
@@ -9314,7 +9429,7 @@ fn paintNodeCore(
                     if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
                         paintImgSvgBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, false);
                     } else {
-                        paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y);
+                        paintPngBg(canvas, canvas.allocator, bg_src, opts.doc_url, bg_rect, bg_pos_rect, active_clip, bg_fit, style.bg_pos, style.bg_size_w_kind, style.bg_size_w_val, style.bg_size_h_kind, style.bg_size_h_val, style.bg_repeat_x, style.bg_repeat_y, style.bg_filter_chain);
                     }
                 }
                 if (style.border_collapse == BorderCollapse.Collapse && style.display.isTableRow() && !hasTableRowOrGroupContent(doc, styles, node_id, 0) && paint_box_r.height > 0.0) {
@@ -11363,7 +11478,7 @@ fn renderDocumentToCanvas(
                     if (std.mem.startsWith(u8, bg_src, "data:image/svg+xml") || std.mem.indexOf(u8, bg_src, ".svg") != null) {
                         paintImgSvgBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y, false);
                     } else {
-                        paintPngBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y);
+                        paintPngBg(&canvas, allocator, bg_src, opts.doc_url, canvas_rect, canvas_rect, null, bg_fit, src_style.bg_pos, src_style.bg_size_w_kind, src_style.bg_size_w_val, src_style.bg_size_h_kind, src_style.bg_size_h_val, src_style.bg_repeat_x, src_style.bg_repeat_y, src_style.bg_filter_chain);
                     }
                 }
             }

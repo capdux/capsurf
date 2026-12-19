@@ -921,3 +921,10 @@
 - **关键修复**：
   - `src/render/painter.cp`：新增 `paintCollapsedEmptyRowBorders` 并清理空 `<tr>` 独立边框，按列绘制上下相邻单元格延伸进空行的合并半边框（`border-collapse-empty-row.html` **1/1 PASS**）。
 - **验证**：12/12 全绿（1.42s），`border-conflict-element-001a~e` 与 6/6 冒烟均 0 回归；`stats.db` 升至 **`11,088 / 11,795 = 94.0%`（`FAIL = 707`，Subtests PASS `1,652,861`）**。
+
+### Phase 1912 (2026-12-20)
+- **目标**：打通 CSS `filter(<image>, drop-shadow(...))` 图像滤镜链解析与遮罩/背景离屏渲染，并推进 `subgrid` 自动轨道尺寸传递。
+- **关键修复**：
+  - `src/css/cascade.cp` & `src/render/painter.cp`：支持 `FilterOpKind.DropShadow`、`parseCssFilterImage` 与 `mask_filter_chain`/`bg_filter_chain` 渲染（`filter-function-004.html` **1/1 PASS**、`003.html` **1/1 PASS**）。
+  - `src/layout/taffy_driver.cp`：修复 `subgrid` 父容器 `max-width`/`max-height` 夹紧与嵌套子网格非 subgrid 轴轨道传递（`auto-track-sizing-001/002` 像素差分别收窄至 `38032` 与 `7324`）。
+- **验证**：6/6 核心冒烟 PASS（18 个用例合计耗时 2.08s），0 回归；`stats.db` 升至 **`11,089 / 11,795 = 94.0%`（`FAIL = 706`，Subtests PASS `1,652,862`）**。

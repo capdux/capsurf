@@ -4955,17 +4955,28 @@ pub enum FilterOpKind: u8 {
     Opacity = 7,
     Saturate = 8,
     Sepia = 9,
+    DropShadow = 10,
 }
 
 pub struct FilterOp {
     kind: FilterOpKind = FilterOpKind.None;
     amount: f32 = 0.0;
+    offset_x: f32 = 0.0;
+    offset_y: f32 = 0.0;
+    blur_radius: f32 = 0.0;
+    color: CssColor = CssColor.rgb(0, 0, 0);
+    has_color: bool = false;
 }
 
 pub struct FilterChain {
     ops: [12]FilterOp = [FilterOp{}; 12];
     count: u8 = 0;
     url_id: []const u8 = "";
+}
+
+pub struct ParsedCssFilterImage {
+    image_str: []const u8 = "";
+    chain: FilterChain = FilterChain{};
 }
 
 fn filterOpIdentity(kind: FilterOpKind): f32 {
@@ -5008,6 +5019,69 @@ fn parseFilterBlurPx(inner: []const u8): f32 {
     }
     const v = std.fmt.parseFloat(f32, s) catch return 0.0;
     return @max(0.0, v);
+}
+
+fn parseFilterSignedPx(inner: []const u8): f32? {
+    const s = std.mem.trim(u8, inner, " \t\r\n");
+    if (s.len == 0) return null;
+    if (std.mem.eql(u8, s, "0")) return 0.0;
+    if (s.len >= 3 && std.ascii.eqlIgnoreCase(s[s.len - 2 ..], "px")) {
+        return std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n")) catch null;
+    }
+    if (s.len >= 4 && std.ascii.eqlIgnoreCase(s[s.len - 3 ..], "rem")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 3], " \t\r\n")) catch return null;
+        return v * 16.0;
+    }
+    if (s.len >= 3 && std.ascii.eqlIgnoreCase(s[s.len - 2 ..], "em")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n")) catch return null;
+        return v * 16.0;
+    }
+    if (s.len >= 3 && std.ascii.eqlIgnoreCase(s[s.len - 2 ..], "pt")) {
+        const v = std.fmt.parseFloat(f32, std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n")) catch return null;
+        return v * (4.0 / 3.0);
+    }
+    return null;
+}
+
+fn parseDropShadowFilterOp(inner: []const u8): FilterOp? {
+    let lengths: [3]f32 = [0.0, 0.0, 0.0];
+    let len_count: usize = 0;
+    let color = CssColor.rgb(0, 0, 0);
+    let has_color = false;
+    let pos: usize = 0;
+    while (tok := nextCssValueToken(inner, &pos)) {
+        if (tok.len == 0) continue;
+        if (len_count < 3) {
+            if (lv := parseFilterSignedPx(tok)) {
+                lengths[len_count] = lv;
+                len_count += 1;
+                continue;
+            }
+        }
+        if (!has_color) {
+            if (std.ascii.eqlIgnoreCase(tok, "currentcolor")) {
+                has_color = true;
+                continue;
+            }
+            if (c := CssColor.parse(tok)) {
+                color = c;
+                has_color = true;
+                continue;
+            }
+        }
+        return null;
+    }
+    if (len_count < 2) return null;
+    if (len_count == 3 && lengths[2] < 0.0) return null;
+    return FilterOp{
+        kind: FilterOpKind.DropShadow,
+        amount: lengths[2],
+        offset_x: lengths[0],
+        offset_y: lengths[1],
+        blur_radius: lengths[2],
+        color: color,
+        has_color: has_color,
+    };
 }
 
 fn parseFilterAngleDeg(inner: []const u8): f32 {
@@ -5094,6 +5168,10 @@ fn parseFilterChain(val_str: []const u8): FilterChain {
             op = FilterOp{ kind: FilterOpKind.Saturate, amount: parseFilterNumOrPct(inner, 1.0, false) };
         } else if (std.ascii.eqlIgnoreCase(fn_name, "sepia")) {
             op = FilterOp{ kind: FilterOpKind.Sepia, amount: parseFilterNumOrPct(inner, 1.0, true) };
+        } else if (std.ascii.eqlIgnoreCase(fn_name, "drop-shadow")) {
+            if (ds := parseDropShadowFilterOp(inner)) {
+                op = ds;
+            }
         }
         if (op.kind != FilterOpKind.None) {
             chain.ops[@as(usize, chain.count)] = op;
@@ -5169,6 +5247,78 @@ fn extractFirstCssGradient(val_str: []const u8): ([]const u8)? {
     return null;
 }
 
+fn parseCssFilterImage(val_str: []const u8): ParsedCssFilterImage? {
+    let i: usize = 0;
+    let pdepth: usize = 0;
+    let in_sq = false;
+    let in_dq = false;
+    while (i < val_str.len) : (i += 1) {
+        const ch = val_str[i];
+        if (in_sq) {
+            if (ch == '\\' && i + 1 < val_str.len) { i += 1; continue; }
+            if (ch == '\'') in_sq = false;
+            continue;
+        }
+        if (in_dq) {
+            if (ch == '\\' && i + 1 < val_str.len) { i += 1; continue; }
+            if (ch == '"') in_dq = false;
+            continue;
+        }
+        if (ch == '\'') { in_sq = true; continue; }
+        if (ch == '"') { in_dq = true; continue; }
+        if (ch == '(') { pdepth += 1; continue; }
+        if (ch == ')') { if (pdepth > 0) pdepth -= 1; continue; }
+        if (pdepth == 0 && i + 7 <= val_str.len && std.ascii.startsWithIgnoreCase(val_str[i..], "filter(")) {
+            if (i > 0) {
+                const prev = val_str[i - 1];
+                const is_ident_prev = (prev >= 'a' && prev <= 'z') || (prev >= 'A' && prev <= 'Z') || (prev >= '0' && prev <= '9') || prev == '-' || prev == '_';
+                if (is_ident_prev) continue;
+            }
+            const body_start = i + 7;
+            let j = body_start;
+            let depth: usize = 1;
+            let b_sq = false;
+            let b_dq = false;
+            let comma_pos: usize? = null;
+            while (j < val_str.len && depth > 0) : (j += 1) {
+                const c2 = val_str[j];
+                if (b_sq) {
+                    if (c2 == '\\' && j + 1 < val_str.len) { j += 1; continue; }
+                    if (c2 == '\'') b_sq = false;
+                    continue;
+                }
+                if (b_dq) {
+                    if (c2 == '\\' && j + 1 < val_str.len) { j += 1; continue; }
+                    if (c2 == '"') b_dq = false;
+                    continue;
+                }
+                if (c2 == '\'') { b_sq = true; continue; }
+                if (c2 == '"') { b_dq = true; continue; }
+                if (c2 == '(') {
+                    depth += 1;
+                } else if (c2 == ')') {
+                    depth -= 1;
+                    if (depth == 0) break;
+                } else if (c2 == ',' && depth == 1 && comma_pos == null) {
+                    comma_pos = j;
+                }
+            }
+            if (depth != 0) return null;
+            if (cp := comma_pos) {
+                const img_s = std.mem.trim(u8, val_str[body_start..cp], " \t\r\n");
+                const flt_s = std.mem.trim(u8, val_str[cp + 1 .. j], " \t\r\n");
+                if (img_s.len == 0) return null;
+                return ParsedCssFilterImage{
+                    image_str: img_s,
+                    chain: parseFilterChain(flt_s),
+                };
+            }
+            return null;
+        }
+    }
+    return null;
+}
+
 pub struct ResolvedPaintStyle {
     bg_color: CssColor = CssColor.rgba(0, 0, 0, 0);
     border_color: CssColor = CssColor.rgb(0, 0, 0);
@@ -5214,10 +5364,12 @@ pub struct ResolvedPaintStyle {
     font_size_px: f32 = 16.0;
     conic_gradient: ConicGradient = ConicGradient{};
     bg_gradient: BgGradient = BgGradient{};
+    bg_filter_chain: FilterChain = FilterChain{};
     background_clip: BackgroundClip = BackgroundClip.BorderBox;
     mask_image_kind: MaskImageKind = MaskImageKind.None;
     mask_gradient: BgGradient = BgGradient{};
     mask_image_url: []const u8 = "";
+    mask_filter_chain: FilterChain = FilterChain{};
     padding_top: f32 = 0.0;
     padding_right: f32 = 0.0;
     padding_bottom: f32 = 0.0;
@@ -5606,7 +5758,9 @@ pub struct ComputedStyle {
     background_clip: BackgroundClip = BackgroundClip.BorderBox;
     bg_image_url_buf: [1024]u8 = [0; 1024];
     bg_image_url_len: usize = 0;
+    bg_filter_chain: FilterChain = FilterChain{};
     content_url: []const u8 = "";
+    content_filter_chain: FilterChain = FilterChain{};
     bg_size_kw: BgSizeKeyword = BgSizeKeyword.Auto;
     bg_size_w_kind: u8 = 0; // 0=auto, 1=px, 2=pct
     bg_size_w_val: f32 = 0.0;
@@ -5657,6 +5811,7 @@ pub struct ComputedStyle {
     mask_image_kind: MaskImageKind = MaskImageKind.None;
     mask_gradient: BgGradient = BgGradient{};
     mask_image_url: []const u8 = "";
+    mask_filter_chain: FilterChain = FilterChain{};
     mask_mode: MaskMode = MaskMode.MatchSource;
     mask_pos_x: MaskPosAxis = MaskPosAxis{};
     mask_pos_y: MaskPosAxis = MaskPosAxis{};
@@ -5670,6 +5825,7 @@ pub struct ComputedStyle {
     mask_extra_kinds: [3]MaskImageKind = [MaskImageKind.None; 3];
     mask_extra_urls: [3][]const u8 = [""; 3];
     mask_extra_grads: [3]BgGradient = [BgGradient{}; 3];
+    mask_extra_filters: [3]FilterChain = [FilterChain{}; 3];
     mask_pos_x_list: [4]MaskPosAxis = [MaskPosAxis{}; 4];
     mask_pos_y_list: [4]MaskPosAxis = [MaskPosAxis{}; 4];
     mask_pos_count: u8 = 0;
@@ -7146,10 +7302,12 @@ pub struct ComputedStyle {
             font_size_px: _.font_size_px,
             conic_gradient: cg,
             bg_gradient: bg_grad,
+            bg_filter_chain: _.bg_filter_chain,
             background_clip: _.background_clip,
             mask_image_kind: _.mask_image_kind,
             mask_gradient: _.mask_gradient,
             mask_image_url: _.mask_image_url,
+            mask_filter_chain: _.mask_filter_chain,
             padding_top: pad_t,
             padding_right: pad_r,
             padding_bottom: pad_b,
@@ -12104,6 +12262,7 @@ pub struct ComputedStyle {
             if (std.ascii.eqlIgnoreCase(trimmed_bg, "none")) {
                 if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
                     _.bg_image_url_len = 0;
+                    _.bg_filter_chain = FilterChain{};
                     _.conic_gradient = ConicGradient{};
                     _.bg_gradient = BgGradient{};
                     _.bg_gradient_layer_idx = 0;
@@ -12117,10 +12276,12 @@ pub struct ComputedStyle {
                 let found_grad = false;
                 let found_conic = false;
                 let found_url = false;
+                let found_bg_filter = false;
                 let parsed_bg = BgGradient{};
                 let parsed_bg_layer: usize = 0;
                 let parsed_cg = ConicGradient{};
                 let parsed_url: []const u8 = "";
+                let parsed_bg_filter = FilterChain{};
 
                 while (idx <= trimmed_bg.len) : (idx += 1) {
                     const is_end = (idx == trimmed_bg.len);
@@ -12132,26 +12293,46 @@ pub struct ComputedStyle {
                     } else if (is_end || (c == ',' && pdepth == 0)) {
                         const layer = std.mem.trim(u8, trimmed_bg[seg_start..idx], " \t\r\n");
                         if (layer.len > 0 && !std.ascii.eqlIgnoreCase(layer, "none")) {
+                            let img_src = layer;
+                            let layer_filter = FilterChain{};
+                            let has_layer_filter = false;
+                            if (fi := parseCssFilterImage(layer)) {
+                                img_src = fi.image_str;
+                                layer_filter = fi.chain;
+                                has_layer_filter = true;
+                            }
                             if (!found_conic) {
-                                if (cg := ConicGradient.parse(layer)) {
+                                if (cg := ConicGradient.parse(img_src)) {
                                     parsed_cg = cg;
                                     found_conic = true;
+                                    if (has_layer_filter && !found_bg_filter) {
+                                        parsed_bg_filter = layer_filter;
+                                        found_bg_filter = true;
+                                    }
                                 }
                             }
                             if (!found_grad) {
-                                if (bg := BgGradient.parse(layer)) {
+                                if (bg := BgGradient.parse(img_src)) {
                                     parsed_bg = bg;
                                     parsed_bg_layer = layer_idx;
                                     found_grad = true;
+                                    if (has_layer_filter && !found_bg_filter) {
+                                        parsed_bg_filter = layer_filter;
+                                        found_bg_filter = true;
+                                    }
                                 }
                             }
                             if (!found_url) {
-                                if (u_pos := std.mem.indexOf(u8, layer, "url(")) {
-                                    if (end_p := std.mem.indexOfScalarPos(u8, layer, u_pos + 4, ')')) {
-                                        const raw_u = std.mem.trim(u8, layer[u_pos + 4 .. end_p], " \t\r\n\"'");
+                                if (u_pos := std.mem.indexOf(u8, img_src, "url(")) {
+                                    if (end_p := std.mem.indexOfScalarPos(u8, img_src, u_pos + 4, ')')) {
+                                        const raw_u = std.mem.trim(u8, img_src[u_pos + 4 .. end_p], " \t\r\n\"'");
                                         if (raw_u.len > 0) {
                                             parsed_url = raw_u;
                                             found_url = true;
+                                            if (has_layer_filter && !found_bg_filter) {
+                                                parsed_bg_filter = layer_filter;
+                                                found_bg_filter = true;
+                                            }
                                         }
                                     }
                                 }
@@ -12163,6 +12344,7 @@ pub struct ComputedStyle {
                 }
                 if (found_conic || found_grad || found_url) {
                     if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                        _.bg_filter_chain = if (found_bg_filter) parsed_bg_filter else FilterChain{};
                         if (found_conic) {
                             _.conic_gradient = parsed_cg;
                             _.bg_gradient = BgGradient{};
@@ -12433,6 +12615,16 @@ pub struct ComputedStyle {
             if (std.ascii.eqlIgnoreCase(tv, "normal") || std.ascii.eqlIgnoreCase(tv, "none") || std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
                 if (_.tryClaimSlot(PROP_CONTENT, weight)) {
                     _.content_url = "";
+                    _.content_filter_chain = FilterChain{};
+                }
+                return;
+            }
+            if (fi := parseCssFilterImage(tv)) {
+                if (u := extractFirstCssUrl(fi.image_str)) {
+                    if (_.tryClaimSlot(PROP_CONTENT, weight)) {
+                        _.content_url = u;
+                        _.content_filter_chain = fi.chain;
+                    }
                 }
                 return;
             }
@@ -12442,6 +12634,7 @@ pub struct ComputedStyle {
                         const raw_u = std.mem.trim(u8, tv[4..end_p], " \t\r\n\"'");
                         if (_.tryClaimSlot(PROP_CONTENT, weight)) {
                             _.content_url = raw_u;
+                            _.content_filter_chain = FilterChain{};
                         }
                     }
                 }
@@ -12574,8 +12767,10 @@ pub struct ComputedStyle {
                     }
                 }
 
-                // Scan top-level shorthand tokens for url(...), repeat, attachment, clip, and position.
+                // Scan top-level shorthand tokens for url(...), filter(...), repeat, attachment, clip, and position.
                 let found_url: []const u8 = "";
+                let found_bg_filter = FilterChain{};
+                let has_bg_filter = false;
                 let has_repeat = false;
                 let parsed_rep_x = BgRepeatMode.Repeat;
                 let parsed_rep_y = BgRepeatMode.Repeat;
@@ -12592,6 +12787,18 @@ pub struct ComputedStyle {
                 let tok_pos: usize = 0;
                 while (tok := nextCssValueToken(scan_slice, &tok_pos)) {
                     if (tok.len == 0) continue;
+                    if (found_url.len == 0) {
+                        if (fi := parseCssFilterImage(tok)) {
+                            if (u := extractFirstCssUrl(fi.image_str)) {
+                                if (u.len > 0) {
+                                    found_url = u;
+                                    found_bg_filter = fi.chain;
+                                    has_bg_filter = true;
+                                }
+                            }
+                            continue;
+                        }
+                    }
                     if (found_url.len == 0 && tok.len >= 5 && std.ascii.startsWithIgnoreCase(tok, "url(") && tok[tok.len - 1] == ')') {
                         const inner_u = std.mem.trim(u8, tok[4 .. tok.len - 1], " \t\r\n\"'");
                         if (inner_u.len > 0) {
@@ -12700,6 +12907,7 @@ pub struct ComputedStyle {
                         const clen = @min(found_url.len, _.bg_image_url_buf.len);
                         @memcpy(_.bg_image_url_buf[0..clen], found_url[0..clen]);
                         _.bg_image_url_len = clen;
+                        _.bg_filter_chain = if (has_bg_filter) found_bg_filter else FilterChain{};
                         _.conic_gradient = ConicGradient{};
                         _.bg_gradient = BgGradient{};
                         _.bg_gradient_layer_idx = 0;
@@ -13050,6 +13258,7 @@ pub struct ComputedStyle {
                 _.mask_extra_kinds = [MaskImageKind.None; 3];
                 _.mask_extra_urls = [""; 3];
                 _.mask_extra_grads = [BgGradient{}; 3];
+                _.mask_extra_filters = [FilterChain{}; 3];
                 if (std.ascii.eqlIgnoreCase(tv, "none")
                     || std.ascii.eqlIgnoreCase(tv, "initial")
                     || std.ascii.eqlIgnoreCase(tv, "unset"))
@@ -13057,6 +13266,7 @@ pub struct ComputedStyle {
                     _.mask_image_kind = MaskImageKind.None;
                     _.mask_gradient = BgGradient{};
                     _.mask_image_url = "";
+                    _.mask_filter_chain = FilterChain{};
                 } else {
                     let li: usize = 0;
                     let valid_n: usize = 0;
@@ -13065,7 +13275,19 @@ pub struct ComputedStyle {
                         let l_kind = MaskImageKind.None;
                         let l_url: []const u8 = "";
                         let l_grad = BgGradient{};
-                        if (u := extractFirstCssUrl(lstr)) {
+                        let l_filter = FilterChain{};
+                        if (fi := parseCssFilterImage(lstr)) {
+                            l_filter = fi.chain;
+                            if (u := extractFirstCssUrl(fi.image_str)) {
+                                l_kind = MaskImageKind.Url;
+                                l_url = u;
+                            } else if (gs := extractFirstCssGradient(fi.image_str)) {
+                                if (mg := BgGradient.parse(gs)) {
+                                    l_kind = MaskImageKind.Gradient;
+                                    l_grad = mg;
+                                }
+                            }
+                        } else if (u := extractFirstCssUrl(lstr)) {
                             l_kind = MaskImageKind.Url;
                             l_url = u;
                         } else if (gs := extractFirstCssGradient(lstr)) {
@@ -13079,11 +13301,13 @@ pub struct ComputedStyle {
                                 _.mask_image_kind = l_kind;
                                 _.mask_image_url = l_url;
                                 _.mask_gradient = l_grad;
+                                _.mask_filter_chain = l_filter;
                             } else if (valid_n <= 3) {
                                 const ei = valid_n - 1;
                                 _.mask_extra_kinds[ei] = l_kind;
                                 _.mask_extra_urls[ei] = l_url;
                                 _.mask_extra_grads[ei] = l_grad;
+                                _.mask_extra_filters[ei] = l_filter;
                                 _.mask_extra_count = @as(u8, @intCast(valid_n));
                             }
                             valid_n += 1;
@@ -13093,6 +13317,7 @@ pub struct ComputedStyle {
                         _.mask_image_kind = MaskImageKind.None;
                         _.mask_gradient = BgGradient{};
                         _.mask_image_url = "";
+                        _.mask_filter_chain = FilterChain{};
                     }
                 }
             }
