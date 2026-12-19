@@ -8215,6 +8215,31 @@ struct TdTableCellSlot {
     raw_bl: f32 = 0.0,
 }
 
+struct TdBorderQuad {
+    bt: f32 = 0.0,
+    br: f32 = 0.0,
+    bb: f32 = 0.0,
+    bl: f32 = 0.0,
+}
+
+fn td_effectiveBorderPx(width_px: f32, style: stylo.BorderStyleKind): f32 {
+    if (style == .None || style == .Hidden) return 0.0;
+    if (!std.math.isFinite(width_px) || width_px <= 0.0) return 0.0;
+    return width_px;
+}
+
+fn td_readElementBorders(ctx: *const TaffyDriverCtx, dom_node: u32): TdBorderQuad {
+    let q = TdBorderQuad{};
+    if (dom_node == NULL_NODE) return q;
+    if (cv := td_getComputedValues(ctx.styles, dom_node)) {
+        q.bt = td_effectiveBorderPx(cv.mpb.border_top_width_px, cv.mpb.border_top_style);
+        q.br = td_effectiveBorderPx(cv.mpb.border_right_width_px, cv.mpb.border_right_style);
+        q.bb = td_effectiveBorderPx(cv.mpb.border_bottom_width_px, cv.mpb.border_bottom_style);
+        q.bl = td_effectiveBorderPx(cv.mpb.border_left_width_px, cv.mpb.border_left_style);
+    }
+    return q;
+}
+
 fn td_isVisibilityCollapse(ctx: *const TaffyDriverCtx, node: *const BoxNode): bool {
     if (node.dom_node == NULL_NODE) return false;
     if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
@@ -8558,6 +8583,7 @@ fn td_applyTableColWidths(
 /// against the table's border.
 fn td_applyCollapsedTableBorders(
     ctx: *TaffyDriverCtx,
+    table_node: *const BoxNode,
     table_style: *const taffy.Style,
     child_box_ids: []const u32,
 )! {
@@ -8589,6 +8615,129 @@ fn td_applyCollapsedTableBorders(
     const tbl_bl = table_style.border.left.resolveOrZero(0.0);
     if (tbl_bt > 0.0 || tbl_br > 0.0 || tbl_bb > 0.0 || tbl_bl > 0.0) {
         has_any_border = true;
+    }
+
+    // CSS 2.1 §17.6.2.1: Collect `<col>` / `<colgroup>` borders mapped to visible
+    // (non-collapsed) column indices so track-level borders participate in collapsing.
+    let col_borders: [256]TdBorderQuad = [TdBorderQuad{}; 256];
+    let col_count: usize = 0;
+    if (table_node.dom_node != NULL_NODE) {
+        const dom_len = ctx.doc.nodes.items.len;
+        const t_idx = @as(usize, table_node.dom_node);
+        if (t_idx < dom_len) {
+            let child_dom = ctx.doc.nodes.items[t_idx].first_child;
+            while (child_dom != NULL_NODE && @as(usize, child_dom) < dom_len && col_count < max_grid_cols) {
+                const dnode = &ctx.doc.nodes.items[@as(usize, child_dom)];
+                if (dnode.node_type == NodeType.Element) {
+                    const is_col = dnode.hasTag("col");
+                    const is_cg = dnode.hasTag("colgroup");
+                    if (is_col) {
+                        const span_n = td_parseHtmlSpanAttr(ctx.doc, child_dom);
+                        let self_collapsed = false;
+                        if (cv := td_getComputedValues(ctx.styles, child_dom)) {
+                            if (cv.inherited_box.visibility == .Collapse) self_collapsed = true;
+                        }
+                        if (!self_collapsed) {
+                            const cb = td_readElementBorders(ctx, child_dom);
+                            if (cb.bt > 0.0 || cb.br > 0.0 || cb.bb > 0.0 || cb.bl > 0.0) has_any_border = true;
+                            let si_c: usize = 0;
+                            while (si_c < span_n && col_count < max_grid_cols) : (si_c += 1) {
+                                col_borders[col_count] = cb;
+                                col_count += 1;
+                            }
+                        }
+                    } else if (is_cg) {
+                        const cg_start = col_count;
+                        const cg_b = td_readElementBorders(ctx, child_dom);
+                        let cg_collapsed = false;
+                        if (cv := td_getComputedValues(ctx.styles, child_dom)) {
+                            if (cv.inherited_box.visibility == .Collapse) cg_collapsed = true;
+                        }
+                        let had_col_child = false;
+                        let gc = dnode.first_child;
+                        while (gc != NULL_NODE && @as(usize, gc) < dom_len && col_count < max_grid_cols) {
+                            const gnode = &ctx.doc.nodes.items[@as(usize, gc)];
+                            if (gnode.node_type == NodeType.Element && gnode.hasTag("col")) {
+                                had_col_child = true;
+                                const span_n = td_parseHtmlSpanAttr(ctx.doc, gc);
+                                let g_collapsed = cg_collapsed;
+                                if (gcv := td_getComputedValues(ctx.styles, gc)) {
+                                    if (gcv.inherited_box.visibility == .Collapse) g_collapsed = true;
+                                }
+                                if (!g_collapsed) {
+                                    const cb = td_readElementBorders(ctx, gc);
+                                    let eff_cb = cb;
+                                    eff_cb.bt = @max(eff_cb.bt, cg_b.bt);
+                                    eff_cb.bb = @max(eff_cb.bb, cg_b.bb);
+                                    if (eff_cb.bt > 0.0 || eff_cb.br > 0.0 || eff_cb.bb > 0.0 || eff_cb.bl > 0.0) has_any_border = true;
+                                    let si_c: usize = 0;
+                                    while (si_c < span_n && col_count < max_grid_cols) : (si_c += 1) {
+                                        col_borders[col_count] = eff_cb;
+                                        col_count += 1;
+                                    }
+                                }
+                            }
+                            gc = gnode.next_sibling;
+                        }
+                        if (!had_col_child && !cg_collapsed) {
+                            const span_n = td_parseHtmlSpanAttr(ctx.doc, child_dom);
+                            if (cg_b.bt > 0.0 || cg_b.br > 0.0 || cg_b.bb > 0.0 || cg_b.bl > 0.0) has_any_border = true;
+                            let si_c: usize = 0;
+                            while (si_c < span_n && col_count < max_grid_cols) : (si_c += 1) {
+                                col_borders[col_count] = TdBorderQuad{ bt: cg_b.bt, bb: cg_b.bb };
+                                col_count += 1;
+                            }
+                        }
+                        if (col_count > cg_start) {
+                            if (cg_b.bl > 0.0) {
+                                col_borders[cg_start].bl = @max(col_borders[cg_start].bl, cg_b.bl);
+                                has_any_border = true;
+                            }
+                            if (cg_b.br > 0.0) {
+                                col_borders[col_count - 1].br = @max(col_borders[col_count - 1].br, cg_b.br);
+                                has_any_border = true;
+                            }
+                        }
+                    }
+                }
+                child_dom = dnode.next_sibling;
+            }
+        }
+    }
+
+    // Collect `<tr>` and row-group (`<tbody>`/`<thead>`/`<tfoot>`) borders per visible row.
+    let row_borders: [256]TdBorderQuad = [TdBorderQuad{}; 256];
+    let row_rg_ids: [256]u32 = [NULL_BOX_ID; 256];
+    let ri_b: usize = 0;
+    while (ri_b < num_rows) : (ri_b += 1) {
+        const rbid_b = rows.items[ri_b];
+        if (@as(usize, rbid_b) >= total) continue;
+        const rnode_b = &ctx.box_tree.nodes.items[@as(usize, rbid_b)];
+        const rb = td_readElementBorders(ctx, rnode_b.dom_node);
+        row_borders[ri_b] = rb;
+        if (rb.bt > 0.0 || rb.br > 0.0 || rb.bb > 0.0 || rb.bl > 0.0) has_any_border = true;
+        if (rnode_b.parent != NULL_BOX_ID && @as(usize, rnode_b.parent) < total) {
+            const pnode_b = &ctx.box_tree.nodes.items[@as(usize, rnode_b.parent)];
+            const pd = pnode_b.style.display;
+            if (pd == .TableHeaderGroup || pd == .TableRowGroup || pd == .TableFooterGroup) {
+                row_rg_ids[ri_b] = rnode_b.parent;
+            }
+        }
+    }
+    ri_b = 0;
+    while (ri_b < num_rows) : (ri_b += 1) {
+        const rg_id = row_rg_ids[ri_b];
+        if (rg_id == NULL_BOX_ID) continue;
+        const rg_node = &ctx.box_tree.nodes.items[@as(usize, rg_id)];
+        const rgb = td_readElementBorders(ctx, rg_node.dom_node);
+        if (rgb.bt <= 0.0 && rgb.br <= 0.0 && rgb.bb <= 0.0 && rgb.bl <= 0.0) continue;
+        has_any_border = true;
+        const is_rg_first = (ri_b == 0) || (row_rg_ids[ri_b - 1] != rg_id);
+        const is_rg_last = (ri_b + 1 == num_rows) || (row_rg_ids[ri_b + 1] != rg_id);
+        if (is_rg_first) row_borders[ri_b].bt = @max(row_borders[ri_b].bt, rgb.bt);
+        if (is_rg_last) row_borders[ri_b].bb = @max(row_borders[ri_b].bb, rgb.bb);
+        row_borders[ri_b].bl = @max(row_borders[ri_b].bl, rgb.bl);
+        row_borders[ri_b].br = @max(row_borders[ri_b].br, rgb.br);
     }
 
     let r_idx: usize = 0;
@@ -8664,6 +8813,48 @@ fn td_applyCollapsedTableBorders(
     }
 
     if (!has_any_border || num_cols == 0 || slots.items.len == 0) return;
+
+    // Fold `<col>` / `<colgroup>` / `<tr>` / row-group borders into each slot's raw widths.
+    let mi: usize = 0;
+    while (mi < slots.items.len) : (mi += 1) {
+        let ms = &slots.items[mi];
+        const r_end = ms.row + ms.rowspan - 1;
+        const c_end = ms.col + ms.colspan - 1;
+        ms.raw_bt = @max(ms.raw_bt, row_borders[ms.row].bt);
+        ms.raw_bb = @max(ms.raw_bb, row_borders[r_end].bb);
+        if (ms.col == 0) {
+            let dr_m: usize = 0;
+            while (dr_m < ms.rowspan) : (dr_m += 1) {
+                ms.raw_bl = @max(ms.raw_bl, row_borders[ms.row + dr_m].bl);
+            }
+        }
+        if (ms.col + ms.colspan >= num_cols) {
+            let dr_m: usize = 0;
+            while (dr_m < ms.rowspan) : (dr_m += 1) {
+                ms.raw_br = @max(ms.raw_br, row_borders[ms.row + dr_m].br);
+            }
+        }
+        if (ms.col < col_count) {
+            ms.raw_bl = @max(ms.raw_bl, col_borders[ms.col].bl);
+        }
+        if (c_end < col_count) {
+            ms.raw_br = @max(ms.raw_br, col_borders[c_end].br);
+        }
+        if (ms.row == 0) {
+            let dc_m: usize = 0;
+            while (dc_m < ms.colspan) : (dc_m += 1) {
+                const ci_m = ms.col + dc_m;
+                if (ci_m < col_count) ms.raw_bt = @max(ms.raw_bt, col_borders[ci_m].bt);
+            }
+        }
+        if (ms.row + ms.rowspan >= num_rows) {
+            let dc_m: usize = 0;
+            while (dc_m < ms.colspan) : (dc_m += 1) {
+                const ci_m = ms.col + dc_m;
+                if (ci_m < col_count) ms.raw_bb = @max(ms.raw_bb, col_borders[ci_m].bb);
+            }
+        }
+    }
 
     let max_outer_top: f32 = 0.0;
     let max_outer_bot: f32 = 0.0;
@@ -11864,7 +12055,7 @@ fn td_buildTaffySubtree(
     if ((node.style.display == .Table || node.style.display == .InlineTable) && child_taffy_ids.items.len > 0) {
         td_applyTableVisibilityCollapse(ctx, node, child_box_ids.items)?;
         td_applyTableColWidths(ctx, node, &style, child_box_ids.items)?;
-        td_applyCollapsedTableBorders(ctx, &style, child_box_ids.items)?;
+        td_applyCollapsedTableBorders(ctx, node, &style, child_box_ids.items)?;
         td_clampZeroWidthFixedTableCells(ctx, &style, child_box_ids.items)?;
     }
 

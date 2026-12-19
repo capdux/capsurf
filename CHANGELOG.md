@@ -1127,3 +1127,11 @@
   - Added `PROP_TRANSFORM_ORIGIN`, `parseTransformOrigin`, multi-function `parseTransform` supporting `scale`/`scale3d`/`scaleX`/`scaleY` alongside `translate*`, and plumbed `transform_sx`/`transform_sy`/`has_transform_scale`/`transform_origin_*` to `ResolvedPaintStyle`.
 - `src/render/painter.cp`:
   - Marked `has_transform_scale` as a stacking context in `establishesPaintStackingContext` and added inverse-mapped offscreen scale compositing anchored at `transform-origin` in `paintNodeRecursive` (`css/filter-effects/filter-scale-001.html` **0/1 → 1/1 PASS**; `/css/filter-effects/` dropped out of Top 12 non-PASS dirs).
+
+## Phase 1922 (2026-12-20) — **FAIL = 700**
+- `src/layout/taffy_driver.cp`:
+  - Extended `td_applyCollapsedTableBorders` with `TdBorderQuad` / `td_readElementBorders` to collect `<col>` / `<colgroup>` / `<tr>` / row-group borders (skipping `visibility: collapse` columns/rows) without splitting outer borders (`css/CSS2/tables/border-collapse-visibility-collapse-002.tentative.html` **0/1 → 1/1 PASS**).
+- `src/render/painter.cp`:
+  - Added `pt_tryCollapsedBorderCandidate` and updated `applyCollapsedBorderPaintToCell` to resolve collapsed border width/priority/color across `cell(5) > row(4) > row_group(3) > col(2) > col_group(1) > table(0)` (`border-collapse-visibility-collapse-002.tentative.html` **1/1 PASS**).
+- `src/js/impl/selection_impl.cp`:
+  - Allowed `qjs_sel_get_range_at` to return already-collapsed cross-shadow ranges instead of throwing `IndexSizeError` (advances `selection/shadow-dom/tentative/Range-isPointInRange.html` past `getRangeAt` to `comparePoint`).

@@ -1,82 +1,96 @@
-# CapSurf 会话交接文档 (`PROGRESS.md`)
+# CapSurf WPT 收尾交接文档 (`PROGRESS.md`)
 
-> 生成时间：2026-11-27 08:04 (AEDT) | 当前基线：Playwright 123/123 已全扫、`test/unit/` 138/138 (100%)、当前工作区有一批已通过 `cpc brief` / `node -c` 门禁但**尚未重编进 `./bin_dev/main`** 的代码修改。
-
----
-
-## 1. 当前阻塞与未完成项
-
-### A. 已修改并过静态门禁，**待编译 `bin_dev` 并复测**的 7 项成果
-1. **`src/js/shim/parser.js`** (`ParsedElement.prototype.attributes` getter) -> 已在 `PW965` 先行重编验证通过（`locator-frame` 达成 **9/9 100%**）。
-2. **`src/cdp/session.cp` & `src/cdp/page.cp`** (`c037f812`)：
-   - `Page.setDocumentContent` 补充 `pollNavigatedWithinDocEvents`；
-   - `NavigationEntry.doc_gen` 同文档 `history.back()`/`goBack()` 不再触发全量网络重载；
-   - **待复测**：Puppeteer `navigation.test`（48/61 -> 目标 ~50/61）。
-3. **之前已编入 `07:53` `bin_dev/main` 但尚未全部复测的模块**：
-   - `serializationOptions` / `deepSerializedValue`（`types.cp`, `dom_binding.cp`, `session.cp`, `session_hooks.cp`, `runtime.cp`）—— 在 `pptr964` 跑 `jshandle.test` 仍余 2 项（`dates` 无原型、`circular objects` 报错）、`evaluation.test` 仍余 5 项，需对照上游 `deepSerializedValue` 返回字段微调。
-   - `window.stop()` / `Page.stopLoading`（`window.js`, `session.cp`, `page.cp`）—— `pw964_page-goto` 中 `should not resolve goto upon window.stop()` 仍收到 `true`，需检查客户端 `goto` 为何提前 resolve。
-   - `Input.dispatchTouchEvent`（`input.cp`, `event.js`, `window.js`, `index.js`）—— `pptr965_elementhandle.test` 中报 `Input.dispatchTouchEvent timed out`，需排查 `input.cp` / `server.cp` 为何未回包。
-
-### B. 尚未修复的阻塞与剩余缺口
-1. **Playwright 临门一脚（差 1–3 项即 100% 的 spec）**：
-   - `page-route`（**49/51**）：仅余 `should work with encoded server - 2`（TIMEOUT）与 `should not auto-intercept non-preflight OPTIONS with network interception`（FAIL）。
-   - `page-add-locator-handler`（**12/13**）：仅余 `should work when owner frame detaches`（`page.$('iframe')` 仍返回非空句柄）。
-   - `selectors-frame`（**13/15**）：2 项 FAIL。
-   - `page-request-continue`（**31/36**）：5 项 FAIL（主要为 `should override method along with url`、`continue with headers` cookie、跨站重定向头）。
-   - `page-event-network`（**5/6**）、`expect-boolean`（**83/84**）、`elementhandle-wait-for-element-state`（**11/12**）、`page-set-input-files`（**17/19**，余 2 项 `200MB.zip` 受 Playwright `isLocal: false` 拦截）、`page-filechooser`（**5/6**）、`frame-hierarchy`（**11/12**）、`page-event-pageerror`（**6/7**，QuickJS `new Error` 列号 `14:15` vs V8 `14:11`）、`page-set-extra-http-headers`（**4/5**）。
-2. **Playwright 中大型剩余块**：
-   - `page-screenshot`（**26/44**）：原生 `ShadowRoot` + `adopted_css` + `[popover]` 已接入，`mask option` 仍余像素差异；另 `should capture blinking caret in shadow dom` 报 `element is not visible`；WebP/JPEG 基线文件实际为 PNG 魔数需更新。
-   - `page-aria-snapshot-ai`（**29/36**, 0 TIMEOUT）、`page-goto`（**57/61**, 0 TIMEOUT）、`page-click`（**85/102**）、`page-evaluate`（**120/131**）、`page-network-request`（**7/27**）、`page-network-idle`（**2/10**）。
-3. **Puppeteer 剩余缺口**：
-   - `click.test`（**25/26 + 4 SKIP**）：仅余 `deviceScaleFactor set`（`DOM.resolveNode` 跨文档报错，需复测最新 `dom.cp` `contentDocument` `bid >= 1000000`）。
-   - `elementhandle.test`（**41/48 + 2 SKIP**）：5 项 `dispatchTouchEvent timed out` + 2 项 `iframe clickablePoint`。
-   - `jshandle.test`（23/25）、`evaluation.test`（42/47）、`navigation.test`（48/61）、`waittask.test`（57/62）。
-4. **未 Commit 的工作区改动**：当前大量阶段修改尚在工作区未执行 `git commit`，待下一会话先编译验证后统一原子提交。
+- **生成时间**：2026-12-20（Phase 1922 结项，已暂停测试等待新 `agy` 接手）
+- **当前权威基线（`test/stats.db`）**：
+  - **`[WPT] total=11801 | PASS=11101 (94.1%) | FAIL=700 | TIMEOUT=0 | UPSTREAM_BUG=0 | PENDING=0`**
+  - **`Subtests PASS = 1,652,957 | FAIL = 113,656`**
+  - **`100%` 目录**：`204 / 358`（`57.0%`）
+- **里程碑达成（自 `11,068` 起净增 `+33 PASS`，0 新增回归）**：
+  - 突破 **`11,100` / `94.1%`**，`FAIL` 降至 **`700`**（仅差 1 个击穿 `< 700`）
+  - **`css/filter-effects/filter-function/filter-function-001..008.html` 达成 8/8（100%）全绿**
+  - **`/css/filter-effects/` 正式退出 Top 12 未通过目录**
+  - `agy-comm.service`：`active`，`unacked = []`；`SESSION.md` / `SESSION_H.md` 审计通过（`COMM` 590/590 零缺失，4 条漏录用户指令已补录）
+- **Top 12 未通过目录（`stats.db` 去重权威值）**：
+  1. `[-80]` `40/120` `/editing/run/`
+  2. `[-40]` `330/370` `/css/CSS2/tables/`
+  3. `[-40]` `1/41` `/wasm/core/multi-memory/`
+  4. `[-35]` `235/270` `/css/css-values/`
+  5. `[-26]` `73/99` `/css/css-grid/subgrid/`
+  6. `[-25]` `0/25` `/wasm/core/memory64/`
+  7. `[-22]` `125/147` `/css/css-lists/`
+  8. `[-20]` `22/42` `/css/css-grid/alignment/self-baseline/`
+  9. `[-17]` `132/149` `/css/css-grid/abspos/`
+  10. `[-15]` `123/138` `/css/css-grid/alignment/`
+  11. `[-14]` `86/100` `/css/css-position/`
+  12. `[-12]` `72/84` `/selection/`
 
 ---
 
-## 2. 已排除的死胡同（避坑记录）
+## 4.1 当前阻塞与未完成项
 
-1. **`pw-run.mjs` / `pptr-run.mjs` 位置参数失效**：直接传 `pw-run.mjs page-route` 会忽略参数并重跑全量 **123 个 spec**！必须用 `--spec page-route.spec.ts --results-out tmp/xxx.json --out-dir tmp/xxx`（且不带 `tests/page/` 前缀）。
-2. **`MAX_TAB_SESSIONS` 并非 `page-request-fallback` 第 14 次 `newPage()` 断连根因**：真实根因是第 13 个用例发送 `0..255` 二进制 `postData` 时 `escapeJsonString` 直接写入非法 UTF-8 字节导致 WS 客户端断开（已在 `session.cp` & `fetch.cp` 修复并验证 **14/14 100%**）。
-3. **`ShadowRoot.prototype.adoptedStyleSheets` 在 `cssom.js` 中定义无效**：因 `bundle_runtime.py` 先打包 `cssom.js` 后打包 `node-base.js`，`cssom.js` 执行时 `global.ShadowRoot` 尚为 `undefined`；必须在 `node-base.js` 定义 `ShadowRoot` 后挂载。
-4. **`WorkerCdpEventItem.asCdpEvent()` 省略接收者导致悬垂栈切片**：`fn asCdpEvent(): CdpEvent` 按值拷贝后返回局部栈切片，导致 WS 发送全空格乱码 JSON；必须写 `fn asCdpEvent(*_)`。
-5. **`evalInIframe` 尾分号 IIFE 返回 `undefined`**：`(() => { ... })();` 含尾 `;` 时 `compileIframeFn("return (" + expr + ");")` 失败后，直接用 `lastIndexOf(";")` 拆函数体会全部返回 `undefined`；必须先尝试 `return (trimmed)`。
-6. **Zig 0.17 标准库移除项**：`std.ascii.indexOfIgnoreCase`、`std.fs.cwd()`、`std.Thread.sleep()`、`std.mem.trimRight()` 均不存在；分别改用 `std.ascii.eqlIgnoreCase` 循环、`std.c.opendir`、`@c { fn usleep }`、`std.mem.trim`。
-7. **CP 借用检查 (`E0202`/`E0200`)**：`const x = std.fmt.allocPrint(...) catch ""` 会推导为 `[]const u8` 无法赋给 `([]u8)?`，需用 `if (d := allocPrint(...) catch null)`；`if (ctx := dom_ctx.raw_ctx)` 内调用 `jsToSlice(ctx, val)` 赋给外层切片会报生命周期不足，改为复制到栈缓冲或直接传 `dom_ctx.raw_ctx.?`。
+1. **`selection/shadow-dom/tentative/Range-isPointInRange.html`（`1/2`，差 1 子测试即击穿 `FAIL < 700`）**：
+   - Phase 1922 已在 `src/js/impl/selection_impl.cp` 放行 `qjs_sel_get_range_at` 返回已折叠的跨 shadow range。
+   - 剩余唯一失败已定位在 **`src/js/impl/range_impl.cp:1252-1259`**（`qjs_range_compare_point`）：对 Test 1 的 collapsed range + shadow tree 节点抛出了 `WrongDocumentError`（期望返回 `-1`；注意 Test 2 非 collapsed 时仍期望抛 `WrongDocumentError`）。
+2. **`css/css-values/urls/resolve-relative-to-stylesheet.html`（`2/3`）**：
+   - 唯一失败 `stylesheet-relative-document-variable-image`：预期 `http://web-platform.test:8000/css/css-values/urls/support/images/test.png`（必须按引用 `var()` 的外链 `<link href="support/relative-urls.css">` 解析，而非变量定义所在 `<style>` 文档 URL）。
+   - 需运行时打点确认 `qjs_resolveWithCascadeIfNeeded`（`src/js/impl/cssom_cascade_impl.cp:4372-4450`）中 `val_s` 与 `win_opt`（为何跳过 L4417 的 `ccResolveCssUrlsIfNeeded(..., win.sheet_href)`）。
+3. **`selection/extend-selection-in-shadow-tree.html` & `selection/anonymous/details-ancestor.html`**：
+   - 精确根因均在 **`src/eval/wpt_native_runner.cp`**（`__capsurf_test_driver_action_sequence`）：L2192 `pointerDown` 无 `ptrOrigin` 跳过 `collapse`；L2137-2147 `pointerMove` 无 `origin` 硬设为 `doc.body, childNodes.length`（`4`）。
+4. **`css/css-grid/subgrid/auto-track-sizing-001.html`（`diff=38032`）、`002.html`（`diff=7324`）、`grid-gap-007.html`（`diff=17656`）、`abs-pos-001.html`（`diff=28282`）**：
+   - Phase 1912–1915 已大幅收窄 `001`（`68171→38032`）与 `002`（`9205→7324`），仍需进一步排查 `td_prepareSubgridProxies` / `td_resolveSubgridTracks`。
+5. **`css/css-grid/alignment/self-baseline/grid-self-baseline-002/003/004.html` & `grid-baseline-align/justify-001.html`**：
+   - 需通过 `src/layout/moli_adapter.cp` -> `MoliGridItemPlacement` 桥接 `ComputedStyle.alignContentStr()` 的 `baseline` / `last baseline`（`stylo.ComputedValues` 无该方法）。
+6. **`css/css-lists/`（`inline-list.html`、`inline-block-list.html`、`list-item-definition.html`、`counters-006.html`）**：
+   - `inline list-item` / `inline flow-root list-item` 需在 `src/layout/moli_adapter.cp:ma_mapDisplay` + `src/layout/style_bridge.cp:LayoutDisplay` 保留 `is_list_item` 标记；`list-item-definition.html` 需 `taffy_driver.cp` 为 `display: list-item` 的 `::before`/`::after` 生成独立块与 marker 盒。
+7. **`css/CSS2/tables/table-vertical-align-baseline-008/009.xht` & `border-collapse-006.html` & `border-collapse-offset-002.xht`**：
+   - `008`/`009` 为 `float: left; font-size: 0` + `establishes_ifc` + `inline-table`；`border-collapse-006`/`offset-002` 需结合不破坏 `border-conflict-element-001a~e` 的方案推进。
+8. **待专门 Release 批次处理项**：
+   - `editing/run/multitest.html`、`fontname.html?1001-2000` 等超大 JS 套件（Debug 下易超 60–480s）。
+   - `wasm/core/multi-memory/`（1/41）与 `memory64/`（0/25）依赖 WAMR 编译选项。
+   - `css/css-position/overlay/overlay-transition-*.html` 需原生 `overlay`、`transition-behavior: allow-discrete` 与 `::backdrop` 样式生成。
 
----
+## 4.2 已排除的死胡同（避坑记录）
 
-## 3. 关键约定与约束（已固化进 `GEMINI.md` 11.14 节）
+- **外边框半宽拆分（Phase 1911A，`taffy_driver.cp`）**：将外侧边框拆半写入 `table_style.border` 并投影后外扩，导致 `border-conflict-element-001d`（`PASS→FAIL 48000`）与 `001e`（`PASS→FAIL 31600`）严重回归，且恶化 `border-collapse-006`/`offset-002`，已回退。
+- **`vertical-rl` 正交 `horizontal-tb` 网格项强设 `synth_bl_x = 0.0`（Phase 1919A，`taffy_driver.cp`）**：导致 `grid-self-baseline-003`（`70866→83080`）与 `004`（`9968→36502`）像素差回升，已回退。
+- **`counters-005.html` 退出 `::before` 时弹出隐式创建的 `counter-increment`（Phase 1922C）**：经核对 CSS Lists 3 §5.1/§5.2 规范，隐式创建的计数器作用域必须保留给后续兄弟 `.u`，未改动 `cascade.cp`。
+- **`resolve-relative-to-stylesheet.html` 按变量定义所在 `<style>` 解析 `url(...)`（Phase 1914A/B）**：得到 `.../urls/images/test.png`（错），规范要求按引用 `var()` 的外链样式表 `.../urls/support/images/test.png` 解析，已回退。
+- **Phase 1909 `window_css_rawmap_impl.cp` `rwEvalMediaQueryExpr` + `cssom_cascade_impl.cp` `ccHasFontRelativeUnit`**：未命中 `typed_arithmetic_cycle`（仍 `20px`）且使 `if-media-invalidation` 耗时超 45s，已回退。
+- **上游 WPT 自身缺陷（不要硬改引擎）**：`editing/run/{fontname,bold,underline,forecolor,insertparagraph}` 部分切片系 `subset-tests.js` 从 `execCommand` 后截断；`css/css-typed-om/{background,object}-position.html` 缺 `gTestSyntaxExamples['<position>']`；`fetch/http-cache/post-patch.any.html` 缺 `expected_response_text`；`dom/events/Event-dispatch-throwing-multiple-globals.html` 误用 `event.currentTarget`；`css/css-position/position-absolute-in-inline-005/006` 的 RTL 参考页为 3 行非矩形绿色区域。
+- **`editing/run/` 的 `delete-to-make-editing-host-empty.html` 走 `test_driver` 键盘事件**，不走 `editing_modelcontext_impl.cp` 的 `execCommand("delete")`。
+- **`box_builder.cp` 非 `table-anonymous-objects-*`、`grid-baseline-*`、`filtered-*-is-container`、`position-absolute-dynamic-relayout-005/006` 的根因**，排查相关用例可直接跳过 `box_builder.cp`。
 
-1. 始终保持 **3 路全新子智能体** 并行推进，严禁复用已完成上下文；主智能体不可空闲等待或陷入长阻塞。
-2. **已 100% PASS 的 spec（在 `test/stats.md` 标注 `已全过不再重测`）严禁重复测试**。
-3. 所有临时文件、测试报告、日志统一放入 `/data/dev/capsurf/tmp/`（`export TMPDIR=/data/dev/capsurf/tmp`）。
-4. 禁止在同一 `--port` 并发运行两个 `pw-run.mjs` / `pptr-run.mjs`；统一使用 `CAPSURF_BIN=./bin_dev/main`。
-5. `vendor/browser`（Lightpanda，**AGPL-3.0-only**）只读参考测试场景与架构思路，严禁复制代码；`vendor/kitesurf`（Apache-2.0，已拉取至 `3d2ed9a`）可直接借鉴/迁移修复与测试用例。
-6. **3 小时定时审计任务 `task-42302` (`0 */3 * * *`)** 已注册为 Daemon（新会话可按需重新注册或检查状态）。
+## 4.3 关键约定与约束（已同步固化至 `GEMINI.md`）
 
----
+- 权威 SQLite 统计库为 **`test/stats.db`**（严禁查空库 `test/wpt/stats.db`）。
+- 构建必须使用 `systemd-run --scope --slice=agy.slice -p MemoryMax=16G -p TasksMax=128 --unit=<name> bash -lc 'set -e; ulimit -s 131072; export RUST_MIN_STACK=67108864; bash temp/fast_build.sh'`，结束后 `systemctl stop <name>.scope`。
+- 探针二进制统一为 **`./bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli`**（加 `ulimit -s unlimited && timeout 25-30 env WPT_THREADS=1 WPT_FILES_LIST=...`）。
+- 新派发子智能体统一使用 **`Model: "inherit"`**（当前用户已切换为 Helium Medium）。
+- 严格保留 `src/js/impl/collections_node_impl.cp`、`src/js/impl/cssom_color_impl.cp`、`test/stats.md`、`test/wpt/stats.db`、`test_bak/`、`temp/` 等既有脏状态不动；`SESSION.md` / `SESSION_H.md` 仅本地留档，严禁推送 GitHub。
+- 3 小时定时审计任务（`task-19509`）已在交接前取消，新 `agy` 启动后按需重建。
 
-## 4. 下一步行动（Next Step）
+## 4.4 下一步行动（Next Step）
 
-新会话启动后，请按以下顺序**立即执行**：
-1. **合批编译并冒烟**：
-   ```bash
-   python3 scripts/bundle_runtime.py && /data/dev/cp/cap/bin/cap build -m -d --out-dir=bin_dev src/main.cp && export TMPDIR=/data/dev/capsurf/tmp && CAPSURF_BIN=./bin_dev/main bun test test/e2e/smoke.e2e.test.ts
-   ```
-2. **立即验证本轮待验修复（端口 `:9946`，结果落盘 `tmp/pw966_*.json` / `tmp/pptr966_*.json`）**：
-   - Puppeteer：`navigation.test`（验证 `c037f812` HistoryAPI 修复）与 `click.test`（确认 `deviceScaleFactor` 是否到 26/26）。
-   - 并同步派发 **3 路子智能体**（文件零冲突）：
-     - 路 1：排查 `Input.dispatchTouchEvent timed out`（`src/cdp/input.cp` 第 1060-1170 行与 `src/cdp/server.cp`）；
-     - 路 2：排查 `page-add-locator-handler::should work when owner frame detaches` 与 `page-route` 剩余 2 项（`encoded server - 2`、`OPTIONS with network interception`）；
-     - 路 3：排查 `jshandle.test`（`dates` / `circular objects`）与 `evaluation.test` 的 `deepSerializedValue` 返回细节（`src/js/dom_binding.cp` / `src/cdp/runtime.cp`）。
-3. **验证通过后及时更新 `test/stats.md`、`SESSION.md`、`CHANGELOG.md`、`DEVLOG.md` 并执行 1 次原子 `git commit`** 固化当前庞大工作区成果！
+1. **新 `agy` 启动后立即检查**：`systemctl is-active agy-comm.service`、`python3 /root/.agy/comm/task_queue.py unacked --agent capsurf_agy --json`、`git status -s src/`，并重建 3 小时定时审计 cron。
+2. **第一击直接击穿 `FAIL < 700`**（3 路 `Model: "inherit"` 全新子智能体互斥并行）：
+   - **A 路（`src/js/impl/range_impl.cp`）**：修复 `qjs_range_compare_point`（L1252-1259）在 collapsed range + shadow tree 节点时返回 `-1`（保留 non-collapsed 抛 `WrongDocumentError`），直接拿下 `selection/shadow-dom/tentative/Range-isPointInRange.html`（`1/2 → 2/2`，**`FAIL = 699`！**）。
+   - **B 路（`src/eval/wpt_native_runner.cp`）**：修复 `__capsurf_test_driver_action_sequence` 的 `pointerDown`（L2192）与 `pointerMove`（L2137-2147），收割 `selection/extend-selection-in-shadow-tree.html` 与 `selection/anonymous/details-ancestor.html`。
+   - **C 路（`src/layout/moli_adapter.cp` + 配套 `style_bridge.cp` / `taffy_driver.cp`）**：保留 `inline list-item` / `inline flow-root list-item` 语义，或桥接 `ComputedStyle.alignContentStr()` `baseline`/`last baseline` 推进 `css/css-lists/` 与 `css/css-grid/alignment/`。
 
----
+## 4.5 经验
 
-## 5. 经验总结（供新会话直接沿用）
+- **先用 `stats.db` 挑近满贯与同源集群，拒绝盲搜**：本轮靠 `filter-function-001..008`、`css/css-values/` `calc-*`/`lh`/`attr`、`css/CSS2/tables/` `border-collapse`、`css/css-position/` 连续打出 **+33 PASS（0 回归）**。
+- **跨层特性按「`cascade.cp` 解析字段 → `painter.cp` / `taffy_driver.cp` 消费」两步接力**，单文件子智能体边界清晰、极少冲突、命中率极高（如 `filter(<image>, drop-shadow)`、`bg_size_*_pct`、`transform_sx/sy`、`border-collapse` `<col>`/`<tr>` 全都 1–2 轮秒通）。
+- **每批 `<2s` 回归冒烟闸门价值巨大**：Phase 1911A 与 1919A 都在 1 秒多内捕获兄弟用例回归并秒级单文件回滚，保持 `main` 全程零新增回归。
+- **精确给子智能体写清行号、现象与二进制路径**（如 `./bin_wpt_dbg/wpt_native_cli/test/wpt/wpt_native_cli`），避免浪费步数瞎找文件；Helium Medium 子智能体单文件修复普遍 30–60 秒完成并一次通过 `cpc brief`。
 
-1. **找准 10x 级共性根因比逐个修测试高效 10 倍**：本次仅凭 `TCP_NODELAY`（消 40ms/包延迟）、`__capsurf_get_root_scroll_size`（`scrollWidth` 从 5.28s 降到 <5ms）、`evalInIframe` 尾分号（一次清零 21 个子 frame 超时）、`FRAME_WINDOW_GLOBALS`（补齐 `getComputedStyle`/`eval`）和 `escapeJsonString` UTF-8 校验，就连续将 `workers`、`locator-frame`、`page-request-fallback`、`page-request-fulfill`、`page-dispatchevent`、`page-aria-snapshot`、`page-mouse`、`page-add-init-script`、`locator-click`、`queryselector.test`、`locator.test` 全部推至 100% PASS。
-2. **充分利用 `DEBUG=pw:protocol,pw:browser` 与 `gdb`**：遇到客户端莫名断连或挂起时，不要猜，直接用单测 `--grep` + `DEBUG=pw:protocol` 或 `gdb` 抓一行现场即可 100% 精准定位。
-3. **借力已同步的 `vendor/kitesurf` (`3d2ed9a`) 与 `vendor/browser` 测试资产**：Kitesurf 最新提交中的 `12453f2`（节点采纳重键）、`323c036`（微任务排空）、`busy-page-network-idle` 与 Lightpanda `src/browser/tests/cdp/` 用例可直接指导后续攻克 `page-network-idle`、`page-goto` 并发取消与 `page-screenshot` 剩余难关。
+## 4.6 其他（Token 极致节省与提效规则，已写入 `GEMINI.md`）
+
+- 每次改 `cascade.cp` / `taffy_driver.cp` / `painter.cp` 前，先记住 Zig 0.17 避坑点（已固化进 `GEMINI.md`）：
+  - `@max(@as(f32, 0.0), v_f32)`（先声明 `const v_f32: f32 = @floatCast(v);`）
+  - `CssColor.parse(tv)` 单参数
+  - `rwDupeZ(alloc, s)` 替代不存在的 `alloc.dupeZ`
+  - `alignContentStr()` 在 `ComputedStyle` 上而非 `stylo.ComputedValues`
+- `fast_build.sh` 增量重编 1–3 个文件仅需 `30–45s`，尽量合批 2–3 个已过 `cpc brief` 文件一次编译验证。
+- Debug 下避开超慢 JS 套件（`editing/run/multitest.html`、`fontname.html?1001-2000`），避免白白耗尽 timeout 与 Token。
+- 审计 `SESSION.md` 时用脚本对比 `transcript.jsonl`（`USER_INPUT`）与 `/root/.agy/comm/TASK_QUEUE.jsonl`，秒级查缺补漏、零遗漏留痕。

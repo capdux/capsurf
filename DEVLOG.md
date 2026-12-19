@@ -973,3 +973,11 @@
   - `src/css/cascade.cp`：新增 `PROP_TRANSFORM_ORIGIN` 与 `parseTransformOrigin`，升级 `parseTransform` 累乘解析 `scale`/`scale3d`/`scaleX`/`scaleY` 并透传至 `ResolvedPaintStyle`。
   - `src/render/painter.cp`：`establishesPaintStackingContext` 与 `paintNodeRecursive` 支持 `has_transform_scale` 离屏滤镜后逆向映射缩放合成（`filter-scale-001.html` **1/1 PASS**）。
 - **验证**：7/7（`filter-scale-001` + 6/6 核心冒烟）全绿，0 回归；回退负收益的 `taffy_driver.cp` `synth_bl_x = 0.0` 尝试；`stats.db` 达成 **`11,100 / 11,801 = 94.1%`（`FAIL = 701`，Subtests PASS `1,652,956`）**。
+
+### Phase 1922 (2026-12-20) — 收官交接（**`11,101 / 11,801 = 94.1%`，`FAIL = 700`**）
+- **目标**：收尾 `<col>`/`<colgroup>`/`<tr>`/row-group 合并边框全链路与跨 shadow 折叠选区 `getRangeAt(0)`，随后按用户指令暂停测试并完成会话交接。
+- **关键修复**：
+  - `src/layout/taffy_driver.cp` & `src/render/painter.cp`：布局层与绘制层均完整采集 `<col>`/`<colgroup>`/`<tr>`/row-group 边框（跳过折叠列/行）并按 CSS 2.1 §17.6.2.1 优先级解决冲突（`border-collapse-visibility-collapse-002.tentative.html` **1/1 PASS**）。
+  - `src/js/impl/selection_impl.cp`：`qjs_sel_get_range_at` 放行已合法折叠的跨 shadow range。
+- **验证**：13/14 通过（`border-conflict-element-001a~e.xht`、`border-collapse-empty-row.html` 与 6/6 核心冒烟全绿，1.73s），0 回归；`stats.db` 达 **`11,101 / 11,801 = 94.1%`（`FAIL = 700`，Subtests PASS `1,652,957`）**。
+- **收尾状态**：已取消 3 小时定时任务 `task-19509`，完成 `SESSION.md`/`SESSION_H.md` 审计补录、`GEMINI.md` 规则固化及交接文档 `PROGRESS.md` 创建。

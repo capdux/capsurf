@@ -1236,7 +1236,12 @@ fn extendInternal(ctx: *JSContext, sel_obj: JSValue, data: *SelectionData, node:
         JS_FreeValue(ctx, rs);
         JS_FreeValue(ctx, re);
         if (!same) {
-            return webidlThrowDOMException(ctx, "Selection.getRangeAt: index out of range", "IndexSizeError");
+            const col_v = jsGetProp(ctx, data.range, "collapsed");
+            const is_col = jsToBool(ctx, col_v);
+            JS_FreeValue(ctx, col_v);
+            if (!is_col) {
+                return webidlThrowDOMException(ctx, "Selection.getRangeAt: index out of range", "IndexSizeError");
+            }
         }
     }
     return JS_DupValue(ctx, data.range);

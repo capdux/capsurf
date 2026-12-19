@@ -8300,6 +8300,38 @@ fn pt_sideBorderHidden(styles: []const ComputedStyle, nid: NodeId, side: u8): bo
     return st.border_left_style == 2;
 }
 
+/// CSS 2.1 §17.6.2.1 Rule 4 element-type priority (higher wins):
+/// cell=5, row=4, row_group=3, col=2, col_group=1, table=0.
+fn pt_tryCollapsedBorderCandidate(
+    styles: []const ComputedStyle,
+    nid: NodeId,
+    side: u8,
+    prio: u8,
+    best_w: *f32,
+    best_prio: *u8,
+    best_c: *CssColor,
+    win_on_tie: bool,
+) {
+    if (nid == NULL_NODE || @as(usize, nid) >= styles.len) return;
+    const st = &styles[@as(usize, nid)];
+    const w = if (side == 0)
+        st.border_top_width
+    else if (side == 1)
+        st.border_right_width
+    else if (side == 2)
+        st.border_bottom_width
+    else
+        st.border_left_width;
+    if (w <= 0.0) return;
+    const wins = (w > best_w.*)
+        || (w == best_w.* && (prio > best_prio.* || (prio == best_prio.* && win_on_tie)));
+    if (wins) {
+        best_w.* = w;
+        best_prio.* = prio;
+        best_c.* = pt_resolvedSideBorderColor(st, side);
+    }
+}
+
 /// CSS 2.1 §17.6.2.1: Resolves collapsed border widths and winning colors for a cell in a
 /// `border-collapse: collapse` table so adjacent cells paint matching half-borders and
 /// outer cells paint resolved outer borders.
@@ -8497,123 +8529,145 @@ fn applyCollapsedBorderPaintToCell(
         right_is_outer = all_next_collapsed;
     }
 
-    // Left edge
-    let win_l_w: f32 = 0.0;
+    const rc_end = target_c + target_cs - 1;
+    const rr_end = target_r + target_rs - 1;
+    let prev_vis_c: usize = target_c;
+    let has_prev_vis_c = false;
+    if (!left_is_outer) {
+        let pc = target_c;
+        while (pc > 0) {
+            pc -= 1;
+            if (!col_collapsed[pc]) {
+                prev_vis_c = pc;
+                has_prev_vis_c = true;
+                break;
+            }
+        }
+    }
+    let next_vis_c: usize = target_c + target_cs;
+    let has_next_vis_c = false;
+    if (!right_is_outer) {
+        let nc = target_c + target_cs;
+        while (nc < max_cols) : (nc += 1) {
+            if (!col_collapsed[nc]) {
+                next_vis_c = nc;
+                has_next_vis_c = true;
+                break;
+            }
+        }
+    }
+
+    // Left edge (CSS 2.1 §17.6.2.1: cell > row > row-group > col > col-group > table)
+    let win_l_w: f32 = c_bl;
+    let win_l_p: u8 = 5;
     let win_l_c = c_cl;
     if (left_is_outer) {
-        const tw = tbl_st.border_left_width;
-        if (tw > c_bl) {
-            win_l_w = tw;
-            win_l_c = pt_resolvedSideBorderColor(tbl_st, 3);
-        } else {
-            win_l_w = c_bl;
-            win_l_c = c_cl;
+        pt_tryCollapsedBorderCandidate(styles, col_nodes[target_c], 3, 2, &win_l_w, &win_l_p, &win_l_c, is_rtl);
+        if (colgroup_nodes[target_c] != NULL_NODE && (target_c == 0 || colgroup_nodes[target_c - 1] != colgroup_nodes[target_c])) {
+            pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[target_c], 3, 1, &win_l_w, &win_l_p, &win_l_c, is_rtl);
         }
+        pt_tryCollapsedBorderCandidate(styles, rows[target_r], 3, 4, &win_l_w, &win_l_p, &win_l_c, false);
+        pt_tryCollapsedBorderCandidate(styles, row_groups[target_r], 3, 3, &win_l_w, &win_l_p, &win_l_c, false);
+        pt_tryCollapsedBorderCandidate(styles, table_id, 3, 0, &win_l_w, &win_l_p, &win_l_c, false);
         paint_style.border_left_width = win_l_w;
         paint_style.border_left_color = win_l_c;
     } else {
-        const nbr = row_cells[target_r][target_c - 1];
-        win_l_w = c_bl;
-        win_l_c = c_cl;
-        if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
-            const nst = &styles[@as(usize, nbr)];
-            const nw = nst.border_right_width;
-            const nbr_wins = if (nw > c_bl) true else (if (nw == c_bl && nw > 0.0 && !is_rtl) true else false);
-            if (nbr_wins) {
-                win_l_w = nw;
-                win_l_c = pt_resolvedSideBorderColor(nst, 1);
-            }
+        if (has_prev_vis_c) {
+            pt_tryCollapsedBorderCandidate(styles, row_cells[target_r][prev_vis_c], 1, 5, &win_l_w, &win_l_p, &win_l_c, !is_rtl);
+        }
+        pt_tryCollapsedBorderCandidate(styles, col_nodes[target_c], 3, 2, &win_l_w, &win_l_p, &win_l_c, is_rtl);
+        if (has_prev_vis_c) {
+            pt_tryCollapsedBorderCandidate(styles, col_nodes[prev_vis_c], 1, 2, &win_l_w, &win_l_p, &win_l_c, !is_rtl);
+        }
+        if (colgroup_nodes[target_c] != NULL_NODE && (!has_prev_vis_c || colgroup_nodes[prev_vis_c] != colgroup_nodes[target_c])) {
+            pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[target_c], 3, 1, &win_l_w, &win_l_p, &win_l_c, is_rtl);
+        }
+        if (has_prev_vis_c && colgroup_nodes[prev_vis_c] != NULL_NODE && colgroup_nodes[prev_vis_c] != colgroup_nodes[target_c]) {
+            pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[prev_vis_c], 1, 1, &win_l_w, &win_l_p, &win_l_c, !is_rtl);
         }
         paint_style.border_left_width = win_l_w * 0.5;
         paint_style.border_left_color = win_l_c;
     }
 
-    // Right edge
-    let win_r_w: f32 = 0.0;
+    // Right edge (CSS 2.1 §17.6.2.1: cell > row > row-group > col > col-group > table)
+    let win_r_w: f32 = c_br;
+    let win_r_p: u8 = 5;
     let win_r_c = c_cr;
     if (right_is_outer) {
-        const tw = tbl_st.border_right_width;
-        if (tw > c_br) {
-            win_r_w = tw;
-            win_r_c = pt_resolvedSideBorderColor(tbl_st, 1);
-        } else {
-            win_r_w = c_br;
-            win_r_c = c_cr;
+        pt_tryCollapsedBorderCandidate(styles, col_nodes[rc_end], 1, 2, &win_r_w, &win_r_p, &win_r_c, !is_rtl);
+        if (colgroup_nodes[rc_end] != NULL_NODE && (target_c + target_cs >= max_cols || colgroup_nodes[target_c + target_cs] != colgroup_nodes[rc_end])) {
+            pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[rc_end], 1, 1, &win_r_w, &win_r_p, &win_r_c, !is_rtl);
         }
+        pt_tryCollapsedBorderCandidate(styles, rows[target_r], 1, 4, &win_r_w, &win_r_p, &win_r_c, false);
+        pt_tryCollapsedBorderCandidate(styles, row_groups[target_r], 1, 3, &win_r_w, &win_r_p, &win_r_c, false);
+        pt_tryCollapsedBorderCandidate(styles, table_id, 1, 0, &win_r_w, &win_r_p, &win_r_c, false);
         paint_style.border_right_width = win_r_w;
         paint_style.border_right_color = win_r_c;
     } else {
-        const nbr = row_cells[target_r][target_c + target_cs];
-        win_r_w = c_br;
-        win_r_c = c_cr;
-        if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
-            const nst = &styles[@as(usize, nbr)];
-            const nw = nst.border_left_width;
-            const nbr_wins = if (nw > c_br) true else (if (nw == c_br && nw > 0.0 && is_rtl) true else false);
-            if (nbr_wins) {
-                win_r_w = nw;
-                win_r_c = pt_resolvedSideBorderColor(nst, 3);
-            }
+        if (has_next_vis_c) {
+            pt_tryCollapsedBorderCandidate(styles, row_cells[target_r][next_vis_c], 3, 5, &win_r_w, &win_r_p, &win_r_c, is_rtl);
+        }
+        pt_tryCollapsedBorderCandidate(styles, col_nodes[rc_end], 1, 2, &win_r_w, &win_r_p, &win_r_c, !is_rtl);
+        if (has_next_vis_c) {
+            pt_tryCollapsedBorderCandidate(styles, col_nodes[next_vis_c], 3, 2, &win_r_w, &win_r_p, &win_r_c, is_rtl);
+        }
+        if (colgroup_nodes[rc_end] != NULL_NODE && (!has_next_vis_c || colgroup_nodes[next_vis_c] != colgroup_nodes[rc_end])) {
+            pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[rc_end], 1, 1, &win_r_w, &win_r_p, &win_r_c, !is_rtl);
+        }
+        if (has_next_vis_c && colgroup_nodes[next_vis_c] != NULL_NODE && colgroup_nodes[next_vis_c] != colgroup_nodes[rc_end]) {
+            pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[next_vis_c], 3, 1, &win_r_w, &win_r_p, &win_r_c, is_rtl);
         }
         paint_style.border_right_width = win_r_w * 0.5;
         paint_style.border_right_color = win_r_c;
     }
 
-    // Top edge
-    let win_t_w: f32 = 0.0;
+    // Top edge (CSS 2.1 §17.6.2.1: cell > row > row-group > col > col-group > table)
+    let win_t_w: f32 = c_bt;
+    let win_t_p: u8 = 5;
     let win_t_c = c_ct;
     if (target_r == 0) {
-        const tw = tbl_st.border_top_width;
-        if (tw > c_bt) {
-            win_t_w = tw;
-            win_t_c = pt_resolvedSideBorderColor(tbl_st, 0);
-        } else {
-            win_t_w = c_bt;
-            win_t_c = c_ct;
-        }
+        pt_tryCollapsedBorderCandidate(styles, rows[target_r], 0, 4, &win_t_w, &win_t_p, &win_t_c, false);
+        pt_tryCollapsedBorderCandidate(styles, row_groups[target_r], 0, 3, &win_t_w, &win_t_p, &win_t_c, false);
+        pt_tryCollapsedBorderCandidate(styles, col_nodes[target_c], 0, 2, &win_t_w, &win_t_p, &win_t_c, false);
+        pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[target_c], 0, 1, &win_t_w, &win_t_p, &win_t_c, false);
+        pt_tryCollapsedBorderCandidate(styles, table_id, 0, 0, &win_t_w, &win_t_p, &win_t_c, false);
         paint_style.border_top_width = win_t_w;
         paint_style.border_top_color = win_t_c;
     } else {
-        const nbr = row_cells[target_r - 1][target_c];
-        win_t_w = c_bt;
-        win_t_c = c_ct;
-        if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
-            const nst = &styles[@as(usize, nbr)];
-            const nw = nst.border_bottom_width;
-            if (nw >= c_bt && nw > 0.0) {
-                win_t_w = nw;
-                win_t_c = pt_resolvedSideBorderColor(nst, 2);
-            }
+        pt_tryCollapsedBorderCandidate(styles, row_cells[target_r - 1][target_c], 2, 5, &win_t_w, &win_t_p, &win_t_c, true);
+        pt_tryCollapsedBorderCandidate(styles, rows[target_r], 0, 4, &win_t_w, &win_t_p, &win_t_c, false);
+        pt_tryCollapsedBorderCandidate(styles, rows[target_r - 1], 2, 4, &win_t_w, &win_t_p, &win_t_c, true);
+        if (row_groups[target_r] != NULL_NODE && row_groups[target_r - 1] != row_groups[target_r]) {
+            pt_tryCollapsedBorderCandidate(styles, row_groups[target_r], 0, 3, &win_t_w, &win_t_p, &win_t_c, false);
+        }
+        if (row_groups[target_r - 1] != NULL_NODE && row_groups[target_r - 1] != row_groups[target_r]) {
+            pt_tryCollapsedBorderCandidate(styles, row_groups[target_r - 1], 2, 3, &win_t_w, &win_t_p, &win_t_c, true);
         }
         paint_style.border_top_width = win_t_w * 0.5;
         paint_style.border_top_color = win_t_c;
     }
 
-    // Bottom edge
-    let win_b_w: f32 = 0.0;
+    // Bottom edge (CSS 2.1 §17.6.2.1: cell > row > row-group > col > col-group > table)
+    let win_b_w: f32 = c_bb;
+    let win_b_p: u8 = 5;
     let win_b_c = c_cb;
     if (target_r + target_rs >= num_rows) {
-        const tw = tbl_st.border_bottom_width;
-        if (tw > c_bb) {
-            win_b_w = tw;
-            win_b_c = pt_resolvedSideBorderColor(tbl_st, 2);
-        } else {
-            win_b_w = c_bb;
-            win_b_c = c_cb;
-        }
+        pt_tryCollapsedBorderCandidate(styles, rows[rr_end], 2, 4, &win_b_w, &win_b_p, &win_b_c, true);
+        pt_tryCollapsedBorderCandidate(styles, row_groups[rr_end], 2, 3, &win_b_w, &win_b_p, &win_b_c, true);
+        pt_tryCollapsedBorderCandidate(styles, col_nodes[target_c], 2, 2, &win_b_w, &win_b_p, &win_b_c, false);
+        pt_tryCollapsedBorderCandidate(styles, colgroup_nodes[target_c], 2, 1, &win_b_w, &win_b_p, &win_b_c, false);
+        pt_tryCollapsedBorderCandidate(styles, table_id, 2, 0, &win_b_w, &win_b_p, &win_b_c, false);
         paint_style.border_bottom_width = win_b_w;
         paint_style.border_bottom_color = win_b_c;
     } else {
-        const nbr = row_cells[target_r + target_rs][target_c];
-        win_b_w = c_bb;
-        win_b_c = c_cb;
-        if (nbr != NULL_NODE && @as(usize, nbr) < styles.len) {
-            const nst = &styles[@as(usize, nbr)];
-            const nw = nst.border_top_width;
-            if (nw > c_bb) {
-                win_b_w = nw;
-                win_b_c = pt_resolvedSideBorderColor(nst, 0);
-            }
+        pt_tryCollapsedBorderCandidate(styles, row_cells[target_r + target_rs][target_c], 0, 5, &win_b_w, &win_b_p, &win_b_c, false);
+        pt_tryCollapsedBorderCandidate(styles, rows[rr_end], 2, 4, &win_b_w, &win_b_p, &win_b_c, true);
+        pt_tryCollapsedBorderCandidate(styles, rows[target_r + target_rs], 0, 4, &win_b_w, &win_b_p, &win_b_c, false);
+        if (row_groups[rr_end] != NULL_NODE && row_groups[target_r + target_rs] != row_groups[rr_end]) {
+            pt_tryCollapsedBorderCandidate(styles, row_groups[rr_end], 2, 3, &win_b_w, &win_b_p, &win_b_c, true);
+        }
+        if (row_groups[target_r + target_rs] != NULL_NODE && row_groups[target_r + target_rs] != row_groups[rr_end]) {
+            pt_tryCollapsedBorderCandidate(styles, row_groups[target_r + target_rs], 0, 3, &win_b_w, &win_b_p, &win_b_c, false);
         }
         paint_style.border_bottom_width = win_b_w * 0.5;
         paint_style.border_bottom_color = win_b_c;
@@ -8621,8 +8675,6 @@ fn applyCollapsedBorderPaintToCell(
 
     // CSS 2.1 §17.6.2.1 Rule 1: `border-style: hidden` on any participating table layer
     // (cell, neighbor cell, row, row-group, col, col-group, table) suppresses all borders at that edge.
-    const rc_end = target_c + target_cs - 1;
-    const rr_end = target_r + target_rs - 1;
 
     let left_hidden = pt_sideBorderHidden(styles, cell_id, 3)
         || pt_sideBorderHidden(styles, col_nodes[target_c], 3)
