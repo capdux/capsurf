@@ -936,3 +936,10 @@
   - `src/css/cascade.cp`：补齐 `color-interpolation-filters`、`flood-*`、`lighting-color`、`border-image: filter(...)` 与 `cssIsKnownCssFunction("filter")`（`filter-computed.html` **83/83 PASS**）。
   - `src/layout/taffy_driver.cp`：`subgrid` 轴 `min_size` 清零为 `0.0`。
 - **验证**：6/6 核心冒烟 PASS，0 回归；`stats.db` 跃升至 **`11,094 / 11,801 = 94.0%`（`FAIL = 707`，Subtests PASS `1,652,867`）**。
+
+### Phase 1914 (2026-12-20)
+- **目标**：补齐 `-webkit-animation-delay` 别名映射并排查 `resolve-relative-to-stylesheet.html` URL 基准。
+- **关键变更**：
+  - `src/js/impl/cssom_style_decl_impl.cp`：`lookupLegacyAlias` 新增 `-webkit-animation-delay` -> `animation-delay` 映射。
+  - 验证发现 `stylesheet-relative-document-variable-image` 需按引用 `var()` 的外链样式表 `win.sheet_href`（而非变量定义所在文档 `<style>`）解析相对 URL。
+- **验证**：6/6 核心冒烟 PASS（`473ms`），0 回归。

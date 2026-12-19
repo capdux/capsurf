@@ -1093,3 +1093,7 @@
   - Added `color-interpolation-filters` inheritance, `flood-color`/`flood-opacity`/`lighting-color`, `filter`/`backdrop-filter` `inherit`/`revert` handling, `border-image*` `filter(...)` parsing, and `cssIsKnownCssFunction("filter")` (`css/filter-effects/parsing/filter-computed.html` **82/83 → 83/83 PASS**).
 - `src/layout/taffy_driver.cp`:
   - Zeroed `min_size` to `0.0` on subgrid axes in `td_prepareSubgridProxies` and `td_resolveSubgridTracks` per CSS Grid Level 2 §2.6.
+
+## Phase 1914 (2026-12-20)
+- `src/js/impl/cssom_style_decl_impl.cp`:
+  - Mapped `-webkit-animation-delay` to `animation-delay` in `lookupLegacyAlias`.
