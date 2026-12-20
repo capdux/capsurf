@@ -5950,6 +5950,7 @@ fn td_parseAndMergeSubgridLineNames(
     defer merged.deinit(allocator);
 
     // 1. Inherit parent line names within `[parent_line_start_1based .. parent_line_start_1based + span]`.
+    // Also clamp inherited `<area>-start` / `<area>-end` pairs that span across the subgrid edge.
     const p_end_1based: u32 = parent_line_start_1based + span;
     for (nl of parent_names) {
         const nl_line: u32 = @as(u32, nl.line);
@@ -5962,6 +5963,46 @@ fn td_parseAndMergeSubgridLineNames(
                 name: nl.name,
                 line: local_line,
             })?;
+        } else if (nl_line < parent_line_start_1based && std.mem.endsWith(u8, nl.name, "-start")) {
+            const base = nl.name[0 .. nl.name.len - 6];
+            let has_cross_end = false;
+            for (nl2 of parent_names) {
+                if (@as(u32, nl2.line) > parent_line_start_1based
+                    && nl2.name.len == base.len + 4
+                    && std.mem.startsWith(u8, nl2.name, base)
+                    && std.mem.endsWith(u8, nl2.name, "-end"))
+                {
+                    has_cross_end = true;
+                    break;
+                }
+            }
+            if (has_cross_end) {
+                const clamped_line: u16 = if (flip_parent_axis) @intCast(span + 1) else 1;
+                merged.append(allocator, taffy.NamedGridLine{
+                    name: nl.name,
+                    line: clamped_line,
+                })?;
+            }
+        } else if (nl_line > p_end_1based && std.mem.endsWith(u8, nl.name, "-end")) {
+            const base = nl.name[0 .. nl.name.len - 4];
+            let has_cross_start = false;
+            for (nl2 of parent_names) {
+                if (@as(u32, nl2.line) < p_end_1based
+                    && nl2.name.len == base.len + 6
+                    && std.mem.startsWith(u8, nl2.name, base)
+                    && std.mem.endsWith(u8, nl2.name, "-start"))
+                {
+                    has_cross_start = true;
+                    break;
+                }
+            }
+            if (has_cross_start) {
+                const clamped_line: u16 = if (flip_parent_axis) 1 else @intCast(span + 1);
+                merged.append(allocator, taffy.NamedGridLine{
+                    name: nl.name,
+                    line: clamped_line,
+                })?;
+            }
         }
     }
 
@@ -6431,9 +6472,8 @@ fn td_clampSubgridPlacementAxis(
             let a = @max(@as(i32, 1), @min(max_line, s_ln));
             let b = @max(@as(i32, 1), @min(max_line, target_b));
             if (a >= max_line) {
-                const sp_cnt: i32 = @max(@as(i32, 1), @min(sp_i32, if (e_p.value > 0) @as(i32, e_p.value) else 1));
                 b = max_line;
-                a = @max(@as(i32, 1), max_line - sp_cnt);
+                a = @max(@as(i32, 1), max_line - 1);
             } else if (b <= a) {
                 b = @min(max_line, a + 1);
             }

@@ -1480,3 +1480,9 @@
 ## Phase 2019 (2026-12-20)
 - `src/js/impl/cssom_norm_impl.cp`：修复 `normalizeCssSpecifiedValue` 对 `grid-template-columns`/`grid-template-rows` 中 `subgrid` 行名占位符 `[]` 的误删（仅当非 `subgrid` 时移除空括号）；同时拆分 39 处 `splitCssTokens(..., toLowerAlloc(...))` 中间变量以消除 Dec 18 `cpc` 预存在 `E0200` 误报，恢复全文件 `cpc fix` + `cpc brief -n 8` 洁净门禁。
 - **`css/css-grid/subgrid/line-names-004.html` 达成 `1 / 1 PASS`（`4,500px → 0px`, `381ms`）**，`line-names-005.html` 差异骤降 **`21,696px → 6,658px` (-69.3%)**，`line-names-001..003` 零回归；WPT 权威统计正式突破 **`11,200 / 11,801` (`FAIL = 597`)**！
+
+## Phase 2020 (2026-12-20)
+- `src/layout/taffy_driver.cp`：
+  - `:5947-6007`（`td_parseAndMergeSubgridLineNames`）：补充跨越 subgrid 边界的成对 `<area>-start` / `<area>-end` 行名钳制继承（支持 `flip_parent_axis`）。
+  - `:6473-6480`（`td_clampSubgridPlacementAxis`）：修复 `a >= max_line` 遇 `span N` 时的钳制方向（遵循 CSS Grid L2 §2.1 & §9.2 退化为最后一条轨道 `[max_line - 1, max_line]`）。
+- **`css/css-grid/subgrid/line-names-005.html` 达成 `1 / 1 PASS`（`6,658px → 0px`, `1499ms`）**，`css/css-grid/subgrid/line-names-` 全家族 **`15 / 15 = 100.0%` 满分全绿**！WPT 权威统计达 **`11,201 / 11,801` (`FAIL = 596`)**！
