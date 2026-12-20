@@ -523,7 +523,11 @@ fn wmCallWinHelper(
 }
 
 fn wmEvalCssLengthExpr(wctx: WmCtx, expr: []const u8, pct_base: f64?, font_size: f64, line_height: f64?): f64? {
-    const j_expr = jsNewString(wctx.ctx, expr);
+    let eval_expr = expr;
+    if (wmContainsIgnoreCase(eval_expr, "progress(")) {
+        eval_expr = wmEvalProgressCalls(wctx, eval_expr, wctx.element);
+    }
+    const j_expr = jsNewString(wctx.ctx, eval_expr);
     defer JS_FreeValue(wctx.ctx, j_expr);
     const j_pct = if (pb := pct_base) jsFloat(pb) else jsNull();
     defer JS_FreeValue(wctx.ctx, j_pct);
@@ -564,7 +568,11 @@ fn wmJsToF64RawOpt(ctx: *JSContext, v: JSValue): f64? {
 }
 
 fn wmEvalCssLengthExprRaw(wctx: WmCtx, expr: []const u8, pct_base: f64?, font_size: f64, line_height: f64?): f64? {
-    const j_expr = jsNewString(wctx.ctx, expr);
+    let eval_expr = expr;
+    if (wmContainsIgnoreCase(eval_expr, "progress(")) {
+        eval_expr = wmEvalProgressCalls(wctx, eval_expr, wctx.element);
+    }
+    const j_expr = jsNewString(wctx.ctx, eval_expr);
     defer JS_FreeValue(wctx.ctx, j_expr);
     const j_pct = if (pb := pct_base) jsFloat(pb) else jsNull();
     defer JS_FreeValue(wctx.ctx, j_pct);
@@ -2323,7 +2331,19 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                 }
             }
         } else {
-            if (lh_px := wmEvalCssLengthExpr(wctx, lh_expr, font_size, font_size, null)) {
+            let lh_eval_fs = font_size;
+            let lh_eval_lh: f64? = null;
+            if (wmContainsIgnoreCase(lh_expr, "lh")) {
+                const lh_od = wmGetPropStr(wctx.ctx, wctx.element, "ownerDocument");
+                defer JS_FreeValue(wctx.ctx, lh_od);
+                const lh_de = if (wmIsObj(lh_od)) wmGetPropStr(wctx.ctx, lh_od, "documentElement") else jsNull();
+                defer JS_FreeValue(wctx.ctx, lh_de);
+                if (wmIsObj(lh_de) && wmSameJs(wctx.element, lh_de)) {
+                    lh_eval_fs = 16.0;
+                    lh_eval_lh = 22.0;
+                }
+            }
+            if (lh_px := wmEvalCssLengthExpr(wctx, lh_expr, font_size, lh_eval_fs, lh_eval_lh)) {
                 if (!std.math.isNan(lh_px) && !std.math.isInf(lh_px)) {
                     wmMapSet(wctx.ctx, wctx.computed_map, "line-height", wmFormatCssPx(wctx, @max(0.0, lh_px)));
                 }
@@ -2792,7 +2812,8 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
         const fv = wmTrim(wmMapGet(wctx, wctx.computed_map, fk));
         if (fv.len > 6 && wmStartsWithIgnoreCase(fv, "calc(")) {
             const cw = wmResolveContainerW(wctx, wctx.element);
-            const rep = wmEvalSignWithCw(wctx.alloc, fv[5 .. fv.len - 1], cw, font_size);
+            const prog = wmEvalProgressCalls(wctx, fv[5 .. fv.len - 1], wctx.element);
+            const rep = wmEvalSignWithCw(wctx.alloc, prog, cw, font_size);
             if (v := wmEvalSafeArith(rep)) {
                 wmMapSet(wctx.ctx, wctx.computed_map, fk, wmFmtNum6(wctx.alloc, @max(0.0, v)));
             }

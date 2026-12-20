@@ -3495,7 +3495,7 @@ fn wcrEvalMediaCalc(expr_raw: []const u8, vw: f64, vh: f64): f64? {
     if (wcrEqlIgnoreCase(unit, "mm")) return num * (96.0 / 25.4);
     if (wcrEqlIgnoreCase(unit, "q")) return num * (96.0 / 101.6);
     if (wcrEqlIgnoreCase(unit, "ch") || wcrEqlIgnoreCase(unit, "ex")) return num * 8.0;
-    if (wcrEqlIgnoreCase(unit, "lh") || wcrEqlIgnoreCase(unit, "rlh")) return num * 19.2;
+    if (wcrEqlIgnoreCase(unit, "lh") || wcrEqlIgnoreCase(unit, "rlh")) return num * 22.0;
     return wcrResolveVpUnitPx(num, unit, vw, vh);
 }
 

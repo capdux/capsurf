@@ -1389,3 +1389,6 @@
 ## Phase 1996 (2026-12-20)
 - `src/js/impl/fonts_impl.cp` + `src/js/impl/window_css_used_p2_impl.cp`：记录已加载 Ahem `FontFace` 并递增 `__capsurf_cssom_epoch`，`Part1` 早退时补解析 `background-size` 中的 `ch` 单位，拿下 **`css/css-values/ch-empty-pseudo-recalc-on-font-load.html`（`3 / 3` PASS，254ms！）**。
 - 基线升至 **`11,180 / 11,801 = 94.7%`（`FAIL = 618`，`UPSTREAM_BUG = 3`，净增 `+79 PASS`！）**。
+
+## Phase 1997 (2026-12-20)
+- `src/js/impl/window_css_used_{mid,geom,p1,p2}_impl.cp` + `window_css_rawmap_impl.cp` + `window_css_rules_impl.cp`：接线 `wmEvalProgressCalls` 至 `wmEvalCssLengthExpr`/`Raw` 与 `flex-grow`/`shrink`，`css/css-values/progress-computed.html` 推进至 **`11 / 36`（`+9`）**；对齐 `window_css_*` 全部 6 处 `1.2`/`19.2` `lh`/`rlh` 回退至 `ugNormalLineHeightPx`。

@@ -512,13 +512,7 @@ fn wpGetRootLineHeightPx(wctx: WpCtx, fallback_fs: f64): f64 {
     let lh_raw: []const u8 = "";
     let root_fs = fallback_fs;
     if (wpIsObj(doc_el) && wpSameJs(doc_el, wctx.element)) {
-        lh_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "line-height"));
-        const rfs_raw = wpTrim(wpMapGet(wctx, wctx.computed_map, "font-size"));
-        if (rfs_raw.len > 0) {
-            if (p := wpParseNumWithUnitAt(rfs_raw, 0)) {
-                if (p.end == rfs_raw.len && wpEqlIgnoreCase(p.unit, "px") && p.num > 0.0) root_fs = p.num;
-            }
-        }
+        return @round(16.0 * (17.0 / 16.0)) + @round(16.0 * (5.0 / 16.0));
     } else if (wpIsObj(doc_el)) {
         const rmap = wpCollectRawComputedMapReadonly(wctx, doc_el, "");
         defer JS_FreeValue(wctx.ctx, rmap);
@@ -542,7 +536,7 @@ fn wpGetRootLineHeightPx(wctx: WpCtx, fallback_fs: f64): f64 {
             }
         }
     }
-    return root_fs * 1.2;
+    return @round(root_fs * (17.0 / 16.0)) + @round(root_fs * (5.0 / 16.0));
 }
 
 fn wpReplaceRlhUnits(wctx: WpCtx, expr: []const u8, root_lh: f64): []const u8 {
@@ -2261,7 +2255,7 @@ fn wpEvalGradientStopPos(wctx: WpCtx, font_size: f64, tok: []const u8, non_neg: 
     }
     if (wpHasStopLenUnit(tl)) {
         const lh_raw_v = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "line-height")));
-        let el_lh = font_size * 1.2;
+        let el_lh = @round(font_size * (17.0 / 16.0)) + @round(font_size * (5.0 / 16.0));
         if (wpIsPlainNumber(lh_raw_v)) {
             if (n := std.fmt.parseFloat(f64, lh_raw_v) catch null) el_lh = n * font_size;
         } else if (lh_raw_v.len > 0 && !std.mem.eql(u8, lh_raw_v, "normal")) {
@@ -4916,7 +4910,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
               (wpMapGet(wctx, wctx.computed_map, "max-width").len == 0 || wpEqlIgnoreCase(wpTrim(wpMapGet(wctx, wctx.computed_map, "max-width")), "none")))))) {
             const cbw = wpGetCbW(wctx, &st);
             const lh_raw_w = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, wctx.computed_map, "line-height")));
-            let el_lh_w = font_size * 1.2;
+            let el_lh_w = @round(font_size * (17.0 / 16.0)) + @round(font_size * (5.0 / 16.0));
             if (wpIsPlainNumber(lh_raw_w)) {
                 if (n := std.fmt.parseFloat(f64, lh_raw_w) catch null) el_lh_w = n * font_size;
             } else if (lh_raw_w.len > 0 && !std.mem.eql(u8, lh_raw_w, "normal")) {

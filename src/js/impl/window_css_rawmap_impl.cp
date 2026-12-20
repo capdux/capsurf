@@ -9659,7 +9659,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
             (rwEvalCssLengthExpr(ctx, global_obj, raw_fs_str, 16.0, 16.0, null) ?? 16.0);
         computed_fs_px = fs_px;
 
-        let lh_for_canon: f64 = fs_px * 1.2;
+        let lh_for_canon: f64 = @round(fs_px * (17.0 / 16.0)) + @round(fs_px * (5.0 / 16.0));
         const raw_lh_str = rwTrim(rwMapGetStr(ctx, alloc, computed_map, "line-height") ?? "");
         if (raw_lh_str.len > 0 && !rwEqlIgnoreCase(raw_lh_str, "normal")) {
             if (num_lh := std.fmt.parseFloat(f64, raw_lh_str) catch null) {

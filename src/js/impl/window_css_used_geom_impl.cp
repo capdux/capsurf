@@ -1075,7 +1075,7 @@ fn ugResolveUnitPx(uctx: UgCtx, num: f64, unit_raw: []const u8, ref_px_opt: f64?
         return num * cw;
     }
     if (std.mem.eql(u8, unit, "lh")) {
-        let ch = fs * 1.2;
+        let ch = ugNormalLineHeightPx(fs);
         if (lh := lh_px_opt) {
             if (lh > 0.0) ch = lh;
         } else if (gh := ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_tty_cell_h")) {
@@ -1760,7 +1760,7 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
         if (fs_v != 0.0 && !std.math.isNan(fs_v)) font_size = fs_v;
     }
 
-    let lh_px = font_size * 1.2;
+    let lh_px = ugNormalLineHeightPx(font_size);
     const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
     if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
         let parsed_num = false;
@@ -1974,7 +1974,7 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
                 if (ugIsValidObj(doc_el) && ugSameJsValue(element, doc_el)) {
                     return ugGetRootLineHeightPx(uctx);
                 }
-                let lh_px = font_size * 1.2;
+                let lh_px = ugNormalLineHeightPx(font_size);
                 const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
                 if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
                     let parsed_num = false;
