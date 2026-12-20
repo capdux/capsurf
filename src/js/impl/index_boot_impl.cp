@@ -3129,31 +3129,22 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         if (ibGetArrayLen(ctx, kids) > 0) {
             return JS_GetPropertyUint32(ctx, kids, 0);
         }
-        const dt = JS_GetPropertyStr(ctx, this_val, "doctype");
-        if (jsToBool(ctx, dt)) return dt;
-        JS_FreeValue(ctx, dt);
         return jsNull();
     }
     const orig_get = unsafe { func_data[0] };
-    let orig = jsNull();
     if (JS_IsFunction(ctx, orig_get)) {
-        orig = JS_Call(ctx, orig_get, this_val, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
-        if (jsIsException(orig)) return orig;
-    }
-    const dt = JS_GetPropertyStr(ctx, this_val, "doctype");
-    if (jsToBool(ctx, dt) && (!jsToBool(ctx, orig) || ibGetNodeType(ctx, orig) != 10)) {
+        const orig = JS_Call(ctx, orig_get, this_val, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
+        if (jsIsException(orig) || jsToBool(ctx, orig)) return orig;
         JS_FreeValue(ctx, orig);
-        return dt;
-    }
-    JS_FreeValue(ctx, dt);
-    if (!jsToBool(ctx, orig)) {
-        JS_FreeValue(ctx, orig);
-        const de = JS_GetPropertyStr(ctx, this_val, "documentElement");
-        if (jsToBool(ctx, de)) return de;
-        JS_FreeValue(ctx, de);
         return jsNull();
     }
-    return orig;
+    const dt = JS_GetPropertyStr(ctx, this_val, "doctype");
+    if (jsToBool(ctx, dt)) return dt;
+    JS_FreeValue(ctx, dt);
+    const de = JS_GetPropertyStr(ctx, this_val, "documentElement");
+    if (jsToBool(ctx, de)) return de;
+    JS_FreeValue(ctx, de);
+    return jsNull();
 }
 
 @c fn qjs_ib_doc_last_child_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -3167,9 +3158,6 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         if (klen > 0) {
             return JS_GetPropertyUint32(ctx, kids, @as(u32, klen - 1));
         }
-        const dt = JS_GetPropertyStr(ctx, this_val, "doctype");
-        if (jsToBool(ctx, dt)) return dt;
-        JS_FreeValue(ctx, dt);
         return jsNull();
     }
     const orig_get = unsafe { func_data[0] };
@@ -3177,6 +3165,7 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
         const orig = JS_Call(ctx, orig_get, this_val, 0, unsafe { @ptrCast(&ib_dummy_argv[0]) });
         if (jsIsException(orig) || jsToBool(ctx, orig)) return orig;
         JS_FreeValue(ctx, orig);
+        return jsNull();
     }
     const de = JS_GetPropertyStr(ctx, this_val, "documentElement");
     if (jsToBool(ctx, de)) return de;

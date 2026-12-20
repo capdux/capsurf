@@ -12918,6 +12918,116 @@ fn delMergeNextIntoBlock(ctx: *JSContext, range: JSValue, start_block: JSValue, 
     return true;
 }
 
+fn delFindEnclosingBlock(ctx: *JSContext, node: JSValue, host: JSValue): JSValue {
+    let cur = unsafe { JS_DupValue(ctx, node) };
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 64) : (guard += 1) {
+        if (jsIsObj(host) && jsStrictEq(cur, host)) {
+            JS_FreeValue(ctx, cur);
+            return jsNull();
+        }
+        if (getPropInt(ctx, cur, "nodeType", 0) == 1 && isBlockNodeForEditing(ctx, cur)) {
+            return cur;
+        }
+        const p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
+fn delEnsureBlockPlaceholderBr(ctx: *JSContext, doc: JSValue, range: JSValue, container: JSValue, alloc: std.mem.Allocator) {
+    if (!jsIsObj(container) || getPropInt(ctx, container, "nodeType", 0) != 1) return;
+    if (delGetChildCount(ctx, container) != 0) return;
+    if (delIsTableCellElem(ctx, container, alloc)) {
+        delEnsureTableCellPlaceholderBr(ctx, doc, range, container, alloc);
+        return;
+    }
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!JS_IsFunction(ctx, ce_fn)) return;
+    const bj = jsNewString(ctx, "br");
+    let bca: [1]JSValue = [bj];
+    const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bca[0])) };
+    JS_FreeValue(ctx, bj);
+    if (jsIsException(br_el)) {
+        * = JS_GetException(ctx);
+        return;
+    }
+    delAppendChild(ctx, container, br_el);
+    JS_FreeValue(ctx, br_el);
+    setRangeEndpoints(ctx, range, container, 0, container, 0);
+}
+
+fn delIsListItemTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "li") || std.mem.eql(u8, tag, "dt") || std.mem.eql(u8, tag, "dd");
+}
+
+fn delIsMatchingListTag(item_tag: []const u8, list_tag: []const u8): bool {
+    if (std.mem.eql(u8, item_tag, "li")) {
+        return std.mem.eql(u8, list_tag, "ol") || std.mem.eql(u8, list_tag, "ul");
+    }
+    if (std.mem.eql(u8, item_tag, "dt") || std.mem.eql(u8, item_tag, "dd")) {
+        return std.mem.eql(u8, list_tag, "dl");
+    }
+    return false;
+}
+
+fn delFindListItemAtStart(ctx: *JSContext, sc: JSValue, so: i32, host: JSValue, alloc: std.mem.Allocator): JSValue {
+    if (so != 0 || !jsIsObj(sc)) return jsNull();
+    const snt = getPropInt(ctx, sc, "nodeType", 0);
+    if (snt == 1) {
+        const sc_tag = getNodeTagLower(ctx, sc, alloc);
+        const is_item = delIsListItemTag(sc_tag);
+        if (sc_tag.len > 0) alloc.free(sc_tag);
+        if (is_item) return unsafe { JS_DupValue(ctx, sc) };
+        return jsNull();
+    }
+    if (snt != 3) return jsNull();
+    let cur = unsafe { JS_DupValue(ctx, sc) };
+    let guard: usize = 0;
+    while (jsIsObj(cur) && guard < 32) : (guard += 1) {
+        let prev = getPropCStr(ctx, cur, "previousSibling");
+        let pguard: usize = 0;
+        let has_real_prev = false;
+        while (jsIsObj(prev) && pguard < 64) : (pguard += 1) {
+            if (getPropInt(ctx, prev, "nodeType", 0) == 3 && getNodeTextLen(ctx, prev) == 0) {
+                const pp = getPropCStr(ctx, prev, "previousSibling");
+                JS_FreeValue(ctx, prev);
+                prev = pp;
+                continue;
+            }
+            has_real_prev = true;
+            break;
+        }
+        JS_FreeValue(ctx, prev);
+        if (has_real_prev) {
+            JS_FreeValue(ctx, cur);
+            return jsNull();
+        }
+        const p = getPropCStr(ctx, cur, "parentNode");
+        JS_FreeValue(ctx, cur);
+        if (!jsIsObj(p) || (jsIsObj(host) && jsStrictEq(p, host))) {
+            JS_FreeValue(ctx, p);
+            return jsNull();
+        }
+        if (getPropInt(ctx, p, "nodeType", 0) == 1) {
+            const ptag = getNodeTagLower(ctx, p, alloc);
+            const is_item = delIsListItemTag(ptag);
+            if (ptag.len > 0) alloc.free(ptag);
+            if (is_item) return p;
+            if (isBlockNodeForEditing(ctx, p)) {
+                JS_FreeValue(ctx, p);
+                return jsNull();
+            }
+        }
+        cur = p;
+    }
+    JS_FreeValue(ctx, cur);
+    return jsNull();
+}
+
 fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, is_forward: bool, default_sep: []const u8): bool {
     const alloc = std.heap.c_allocator;
     const sc = getPropCStr(ctx, range, "startContainer");
@@ -12930,7 +13040,13 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
     defer JS_FreeValue(ctx, host);
 
     if (!jsStrictEq(sc, ec) || so != eo) {
+        const start_block = delFindEnclosingBlock(ctx, sc, host);
+        const end_block = delFindEnclosingBlock(ctx, ec, host);
+        defer JS_FreeValue(ctx, start_block);
+        defer JS_FreeValue(ctx, end_block);
+
         callRangeDeleteContents(ctx, range);
+
         const new_sc = getPropCStr(ctx, range, "startContainer");
         defer JS_FreeValue(ctx, new_sc);
         if (jsIsObj(new_sc)) {
@@ -12947,103 +13063,189 @@ fn performDeleteOrForwardDelete(ctx: *JSContext, doc: JSValue, range: JSValue, i
                 delPruneEmptyInlineAncestors(ctx, range, new_sc, host);
             }
         }
+
+        if (jsIsObj(start_block) && jsIsObj(end_block) && !jsStrictEq(start_block, end_block)) {
+            const sp = getPropCStr(ctx, start_block, "parentNode");
+            const ep = getPropCStr(ctx, end_block, "parentNode");
+            const can_merge = jsIsObj(sp) && jsIsObj(ep) &&
+                !delIsAncestorOrSelf(ctx, start_block, end_block) &&
+                !delIsAncestorOrSelf(ctx, end_block, start_block) &&
+                !delIsTableBoundaryElem(ctx, start_block, alloc) &&
+                !delIsTableBoundaryElem(ctx, end_block, alloc) &&
+                isNodeEditable(ctx, start_block) && isNodeEditable(ctx, end_block) &&
+                (!jsIsObj(host) || (delIsAncestorOrSelf(ctx, host, start_block) && delIsAncestorOrSelf(ctx, host, end_block)));
+            JS_FreeValue(ctx, sp);
+            JS_FreeValue(ctx, ep);
+            if (can_merge) {
+                delMergeBlocks(ctx, range, start_block, end_block, host, alloc);
+            }
+        }
+
+        const after_sc = getPropCStr(ctx, range, "startContainer");
+        defer JS_FreeValue(ctx, after_sc);
+        if (jsIsObj(after_sc) && getPropInt(ctx, after_sc, "nodeType", 0) == 1 && delGetChildCount(ctx, after_sc) == 0) {
+            if (delIsTableCellElem(ctx, after_sc, alloc)) {
+                delEnsureTableCellPlaceholderBr(ctx, doc, range, after_sc, alloc);
+            } else if (jsIsObj(host) && jsStrictEq(after_sc, host)) {
+                delEnsureEditingHostPlaceholderBr(ctx, doc, range, host, alloc);
+            } else if (isBlockNodeForEditing(ctx, after_sc)) {
+                delEnsureBlockPlaceholderBr(ctx, doc, range, after_sc, alloc);
+            }
+        } else if (jsIsObj(start_block) && delGetChildCount(ctx, start_block) == 0) {
+            const sbp = getPropCStr(ctx, start_block, "parentNode");
+            if (jsIsObj(sbp)) {
+                delEnsureBlockPlaceholderBr(ctx, doc, range, start_block, alloc);
+            }
+            JS_FreeValue(ctx, sbp);
+        }
         return true;
     }
 
-    if (!is_forward && getPropInt(ctx, sc, "nodeType", 0) == 1 && so == 0) {
-        const sc_tag = getNodeTagLower(ctx, sc, alloc);
-        const is_li = std.mem.eql(u8, sc_tag, "li");
-        if (sc_tag.len > 0) alloc.free(sc_tag);
-        if (is_li) {
-            const fc = getPropCStr(ctx, sc, "firstChild");
-            const lc = getPropCStr(ctx, sc, "lastChild");
-            let is_empty_li = !jsIsObj(fc);
-            if (!is_empty_li && jsIsObj(fc) && jsIsObj(lc) && jsStrictEq(fc, lc) && getPropInt(ctx, fc, "nodeType", 0) == 1) {
+    if (!is_forward && so == 0) {
+        const list_item = delFindListItemAtStart(ctx, sc, so, host, alloc);
+        defer JS_FreeValue(ctx, list_item);
+        if (jsIsObj(list_item)) {
+            const item_tag = getNodeTagLower(ctx, list_item, alloc);
+            const is_li = std.mem.eql(u8, item_tag, "li");
+            const fc = getPropCStr(ctx, list_item, "firstChild");
+            const lc = getPropCStr(ctx, list_item, "lastChild");
+            let is_empty_item = !jsIsObj(fc);
+            if (!is_empty_item && jsIsObj(fc) && jsIsObj(lc) && jsStrictEq(fc, lc) && getPropInt(ctx, fc, "nodeType", 0) == 1) {
                 const ftag = getNodeTagLower(ctx, fc, alloc);
-                is_empty_li = std.mem.eql(u8, ftag, "br");
+                is_empty_item = std.mem.eql(u8, ftag, "br");
                 if (ftag.len > 0) alloc.free(ftag);
             }
             JS_FreeValue(ctx, fc);
             JS_FreeValue(ctx, lc);
-            if (is_empty_li) {
-                const list_elem = getPropCStr(ctx, sc, "parentNode");
-                defer JS_FreeValue(ctx, list_elem);
-                if (jsIsObj(list_elem) && getPropInt(ctx, list_elem, "nodeType", 0) == 1) {
-                    const ltag = getNodeTagLower(ctx, list_elem, alloc);
-                    const is_list = std.mem.eql(u8, ltag, "ol") || std.mem.eql(u8, ltag, "ul");
-                    if (ltag.len > 0) alloc.free(ltag);
-                    if (is_list) {
-                        const prev_li = getPropCStr(ctx, sc, "previousSibling");
-                        const next_li = getPropCStr(ctx, sc, "nextSibling");
-                        defer JS_FreeValue(ctx, prev_li);
-                        defer JS_FreeValue(ctx, next_li);
-                        if (jsIsObj(prev_li)) {
-                            const rem_fn = getPropCStr(ctx, list_elem, "removeChild");
-                            defer JS_FreeValue(ctx, rem_fn);
-                            if (JS_IsFunction(ctx, rem_fn)) {
-                                let ra: [1]JSValue = [sc];
-                                const rr = unsafe { JS_Call(ctx, rem_fn, list_elem, 1, @ptrCast(&ra[0])) };
-                                if (jsIsException(rr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr);
+
+            const list_elem = getPropCStr(ctx, list_item, "parentNode");
+            defer JS_FreeValue(ctx, list_elem);
+            let is_matching_list = false;
+            if (jsIsObj(list_elem) && getPropInt(ctx, list_elem, "nodeType", 0) == 1) {
+                const ltag = getNodeTagLower(ctx, list_elem, alloc);
+                is_matching_list = delIsMatchingListTag(item_tag, ltag);
+                if (ltag.len > 0) alloc.free(ltag);
+            }
+            if (item_tag.len > 0) alloc.free(item_tag);
+
+            if (is_matching_list && (!jsIsObj(host) || !jsStrictEq(list_elem, host))) {
+                const prev_item = getPropCStr(ctx, list_item, "previousSibling");
+                const next_item = getPropCStr(ctx, list_item, "nextSibling");
+                defer JS_FreeValue(ctx, prev_item);
+                defer JS_FreeValue(ctx, next_item);
+
+                if (is_li && is_empty_item && jsIsObj(prev_item)) {
+                    delRemoveChild(ctx, list_elem, list_item);
+                    const plc = getPropCStr(ctx, prev_item, "lastChild");
+                    defer JS_FreeValue(ctx, plc);
+                    if (jsIsObj(plc) && getPropInt(ctx, plc, "nodeType", 0) == 3) {
+                        const plen = getNodeTextLen(ctx, plc);
+                        setRangeEndpoints(ctx, range, plc, plen, plc, plen);
+                    } else {
+                        setRangeEndpoints(ctx, range, prev_item, 0, prev_item, 0);
+                    }
+                    return true;
+                }
+
+                const list_parent = getPropCStr(ctx, list_elem, "parentNode");
+                defer JS_FreeValue(ctx, list_parent);
+                const ce_fn = getPropCStr(ctx, doc, "createElement");
+                defer JS_FreeValue(ctx, ce_fn);
+                if (jsIsObj(list_parent) && JS_IsFunction(ctx, ce_fn)) {
+                    const sep_tag = if (default_sep.len > 0) default_sep else "div";
+                    const dj = jsNewString(ctx, sep_tag);
+                    let dca: [1]JSValue = [dj];
+                    const wrapper = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&dca[0])) };
+                    JS_FreeValue(ctx, dj);
+                    if (!jsIsException(wrapper)) {
+                        defer JS_FreeValue(ctx, wrapper);
+                        let mguard: usize = 0;
+                        while (delGetChildCount(ctx, list_item) > 0 && mguard < 4096) : (mguard += 1) {
+                            const ch = delGetChildAt(ctx, list_item, 0);
+                            if (!jsIsObj(ch)) {
+                                JS_FreeValue(ctx, ch);
+                                break;
                             }
-                            const plc = getPropCStr(ctx, prev_li, "lastChild");
-                            defer JS_FreeValue(ctx, plc);
-                            if (jsIsObj(plc) && getPropInt(ctx, plc, "nodeType", 0) == 3) {
-                                const plen = getNodeTextLen(ctx, plc);
-                                setRangeEndpoints(ctx, range, plc, plen, plc, plen);
+                            delAppendChild(ctx, wrapper, ch);
+                            JS_FreeValue(ctx, ch);
+                        }
+                        if (delGetChildCount(ctx, wrapper) == 0) {
+                            const bj = jsNewString(ctx, "br");
+                            let bca: [1]JSValue = [bj];
+                            const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bca[0])) };
+                            JS_FreeValue(ctx, bj);
+                            if (!jsIsException(br_el)) {
+                                delAppendChild(ctx, wrapper, br_el);
+                                JS_FreeValue(ctx, br_el);
                             } else {
-                                setRangeEndpoints(ctx, range, prev_li, 0, prev_li, 0);
-                            }
-                            return true;
-                        } else if (!jsIsObj(next_li)) {
-                            const list_parent = getPropCStr(ctx, list_elem, "parentNode");
-                            defer JS_FreeValue(ctx, list_parent);
-                            const ce_fn = getPropCStr(ctx, doc, "createElement");
-                            defer JS_FreeValue(ctx, ce_fn);
-                            if (jsIsObj(list_parent) && JS_IsFunction(ctx, ce_fn)) {
-                                const sep_tag = if (default_sep.len > 0) default_sep else "div";
-                                const dj = jsNewString(ctx, sep_tag);
-                                let dca: [1]JSValue = [dj];
-                                const div_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&dca[0])) };
-                                JS_FreeValue(ctx, dj);
-                                if (!jsIsException(div_el)) {
-                                    defer JS_FreeValue(ctx, div_el);
-                                    const bj = jsNewString(ctx, "br");
-                                    let bca: [1]JSValue = [bj];
-                                    const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bca[0])) };
-                                    JS_FreeValue(ctx, bj);
-                                    if (!jsIsException(br_el)) {
-                                        const app_d = getPropCStr(ctx, div_el, "appendChild");
-                                        if (JS_IsFunction(ctx, app_d)) {
-                                            let aa: [1]JSValue = [br_el];
-                                            const ar = unsafe { JS_Call(ctx, app_d, div_el, 1, @ptrCast(&aa[0])) };
-                                            if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
-                                        }
-                                        JS_FreeValue(ctx, app_d);
-                                        JS_FreeValue(ctx, br_el);
-                                    } else {
-                                        * = JS_GetException(ctx);
-                                    }
-                                    const ins_lp = getPropCStr(ctx, list_parent, "insertBefore");
-                                    const rem_lp = getPropCStr(ctx, list_parent, "removeChild");
-                                    if (JS_IsFunction(ctx, ins_lp)) {
-                                        let ia: [2]JSValue = [div_el, list_elem];
-                                        const ir = unsafe { JS_Call(ctx, ins_lp, list_parent, 2, @ptrCast(&ia[0])) };
-                                        if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
-                                    }
-                                    if (JS_IsFunction(ctx, rem_lp)) {
-                                        let ra2: [1]JSValue = [list_elem];
-                                        const rr2 = unsafe { JS_Call(ctx, rem_lp, list_parent, 1, @ptrCast(&ra2[0])) };
-                                        if (jsIsException(rr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rr2);
-                                    }
-                                    JS_FreeValue(ctx, ins_lp);
-                                    JS_FreeValue(ctx, rem_lp);
-                                    setRangeEndpoints(ctx, range, div_el, 0, div_el, 0);
-                                    return true;
-                                } else {
-                                    * = JS_GetException(ctx);
-                                }
+                                * = JS_GetException(ctx);
                             }
                         }
+
+                        if (!jsIsObj(prev_item)) {
+                            delInsertBefore(ctx, list_parent, wrapper, list_elem);
+                            delRemoveChild(ctx, list_elem, list_item);
+                            if (delGetChildCount(ctx, list_elem) == 0) {
+                                delRemoveChild(ctx, list_parent, list_elem);
+                            }
+                        } else if (!jsIsObj(next_item)) {
+                            const after_list = getPropCStr(ctx, list_elem, "nextSibling");
+                            if (jsIsObj(after_list)) {
+                                delInsertBefore(ctx, list_parent, wrapper, after_list);
+                            } else {
+                                delAppendChild(ctx, list_parent, wrapper);
+                            }
+                            JS_FreeValue(ctx, after_list);
+                            delRemoveChild(ctx, list_elem, list_item);
+                            if (delGetChildCount(ctx, list_elem) == 0) {
+                                delRemoveChild(ctx, list_parent, list_elem);
+                            }
+                        } else {
+                            const ltag2 = getNodeTagLower(ctx, list_elem, alloc);
+                            const ltag_js = jsNewString(ctx, ltag2);
+                            if (ltag2.len > 0) alloc.free(ltag2);
+                            let nla: [1]JSValue = [ltag_js];
+                            const new_list = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&nla[0])) };
+                            JS_FreeValue(ctx, ltag_js);
+                            const after_list = getPropCStr(ctx, list_elem, "nextSibling");
+                            if (jsIsObj(after_list)) {
+                                delInsertBefore(ctx, list_parent, wrapper, after_list);
+                            } else {
+                                delAppendChild(ctx, list_parent, wrapper);
+                            }
+                            delRemoveChild(ctx, list_elem, list_item);
+                            if (!jsIsException(new_list)) {
+                                defer JS_FreeValue(ctx, new_list);
+                                if (jsIsObj(after_list)) {
+                                    delInsertBefore(ctx, list_parent, new_list, after_list);
+                                } else {
+                                    delAppendChild(ctx, list_parent, new_list);
+                                }
+                                let cur_mv = unsafe { JS_DupValue(ctx, next_item) };
+                                let sguard: usize = 0;
+                                while (jsIsObj(cur_mv) && sguard < 4096) : (sguard += 1) {
+                                    const nxt_mv = getPropCStr(ctx, cur_mv, "nextSibling");
+                                    delAppendChild(ctx, new_list, cur_mv);
+                                    JS_FreeValue(ctx, cur_mv);
+                                    cur_mv = nxt_mv;
+                                }
+                                JS_FreeValue(ctx, cur_mv);
+                            } else {
+                                * = JS_GetException(ctx);
+                            }
+                            JS_FreeValue(ctx, after_list);
+                        }
+
+                        const wfc = getPropCStr(ctx, wrapper, "firstChild");
+                        if (jsIsObj(wfc) && getPropInt(ctx, wfc, "nodeType", 0) == 3) {
+                            setRangeEndpoints(ctx, range, wfc, 0, wfc, 0);
+                        } else {
+                            setRangeEndpoints(ctx, range, wrapper, 0, wrapper, 0);
+                        }
+                        JS_FreeValue(ctx, wfc);
+                        return true;
+                    } else {
+                        * = JS_GetException(ctx);
                     }
                 }
             }

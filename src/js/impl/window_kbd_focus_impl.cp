@@ -3343,6 +3343,43 @@ fn wkfSubmitForm(ctx: *JSContext, global: JSValue, form: JSValue, submitter: JSV
     JS_FreeValue(ctx, r);
 }
 
+fn wkfFindAccessKeyEl(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, key_ch: u8, depth: u32): JSValue {
+    if (!wkfIsObj(root) || depth > 32) return jsNull();
+    if (wkfGetNodeType(ctx, root) == 1) {
+        const av = wkfGetAttribute(ctx, root, "accesskey");
+        if (!jsIsNull(av) && !jsIsUndefined(av)) {
+            const ak = wkfToSlice(ctx, alloc, av);
+            const matched = ak.len == 1 && std.ascii.toLower(ak[0]) == std.ascii.toLower(key_ch);
+            alloc.free(ak);
+            JS_FreeValue(ctx, av);
+            if (matched) return JS_DupValue(ctx, root);
+        } else {
+            JS_FreeValue(ctx, av);
+        }
+        const sr = wkfGetStrProp(ctx, root, "_shadowRoot");
+        if (wkfIsObj(sr)) {
+            const found = wkfFindAccessKeyEl(ctx, alloc, sr, key_ch, depth + 1);
+            JS_FreeValue(ctx, sr);
+            if (wkfIsObj(found)) return found;
+            JS_FreeValue(ctx, found);
+        } else {
+            JS_FreeValue(ctx, sr);
+        }
+    }
+    const kids = wkfGetStrProp(ctx, root, "childNodes");
+    defer JS_FreeValue(ctx, kids);
+    const klen = wkfGetArrayLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const child = JS_GetPropertyUint32(ctx, kids, i);
+        const found = wkfFindAccessKeyEl(ctx, alloc, child, key_ch, depth + 1);
+        JS_FreeValue(ctx, child);
+        if (wkfIsObj(found)) return found;
+        JS_FreeValue(ctx, found);
+    }
+    return jsNull();
+}
+
 fn wkfCollectFormControls(ctx: *JSContext, global: JSValue, form: JSValue): JSValue {
     const cfc = wkfGetStrProp(ctx, global, "collectFormControls");
     if (JS_IsFunction(ctx, cfc)) {
@@ -3862,6 +3899,15 @@ fn wkfIsImplicitSubmitInputType(t: []const u8): bool {
                             }
                         }
                     }
+                }
+            } else if (((is_alt && is_shift && !is_ctrl && !is_meta) || (is_ctrl && is_alt && !is_shift && !is_meta)) && key_s.len == 1) {
+                const ak_el = wkfFindAccessKeyEl(ctx, alloc, doc, key_s[0], 0);
+                defer JS_FreeValue(ctx, ak_el);
+                if (wkfIsObj(ak_el)) {
+                    const fr = wkfCallMethod0(ctx, ak_el, "focus");
+                    JS_FreeValue(ctx, fr);
+                    const cr = wkfCallMethod0(ctx, ak_el, "click");
+                    JS_FreeValue(ctx, cr);
                 }
             } else if (!is_alt && !is_meta) {
                 let is_editing_target = is_ce;
@@ -6471,9 +6517,10 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
 
         const has_pending_nav = wkfGetPropBool(ctx, global, "__capsurf_pending_navigation");
         if (!skip_synth && !has_pending_nav && btn_num == 0) {
-            const co = wkfMakePointerOrMouseOpts(ctx, false, true, true, true, x, y, 0.0, 0.0, 0, eff, jsNull());
+            const co = wkfMakePointerOrMouseOpts(ctx, true, true, true, true, x, y, 0.0, 0.0, 0, eff, jsNull());
             unsafe { * = JS_SetPropertyStr(ctx, co, "detail", jsInt(detail)); }
-            const click_ev = wkfNewEvent2(ctx, mouse_ctor, "click", co);
+            const click_ctor = if (JS_IsFunction(ctx, ptr_ctor)) ptr_ctor else mouse_ctor;
+            const click_ev = wkfNewEvent2(ctx, click_ctor, "click", co);
             JS_FreeValue(ctx, co);
             defer JS_FreeValue(ctx, click_ev);
 
@@ -7136,12 +7183,15 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
     if (!wkfIsObj(target)) return jsUndefined();
     const x = wkfToF64(ctx, unsafe { argv[1] }, 0.0);
     const y = wkfToF64(ctx, unsafe { argv[2] }, 0.0);
+    const has_detail = argc >= 4;
+    const detail: i32 = if (has_detail) @as(i32, @intFromFloat(wkfToF64(ctx, unsafe { argv[3] }, 1.0))) else 1;
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const doc = wkfGetDoc(ctx, global);
     defer JS_FreeValue(ctx, doc);
     if (!wkfIsObj(doc)) return jsUndefined();
-    if (!wkfIsTargetContentEditable(ctx, target)) return jsUndefined();
+    const is_ce = wkfIsTargetContentEditable(ctx, target);
+    if (!has_detail && !is_ce) return jsUndefined();
     const alloc = std.heap.page_allocator;
     if (wkfIsUserSelectNone(ctx, global, alloc, target)) return jsUndefined();
     let caret_node = jsNull();
@@ -7152,20 +7202,109 @@ fn wkfGetActiveTouchesMap(ctx: *JSContext, global: JSValue): JSValue {
         const sel = wkfCallMethod0(ctx, doc, "getSelection");
         defer JS_FreeValue(ctx, sel);
         if (wkfIsObj(sel)) {
-            wkfSelCollapse(ctx, sel, caret_node, caret_off);
-            if (vis_line >= 0) {
-                let host = wkfFindEditingHost(ctx, target);
-                if (!wkfIsObj(host)) {
+            if (detail <= 1) {
+                wkfSelCollapse(ctx, sel, caret_node, caret_off);
+                if (vis_line >= 0 && is_ce) {
+                    let host = wkfFindEditingHost(ctx, target);
+                    if (!wkfIsObj(host)) {
+                        JS_FreeValue(ctx, host);
+                        host = JS_DupValue(ctx, target);
+                    }
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, host, "_ceVisLine", jsInt(vis_line));
+                        * = JS_SetPropertyStr(ctx, host, "_ceLastNode", JS_DupValue(ctx, caret_node));
+                        * = JS_SetPropertyStr(ctx, host, "_ceLastOff", jsInt(caret_off));
+                    }
                     JS_FreeValue(ctx, host);
-                    host = JS_DupValue(ctx, target);
                 }
-                unsafe {
-                    * = JS_SetPropertyStr(ctx, host, "_ceVisLine", jsInt(vis_line));
-                    * = JS_SetPropertyStr(ctx, host, "_ceLastNode", JS_DupValue(ctx, caret_node));
-                    * = JS_SetPropertyStr(ctx, host, "_ceLastOff", jsInt(caret_off));
+            } else if (detail == 2 && wkfGetNodeType(ctx, caret_node) == 3) {
+                const td = wkfGetTextData(ctx, alloc, caret_node);
+                defer alloc.free(td);
+                const u16_len = wkfUtf8U16Len(td);
+                const co = @min(@as(u32, @intCast(if (caret_off < 0) 0 else caret_off)), u16_len);
+                let ws: u32 = co;
+                let we: u32 = co;
+                const b_cur = wkfU16OffsetToByteIdx(td, co);
+                if (b_cur < td.len) {
+                    const d0 = wkfDecodeUtf8At(td, b_cur);
+                    if (wkfIsDblClickWordChar(d0.cp)) {
+                        let b_r = b_cur;
+                        let u_r = co;
+                        while (b_r < td.len) {
+                            const dr = wkfDecodeUtf8At(td, b_r);
+                            if (dr.byte_len == 0 || !wkfIsDblClickWordChar(dr.cp)) break;
+                            b_r += dr.byte_len;
+                            u_r += dr.u16_len;
+                        }
+                        we = u_r;
+                        let b_scan: usize = 0;
+                        let u_scan: u32 = 0;
+                        let run_start: u32 = 0;
+                        let in_run = false;
+                        while (b_scan < b_cur) {
+                            const ds = wkfDecodeUtf8At(td, b_scan);
+                            if (ds.byte_len == 0) break;
+                            if (wkfIsDblClickWordChar(ds.cp)) {
+                                if (!in_run) {
+                                    run_start = u_scan;
+                                    in_run = true;
+                                }
+                            } else {
+                                in_run = false;
+                            }
+                            b_scan += ds.byte_len;
+                            u_scan += ds.u16_len;
+                        }
+                        if (in_run) ws = run_start;
+                    }
                 }
-                JS_FreeValue(ctx, host);
+                const rng = wkfCallMethod0(ctx, doc, "createRange");
+                defer JS_FreeValue(ctx, rng);
+                if (wkfIsObj(rng)) {
+                    const r1 = wkfCallMethod2(ctx, rng, "setStart", caret_node, jsInt(@as(i32, @intCast(ws))));
+                    JS_FreeValue(ctx, r1);
+                    const r2 = wkfCallMethod2(ctx, rng, "setEnd", caret_node, jsInt(@as(i32, @intCast(we))));
+                    JS_FreeValue(ctx, r2);
+                    const r3 = wkfCallMethod0(ctx, sel, "removeAllRanges");
+                    JS_FreeValue(ctx, r3);
+                    const r4 = wkfCallMethod1(ctx, sel, "addRange", rng);
+                    JS_FreeValue(ctx, r4);
+                    const r5 = wkfCallMethod1(ctx, global, "__capsurf_sel_set_directionless", sel);
+                    JS_FreeValue(ctx, r5);
+                }
+            } else if (detail >= 3) {
+                let blk = if (wkfGetNodeType(ctx, caret_node) == 1) JS_DupValue(ctx, caret_node) else wkfGetStrProp(ctx, caret_node, "parentNode");
+                let guard: usize = 0;
+                while (wkfIsObj(blk) && guard < 128) : (guard += 1) {
+                    if (wkfGetNodeType(ctx, blk) == 1) {
+                        const btag = wkfGetTagLower(ctx, alloc, blk);
+                        const is_blk = wkfCEIsBlockTag(btag);
+                        alloc.free(btag);
+                        if (is_blk) break;
+                    }
+                    const bp = wkfGetStrProp(ctx, blk, "parentNode");
+                    if (!wkfIsObj(bp) || wkfGetNodeType(ctx, bp) != 1) {
+                        JS_FreeValue(ctx, bp);
+                        break;
+                    }
+                    JS_FreeValue(ctx, blk);
+                    blk = bp;
+                }
+                defer JS_FreeValue(ctx, blk);
+                const rng = wkfCallMethod0(ctx, doc, "createRange");
+                defer JS_FreeValue(ctx, rng);
+                if (wkfIsObj(rng) && wkfIsObj(blk)) {
+                    const r1 = wkfCallMethod1(ctx, rng, "selectNodeContents", blk);
+                    JS_FreeValue(ctx, r1);
+                    const r2 = wkfCallMethod0(ctx, sel, "removeAllRanges");
+                    JS_FreeValue(ctx, r2);
+                    const r3 = wkfCallMethod1(ctx, sel, "addRange", rng);
+                    JS_FreeValue(ctx, r3);
+                    const r4 = wkfCallMethod1(ctx, global, "__capsurf_sel_set_directionless", sel);
+                    JS_FreeValue(ctx, r4);
+                }
             }
+            return jsBool(true);
         }
     }
     return jsUndefined();

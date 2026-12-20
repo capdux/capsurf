@@ -1315,3 +1315,9 @@
 - `src/js/impl/window_css_used_geom_impl.cp:509-585`：`ugGetViewportMetrics` 统一扣除根滚动条厚度，拿下 **`css/css-values/viewport-units-scrollbars-root-properties-001.html`（1/1 PASS！）**。
 - `src/js/impl/html_classes_batch2_impl.cp`：`canvas.{width,height}` 修复完毕，`reflection-embedded.html` 推进至 **`8,910 / 8,922`**（已补 `area.type` 1 行，下轮直冲 **`8,922 / 8,922`**！）。
 - 基线升至 **`11,157 / 11,801 = 94.5%`（`FAIL = 641`，`UPSTREAM_BUG = 3`，净增 `+56 PASS`！）**。
+
+## Phase 1981 (2026-12-20)
+- `src/js/impl/html_classes_batch2_impl.cp`（前序已入库）+ 合批验证：拿下 **`html/dom/reflection-embedded.html`（`8,922 / 8,922` 满分 PASS！）**，`usvstring-reflection.https.html` 推进至 **`15 / 19`**（`+2`）。
+- `src/js/impl/html_element_impl.cp`、`src/js/impl/window_tail_globals_impl.cp`、`src/js/impl/window_kbd_focus_impl.cp`、`src/cdp/input.cp`：补齐合成 `click` `PointerEvent`、`dragenter`/`dragleave`/`dragover`/`drop`/`dragend` + `DataTransfer` + `relatedTarget` + 闭影根命中与单/双/三击选区，拿下 **`uievents/interface/click-event.htm`（`1 / 1` PASS！）** 与 **`shadow-dom/dragleave-related-target.html`（`1 / 1` PASS！）**。
+- `src/js/impl/observer_impl.cp`、`src/js/impl/index_boot_impl.cp`、`src/js/impl/editing_modelcontext_impl.cp`：`parseAnimatedClipPathInset` 缩写回退、修复 `doc.firstChild/lastChild` 复活已脱离节点、`delMergeBlocks` 跨块合并与 `li`/`dt`/`dd` 解包。
+- 基线升至 **`11,160 / 11,801 = 94.6%`（`FAIL = 638`，`UPSTREAM_BUG = 3`，净增 `+59 PASS`！）**。

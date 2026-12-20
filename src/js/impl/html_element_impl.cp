@@ -3973,27 +3973,37 @@ fn heCheckIsContentEditable(ctx: *JSContext, el: JSValue): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
-    let mouse_ctor = jsUndefined();
+    let click_ctor = jsUndefined();
     const ne = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_nativeEvents") };
     if (isObjectOrFunction(ne)) {
-        mouse_ctor = unsafe { JS_GetPropertyStr(ctx, ne, "MouseEvent") };
+        click_ctor = unsafe { JS_GetPropertyStr(ctx, ne, "PointerEvent") };
+        if (!JS_IsFunction(ctx, click_ctor)) {
+            JS_FreeValue(ctx, click_ctor);
+            click_ctor = unsafe { JS_GetPropertyStr(ctx, ne, "MouseEvent") };
+        }
     }
     JS_FreeValue(ctx, ne);
-    if (!JS_IsFunction(ctx, mouse_ctor)) {
-        JS_FreeValue(ctx, mouse_ctor);
-        mouse_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MouseEvent") };
+    if (!JS_IsFunction(ctx, click_ctor)) {
+        JS_FreeValue(ctx, click_ctor);
+        click_ctor = unsafe { JS_GetPropertyStr(ctx, global, "PointerEvent") };
     }
-    defer JS_FreeValue(ctx, mouse_ctor);
+    if (!JS_IsFunction(ctx, click_ctor)) {
+        JS_FreeValue(ctx, click_ctor);
+        click_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MouseEvent") };
+    }
+    defer JS_FreeValue(ctx, click_ctor);
 
     const init_obj = JS_NewObject(ctx);
     unsafe {
         * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
         * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(true));
         * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(true));
+        * = JS_SetPropertyStr(ctx, init_obj, "pointerId", jsInt(-1));
+        * = JS_SetPropertyStr(ctx, init_obj, "pointerType", jsNewString(ctx, ""));
     }
     const type_s = jsNewString(ctx, "click");
     let ctor_args: [2]JSValue = [type_s, init_obj];
-    const evt = unsafe { JS_CallConstructor(ctx, mouse_ctor, 2, @ptrCast(&ctor_args)) };
+    const evt = unsafe { JS_CallConstructor(ctx, click_ctor, 2, @ptrCast(&ctor_args)) };
     JS_FreeValue(ctx, type_s);
     JS_FreeValue(ctx, init_obj);
     if (jsIsException(evt)) return evt;

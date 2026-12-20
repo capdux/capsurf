@@ -1179,9 +1179,61 @@ fn findKeyframeClipPathInsetInCss(css: []const u8, anim_name: []const u8, ref_w:
     return false;
 }
 
+fn isCssAnimKeyword(tok: []const u8): bool {
+    return eqIgnoreCase(tok, "none") ||
+        eqIgnoreCase(tok, "normal") ||
+        eqIgnoreCase(tok, "reverse") ||
+        eqIgnoreCase(tok, "alternate") ||
+        eqIgnoreCase(tok, "alternate-reverse") ||
+        eqIgnoreCase(tok, "forwards") ||
+        eqIgnoreCase(tok, "backwards") ||
+        eqIgnoreCase(tok, "both") ||
+        eqIgnoreCase(tok, "running") ||
+        eqIgnoreCase(tok, "paused") ||
+        eqIgnoreCase(tok, "infinite") ||
+        eqIgnoreCase(tok, "linear") ||
+        eqIgnoreCase(tok, "ease") ||
+        eqIgnoreCase(tok, "ease-in") ||
+        eqIgnoreCase(tok, "ease-out") ||
+        eqIgnoreCase(tok, "ease-in-out") ||
+        eqIgnoreCase(tok, "step-start") ||
+        eqIgnoreCase(tok, "step-end");
+}
+
+fn extractAnimNameFromShorthand(sh: []const u8): []const u8 {
+    let pos: usize = 0;
+    while (pos < sh.len) {
+        while (pos < sh.len && isAsciiSpace(sh[pos])) : (pos += 1) {}
+        if (pos >= sh.len || sh[pos] == ',') break;
+        const start = pos;
+        let depth: i32 = 0;
+        while (pos < sh.len) : (pos += 1) {
+            const c = sh[pos];
+            if (c == '(') {
+                depth += 1;
+            } else if (c == ')') {
+                if (depth > 0) depth -= 1;
+            } else if (depth == 0 && (isAsciiSpace(c) || c == ',')) {
+                break;
+            }
+        }
+        const tok = sh[start..pos];
+        if (tok.len == 0) continue;
+        const c0 = tok[0];
+        if (isAsciiDigit(c0) || c0 == '+' || c0 == '-' || c0 == '.') continue;
+        if (std.mem.indexOfScalar(u8, tok, '(') != null) continue;
+        if (isCssAnimKeyword(tok)) continue;
+        return tok;
+    }
+    return "";
+}
+
 fn parseAnimatedClipPathInset(ctx: *JSContext, cs: JSValue, doc_obj: JSValue, ref_w: f64, ref_h: f64, out: *[4]f64): bool {
     if (parseClipPathInset(ctx, cs, ref_w, ref_h, out)) return true;
     if (!isJsObject(doc_obj)) return false;
+
+    let anim_name_buf: [128]u8 = undefined;
+    let anim_name: []const u8 = "";
 
     let an_v = JS_GetPropertyStr(ctx, cs, "animationName");
     if (jsIsException(an_v) || jsIsUndefined(an_v)) {
@@ -1191,23 +1243,45 @@ fn parseAnimatedClipPathInset(ctx: *JSContext, cs: JSValue, doc_obj: JSValue, re
     }
     if (jsIsException(an_v)) {
         clearPendingException(ctx);
-        return false;
-    }
-    defer JS_FreeValue(ctx, an_v);
-    const an_opt = jsValToAllocString(ctx, an_v);
-    if (an_opt == null) return false;
-    const an_full = an_opt.?;
-    defer std.heap.c_allocator.free(an_full);
-
-    let first_end = an_full.len;
-    let ci: usize = 0;
-    while (ci < an_full.len) : (ci += 1) {
-        if (an_full[ci] == ',') {
-            first_end = ci;
-            break;
+    } else {
+        defer JS_FreeValue(ctx, an_v);
+        if (an_full := jsValToAllocString(ctx, an_v)) {
+            defer std.heap.c_allocator.free(an_full);
+            let first_end = an_full.len;
+            let ci: usize = 0;
+            while (ci < an_full.len) : (ci += 1) {
+                if (an_full[ci] == ',') {
+                    first_end = ci;
+                    break;
+                }
+            }
+            const trimmed = std.mem.trim(u8, an_full[0..first_end], " \t\n\r");
+            if (trimmed.len > 0 && !eqIgnoreCase(trimmed, "none")) {
+                const n = @min(trimmed.len, anim_name_buf.len);
+                @memcpy(anim_name_buf[0..n], trimmed[0..n]);
+                anim_name = anim_name_buf[0..n];
+            }
         }
     }
-    const anim_name = std.mem.trim(u8, an_full[0..first_end], " \t\n\r");
+
+    if (anim_name.len == 0) {
+        const sh_v = JS_GetPropertyStr(ctx, cs, "animation");
+        if (jsIsException(sh_v)) {
+            clearPendingException(ctx);
+        } else {
+            defer JS_FreeValue(ctx, sh_v);
+            if (sh_full := jsValToAllocString(ctx, sh_v)) {
+                defer std.heap.c_allocator.free(sh_full);
+                const found = extractAnimNameFromShorthand(sh_full);
+                if (found.len > 0) {
+                    const n = @min(found.len, anim_name_buf.len);
+                    @memcpy(anim_name_buf[0..n], found[0..n]);
+                    anim_name = anim_name_buf[0..n];
+                }
+            }
+        }
+    }
+
     if (anim_name.len == 0 || eqIgnoreCase(anim_name, "none")) return false;
 
     const get_fn = JS_GetPropertyStr(ctx, doc_obj, "getElementsByTagName");
