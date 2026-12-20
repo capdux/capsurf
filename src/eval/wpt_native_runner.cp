@@ -399,7 +399,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  var _completionCallbacks = [];\n" ++
     "  function _notifyResult(entry) {\n" ++
     "    if (_resultCallbacks.length === 0) return;\n" ++
-    "    var st = entry.status === 'PASS' ? 0 : (entry.status === 'TIMEOUT' ? 2 : (entry.status === 'NOTRUN' ? 3 : 1));\n" ++
+    "    var st = entry.status === 'PASS' ? 0 : (entry.status === 'TIMEOUT' ? 2 : (entry.status === 'NOTRUN' ? 3 : (entry.status === 'PRECONDITION_FAILED' ? 4 : 1)));\n" ++
     "    var obj = {\n" ++
     "      name: entry.name,\n" ++
     "      status: st,\n" ++
@@ -481,6 +481,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  AssertionError.prototype = Object.create(Error.prototype);\n" ++
     "  AssertionError.prototype.constructor = AssertionError;\n" ++
     "  AssertionError.prototype.name = 'AssertionError';\n" ++
+    "  function OptionalFeatureUnsupportedError(message) {\n" ++
+    "    AssertionError.call(this, message);\n" ++
+    "  }\n" ++
+    "  OptionalFeatureUnsupportedError.prototype = Object.create(AssertionError.prototype);\n" ++
+    "  OptionalFeatureUnsupportedError.prototype.constructor = OptionalFeatureUnsupportedError;\n" ++
+    "  OptionalFeatureUnsupportedError.prototype.name = 'OptionalFeatureUnsupportedError';\n" ++
     "  function _fail(msg) {\n" ++
     "    throw new AssertionError(msg);\n" ++
     "  }\n" ++
@@ -702,7 +708,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (t._done) return;\n" ++
     "          t._failed = true;\n" ++
     "          t._done = true;\n" ++
-    "          entry.status = 'FAIL';\n" ++
+    "          entry.status = (e instanceof OptionalFeatureUnsupportedError) ? 'PRECONDITION_FAILED' : 'FAIL';\n" ++
     "          entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
     "          runCleanups();\n" ++
     "          _notifyResult(entry);\n" ++
@@ -948,7 +954,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    try {\n" ++
     "      fn.call(t, t);\n" ++
     "    } catch (e) {\n" ++
-    "      status = 'FAIL';\n" ++
+    "      status = (e instanceof OptionalFeatureUnsupportedError) ? 'PRECONDITION_FAILED' : 'FAIL';\n" ++
     "      message = (e && e.message) ? String(e.message) : String(e);\n" ++
     "    } finally {\n" ++
     "      for (var i = 0; i < cleanups.length; i++) {\n" ++
@@ -987,7 +993,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      if (_settled) return;\n" ++
     "      _settled = true;\n" ++
     "      pToken._done = true;\n" ++
-    "      entry.status = 'FAIL';\n" ++
+    "      entry.status = (e instanceof OptionalFeatureUnsupportedError) ? 'PRECONDITION_FAILED' : 'FAIL';\n" ++
     "      entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
     "      runCleanups();\n" ++
     "      _notifyResult(entry);\n" ++
@@ -1300,6 +1306,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.add_completion_callback = add_completion_callback;\n" ++
     "  root.setup = setup;\n" ++
     "  root.AssertionError = AssertionError;\n" ++
+    "  root.OptionalFeatureUnsupportedError = OptionalFeatureUnsupportedError;\n" ++
     "  root.promise_setup = promise_setup;\n" ++
     "  root.__capsurfAllowUncaughtException = function() { return Boolean(_setupProps && _setupProps.allow_uncaught_exception); };\n" ++
     "  if (typeof root.GLOBAL === 'undefined') {\n" ++
