@@ -3137,6 +3137,10 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         JS_FreeValue(ctx, gt);
     }
 
+    if (is_oopif && std.mem.eql(u8, orig_s, "null") && std.mem.eql(u8, proto_s, "blob:")) {
+        is_oopif = false;
+    }
+
     let ua_v = jsNewString(ctx, "");
     const nav = unsafe { JS_GetPropertyStr(ctx, global, "navigator") };
     if (whpIsObj(nav)) {

@@ -545,6 +545,8 @@ fn it_codepointAdvance(code: u32, style: *const ParleyTextStyle): f32 {
         adv = font_size;
     } else if (wf_r > 0.0) {
         adv = font_size * wf_r;
+    } else if (!style.is_monospace && code == ' ') {
+        adv = font_size * 0.25;
     } else {
         adv = parley.fallbackAdvanceForCodepoint(code, font_size, style.is_monospace);
     }
