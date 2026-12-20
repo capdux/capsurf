@@ -6398,7 +6398,11 @@ fn drawBidiParagraphLine(
         if (it.is_ahem) {
             const ahem_adv = it.font_size;
             if (it.visible && it.color.a > 0 && cp > 32) {
-                canvas.fillRectClipped(cursor_x, draw_y, ahem_adv, ahem_adv, it.color, clip);
+                const rx = @round(cursor_x);
+                const rw = @round(cursor_x + ahem_adv) - rx;
+                const ry = @round(draw_y);
+                const rh = @round(draw_y + ahem_adv) - ry;
+                canvas.fillRectClipped(rx, ry, rw, rh, it.color, clip);
             }
             cursor_x += ahem_adv;
             continue;

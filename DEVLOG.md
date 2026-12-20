@@ -1045,3 +1045,4 @@
   - Phase 1966 (`window_kbd_focus_impl.cp` + `cascade.cp`)：跨域 `MessageEvent.source` 若在 `contentWindow.Proxy` 全局拦 `document` 会破坏 iframe 初始化；改为仅在 `wkfDeliverMsgFn` 跨域时包装且对方法 `.bind(target)`（修复 `ChildWindowPostMessage.htm` 中 `e.source.postMessage` 被静默吞错），一举拿下 `event.source.xorigin.sub.htm` 并使 `/webmessaging/` 达成 `46/46 = 100%`。`cascade.cp:6642` `.Td, .Th => padding: 1px` 使 `border-collapse-offset-002.xht` `664→200px`。
   - Phase 1967 (`taffy_driver.cp:20382-20389`)：`td_resolveSubgridTracks` 与 `td_applyGridBaselineAlignment` 间补齐中间 `computeLayoutWithMeasure`，一击拿下 `subgrid/baseline-001.html`（`1084→0px`）。
   - Phase 1968 (`taffy_driver.cp`)：`td_isVertRtlTid` 对称化 `flip_c_px`/`flip_r_px`/`flip_r`（`orthogonal-writing-mode-001` `16339→13495px`，0 回归）。
+  - Phase 1969 (`painter.cp:6398-6408`)：`gdb` 像素 dump 发现 RTL bidi Ahem 路径未做 `@round` 导致 `48→49px` / `32→33px`；5 行修复双杀 `grid-self-baseline-005` 与 `vertical-rl-006`（均 `160→0px`）。

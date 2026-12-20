@@ -1239,3 +1239,7 @@
 
 ## Phase 1968 (2026-12-20)
 - `src/layout/taffy_driver.cp`：新增 `td_isVertRtlTid` 并将 `td_prepareSubgridProxies` 的 `flip_c_px`/`flip_r_px`（改为对比 `target_parent_tid`）与 `td_applySubgridTracks` 的 `flip_r` 对称化；`orthogonal-writing-mode-001.html` 下降 **`16,339px → 13,495px`（-17.4%）**，`003/004.html` 与 `baseline-001.html` 全部 0 回归。
+
+## Phase 1969 (2026-12-20)
+- `src/render/painter.cp:6398-6408`：RTL bidi 视觉重排路径的 Ahem 字形绘制对齐 `drawAhemTextClipped` 使用 `@round`（消除 `fillRectClipped` 内部 `floor/ceil` 造成的顶部多画 1px 误差），双双拿下 `css/css-grid/alignment/self-baseline/grid-self-baseline-005.html`（**`160px → 0px` PASS**）与 `grid-self-baseline-vertical-rl-006.html`（**`160px → 0px` PASS**）。
+- 基线升至 **`11,139 / 11,801 = 94.4%`（`FAIL = 662`，净增 `+38 PASS`）**。
