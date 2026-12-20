@@ -981,3 +981,7 @@
   - `src/js/impl/selection_impl.cp`：`qjs_sel_get_range_at` 放行已合法折叠的跨 shadow range。
 - **验证**：13/14 通过（`border-conflict-element-001a~e.xht`、`border-collapse-empty-row.html` 与 6/6 核心冒烟全绿，1.73s），0 回归；`stats.db` 达 **`11,101 / 11,801 = 94.1%`（`FAIL = 700`，Subtests PASS `1,652,957`）**。
 - **收尾状态**：已取消 3 小时定时任务 `task-19509`，完成 `SESSION.md`/`SESSION_H.md` 审计补录、`GEMINI.md` 规则固化及交接文档 `PROGRESS.md` 创建。
+
+## Phase 1923 (2026-12-20)
+- **击穿 `FAIL < 700`**：修复 `qjs_range_compare_point`（collapsed + shadow-including root 返回 `-1`，并使用 `defer JS_FreeValue` 防泄漏）与 `test_driver` `pointerMove`/`pointerDown` 默认目标回退。
+- **调试效率记录**：Debug 模式下 QuickJS `testharness` 单用例耗时约 13–15s（CSS reftest 仅 ~100ms），探测 JS 用例需设 `timeout 30–60`；且 `bin_wpt_dbg` 多线程（`WPT_THREADS=3`）跑 `selection/` 触发段错误，须保持 `WPT_THREADS=1`。

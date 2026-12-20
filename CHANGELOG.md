@@ -1135,3 +1135,8 @@
   - Added `pt_tryCollapsedBorderCandidate` and updated `applyCollapsedBorderPaintToCell` to resolve collapsed border width/priority/color across `cell(5) > row(4) > row_group(3) > col(2) > col_group(1) > table(0)` (`border-collapse-visibility-collapse-002.tentative.html` **1/1 PASS**).
 - `src/js/impl/selection_impl.cp`:
   - Allowed `qjs_sel_get_range_at` to return already-collapsed cross-shadow ranges instead of throwing `IndexSizeError` (advances `selection/shadow-dom/tentative/Range-isPointInRange.html` past `getRangeAt` to `comparePoint`).
+
+## Phase 1923 (2026-12-20)
+- `src/js/impl/range_impl.cp`：`qjs_range_compare_point` 支持 collapsed range 跨 shadow tree 同一 shadow-including root 返回 `-1`（保留 non-collapsed 与独立文档抛 `WrongDocumentError`），拿下 `selection/shadow-dom/tentative/Range-isPointInRange.html`（2/2 PASS）。
+- `src/eval/wpt_native_runner.cp`：`__capsurf_test_driver_action_sequence` 修复 `pointerMove` 无 `origin` 默认回退为 `curTarget || doc.body, 0`，`pointerDown` 无 `ptrOrigin` 时沿 shadowRoot 穿透命中 `selOrigin`，拿下 `selection/anonymous/details-ancestor.html`（1/1 PASS）。
+- 基线：`test/stats.db` **`11,103 / 11,801 = 94.1%`（`FAIL = 698`）**，正式击穿 `FAIL < 700`！

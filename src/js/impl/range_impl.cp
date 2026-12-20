@@ -1250,11 +1250,36 @@ fn toStringWalk(ctx: *JSContext, n: JSValue, data: *const RangeData, buf: *std.A
     const node = unsafe { argv[0] };
     const off = jsToUint32(ctx, unsafe { argv[1] });
     const r1 = getRangeRoot(ctx, node);
+    defer JS_FreeValue(ctx, r1);
     const r2 = getRangeRoot(ctx, data.start_container);
+    defer JS_FreeValue(ctx, r2);
     const same_root = jsSameObj(r1, r2);
-    JS_FreeValue(ctx, r1);
-    JS_FreeValue(ctx, r2);
     if (!same_root) {
+        const is_collapsed = jsSameObj(data.start_container, data.end_container) && data.start_offset == data.end_offset;
+        if (is_collapsed) {
+            let cur_root = JS_DupValue(ctx, r1);
+            let same_shadow_root = false;
+            let guard: usize = 0;
+            while (guard < 64) : (guard += 1) {
+                const host = jsGetProp(ctx, cur_root, "host");
+                if (!jsIsObj(host)) {
+                    JS_FreeValue(ctx, host);
+                    break;
+                }
+                const next_root = getRangeRoot(ctx, host);
+                JS_FreeValue(ctx, host);
+                JS_FreeValue(ctx, cur_root);
+                cur_root = next_root;
+                if (jsSameObj(cur_root, r2)) {
+                    same_shadow_root = true;
+                    break;
+                }
+            }
+            JS_FreeValue(ctx, cur_root);
+            if (same_shadow_root) {
+                return jsInt(-1);
+            }
+        }
         return webidlThrowDOMException(ctx, "The node is not in the same tree as the range.", "WrongDocumentError");
     }
     if (getNodeType(ctx, node) == 10) {

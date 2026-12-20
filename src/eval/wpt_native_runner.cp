@@ -2137,8 +2137,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            } else if (ptrDown && ptrDownBtn === 0 && typeof root.getSelection === 'function') {\n" ++
     "              var sel = root.getSelection();\n" ++
     "              if (sel && doc && doc.body) {\n" ++
-    "                var focusTarget = doc.body;\n" ++
-    "                var focusOff = doc.body.childNodes ? doc.body.childNodes.length : 0;\n" ++
+    "                var focusTarget = curTarget || doc.body;\n" ++
+    "                var focusOff = 0;\n" ++
     "                if (act.origin && typeof act.origin === 'object') {\n" ++
     "                  focusTarget = act.origin.firstChild || act.origin;\n" ++
     "                  focusOff = 0;\n" ++
@@ -2188,10 +2188,23 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                }\n" ++
     "              }\n" ++
     "            }\n" ++
-    "            if (!mdPrev && ptrOrigin && typeof root.getSelection === 'function') {\n" ++
+    "            var selOrigin = ptrOrigin;\n" ++
+    "            if (!selOrigin && downTarget) {\n" ++
+    "              selOrigin = downTarget;\n" ++
+    "              var _srGuard = 0;\n" ++
+    "              while (selOrigin && _srGuard++ < 16) {\n" ++
+    "                var _sr = selOrigin._shadowRoot || selOrigin.shadowRoot;\n" ++
+    "                if (!_sr || typeof _sr.elementFromPoint !== 'function') break;\n" ++
+    "                var _srHit = null;\n" ++
+    "                try { _srHit = _sr.elementFromPoint(curX, curY); } catch (_eSrHit) {}\n" ++
+    "                if (!_srHit || _srHit === selOrigin) break;\n" ++
+    "                selOrigin = _srHit;\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "            if (!mdPrev && selOrigin && typeof root.getSelection === 'function') {\n" ++
     "              var sel2 = root.getSelection();\n" ++
-    "              var targetNode = ptrOrigin.firstChild || ptrOrigin;\n" ++
-    "              if (sel2 && kMod.shiftKey && btnD !== 2 && !_isLinkAncestor(downTarget || ptrOrigin) && sel2.rangeCount > 0 && typeof sel2.extend === 'function') {\n" ++
+    "              var targetNode = selOrigin.firstChild || selOrigin;\n" ++
+    "              if (sel2 && kMod.shiftKey && btnD !== 2 && !_isLinkAncestor(downTarget || selOrigin) && sel2.rangeCount > 0 && typeof sel2.extend === 'function') {\n" ++
     "                try { sel2.extend(targetNode, 0); } catch (_e2) {}\n" ++
     "              } else if (sel2 && typeof sel2.collapse === 'function') {\n" ++
     "                try { sel2.collapse(targetNode, 0); } catch (_e2) {}\n" ++
