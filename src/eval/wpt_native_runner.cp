@@ -2053,6 +2053,55 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        var al = null;\n" ++
     "        try { al = element.getAttribute && element.getAttribute('aria-label'); } catch (_eAl) { al = null; }\n" ++
     "        if (al && typeof al === 'string' && al.trim()) return Promise.resolve(al.trim());\n" ++
+    "        var elTag = String(element.localName || element.tagName || '').toLowerCase();\n" ++
+    "        var _isLabelable = (elTag === 'button' || elTag === 'input' || elTag === 'meter' || elTag === 'output' || elTag === 'progress' || elTag === 'select' || elTag === 'textarea');\n" ++
+    "        if (_isLabelable) {\n" ++
+    "          var elId = null;\n" ++
+    "          try { elId = element.getAttribute && element.getAttribute('id'); } catch (_eId) { elId = null; }\n" ++
+    "          var rnL = (typeof element.getRootNode === 'function') ? element.getRootNode() : element.ownerDocument;\n" ++
+    "          if (elId && rnL && typeof rnL.querySelectorAll === 'function') {\n" ++
+    "            var _lbls = rnL.querySelectorAll('label');\n" ++
+    "            for (var li = 0; li < _lbls.length; li++) {\n" ++
+    "              var _lf = (_lbls[li] && typeof _lbls[li].getAttribute === 'function') ? _lbls[li].getAttribute('for') : null;\n" ++
+    "              if (_lf === elId) {\n" ++
+    "                var _lt = _getElText(_lbls[li]);\n" ++
+    "                if (_lt) parts.push(_lt);\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "            if (parts.length > 0) return Promise.resolve(parts.join(' '));\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        var _isSvg = (element.namespaceURI === 'http://www.w3.org/2000/svg' || elTag === 'svg' || elTag === 'g' || elTag === 'rect' || elTag === 'circle' || elTag === 'ellipse' || elTag === 'line' || elTag === 'polyline' || elTag === 'polygon' || elTag === 'path' || elTag === 'text' || elTag === 'use' || elTag === 'symbol');\n" ++
+    "        if (_isSvg && element.childNodes) {\n" ++
+    "          for (var ci = 0; ci < element.childNodes.length; ci++) {\n" ++
+    "            var _ch = element.childNodes[ci];\n" ++
+    "            if (_ch && _ch.nodeType === 1 && String(_ch.localName || _ch.tagName || '').toLowerCase() === 'title') {\n" ++
+    "              var _tt = String(_ch.textContent || '').replace(/\\s+/g, ' ').trim();\n" ++
+    "              if (_tt) return Promise.resolve(_tt);\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        var _nfcRole = '';\n" ++
+    "        var _rAttrL = null;\n" ++
+    "        try { _rAttrL = element.getAttribute && element.getAttribute('role'); } catch (_eRL) { _rAttrL = null; }\n" ++
+    "        if (_rAttrL && typeof _rAttrL === 'string') {\n" ++
+    "          var _rToksL = _rAttrL.trim().toLowerCase().split(/\\s+/);\n" ++
+    "          if (_rToksL.length > 0 && _rToksL[0]) _nfcRole = _rToksL[0];\n" ++
+    "        }\n" ++
+    "        if (!_nfcRole) {\n" ++
+    "          if (elTag === 'button' || elTag === 'summary') _nfcRole = 'button';\n" ++
+    "          else if (elTag === 'a' || elTag === 'area') _nfcRole = (typeof element.hasAttribute === 'function' && element.hasAttribute('href')) ? 'link' : '';\n" ++
+    "          else if (elTag === 'h1' || elTag === 'h2' || elTag === 'h3' || elTag === 'h4' || elTag === 'h5' || elTag === 'h6') _nfcRole = 'heading';\n" ++
+    "          else if (elTag === 'th') _nfcRole = 'columnheader';\n" ++
+    "          else if (elTag === 'td') _nfcRole = 'cell';\n" ++
+    "          else if (elTag === 'option') _nfcRole = 'option';\n" ++
+    "          else if (elTag === 'tr') _nfcRole = 'row';\n" ++
+    "        }\n" ++
+    "        var _nfcMap = { button: 1, checkbox: 1, cell: 1, columnheader: 1, gridcell: 1, heading: 1, link: 1, menuitem: 1, menuitemcheckbox: 1, menuitemradio: 1, option: 1, radio: 1, row: 1, rowheader: 1, switch: 1, tab: 1, tooltip: 1, treeitem: 1 };\n" ++
+    "        if (_nfcRole && _nfcMap[_nfcRole]) {\n" ++
+    "          var _ct = _getElText(element);\n" ++
+    "          if (_ct) return Promise.resolve(_ct);\n" ++
+    "        }\n" ++
     "        return Promise.resolve('');\n" ++
     "      } catch (_eCl) {\n" ++
     "        return Promise.resolve('');\n" ++
