@@ -3600,7 +3600,7 @@ fn hasScopePseudo(s: []const u8): bool {
     if (std.mem.eql(u8, t, "li")) return jsNewString(ctx, "HTMLLIElement");
     if (std.mem.eql(u8, t, "br")) return jsNewString(ctx, "HTMLBRElement");
     if (std.mem.eql(u8, t, "hr")) return jsNewString(ctx, "HTMLHRElement");
-    if (std.mem.eql(u8, t, "pre")) return jsNewString(ctx, "HTMLPreElement");
+    if (std.mem.eql(u8, t, "pre") || std.mem.eql(u8, t, "listing") || std.mem.eql(u8, t, "xmp")) return jsNewString(ctx, "HTMLPreElement");
     if (std.mem.eql(u8, t, "data")) return jsNewString(ctx, "HTMLDataElement");
     if (std.mem.eql(u8, t, "del") || std.mem.eql(u8, t, "ins")) return jsNewString(ctx, "HTMLModElement");
     if (std.mem.eql(u8, t, "dir")) return jsNewString(ctx, "HTMLDirectoryElement");

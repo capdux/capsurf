@@ -7432,6 +7432,9 @@ fn pt_isSingleRowPreAnonTablePart(
         }
         ch = cn.next_sibling;
     }
+    if (row_container == cur && st.display.isTableCell() && !st.hasFontFamily("monospace")) {
+        return true;
+    }
     return false;
 }
 
@@ -7572,6 +7575,8 @@ fn advanceInlineScaledXImpl(
                         prev_ends_ws.* = false;
                         have_item.* = true;
                     }
+                } else if (cst.display.isTableColumn()
+                    || (cst.display.isTableCaption() && doc.nodes.items[@as(usize, cid)].first_child == NULL_NODE)) {
                 } else {
                     have_item.* = false;
                     prev_ends_ws.* = false;

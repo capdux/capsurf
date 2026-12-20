@@ -2392,7 +2392,7 @@ fn ibLookupHtmlCtor(tag: []const u8): [*:0]const u8 {
     if (std.mem.eql(u8, tag, "ol")) return "HTMLOListElement";
     if (std.mem.eql(u8, tag, "dl")) return "HTMLDListElement";
     if (std.mem.eql(u8, tag, "li")) return "HTMLLIElement";
-    if (std.mem.eql(u8, tag, "pre")) return "HTMLPreElement";
+    if (std.mem.eql(u8, tag, "pre") || std.mem.eql(u8, tag, "listing") || std.mem.eql(u8, tag, "xmp")) return "HTMLPreElement";
     if (std.mem.eql(u8, tag, "br")) return "HTMLBRElement";
     if (std.mem.eql(u8, tag, "hr")) return "HTMLHRElement";
     if (std.mem.eql(u8, tag, "body")) return "HTMLBodyElement";
@@ -2436,8 +2436,71 @@ fn ibLookupHtmlCtor(tag: []const u8): [*:0]const u8 {
         if (std.mem.eql(u8, tag, plain_html_tags[i])) return "HTMLElement";
     }
     if (std.mem.eql(u8, tag, "wbr")) return "HTMLElement";
-    if (ibIndexOfByte(tag, '-') != null) return "HTMLElement";
+    if (ibIsValidCustomElementName(tag)) return "HTMLElement";
     return "HTMLUnknownElement";
+}
+
+fn ibIsPCENChar(cp: u32): bool {
+    if (cp == 0x2d || cp == 0x2e || cp == 0x5f || cp == 0xb7) return true;
+    if (cp >= 0x30 && cp <= 0x39) return true;
+    if (cp >= 0x61 && cp <= 0x7a) return true;
+    if (cp >= 0xc0 && cp <= 0xd6) return true;
+    if (cp >= 0xd8 && cp <= 0xf6) return true;
+    if (cp >= 0xf8 && cp <= 0x37d) return true;
+    if (cp >= 0x37f && cp <= 0x1fff) return true;
+    if (cp == 0x200c || cp == 0x200d) return true;
+    if (cp == 0x203f || cp == 0x2040) return true;
+    if (cp >= 0x2070 && cp <= 0x218f) return true;
+    if (cp >= 0x2c00 && cp <= 0x2fef) return true;
+    if (cp >= 0x3001 && cp <= 0xd7ff) return true;
+    if (cp >= 0xf900 && cp <= 0xfdcf) return true;
+    if (cp >= 0xfdf0 && cp <= 0xfffd) return true;
+    if (cp >= 0x10000 && cp <= 0xeffff) return true;
+    return false;
+}
+
+fn ibIsReservedCustomElementName(name: []const u8): bool {
+    if (std.mem.eql(u8, name, "annotation-xml")) return true;
+    if (std.mem.eql(u8, name, "color-profile")) return true;
+    if (std.mem.eql(u8, name, "font-face")) return true;
+    if (std.mem.eql(u8, name, "font-face-src")) return true;
+    if (std.mem.eql(u8, name, "font-face-uri")) return true;
+    if (std.mem.eql(u8, name, "font-face-format")) return true;
+    if (std.mem.eql(u8, name, "font-face-name")) return true;
+    if (std.mem.eql(u8, name, "missing-glyph")) return true;
+    return false;
+}
+
+fn ibIsValidCustomElementName(name: []const u8): bool {
+    if (name.len == 0) return false;
+    const first = name[0];
+    if (first < 'a' || first > 'z') return false;
+    if (ibIndexOfByte(name, '-') == null) return false;
+    if (ibIsReservedCustomElementName(name)) return false;
+    let i: usize = 1;
+    while (i < name.len) {
+        const b0 = name[i];
+        let cp: u32 = 0;
+        let step: usize = 1;
+        if (b0 < 0x80) {
+            cp = @as(u32, b0);
+            step = 1;
+        } else if ((b0 & 0xe0) == 0xc0 && i + 1 < name.len) {
+            cp = ((@as(u32, b0 & 0x1f)) << 6) | @as(u32, name[i + 1] & 0x3f);
+            step = 2;
+        } else if ((b0 & 0xf0) == 0xe0 && i + 2 < name.len) {
+            cp = ((@as(u32, b0 & 0x0f)) << 12) | ((@as(u32, name[i + 1] & 0x3f)) << 6) | @as(u32, name[i + 2] & 0x3f);
+            step = 3;
+        } else if ((b0 & 0xf8) == 0xf0 && i + 3 < name.len) {
+            cp = ((@as(u32, b0 & 0x07)) << 18) | ((@as(u32, name[i + 1] & 0x3f)) << 12) | ((@as(u32, name[i + 2] & 0x3f)) << 6) | @as(u32, name[i + 3] & 0x3f);
+            step = 4;
+        } else {
+            return false;
+        }
+        if (!ibIsPCENChar(cp)) return false;
+        i += step;
+    }
+    return true;
 }
 
 @c fn qjs_ib_nid_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {

@@ -2630,6 +2630,7 @@ pub fn registerCustomElementAndDialogClasses(ctx: *JSContext, rt: *JSRuntime, gl
     webidlDefineMethod(ctx, dlg_proto, "close", qjs_dialog_close, 1);
     webidlDefineMethod(ctx, dlg_proto, "requestClose", qjs_dialog_request_close, 1);
 
+    webidlDefineToStringTag(ctx, dlg_proto, "HTMLDialogElement");
     JS_SetClassProto(ctx, g_html_dialog_element_class_id, JS_DupValue(ctx, dlg_proto));
     const dlg_ctor = unsafe { JS_NewCFunction2(ctx, qjs_html_dialog_element_ctor, "HTMLDialogElement", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, dlg_ctor, dlg_proto);
