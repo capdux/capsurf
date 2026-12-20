@@ -569,6 +569,79 @@ fn hlSchedulePopState(ctx: *JSContext, global: JSValue, state_val: JSValue, old_
     hlDispatchPopStateNow(ctx, global, state_val, old_url, new_url);
 }
 
+fn hlHexDigit(c: u8): u8? {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return null;
+}
+
+fn hlPercentDecode(alloc: std.mem.Allocator, input: []const u8): []u8 {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < input.len) {
+        if (input[i] == '%' && i + 2 < input.len) {
+            if (hi := hlHexDigit(input[i + 1])) {
+                if (lo := hlHexDigit(input[i + 2])) {
+                    out.append(alloc, (hi << 4) | lo) catch {};
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, input[i]) catch {};
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch alloc.dupe(u8, input) catch {
+        let empty: [0]u8 = [];
+        return empty[0..0];
+    };
+}
+
+@c fn qjs_hl_async_jsurl_cb(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, unsafe { func_data[0] }, 0);
+    if (cstr == null) return jsUndefined();
+    defer JS_FreeCString(ctx, cstr);
+    const ev_res = JS_Eval(ctx, cstr, len, "<javascript-url>", 0);
+    * = hlClearException(ctx, ev_res);
+    if (!jsIsException(ev_res)) JS_FreeValue(ctx, ev_res);
+    return jsUndefined();
+}
+
+fn hlScheduleJsUrl(ctx: *JSContext, global: JSValue, code: []const u8) {
+    const st_fn = hlGetPropStr(ctx, global, "setTimeout");
+    defer JS_FreeValue(ctx, st_fn);
+    if (JS_IsFunction(ctx, st_fn)) {
+        let fdata: [1]JSValue = [jsNewString(ctx, code)];
+        const cb = unsafe { JS_NewCFunctionData2(ctx, qjs_hl_async_jsurl_cb, "jsUrlTask", 0, 0, 1, @ptrCast(&fdata[0])) };
+        JS_FreeValue(ctx, fdata[0]);
+        let st_args: [2]JSValue = [cb, jsInt(0)];
+        const res = hlClearException(ctx, JS_Call(ctx, st_fn, global, 2, unsafe { @ptrCast(&st_args[0]) }));
+        JS_FreeValue(ctx, res);
+        JS_FreeValue(ctx, cb);
+        return;
+    }
+    const alloc = std.heap.c_allocator;
+    let code_z = alloc.allocSentinel(u8, code.len, 0) catch return;
+    defer alloc.free(code_z);
+    if (code.len > 0) @memcpy(code_z[0..code.len], code);
+    const ev_res = JS_Eval(ctx, code_z.ptr, code.len, "<javascript-url>", 0);
+    * = hlClearException(ctx, ev_res);
+    if (!jsIsException(ev_res)) JS_FreeValue(ctx, ev_res);
+}
+
 fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSValue, is_replace: bool): JSValue {
     const alloc = std.heap.c_allocator;
     const global = JS_GetGlobalObject(ctx);
@@ -596,33 +669,13 @@ fn hlHandleLocationNavigate(ctx: *JSContext, nav: *NavState, target_input: JSVal
     const target_url = target_url_buf.items;
 
     if (hlAsciiStartsWithIgnoreCase(target_url, "javascript:")) {
-        const code = target_url[11..];
-        let code_z = alloc.allocSentinel(u8, code.len, 0) catch return jsUndefined();
-        defer alloc.free(code_z);
-        if (code.len > 0) @memcpy(code_z[0..code.len], code);
-        const ev_res = JS_Eval(ctx, code_z.ptr, code.len, "<javascript-url>", 0);
-        if (jsIsException(ev_res)) {
-            * = hlClearException(ctx, ev_res);
-            const dec_fn = hlGetPropStr(ctx, global, "decodeURIComponent");
-            defer JS_FreeValue(ctx, dec_fn);
-            if (JS_IsFunction(ctx, dec_fn)) {
-                let arg = jsNewString(ctx, code);
-                defer JS_FreeValue(ctx, arg);
-                const dec_val = hlClearException(ctx, JS_Call(ctx, dec_fn, global, 1, unsafe { @ptrCast(&arg) }));
-                defer JS_FreeValue(ctx, dec_val);
-                if (!jsIsException(dec_val)) {
-                    let dlen: usize = 0;
-                    if (dcstr := JS_ToCStringLen2(ctx, &dlen, dec_val, 0)) {
-                        defer JS_FreeCString(ctx, dcstr);
-                        const ev2 = JS_Eval(ctx, dcstr, dlen, "<javascript-url>", 0);
-                        * = hlClearException(ctx, ev2);
-                        if (!jsIsException(ev2)) JS_FreeValue(ctx, ev2);
-                    }
-                }
-            }
-        } else {
-            JS_FreeValue(ctx, ev_res);
+        let raw_code = target_url[11..];
+        if (hash_idx := std.mem.indexOfScalar(u8, raw_code, '#')) {
+            raw_code = raw_code[0..hash_idx];
         }
+        const decoded = hlPercentDecode(alloc, raw_code);
+        defer alloc.free(decoded);
+        hlScheduleJsUrl(ctx, global, decoded);
         return jsUndefined();
     }
 

@@ -1338,3 +1338,8 @@
 
 ## Phase 1985 (2026-12-20)
 - `src/js/impl/element_ext_impl.cp`、`src/js/impl/index_boot_impl.cp`、`src/js/impl/node_core_impl.cp`：缓存 10 个 `JSAtom` 字段（`JS_FreeAtomRT` 释放）、缓存 `WeakSet.prototype.{has,add}` 并首行快路径跳过已升级元素、将 `upgradeElement` 查找提出 `ensureChildren` 循环；`editing/run/insert-list-items-in-table-cell.html` 在 **Debug** 模式下降至 **`2,509ms`**（优于此前 `ReleaseFast` 的 `6,329ms`，同口径提速约 **10×**，`79 / 112` 零回归）。
+
+## Phase 1986 (2026-12-20)
+- `src/js/impl/history_location_impl.cp`：`javascript:` URL 无条件剥离 `#fragment` + 前置 percent-decode + `setTimeout(cb, 0)` 异步调度，拿下 **`url/javascript-urls.window.html`（`6 / 6` PASS，292ms！）**，**新达成 100.0% 目录 `/url/`（`34 / 34`）！**
+- `src/css/cascade.cp`：`StyleSheet.normalizeMediaPreludeBuf` 将 MQ4 独立 `=` 比较符重写为 `:`，拿下 **`css/css-values/viewport-units-scrollbars-mq-001.html`（`1 / 1` PASS，437ms！）**。
+- 基线升至 **`11,164 / 11,801 = 94.6%`（`FAIL = 634`，`UPSTREAM_BUG = 3`，净增 `+63 PASS`！）**。

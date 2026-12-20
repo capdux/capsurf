@@ -16700,6 +16700,7 @@ pub struct StyleSheet {
 
     static fn normalizeMediaPreludeBuf(cond: []const u8, vw: f64, vh: f64, out_buf: *[512]u8): []const u8 {
         let out_len: usize = 0;
+        let paren_depth: i32 = 0;
         let i: usize = 0;
         while (i < cond.len) {
             if (i + 5 <= cond.len && std.ascii.startsWithIgnoreCase(cond[i..], "calc(")) {
@@ -16745,8 +16746,20 @@ pub struct StyleSheet {
                     }
                 }
             }
+            const ch = cond[i];
+            if (ch == '(') {
+                paren_depth += 1;
+            } else if (ch == ')' && paren_depth > 0) {
+                paren_depth -= 1;
+            }
             if (out_len < out_buf.len) {
-                out_buf[out_len] = cond[i];
+                if (ch == '=' && paren_depth > 0) {
+                    const prev_is_cmp = (i > 0) && (cond[i - 1] == '<' || cond[i - 1] == '>' || cond[i - 1] == '!' || cond[i - 1] == '=');
+                    const next_is_eq = (i + 1 < cond.len) && (cond[i + 1] == '=');
+                    out_buf[out_len] = if (!prev_is_cmp && !next_is_eq) ':' else ch;
+                } else {
+                    out_buf[out_len] = ch;
+                }
                 out_len += 1;
             }
             i += 1;
