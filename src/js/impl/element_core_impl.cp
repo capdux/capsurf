@@ -1377,6 +1377,64 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
         }
         JS_FreeValue(ctx, item);
     }
+    if (ns_a := ns_str) {
+        let j: u32 = 0;
+        while (j < len) : (j += 1) {
+            const item = JS_GetPropertyUint32(ctx, attr_list, j);
+            if (item.tag == JS_TAG_OBJECT) {
+                const item_ns_v = JS_GetPropertyStr(ctx, item, "namespaceURI");
+                let is_null_ns = jsIsNull(item_ns_v) || jsIsUndefined(item_ns_v);
+                if (!is_null_ns) {
+                    if (s := jsValToAllocSlice(ctx, item_ns_v, alloc)) {
+                        if (s.len == 0) is_null_ns = true;
+                        alloc.free(s);
+                    }
+                }
+                JS_FreeValue(ctx, item_ns_v);
+                if (is_null_ns) {
+                    const name_v = JS_GetPropertyStr(ctx, item, "name");
+                    const name_s = jsValToAllocSlice(ctx, name_v, alloc);
+                    JS_FreeValue(ctx, name_v);
+                    if (ns_name := name_s) {
+                        defer alloc.free(ns_name);
+                        if (colon := std.mem.indexOfScalar(u8, ns_name, ':')) {
+                            const pfx_s = ns_name[0..colon];
+                            const suf_s = ns_name[colon + 1 ..];
+                            let loc_match = std.mem.eql(u8, suf_s, loc_raw);
+                            if (!loc_match) {
+                                const loc_v = JS_GetPropertyStr(ctx, item, "localName");
+                                if (il := jsValToAllocSlice(ctx, loc_v, alloc)) {
+                                    loc_match = std.mem.eql(u8, il, loc_raw);
+                                    alloc.free(il);
+                                }
+                                JS_FreeValue(ctx, loc_v);
+                            }
+                            if (loc_match && pfx_s.len > 0) {
+                                const pfx_js = jsNewString(ctx, pfx_s);
+                                const resolved_ns = lookupXmlnsAttrUpwards(ctx, this_val, pfx_js);
+                                JS_FreeValue(ctx, pfx_js);
+                                if (resolved_ns.tag == JS_TAG_STRING) {
+                                    let ns_matched = false;
+                                    if (res_s := jsValToAllocSlice(ctx, resolved_ns, alloc)) {
+                                        ns_matched = std.mem.eql(u8, res_s, ns_a);
+                                        alloc.free(res_s);
+                                    }
+                                    if (ns_matched) {
+                                        * = JS_SetPropertyStr(ctx, item, "namespaceURI", resolved_ns);
+                                        const val = JS_GetPropertyStr(ctx, item, "value");
+                                        JS_FreeValue(ctx, item);
+                                        return val;
+                                    }
+                                }
+                                JS_FreeValue(ctx, resolved_ns);
+                            }
+                        }
+                    }
+                }
+            }
+            JS_FreeValue(ctx, item);
+        }
+    }
     return jsNull();
 }
 

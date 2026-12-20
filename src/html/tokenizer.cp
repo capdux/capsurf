@@ -553,12 +553,43 @@ pub struct Tokenizer {
                     }
 
                     const start = _.pos;
+                    const is_script_state = _.state == State.ScriptData;
+                    let script_escaped = false;
+                    let script_double_escaped = false;
                     while (_.pos < _.input.len) {
                         if (_.is_xhtml && _.pos + 9 <= _.input.len && std.mem.eql(u8, _.input[_.pos.._.pos + 9], "<![CDATA[")) {
                             if (_.pos > start) {
                                 return Token { .Characters = _.input[start.._.pos] };
                             }
                             break;
+                        }
+                        if (is_script_state) {
+                            if (_.input[_.pos] == '<' && _.pos + 3 < _.input.len &&
+                                _.input[_.pos + 1] == '!' && _.input[_.pos + 2] == '-' && _.input[_.pos + 3] == '-') {
+                                script_escaped = true;
+                                _.pos += 4;
+                                continue;
+                            }
+                            if (_.input[_.pos] == '-' && _.pos + 2 < _.input.len &&
+                                _.input[_.pos + 1] == '-' && _.input[_.pos + 2] == '>') {
+                                script_escaped = false;
+                                script_double_escaped = false;
+                                _.pos += 3;
+                                continue;
+                            }
+                            if (script_escaped && !script_double_escaped &&
+                                _.input[_.pos] == '<' && _.pos + 7 <= _.input.len &&
+                                std.ascii.eqlIgnoreCase(_.input[_.pos + 1.._.pos + 7], "script")) {
+                                const after = _.pos + 7;
+                                if (after >= _.input.len ||
+                                    Tokenizer.isAsciiSpace(_.input[after]) ||
+                                    _.input[after] == '/' ||
+                                    _.input[after] == '>') {
+                                    script_double_escaped = true;
+                                    _.pos = after;
+                                    continue;
+                                }
+                            }
                         }
                         if (_.input[_.pos] == '<' && _.pos + 1 < _.input.len && _.input[_.pos + 1] == '/') {
                             const tag_start = _.pos + 2;
@@ -570,6 +601,11 @@ pub struct Tokenizer {
                                 _.input[tag_end] == '/' ||
                                 _.input[tag_end] == '>';
                             if (boundary_ok && std.ascii.eqlIgnoreCase(closing_name, _.last_start_name)) {
+                                if (is_script_state && script_double_escaped && std.ascii.eqlIgnoreCase(closing_name, "script")) {
+                                    script_double_escaped = false;
+                                    _.pos = tag_end;
+                                    continue;
+                                }
                                 // Found matching end tag! Emit text prior to '</'
                                 if (_.pos > start) {
                                     const text = _.input[start.._.pos];

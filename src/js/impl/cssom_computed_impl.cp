@@ -2171,6 +2171,72 @@ fn cmNormalizeHslOrHwbPercent(alloc: std.mem.Allocator, out: []const u8, prefix:
     return std.fmt.allocPrint(alloc, "{s}{s} {s} {s})", .{ prefix, toks[0], c1_str, c2_str }) catch out;
 }
 
+fn cmDesugarClampNoneInColor(alloc: std.mem.Allocator, col: []const u8): []const u8 {
+    if (cmIndexOfIgnoreCase(col, "clamp(") == null) return col;
+    if (cmIndexOfIgnoreCase(col, "none") == null) return col;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < col.len) {
+        const prev_ok = (i == 0) || (!cmIsAlpha(col[i - 1]) && !cmIsDigit(col[i - 1]) && col[i - 1] != '_' && col[i - 1] != '-');
+        if (prev_ok && i + 6 <= col.len && cmStartsWithIgnoreCase(col[i..], "clamp(")) {
+            let d: i32 = 1;
+            let j: usize = i + 6;
+            while (j < col.len && d > 0) : (j += 1) {
+                if (col[j] == '(') d += 1
+                else if (col[j] == ')') d -= 1;
+            }
+            if (d == 0) {
+                const inner = col[i + 6 .. j - 1];
+                const parts = cmSplitTopLevelComma(alloc, inner);
+                if (parts.len == 3) {
+                    const p0 = cmTrim(parts[0]);
+                    const p1 = cmTrim(parts[1]);
+                    const p2 = cmTrim(parts[2]);
+                    if (p0.len > 0 && p1.len > 0 && p2.len > 0) {
+                        const is_none0 = cmEqlIgnoreCase(p0, "none");
+                        const is_none2 = cmEqlIgnoreCase(p2, "none");
+                        if (is_none0 && is_none2) {
+                            const s1 = cmDesugarClampNoneInColor(alloc, p1);
+                            out.appendSlice(alloc, "calc(") catch return col;
+                            out.appendSlice(alloc, s1) catch return col;
+                            out.append(alloc, ')') catch return col;
+                            changed = true;
+                            i = j;
+                            continue;
+                        } else if (is_none0) {
+                            const s1 = cmDesugarClampNoneInColor(alloc, p1);
+                            const s2 = cmDesugarClampNoneInColor(alloc, p2);
+                            out.appendSlice(alloc, "min(") catch return col;
+                            out.appendSlice(alloc, s1) catch return col;
+                            out.appendSlice(alloc, ", ") catch return col;
+                            out.appendSlice(alloc, s2) catch return col;
+                            out.append(alloc, ')') catch return col;
+                            changed = true;
+                            i = j;
+                            continue;
+                        } else if (is_none2) {
+                            const s0 = cmDesugarClampNoneInColor(alloc, p0);
+                            const s1 = cmDesugarClampNoneInColor(alloc, p1);
+                            out.appendSlice(alloc, "max(") catch return col;
+                            out.appendSlice(alloc, s0) catch return col;
+                            out.appendSlice(alloc, ", ") catch return col;
+                            out.appendSlice(alloc, s1) catch return col;
+                            out.append(alloc, ')') catch return col;
+                            changed = true;
+                            i = j;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        out.append(alloc, col[i]) catch return col;
+        i += 1;
+    }
+    return if (changed) out.items else col;
+}
+
 fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val: []const u8, cur_color: []const u8): []const u8 {
     if (val.len == 0) return val;
     if (cmIsGradientCall(val)) {
@@ -2238,9 +2304,11 @@ fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val
             if (std.mem.eql(u8, tl, "currentcolor") || (std.mem.eql(u8, k, "caret-color") && std.mem.eql(u8, tl, "auto"))) {
                 arr.append(alloc, eff_cc) catch {};
             } else if (cmContainsFromKeyword(t)) {
-                arr.append(alloc, cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", t, eff_cc) ?? t) catch {};
+                const td = cmDesugarClampNoneInColor(alloc, t);
+                arr.append(alloc, cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", td, eff_cc) ?? td) catch {};
             } else {
-                arr.append(alloc, cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", t) ?? t) catch {};
+                const td = cmDesugarClampNoneInColor(alloc, t);
+                arr.append(alloc, cmCallGlobalStr1(cctx, "__capsurf_normalizeCssColor", td) ?? td) catch {};
             }
         }
         if ((std.mem.eql(u8, k, "border-block-color") || std.mem.eql(u8, k, "border-inline-color")) &&
@@ -2251,7 +2319,7 @@ fn normalizePropColors(cctx: CmCtx, alloc: std.mem.Allocator, k: []const u8, val
         return alloc.dupe(u8, cmJoinTokens(alloc, arr.items, " ")) catch val;
     }
 
-    let resolved_val = cmReplaceCurrentColorAlloc(alloc, val, eff_cc);
+    let resolved_val = cmDesugarClampNoneInColor(alloc, cmReplaceCurrentColorAlloc(alloc, val, eff_cc));
     if (cmContainsFromKeyword(resolved_val)) {
         resolved_val = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", resolved_val, eff_cc) ?? resolved_val;
     }
@@ -4178,7 +4246,7 @@ fn cmResolveContainerPseudoProp(
         if ((is_color_prop || std.mem.endsWith(u8, k, "-color")) && cmContainsFromKeyword(vs)) {
             const rc = if (is_color_prop) cmGetParentColor(cctx, element) else cmGetReceiverColor(cctx, receiver);
             const eff = if (rc.len > 0) rc else "rgb(0, 0, 0)";
-            vs = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", vs, eff) ?? vs;
+            vs = cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", cmDesugarClampNoneInColor(alloc, vs), eff) ?? vs;
         }
         if (std.mem.eql(u8, k, "shape-outside") || std.mem.eql(u8, k, "clip-path") || std.mem.eql(u8, k, "offset-path")) {
             const vs_norm = cmNormalizePathSingleQuotes(alloc, vs);
@@ -4387,7 +4455,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
             const rc = cmGetReceiverColor(cctx, receiver);
             const eff = if (rc.len > 0) rc else "rgb(0, 0, 0)";
             const val4 = if (cmContainsFromKeyword(val3))
-                (cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", val3, eff) ?? val3)
+                (cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", cmDesugarClampNoneInColor(alloc, val3), eff) ?? val3)
             else
                 val3;
             return jsNewString(ctx, normalizePropColors(cctx, alloc, "background-color", val4, rc));
@@ -4408,7 +4476,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
                 if (!cmEqlIgnoreCase(cmTrim(os), "auto")) val3 = eff_rc;
             }
             const val4 = if (cmEqlIgnoreCase(cmTrim(val3), "currentcolor")) eff_rc else val3;
-            const val5 = if (cmContainsFromKeyword(val4)) (cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", val4, eff_rc) ?? val4) else val4;
+            const val5 = if (cmContainsFromKeyword(val4)) (cmCallGlobalStr2(cctx, "__capsurf_resolveRelativeColor", cmDesugarClampNoneInColor(alloc, val4), eff_rc) ?? val4) else val4;
             return jsNewString(ctx, normalizePropColors(cctx, alloc, kebab, val5, rc));
         }
         return jsNewString(ctx, val1);

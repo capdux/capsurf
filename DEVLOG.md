@@ -1041,3 +1041,4 @@
   - 上游 WPT 笔误记录：`css/css-syntax/non-ascii-codepoints.html:73-74` 缺少逗号导致 `[0x203f, 0x2040][0x218f] === undefined`（不硬改引擎）。
   - Release 待收割记录：`url/a-element.html` Debug 下 `152/152` 全过，仅触发 `variant-timeout`。
   - Phase 1963 (`window_kbd_focus_impl.cp`)：非安全上下文（`isSecureContext === false`）下 `postMessage` 携带 `CryptoKey` 时需派发 `messageerror` 事件而非静默投递 `message`；补齐递归检测后 `postMessage_CryptoKey_insecure.sub.html` `1/1 PASS`（`8776ms`）。
+  - Phase 1964–1965：`cssom_computed_impl.cp` `cmDesugarClampNoneInColor` 拿下 `clamp-color-computed.html` (`15/15`)；`element_core_impl.cp` 祖先 `xmlns` fallback 拿下 `attr-null-namespace.xhtml` (`5/5`)；`tokenizer.cp` `script_escaped`/`script_double_escaped` 彻底修复 `opaque-origin.html` `SyntaxError`。`gdb` 像素 dump 确认 4 条 `6px` `grid-abspos-staticpos-*` 共因为 `<br clear=both>` 未扩展 `.big` auto 高度与下移 `.small`。

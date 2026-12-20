@@ -18592,6 +18592,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 unsafe {
                     * = JS_SetPropertyStr(ctx, ev_init2, "bubbles", jsBool(true));
                     * = JS_SetPropertyStr(ctx, ev_init2, "cancelable", jsBool(false));
+                    * = JS_SetPropertyStr(ctx, ev_init2, "composed", jsBool(true));
                     * = JS_SetPropertyStr(ctx, ev_init2, "inputType", jsNewString(ctx, "insertText"));
                     * = JS_SetPropertyStr(ctx, ev_init2, "data", jsNewString(ctx, text_s));
                 }

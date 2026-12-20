@@ -1220,3 +1220,10 @@
 ## Phase 1963 (2026-12-20)
 - `src/js/impl/window_kbd_focus_impl.cp`：新增 `JS_TAG_BOOL`、`JS_IsInstanceOf` 与 `wkfContainsCryptoKeyRec` / `wkfContainsCryptoKey`（深度上限 16，覆盖数组与普通对象 own 属性）；当 `target_win.isSecureContext === false` 且消息包含 `CryptoKey` 实例时，`wkfDeliverMsgFn` 改为派发 `MessageEvent("messageerror", { data: null, origin, source, ports: [] })`（无 `dispatchEvent` 时回退 `onmessageerror`）。
 - 拿下 `webmessaging/postMessage_CryptoKey_insecure.sub.html`（**1/1 PASS**），`/webmessaging/` 升至 **`45/46`**（仅剩 1 条失败），基线 **`11,133 / 11,801 = 94.3%`（`FAIL = 668`）**。
+
+## Phase 1965 (2026-12-20)
+- `src/js/impl/cssom_computed_impl.cp`：新增 `cmDesugarClampNoneInColor` 将相对颜色中的 `clamp(none, x, none)` / `clamp(none, x, y)` / `clamp(x, y, none)` 等价改写为 `calc(x)` / `min(x, y)` / `max(x, y)`，拿下 `css/css-values/clamp-color-computed.html`（**15/15 PASS**）。
+- `src/js/impl/element_core_impl.cp`：`qjs_element_get_attribute_ns` 在 `_attrList` 首次未命中且 `ns_str` 非空时增加二级祖先 `xmlns:<prefix>` fallback，拿下 `css/css-values/attr-null-namespace.xhtml`（**5/5 PASS**）。
+- `src/html/tokenizer.cp`：在 `.ScriptData` 扫描中补齐 HTML5 `script_escaped` / `script_double_escaped` 状态机，消除 `webmessaging/broadcastchannel/opaque-origin.html` 的 `SyntaxError: unexpected end of string`（现执行至 `0/4`）。
+- `src/js/impl/editing_modelcontext_impl.cp`：`insertText` `ev_init2` 补齐 `composed: true`。
+- 基线升至 **`11,135 / 11,801 = 94.4%`（`FAIL = 666`，净增 `+34 PASS`）**。
