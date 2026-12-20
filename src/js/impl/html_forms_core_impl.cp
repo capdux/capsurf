@@ -4281,6 +4281,23 @@ fn taSetSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v
     fcSetProp(ctx, el, "_selectionStart", jsInt(@as(i32, @intCast(a))));
     fcSetProp(ctx, el, "_selectionEnd", jsInt(@as(i32, @intCast(b))));
     fcSetProp(ctx, el, "_selectionDirection", jsNewString(ctx, dir_str));
+    {
+        const g = JS_GetGlobalObject(ctx);
+        const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+        JS_FreeValue(ctx, g);
+        if (fcIsObj(doc)) {
+            if (b > a) {
+                unsafe { * = JS_SetPropertyStr(ctx, doc, "_capsurfLastSelControl", JS_DupValue(ctx, el)); }
+            } else {
+                const cur_last = unsafe { JS_GetPropertyStr(ctx, doc, "_capsurfLastSelControl") };
+                if (fcIsSameElement(ctx, cur_last, el)) {
+                    unsafe { * = JS_SetPropertyStr(ctx, doc, "_capsurfLastSelControl", jsNull()); }
+                }
+                JS_FreeValue(ctx, cur_last);
+            }
+        }
+        JS_FreeValue(ctx, doc);
+    }
     fcScheduleSelectEvents(ctx, el, a != prev_a || b != prev_b || prev_dir_changed);
     return jsUndefined();
 }

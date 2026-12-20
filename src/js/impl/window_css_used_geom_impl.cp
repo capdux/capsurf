@@ -854,6 +854,10 @@ fn ugSyncRootAnimMap(uctx: UgCtx, root_el: JSValue, r_map: JSValue) {
     }
 }
 
+fn ugNormalLineHeightPx(fs: f64): f64 {
+    return @round(fs * (17.0 / 16.0)) + @round(fs * (5.0 / 16.0));
+}
+
 fn ugGetRootFontSize(uctx: UgCtx): f64 {
     let r_fs: f64 = 16.0;
     if (!ug_in_root_fs) {
@@ -871,7 +875,7 @@ fn ugGetRootFontSize(uctx: UgCtx): f64 {
                 let r_raw = ugMapGetStr(uctx, r_map, "font-size");
                 r_raw = ugTrim(r_raw);
                 if (r_raw.len == 0) r_raw = "16px";
-                if (r_val := ugEvalCssLengthExpr(uctx, r_raw, 16.0, 16.0, 19.2)) {
+                if (r_val := ugEvalCssLengthExpr(uctx, r_raw, 16.0, 16.0, ugNormalLineHeightPx(16.0))) {
                     if (r_val > 0.0) r_fs = r_val;
                 }
             }
@@ -906,9 +910,9 @@ fn ugHasNonAsciiWs(s: []const u8): bool {
 }
 
 fn ugGetRootLineHeightPx(uctx: UgCtx): f64 {
-    if (ug_in_root_lh || ug_in_root_fs) return 16.0 * 1.2;
+    if (ug_in_root_lh || ug_in_root_fs) return ugNormalLineHeightPx(16.0);
     const r_fs = ugGetRootFontSize(uctx);
-    let r_lh = r_fs * 1.2;
+    let r_lh = ugNormalLineHeightPx(r_fs);
     const doc = ugGetPropStr(uctx.ctx, uctx.global_obj, "document");
     defer JS_FreeValue(uctx.ctx, doc);
     if (ugIsValidObj(doc)) {
@@ -932,7 +936,7 @@ fn ugGetRootLineHeightPx(uctx: UgCtx): f64 {
                 }
                 const uses_lh = ugContainsLhOrRlhUnit(r_lh_raw);
                 const eval_fs = if (uses_lh) 16.0 else r_fs;
-                const eval_lh = if (uses_lh) 19.2 else r_fs * 1.2;
+                const eval_lh = if (uses_lh) ugNormalLineHeightPx(16.0) else ugNormalLineHeightPx(r_fs);
                 if (v := ugEvalCssLengthExpr(uctx, r_lh_raw, r_fs, eval_fs, eval_lh)) {
                     if (!std.math.isNan(v) && !std.math.isInf(v) && v >= 0.0) {
                         r_lh = v;

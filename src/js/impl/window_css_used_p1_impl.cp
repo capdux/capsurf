@@ -4183,7 +4183,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             const fs_doc_el = wpGetPropStr(wctx.ctx, fs_owner_doc, "documentElement");
             defer JS_FreeValue(wctx.ctx, fs_doc_el);
             const is_root_el = wpIsObj(fs_doc_el) && wpSameJs(wctx.element, fs_doc_el);
-            const fs_lh_opt: f64? = if (is_root_el) 19.2 else null;
+            const fs_lh_opt: f64? = if (is_root_el) 22.0 else null;
             if (fpx := wpEvalCssLengthExpr(wctx, wpTrim(fs_raw), parent_fs, parent_fs, fs_lh_opt)) {
                 if (!std.math.isNan(fpx) && !std.math.isInf(fpx)) {
                     wpMapSet(wctx.ctx, wctx.computed_map, "font-size", wpFormatCssPx(wctx, if (fpx < 0.0) 0.0 else fpx));

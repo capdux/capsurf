@@ -1764,8 +1764,17 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
     "        var target = element;\n" ++
     "        var cx = 0, cy = 0, hasCoords = false;\n" ++
+    "        var _clRatio = 0.5;\n" ++
     "        if (coords && typeof coords.x === 'number' && typeof coords.y === 'number') {\n" ++
     "          cx = coords.x; cy = coords.y; hasCoords = true;\n" ++
+    "          if (element && typeof element.getBoundingClientRect === 'function') {\n" ++
+    "            var _clRc = element.getBoundingClientRect();\n" ++
+    "            if (_clRc && typeof _clRc.width === 'number' && _clRc.width > 0) {\n" ++
+    "              _clRatio = (cx - _clRc.left) / _clRc.width;\n" ++
+    "              if (_clRatio < 0) _clRatio = 0;\n" ++
+    "              else if (_clRatio > 1) _clRatio = 1;\n" ++
+    "            }\n" ++
+    "          }\n" ++
     "        } else if (element && typeof element.getBoundingClientRect === 'function') {\n" ++
     "          var rc = element.getBoundingClientRect();\n" ++
     "          if (rc && typeof rc.left === 'number' && typeof rc.width === 'number') {\n" ++
@@ -1784,25 +1793,38 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        if (target && typeof target.focus === 'function') target.focus();\n" ++
     "        var ev = new PE('click', { bubbles: true, cancelable: true, composed: true, view: root, detail: 1, clientX: cx, clientY: cy, pointerId: 1, pointerType: 'mouse', isPrimary: true });\n" ++
     "        disp(target, ev);\n" ++
-    "        if (!ev.defaultPrevented && target && typeof root.getSelection === 'function') {\n" ++
-    "          var _clEl = target;\n" ++
-    "          var _clCe = false;\n" ++
-    "          var _clGuard = 0;\n" ++
-    "          while (_clEl && _clEl.nodeType === 1 && _clGuard++ < 64) {\n" ++
-    "            if (_clEl.isContentEditable) { _clCe = true; break; }\n" ++
-    "            var _clAttr = (_clEl.getAttribute ? _clEl.getAttribute('contenteditable') : null);\n" ++
-    "            if (_clAttr !== null) {\n" ++
-    "              if (String(_clAttr).toLowerCase() !== 'false') _clCe = true;\n" ++
-    "              break;\n" ++
-    "            }\n" ++
-    "            _clEl = _clEl.parentElement;\n" ++
+    "        if (!ev.defaultPrevented && target) {\n" ++
+    "          var _clTag = target.tagName ? String(target.tagName).toUpperCase() : '';\n" ++
+    "          var _clIsTextCtrl = (_clTag === 'TEXTAREA');\n" ++
+    "          if (_clTag === 'INPUT') {\n" ++
+    "            var _clType = (target.type ? String(target.type) : 'text').toLowerCase();\n" ++
+    "            _clIsTextCtrl = (_clType === 'text' || _clType === 'search' || _clType === 'url' || _clType === 'tel' || _clType === 'password');\n" ++
     "          }\n" ++
-    "          if (_clCe) {\n" ++
-    "            var _clSelTarget = element || target;\n" ++
-    "            var _clSel = root.getSelection();\n" ++
-    "            var _clNode = _clSelTarget.firstChild || _clSelTarget;\n" ++
-    "            if (_clSel && typeof _clSel.collapse === 'function') {\n" ++
-    "              try { _clSel.collapse(_clNode, 0); } catch (_eClSel) {}\n" ++
+    "          if (_clIsTextCtrl && typeof target.setSelectionRange === 'function') {\n" ++
+    "            var _clVal = (typeof target.value === 'string') ? target.value : '';\n" ++
+    "            var _clPos = _clVal.length > 0 ? Math.floor(_clVal.length * _clRatio) : 0;\n" ++
+    "            try { target.setSelectionRange(_clPos, _clPos); } catch (_eClInp) {}\n" ++
+    "          } else if (typeof root.getSelection === 'function') {\n" ++
+    "            var _clEl = target;\n" ++
+    "            var _clCe = false;\n" ++
+    "            var _clGuard = 0;\n" ++
+    "            while (_clEl && _clEl.nodeType === 1 && _clGuard++ < 64) {\n" ++
+    "              if (_clEl.isContentEditable) { _clCe = true; break; }\n" ++
+    "              var _clAttr = (_clEl.getAttribute ? _clEl.getAttribute('contenteditable') : null);\n" ++
+    "              if (_clAttr !== null) {\n" ++
+    "                if (String(_clAttr).toLowerCase() !== 'false') _clCe = true;\n" ++
+    "                break;\n" ++
+    "              }\n" ++
+    "              _clEl = _clEl.parentElement;\n" ++
+    "            }\n" ++
+    "            if (_clCe) {\n" ++
+    "              var _clSelTarget = element || target;\n" ++
+    "              var _clSel = root.getSelection();\n" ++
+    "              var _clNode = _clSelTarget.firstChild || _clSelTarget;\n" ++
+    "              var _clOff = (_clNode && _clNode.nodeType === 3 && typeof _clNode.length === 'number') ? Math.floor(_clNode.length * _clRatio) : 0;\n" ++
+    "              if (_clSel && typeof _clSel.collapse === 'function') {\n" ++
+    "                try { _clSel.collapse(_clNode, _clOff); } catch (_eClSel) {}\n" ++
+    "              }\n" ++
     "            }\n" ++
     "          }\n" ++
     "        }\n" ++

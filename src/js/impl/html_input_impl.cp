@@ -3195,6 +3195,23 @@ fn setSelectionRangeImpl(ctx: *JSContext, el: JSValue, start_v: JSValue, end_v: 
     setPropStrVal(ctx, el, "_selectionStart", jsInt(@as(i32, @intCast(a))));
     setPropStrVal(ctx, el, "_selectionEnd", jsInt(@as(i32, @intCast(b))));
     setPropStrVal(ctx, el, "_selectionDirection", jsNewString(ctx, dir));
+    {
+        const g = JS_GetGlobalObject(ctx);
+        const doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+        JS_FreeValue(ctx, g);
+        if (isObjectOrFunction(doc)) {
+            if (b > a) {
+                unsafe { * = JS_SetPropertyStr(ctx, doc, "_capsurfLastSelControl", JS_DupValue(ctx, el)); }
+            } else {
+                const cur_last = unsafe { JS_GetPropertyStr(ctx, doc, "_capsurfLastSelControl") };
+                if (isSameJsObject(ctx, cur_last, el)) {
+                    unsafe { * = JS_SetPropertyStr(ctx, doc, "_capsurfLastSelControl", jsNull()); }
+                }
+                JS_FreeValue(ctx, cur_last);
+            }
+        }
+        JS_FreeValue(ctx, doc);
+    }
 
     scheduleSelectEvents(ctx, el, range_changed);
     return jsUndefined();

@@ -1379,3 +1379,9 @@
 
 ## Phase 1994 (2026-12-20)
 - `src/js/impl/css_values_valid_impl.cp`：数学函数白名单与 `MathParser.parseF()` 新增 CSS Values 5 `progress([no-clamp] a, b, c)` 合法性校验（`opacity`/`flex-grow`/`order`/`animation-*/transition-*`/`rotate`/`scale`/`column-count`），`progress-computed.html` `1/36 → 2/36`（全量表达式已通过校验，待 `wmEvalProgressCalls` 求值闭环）。
+
+## Phase 1995 (2026-12-20)
+- `src/eval/wpt_native_runner.cp:1767-1834`：`__capsurf_test_driver_click` 按点击比例定位 `<input>`/`<textarea>` 与 `contenteditable` 光标，拿下 **`selection/user-select-on-input-and-contenteditable.html`（`5 / 5` PASS，5.9s！）**（`fire-selectionchange-event-on-pressing-backspace.html` `2/2` 零回退）。
+- `src/js/impl/html_input_impl.cp` + `src/js/impl/html_forms_core_impl.cp`：同步维护 `_capsurfLastSelControl`，`selection/stringifier_editable_element.tentative.html` 升至 **`7 / 12`（`+3`）**。
+- `src/js/impl/window_css_used_mid_impl.cp` + `window_css_used_geom_impl.cp` + `window_css_used_p1_impl.cp`：新增 `wmEvalProgressCalls` 与 `ugNormalLineHeightPx`（`16px → 22.0`）。
+- `/selection/` 升至 **`75 / 84`**；基线升至 **`11,179 / 11,801 = 94.7%`（`FAIL = 619`，`UPSTREAM_BUG = 3`，净增 `+78 PASS`！）**。

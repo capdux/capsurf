@@ -877,10 +877,11 @@ fn wmHasMathFnPrefix(s: []const u8): bool {
 }
 
 fn wmHasFullMathFnPrefix(s: []const u8): bool {
-    const prefixes: [21][]const u8 = [
+    const prefixes: [22][]const u8 = [
         "calc(", "min(", "max(", "clamp(", "sin(", "cos(", "tan(",
         "atan(", "asin(", "acos(", "atan2(", "pow(", "sqrt(", "hypot(",
         "log(", "exp(", "abs(", "sign(", "round(", "mod(", "rem(",
+        "progress(",
     ];
     for (p of prefixes) {
         if (wmStartsWithIgnoreCase(s, p)) return true;
@@ -889,8 +890,8 @@ fn wmHasFullMathFnPrefix(s: []const u8): bool {
 }
 
 fn wmHasLengthMathFnPrefix(s: []const u8): bool {
-    const prefixes: [9][]const u8 = [
-        "calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "abs(", "sign(",
+    const prefixes: [10][]const u8 = [
+        "calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "abs(", "sign(", "progress(",
     ];
     for (p of prefixes) {
         if (wmStartsWithIgnoreCase(s, p)) return true;
@@ -899,7 +900,7 @@ fn wmHasLengthMathFnPrefix(s: []const u8): bool {
 }
 
 fn wmContainsMathFnCall(s: []const u8): bool {
-    const fns: [5][]const u8 = [ "calc(", "min(", "max(", "clamp(", "sign(" ];
+    const fns: [6][]const u8 = [ "calc(", "min(", "max(", "clamp(", "sign(", "progress(" ];
     for (f of fns) {
         if (wmContainsIgnoreCase(s, f)) return true;
     }
@@ -1081,13 +1082,178 @@ fn wmReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i
     return out.items;
 }
 
-fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
+fn wmSplitTopLevelCommas(alloc: std.mem.Allocator, s: []const u8): [][]const u8 {
+    let list: std.ArrayListUnmanaged([]const u8) = .empty;
+    let depth: i32 = 0;
+    let start: usize = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (ch == '(') {
+            depth += 1;
+        } else if (ch == ')') {
+            if (depth > 0) depth -= 1;
+        } else if (ch == ',' && depth == 0) {
+            list.append(alloc, wmTrim(s[start..i])) catch return wm_empty_slices[0..0];
+            start = i + 1;
+        }
+    }
+    list.append(alloc, wmTrim(s[start..])) catch return wm_empty_slices[0..0];
+    return list.toOwnedSlice(alloc) catch return wm_empty_slices[0..0];
+}
+
+fn wmProgressHasLengthUnit(s: []const u8): bool {
+    let i: usize = 0;
+    while (i < s.len) {
+        if (wmIsDigit(s[i]) || ((s[i] == '+' || s[i] == '-' || s[i] == '.') && i + 1 < s.len && wmIsDigit(s[i + 1]))) {
+            if (p := wmParseNumWithUnitAt(s, i)) {
+                if (p.unit.len > 0) {
+                    if (wmEqlIgnoreCase(p.unit, "px") || wmEqlIgnoreCase(p.unit, "em") ||
+                        wmEqlIgnoreCase(p.unit, "rem") || wmEqlIgnoreCase(p.unit, "ex") ||
+                        wmEqlIgnoreCase(p.unit, "rex") || wmEqlIgnoreCase(p.unit, "lh") ||
+                        wmEqlIgnoreCase(p.unit, "rlh") || wmEqlIgnoreCase(p.unit, "cqw") ||
+                        wmEqlIgnoreCase(p.unit, "cqi") || wmEqlIgnoreCase(p.unit, "cm") ||
+                        wmEqlIgnoreCase(p.unit, "mm") || wmEqlIgnoreCase(p.unit, "q") ||
+                        wmEqlIgnoreCase(p.unit, "in") || wmEqlIgnoreCase(p.unit, "pt") ||
+                        wmEqlIgnoreCase(p.unit, "pc"))
+                    {
+                        return true;
+                    }
+                }
+                i = p.end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    return false;
+}
+
+fn wmResolveProgressUnits(alloc: std.mem.Allocator, inn: []const u8, cw: f64, fs: f64, root_fs: f64, pct_scale: f64): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < inn.len) {
+        if (wmIsDigit(inn[i]) || ((inn[i] == '+' || inn[i] == '-' || inn[i] == '.') && i + 1 < inn.len && wmIsDigit(inn[i + 1]))) {
+            if (p := wmParseNumWithUnitAt(inn, i)) {
+                if (p.unit.len > 0) {
+                    let mult: f64? = null;
+                    if (wmEqlIgnoreCase(p.unit, "cqw") || wmEqlIgnoreCase(p.unit, "cqi")) mult = cw / 100.0
+                    else if (wmEqlIgnoreCase(p.unit, "px")) mult = 1.0
+                    else if (wmEqlIgnoreCase(p.unit, "em")) mult = fs
+                    else if (wmEqlIgnoreCase(p.unit, "rem")) mult = root_fs
+                    else if (wmEqlIgnoreCase(p.unit, "ex")) mult = fs * 0.5
+                    else if (wmEqlIgnoreCase(p.unit, "rex")) mult = root_fs * 0.5
+                    else if (wmEqlIgnoreCase(p.unit, "lh")) mult = @round(fs * (17.0 / 16.0)) + @round(fs * (5.0 / 16.0))
+                    else if (wmEqlIgnoreCase(p.unit, "rlh")) mult = @round(root_fs * (17.0 / 16.0)) + @round(root_fs * (5.0 / 16.0))
+                    else if (wmEqlIgnoreCase(p.unit, "cm")) mult = 96.0 / 2.54
+                    else if (wmEqlIgnoreCase(p.unit, "mm")) mult = 96.0 / 25.4
+                    else if (wmEqlIgnoreCase(p.unit, "q")) mult = 96.0 / 101.6
+                    else if (wmEqlIgnoreCase(p.unit, "in")) mult = 96.0
+                    else if (wmEqlIgnoreCase(p.unit, "pt")) mult = 96.0 / 72.0
+                    else if (wmEqlIgnoreCase(p.unit, "pc")) mult = 16.0
+                    else if (wmEqlIgnoreCase(p.unit, "deg")) mult = 1.0
+                    else if (wmEqlIgnoreCase(p.unit, "grad")) mult = 0.9
+                    else if (wmEqlIgnoreCase(p.unit, "rad")) mult = 180.0 / std.math.pi
+                    else if (wmEqlIgnoreCase(p.unit, "turn")) mult = 360.0
+                    else if (wmEqlIgnoreCase(p.unit, "s")) mult = 1.0
+                    else if (wmEqlIgnoreCase(p.unit, "ms")) mult = 0.001
+                    else if (std.mem.eql(u8, p.unit, "%")) mult = pct_scale;
+                    if (m := mult) {
+                        const val_s = wmFmtNum6(alloc, p.num * m);
+                        out.appendSlice(alloc, val_s) catch return inn;
+                        i = p.end;
+                        continue;
+                    }
+                }
+            }
+        }
+        out.append(alloc, inn[i]) catch return inn;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn wmEvalProgressInnerFns(alloc: std.mem.Allocator, expr: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < expr.len) {
+        const left_ok = i == 0 || !wmIsIdentChar(expr[i - 1]);
+        if (left_ok && wmStartsWithIgnoreCase(expr[i..], "abs(")) {
+            let j = i + 4;
+            let depth: i32 = 1;
+            while (j < expr.len && depth > 0) : (j += 1) {
+                if (expr[j] == '(') depth += 1 else if (expr[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const sub = wmEvalProgressInnerFns(alloc, expr[i + 4 .. j - 1]);
+                if (v := wmEvalSafeArith(sub)) {
+                    const av = if (v < 0.0) -v else v;
+                    out.appendSlice(alloc, wmFmtNum6(alloc, av)) catch return expr;
+                    i = j;
+                    continue;
+                }
+            }
+        } else if (left_ok && wmStartsWithIgnoreCase(expr[i..], "hypot(")) {
+            let j = i + 6;
+            let depth: i32 = 1;
+            while (j < expr.len && depth > 0) : (j += 1) {
+                if (expr[j] == '(') depth += 1 else if (expr[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const parts = wmSplitTopLevelCommas(alloc, expr[i + 6 .. j - 1]);
+                let sum_sq: f64 = 0.0;
+                let ok = parts.len > 0;
+                for (pt of parts) {
+                    const sub = wmEvalProgressInnerFns(alloc, pt);
+                    if (v := wmEvalSafeArith(sub)) {
+                        sum_sq += v * v;
+                    } else {
+                        ok = false;
+                        break;
+                    }
+                }
+                if (ok) {
+                    out.appendSlice(alloc, wmFmtNum6(alloc, std.math.sqrt(sum_sq))) catch return expr;
+                    i = j;
+                    continue;
+                }
+            }
+        } else if (left_ok && wmStartsWithIgnoreCase(expr[i..], "sign(")) {
+            let j = i + 5;
+            let depth: i32 = 1;
+            while (j < expr.len && depth > 0) : (j += 1) {
+                if (expr[j] == '(') depth += 1 else if (expr[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const sub = wmEvalProgressInnerFns(alloc, expr[i + 5 .. j - 1]);
+                if (v := wmEvalSafeArith(sub)) {
+                    out.appendSlice(alloc, wmFmtNum6(alloc, wmMathSign(v))) catch return expr;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, expr[i]) catch return expr;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn wmEvalProgressArg(wctx: WmCtx, raw_arg: []const u8, el: JSValue, cw: f64, fs: f64, root_fs: f64, pct_scale: f64): f64? {
+    let cur = wmEvalProgressCalls(wctx, raw_arg, el);
+    cur = wmEvalSignCallsCore(wctx, cur, el, cw, fs, root_fs);
+    const resolved = wmResolveProgressUnits(wctx.alloc, cur, cw, fs, root_fs, pct_scale);
+    const folded = wmEvalProgressInnerFns(wctx.alloc, resolved);
+    return wmEvalSafeArith(folded);
+}
+
+fn wmEvalProgressCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
     let cur = raw_expr;
     if (wmHasSiblingCall(cur)) {
         const sib_info = wmGetSiblingIndexCount(wctx, el);
         cur = wmReplaceSiblingCalls(wctx.alloc, cur, sib_info.si, sib_info.sc);
     }
-    if (!wmContainsIgnoreCase(cur, "sign(")) return cur;
+    if (!wmContainsIgnoreCase(cur, "progress(")) return cur;
     const cw = wmResolveContainerW(wctx, el);
     const fs_raw = wmMapGet(wctx, wctx.computed_map, "font-size");
     let fs: f64 = 16.0;
@@ -1095,6 +1261,71 @@ fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
         if (p.num >= 0.0) fs = p.num;
     }
     const root_fs = wmGetRootFontSize(wctx, el, fs);
+
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < cur.len) {
+        if (wmStartsWithIgnoreCase(cur[i..], "progress(") && (i == 0 || !wmIsIdentChar(cur[i - 1]))) {
+            let j = i + 9;
+            let depth: i32 = 1;
+            while (j < cur.len && depth > 0) : (j += 1) {
+                if (cur[j] == '(') depth += 1 else if (cur[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const inn = cur[i + 9 .. j - 1];
+                const args = wmSplitTopLevelCommas(wctx.alloc, inn);
+                if (args.len == 3) {
+                    let arg0 = wmTrim(args[0]);
+                    let no_clamp = false;
+                    if (wmStartsWithIgnoreCase(arg0, "no-clamp") && arg0.len > 8 && wmIsWs(arg0[8])) {
+                        no_clamp = true;
+                        arg0 = wmTrim(arg0[8..]);
+                    }
+                    const has_len = wmProgressHasLengthUnit(arg0) || wmProgressHasLengthUnit(args[1]) || wmProgressHasLengthUnit(args[2]);
+                    const pct_scale = if (has_len) cw / 100.0 else 1.0;
+                    const v_opt = wmEvalProgressArg(wctx, arg0, el, cw, fs, root_fs, pct_scale);
+                    const s_opt = wmEvalProgressArg(wctx, args[1], el, cw, fs, root_fs, pct_scale);
+                    const e_opt = wmEvalProgressArg(wctx, args[2], el, cw, fs, root_fs, pct_scale);
+                    if (val := v_opt) {
+                        if (st := s_opt) {
+                            if (en := e_opt) {
+                                if (en == st) {
+                                    if (!no_clamp) {
+                                        out.appendSlice(wctx.alloc, "0") catch return cur;
+                                    } else if (val > st) {
+                                        out.appendSlice(wctx.alloc, "infinity") catch return cur;
+                                    } else if (val < st) {
+                                        out.appendSlice(wctx.alloc, "-infinity") catch return cur;
+                                    } else {
+                                        out.appendSlice(wctx.alloc, "0") catch return cur;
+                                    }
+                                    i = j;
+                                    continue;
+                                }
+                                let r = (val - st) / (en - st);
+                                if (!no_clamp) {
+                                    if (r < 0.0) r = 0.0;
+                                    if (r > 1.0) r = 1.0;
+                                }
+                                const s_r = wmFmtNum6(wctx.alloc, r);
+                                out.appendSlice(wctx.alloc, s_r) catch return cur;
+                                i = j;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.append(wctx.alloc, cur[i]) catch return cur;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn wmEvalSignCallsCore(wctx: WmCtx, cur: []const u8, el: JSValue, cw: f64, fs: f64, root_fs: f64): []const u8 {
+    * = el;
+    if (!wmContainsIgnoreCase(cur, "sign(")) return cur;
 
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
@@ -1121,6 +1352,26 @@ fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
         i += 1;
     }
     return out.items;
+}
+
+fn wmEvalSignCalls(wctx: WmCtx, raw_expr: []const u8, el: JSValue): []const u8 {
+    let cur = raw_expr;
+    if (wmHasSiblingCall(cur)) {
+        const sib_info = wmGetSiblingIndexCount(wctx, el);
+        cur = wmReplaceSiblingCalls(wctx.alloc, cur, sib_info.si, sib_info.sc);
+    }
+    if (wmContainsIgnoreCase(cur, "progress(")) {
+        cur = wmEvalProgressCalls(wctx, cur, el);
+    }
+    if (!wmContainsIgnoreCase(cur, "sign(")) return cur;
+    const cw = wmResolveContainerW(wctx, el);
+    const fs_raw = wmMapGet(wctx, wctx.computed_map, "font-size");
+    let fs: f64 = 16.0;
+    if (p := wmParseNumWithUnitAt(wmTrim(fs_raw), 0)) {
+        if (p.num >= 0.0) fs = p.num;
+    }
+    const root_fs = wmGetRootFontSize(wctx, el, fs);
+    return wmEvalSignCallsCore(wctx, cur, el, cw, fs, root_fs);
 }
 
 fn wmResolveSignInner(alloc: std.mem.Allocator, inn: []const u8, cw: f64, fs: f64, root_fs: f64): []const u8 {
@@ -2058,7 +2309,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
     // 4. line-height (6488..6505)
     const lh_raw = wmTrim(wmMapGet(wctx, wctx.computed_map, "line-height"));
     if (lh_raw.len > 0 && !wmEqlIgnoreCase(lh_raw, "normal")) {
-        const lh_expr = if (wmContainsIgnoreCase(lh_raw, "sign(")) wmEvalSignCalls(wctx, lh_raw, wctx.element) else lh_raw;
+        const lh_expr = if (wmContainsIgnoreCase(lh_raw, "sign(") || wmContainsIgnoreCase(lh_raw, "progress(")) wmEvalSignCalls(wctx, lh_raw, wctx.element) else lh_raw;
         if (wmIsPlainNumber(lh_expr)) {
             if (lh_num := std.fmt.parseFloat(f64, lh_expr) catch null) {
                 if (!std.math.isNan(lh_num) && !std.math.isInf(lh_num)) {
