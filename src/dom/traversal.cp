@@ -10,6 +10,7 @@ pub const FILTER_SKIP: u16 = 3;
 pub const SHOW_ALL: u32 = 0xFFFFFFFF;
 pub const SHOW_ELEMENT: u32 = 0x00000001;
 pub const SHOW_TEXT: u32 = 0x00000004;
+pub const SHOW_PROCESSING_INSTRUCTION: u32 = 0x00000040;
 pub const SHOW_COMMENT: u32 = 0x00000080;
 pub const SHOW_DOCUMENT: u32 = 0x00000100;
 pub const SHOW_DOCUMENT_FRAGMENT: u32 = 0x00000400;
@@ -18,6 +19,7 @@ pub fn nodeTypeToWhatToShow(nt: NodeType): u32 {
     return switch (nt) {
         .Element => SHOW_ELEMENT,
         .Text => SHOW_TEXT,
+        .ProcessingInstruction => SHOW_PROCESSING_INSTRUCTION,
         .Comment => SHOW_COMMENT,
         .Document => SHOW_DOCUMENT,
         .DocumentFragment => SHOW_DOCUMENT_FRAGMENT,

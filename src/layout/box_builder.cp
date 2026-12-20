@@ -1338,7 +1338,7 @@ struct BoxBuilderCtx {
         const node_data = &_.doc.nodes.items[idx];
 
         switch (node_data.node_type) {
-            .Comment, .Document, .DocumentFragment => {
+            .Comment, .ProcessingInstruction, .Document, .DocumentFragment => {
                 return;
             },
             .Text => {

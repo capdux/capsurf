@@ -897,6 +897,7 @@ impl LayoutNodeSource for DomLayoutSource {
             .Element => return .Element,
             .Text => return .Text,
             .Comment => return .Comment,
+            .ProcessingInstruction => return .Other,
         }
     }
 
@@ -1207,6 +1208,7 @@ fn br_snapshotFromNodeData(dom_node: u32, node: *const NodeData): SourceNodeSnap
         .Element => kind = .Element,
         .Text => kind = .Text,
         .Comment => kind = .Comment,
+        .ProcessingInstruction => kind = .Other,
         .DocumentFragment => kind = .Other,
     }
 

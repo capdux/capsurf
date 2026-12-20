@@ -5552,6 +5552,162 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
     return tv;
 }
 
+fn ncDecodeXmlEntities(raw: []const u8, out_buf: []u8): []const u8 {
+    let i: usize = 0;
+    let o: usize = 0;
+    while (i < raw.len && o < out_buf.len) {
+        if (raw[i] == '&') {
+            let semi = i + 1;
+            while (semi < raw.len && raw[semi] != ';' && semi - i < 16) : (semi += 1) {}
+            if (semi < raw.len && raw[semi] == ';') {
+                const ent = raw[i + 1 .. semi];
+                if (std.mem.eql(u8, ent, "amp")) {
+                    out_buf[o] = '&';
+                    o += 1;
+                    i = semi + 1;
+                    continue;
+                } else if (std.mem.eql(u8, ent, "apos")) {
+                    out_buf[o] = '\'';
+                    o += 1;
+                    i = semi + 1;
+                    continue;
+                } else if (std.mem.eql(u8, ent, "quot")) {
+                    out_buf[o] = '"';
+                    o += 1;
+                    i = semi + 1;
+                    continue;
+                } else if (std.mem.eql(u8, ent, "lt")) {
+                    out_buf[o] = '<';
+                    o += 1;
+                    i = semi + 1;
+                    continue;
+                } else if (std.mem.eql(u8, ent, "gt")) {
+                    out_buf[o] = '>';
+                    o += 1;
+                    i = semi + 1;
+                    continue;
+                } else if (ent.len >= 2 && ent[0] == '#') {
+                    let nc_code_pt: u32 = 0;
+                    let valid = false;
+                    if (ent.len >= 3 && (ent[1] == 'x' || ent[1] == 'X')) {
+                        valid = true;
+                        let k: usize = 2;
+                        while (k < ent.len) : (k += 1) {
+                            const ch = ent[k];
+                            let d: u32 = 0;
+                            if (ch >= '0' && ch <= '9') d = @as(u32, ch - '0')
+                            else if (ch >= 'a' && ch <= 'f') d = @as(u32, ch - 'a' + 10)
+                            else if (ch >= 'A' && ch <= 'F') d = @as(u32, ch - 'A' + 10)
+                            else { valid = false; break; }
+                            nc_code_pt = (nc_code_pt << 4) | d;
+                        }
+                    } else {
+                        valid = true;
+                        let k: usize = 1;
+                        while (k < ent.len) : (k += 1) {
+                            const ch = ent[k];
+                            if (ch >= '0' && ch <= '9') {
+                                nc_code_pt = nc_code_pt * 10 + @as(u32, ch - '0');
+                            } else {
+                                valid = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (valid && nc_code_pt <= 0x10FFFF) {
+                        if (nc_code_pt < 0x80 && o < out_buf.len) {
+                            out_buf[o] = @intCast(nc_code_pt);
+                            o += 1;
+                        } else if (nc_code_pt < 0x800 && o + 1 < out_buf.len) {
+                            out_buf[o] = @intCast(0xC0 | (nc_code_pt >> 6));
+                            out_buf[o + 1] = @intCast(0x80 | (nc_code_pt & 0x3F));
+                            o += 2;
+                        } else if (nc_code_pt < 0x10000 && o + 2 < out_buf.len) {
+                            out_buf[o] = @intCast(0xE0 | (nc_code_pt >> 12));
+                            out_buf[o + 1] = @intCast(0x80 | ((nc_code_pt >> 6) & 0x3F));
+                            out_buf[o + 2] = @intCast(0x80 | (nc_code_pt & 0x3F));
+                            o += 3;
+                        } else if (o + 3 < out_buf.len) {
+                            out_buf[o] = @intCast(0xF0 | (nc_code_pt >> 18));
+                            out_buf[o + 1] = @intCast(0x80 | ((nc_code_pt >> 12) & 0x3F));
+                            out_buf[o + 2] = @intCast(0x80 | ((nc_code_pt >> 6) & 0x3F));
+                            out_buf[o + 3] = @intCast(0x80 | (nc_code_pt & 0x3F));
+                            o += 4;
+                        }
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        out_buf[o] = raw[i];
+        o += 1;
+        i += 1;
+    }
+    return out_buf[0..o];
+}
+
+@c fn qjs_nc_pi_sheet_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const tv = JS_GetPropertyStr(ctx, this_val, "_target");
+    defer JS_FreeValue(ctx, tv);
+    let t_len: usize = 0;
+    const t_ptr = JS_ToCStringLen2(ctx, &t_len, tv, 0);
+    if (t_ptr == null) return jsNull();
+    const is_ss = std.mem.eql(u8, unsafe { t_ptr.?[0..t_len] }, "xml-stylesheet");
+    JS_FreeCString(ctx, t_ptr);
+    if (!is_ss) return jsNull();
+
+    const dv = JS_GetPropertyStr(ctx, this_val, "_data");
+    defer JS_FreeValue(ctx, dv);
+    let d_len: usize = 0;
+    const d_ptr = JS_ToCStringLen2(ctx, &d_len, dv, 0);
+    if (d_ptr == null) return jsNull();
+    defer JS_FreeCString(ctx, d_ptr);
+    const data = unsafe { d_ptr.?[0..d_len] };
+
+    // Extract href="..." or href='...' pseudo-attribute from PI data.
+    let i: usize = 0;
+    let href_raw: []const u8 = "";
+    let found_href = false;
+    while (i + 5 <= data.len) : (i += 1) {
+        if (i > 0 && data[i - 1] != ' ' && data[i - 1] != '\t' && data[i - 1] != '\r' && data[i - 1] != '\n') {
+            continue;
+        }
+        if (std.mem.eql(u8, data[i .. i + 4], "href")) {
+            let j = i + 4;
+            while (j < data.len && (data[j] == ' ' || data[j] == '\t' || data[j] == '\r' || data[j] == '\n')) : (j += 1) {}
+            if (j < data.len && data[j] == '=') {
+                j += 1;
+                while (j < data.len && (data[j] == ' ' || data[j] == '\t' || data[j] == '\r' || data[j] == '\n')) : (j += 1) {}
+                if (j < data.len && (data[j] == '"' || data[j] == '\'')) {
+                    const q = data[j];
+                    j += 1;
+                    const start = j;
+                    while (j < data.len && data[j] != q) : (j += 1) {}
+                    if (j < data.len) {
+                        href_raw = data[start..j];
+                        found_href = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (!found_href) return jsNull();
+
+    let dec_buf: [2048]u8 = undefined;
+    let href_str: []const u8 = "";
+    if (href_raw.len <= dec_buf.len) {
+        href_str = ncDecodeXmlEntities(href_raw, dec_buf[0..dec_buf.len]);
+    } else {
+        href_str = href_raw;
+    }
+    const sheet = JS_NewObject(ctx);
+    * = JS_SetPropertyStr(ctx, sheet, "href", jsNewString(ctx, href_str));
+    return sheet;
+}
+
 @c fn qjs_nc_install_char_subclasses(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val; * = argc; * = argv;
     const g = JS_GetGlobalObject(ctx);
@@ -5640,9 +5796,33 @@ fn ncSetOwnerDocRec(ctx: *JSContext, g: JSValue, n: JSValue, target_doc: JSValue
     * = JS_DefinePropertyValueStr(ctx, pi_proto, "nodeType", jsInt(7), JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
     defineGetterSetter(ctx, pi_proto, "nodeName", qjs_nc_pi_target_get, null, JS_PROP_CONFIGURABLE);
     defineGetterSetter(ctx, pi_proto, "target", qjs_nc_pi_target_get, null, JS_PROP_CONFIGURABLE);
+    defineGetterSetter(ctx, pi_proto, "sheet", qjs_nc_pi_sheet_get, null, JS_PROP_CONFIGURABLE);
     const pi_ctor = JS_NewCFunction2(ctx, qjs_nc_pi_ctor, "ProcessingInstruction", 2, JS_CFUNC_constructor, 0);
     * = JS_SetConstructor(ctx, pi_ctor, pi_proto);
     * = JS_DefinePropertyValueStr(ctx, g, "ProcessingInstruction", pi_ctor, JS_PROP_C_W_E);
+    // Upgrade any document-level ProcessingInstruction wrappers created before ProcessingInstruction global existed.
+    const pi_doc_val = JS_GetPropertyStr(ctx, g, "document");
+    if (pi_doc_val.tag == JS_TAG_OBJECT && !jsIsNull(pi_doc_val)) {
+        const pi_dkids = JS_GetPropertyStr(ctx, pi_doc_val, "_children");
+        if (pi_dkids.tag == JS_TAG_OBJECT && !jsIsNull(pi_dkids)) {
+            const pi_lv = JS_GetPropertyStr(ctx, pi_dkids, "length");
+            let pi_klen: i32 = 0;
+            * = JS_ToInt32(ctx, &pi_klen, pi_lv);
+            JS_FreeValue(ctx, pi_lv);
+            let pi_ki: u32 = 0;
+            while (pi_ki < @as(u32, @intCast(if (pi_klen > 0) pi_klen else 0))) : (pi_ki += 1) {
+                const pi_kid = JS_GetPropertyUint32(ctx, pi_dkids, pi_ki);
+                if (pi_kid.tag == JS_TAG_OBJECT && !jsIsNull(pi_kid)) {
+                    if (getNodeType(ctx, pi_kid) == 7) {
+                        * = JS_SetPrototype(ctx, pi_kid, pi_proto);
+                    }
+                }
+                JS_FreeValue(ctx, pi_kid);
+            }
+        }
+        JS_FreeValue(ctx, pi_dkids);
+    }
+    JS_FreeValue(ctx, pi_doc_val);
     JS_FreeValue(ctx, pi_proto);
 
     return jsUndefined();

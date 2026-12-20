@@ -93,6 +93,7 @@ pub enum NodeType {
     Element,
     Text,
     Comment,
+    ProcessingInstruction,
     DocumentFragment,
 }
 
@@ -696,6 +697,15 @@ pub struct HtmlSerializer {
                 _.buf.appendSlice(_.doc.allocator, node.text_content)?;
                 _.buf.appendSlice(_.doc.allocator, "-->")?;
             },
+            NodeType.ProcessingInstruction => {
+                _.buf.appendSlice(_.doc.allocator, "<?")?;
+                _.buf.appendSlice(_.doc.allocator, node.tag_name)?;
+                if (node.text_content.len > 0) {
+                    _.buf.append(_.doc.allocator, ' ')?;
+                    _.buf.appendSlice(_.doc.allocator, node.text_content)?;
+                }
+                _.buf.appendSlice(_.doc.allocator, "?>")?;
+            },
             NodeType.Element => {
                 _.buf.append(_.doc.allocator, '<')?;
                 _.buf.appendSlice(_.doc.allocator, node.tag_name)?;
@@ -938,6 +948,18 @@ pub struct Document {
             node_type: NodeType.Comment,
             tag_name: "#comment",
             text_content: comment,
+        };
+        _.nodes.append(_.allocator, node)?;
+        return new_id;
+    }
+
+    fn createProcessingInstructionNode(*_, target: []const u8, data: []const u8): NodeId! {
+        const new_id: NodeId = @intCast(_.nodes.items.len);
+        const node = NodeData {
+            id: new_id,
+            node_type: NodeType.ProcessingInstruction,
+            tag_name: target,
+            text_content: data,
         };
         _.nodes.append(_.allocator, node)?;
         return new_id;

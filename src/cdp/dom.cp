@@ -346,6 +346,13 @@ pub fn serializeCdpNodeWithOptions(
             appendJsonEscaped(allocator, list, node.text_content)?;
             list.append(allocator, ',')?;
         },
+        .ProcessingInstruction => {
+            list.appendSlice(allocator, "\"nodeType\":7,\"nodeName\":")?;
+            appendJsonEscaped(allocator, list, node.tag_name)?;
+            list.appendSlice(allocator, ",\"localName\":\"\",\"nodeValue\":")?;
+            appendJsonEscaped(allocator, list, node.text_content)?;
+            list.append(allocator, ',')?;
+        },
     }
 
     let cnt_buf: [64]u8 = undefined;
@@ -1526,6 +1533,7 @@ pub struct DomHandler {
                 switch (session.doc.nodes.items[@as(usize, @intCast(nid_val))].node_type) {
                     .Text => "Text",
                     .Comment => "Comment",
+                    .ProcessingInstruction => "ProcessingInstruction",
                     else => "Element",
                 }
             else

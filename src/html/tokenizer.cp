@@ -5,7 +5,7 @@
 
 import { HtmlTag } from "./tags.cp";
 import { decodeEntity, DecodedCharRef, encodeCodepointUtf8 } from "./entities.cp";
-import { Token, TagToken, TagKind, Attribute, DoctypeToken, NextTokenizerState } from "./tokens.cp";
+import { Token, TagToken, TagKind, Attribute, DoctypeToken, ProcessingInstructionToken, NextTokenizerState } from "./tokens.cp";
 
 pub enum State: u8 {
     Data,
@@ -358,6 +358,34 @@ pub struct Tokenizer {
                         continue;
                     }
                     if (ch == '?') {
+                        if (_.is_xhtml) {
+                            _.pos += 1;
+                            const pi_start = _.pos;
+                            let pi_end = _.input.len;
+                            let after_end = _.input.len;
+                            while (_.pos + 1 < _.input.len) : (_.pos += 1) {
+                                if (_.input[_.pos] == '?' && _.input[_.pos + 1] == '>') {
+                                    pi_end = _.pos;
+                                    after_end = _.pos + 2;
+                                    break;
+                                }
+                            }
+                            _.pos = after_end;
+                            _.state = State.Data;
+                            const raw = _.input[pi_start..pi_end];
+                            let split: usize = 0;
+                            while (split < raw.len && !Tokenizer.isAsciiSpace(raw[split])) : (split += 1) {}
+                            const target = raw[0..split];
+                            let data_start = split;
+                            while (data_start < raw.len && Tokenizer.isAsciiSpace(raw[data_start])) : (data_start += 1) {}
+                            const data = raw[data_start..raw.len];
+                            return Token {
+                                .ProcessingInstruction = ProcessingInstructionToken {
+                                    target: target,
+                                    data: data,
+                                },
+                            };
+                        }
                         _.state = State.BogusComment;
                         continue;
                     }

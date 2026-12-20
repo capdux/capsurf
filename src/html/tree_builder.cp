@@ -788,6 +788,20 @@ pub struct TreeBuilder {
         }
     }
 
+    fn insertProcessingInstruction(*_, target: []const u8, data: []const u8) {
+        if (std.mem.eql(u8, target, "xml")) return;
+        const pid = _.doc.createProcessingInstructionNode(target, data) catch NULL_NODE;
+        if (pid == NULL_NODE) return;
+
+        if (_.open_elements_len > 0) {
+            _.doc.appendChild(_.currentNode(), pid);
+        } else if (_.doc.root_element != NULL_NODE) {
+            _.doc.appendChild(_.doc.root_element, pid);
+        } else {
+            _.doc.leading_comments.append(_.doc.allocator, pid) catch {};
+        }
+    }
+
     // Adoption Agency Algorithm (W3C HTML5 § 13.2.6.4.7)
 
     fn adoptionAgencyAlgorithm(*_, subject: HtmlTag) {
@@ -1259,6 +1273,13 @@ pub struct TreeBuilder {
     }
 
     fn processToken(*_, tok: Token): NextTokenizerState {
+        switch (tok) {
+            .ProcessingInstruction => |pi| {
+                _.insertProcessingInstruction(pi.target, pi.data);
+                return NextTokenizerState.Data;
+            },
+            * => {},
+        }
         if (_.in_foreign_fragment) {
             return _.processForeignFragment(tok);
         }

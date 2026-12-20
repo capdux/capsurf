@@ -860,6 +860,23 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
             JS_FreeValue(ctx, df_proto);
         }
         JS_FreeValue(ctx, df_ctor);
+    } else if (@as(usize, node_id) < dom_ctx.doc.nodes.items.len &&
+        dom_ctx.doc.nodes.items[@as(usize, node_id)].node_type == NodeType.ProcessingInstruction)
+    {
+        const pi_node = &dom_ctx.doc.nodes.items[@as(usize, node_id)];
+        * = JS_SetPropertyStr(ctx, el_val, "_target", jsNewString(ctx, pi_node.tag_name));
+        * = JS_SetPropertyStr(ctx, el_val, "_data", jsNewString(ctx, pi_node.text_content));
+        const g_obj = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, g_obj);
+        const pi_ctor = JS_GetPropertyStr(ctx, g_obj, "ProcessingInstruction");
+        if (jsIsObject(pi_ctor)) {
+            const pi_proto = JS_GetPropertyStr(ctx, pi_ctor, "prototype");
+            if (jsIsObject(pi_proto)) {
+                * = JS_SetPrototype(ctx, el_val, pi_proto);
+            }
+            JS_FreeValue(ctx, pi_proto);
+        }
+        JS_FreeValue(ctx, pi_ctor);
     }
     if (key.len > 0) {
         * = JS_SetPropertyStr(ctx, cache, unsafe { @ptrCast(&key_z) }, JS_DupValue(ctx, el_val));
@@ -1148,6 +1165,10 @@ fn cloneCrossDocSubtree(
     } else if (sn_type == NodeType.Comment) {
         const txt = dst_doc.allocString(src_doc.nodes.items[@as(usize, src_nid)].text_content) catch return NULL_NODE;
         new_id = dst_doc.createCommentNode(txt) catch return NULL_NODE;
+    } else if (sn_type == NodeType.ProcessingInstruction) {
+        const tgt = dst_doc.allocString(src_doc.nodes.items[@as(usize, src_nid)].tag_name) catch return NULL_NODE;
+        const txt = dst_doc.allocString(src_doc.nodes.items[@as(usize, src_nid)].text_content) catch return NULL_NODE;
+        new_id = dst_doc.createProcessingInstructionNode(tgt, txt) catch return NULL_NODE;
     } else if (sn_type == NodeType.DocumentFragment) {
         new_id = dst_doc.createDocumentFragment() catch return NULL_NODE;
     } else {
@@ -5329,6 +5350,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         NodeType.Element => return jsInt(1),
         NodeType.Text => return jsInt(3),
         NodeType.Comment => return jsInt(8),
+        NodeType.ProcessingInstruction => return jsInt(7),
         NodeType.DocumentFragment => return jsInt(11),
     }
 }
@@ -5462,7 +5484,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     if (@as(usize, el.node_id) < el.dom_ctx.doc.nodes.items.len) {
         const node = &el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)];
-        if (node.node_type == NodeType.Text || node.node_type == NodeType.Comment) {
+        if (node.node_type == NodeType.Text || node.node_type == NodeType.Comment || node.node_type == NodeType.ProcessingInstruction) {
             return jsNewString(ctx, node.text_content);
         }
     }
@@ -5476,7 +5498,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
     if (@as(usize, el.node_id) < el.dom_ctx.doc.nodes.items.len) {
         const ntype = el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].node_type;
-        if (ntype == NodeType.Text || ntype == NodeType.Comment) {
+        if (ntype == NodeType.Text || ntype == NodeType.Comment || ntype == NodeType.ProcessingInstruction) {
             return js_element_set_text_content(ctx, this_val, argc, argv);
         }
     }
@@ -5503,7 +5525,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const new_text_dup = el.dom_ctx.doc.allocString(new_text) catch new_text;
     if (@as(usize, el.node_id) < el.dom_ctx.doc.nodes.items.len) {
         const ntype = el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].node_type;
-        if (ntype == NodeType.Text || ntype == NodeType.Comment) {
+        if (ntype == NodeType.Text || ntype == NodeType.Comment || ntype == NodeType.ProcessingInstruction) {
             el.dom_ctx.doc.nodes.items[@as(usize, el.node_id)].text_content = new_text_dup;
             el.dom_ctx.recordCharDataModified(el.node_id, new_text_dup);
             el.dom_ctx.layout_dirty = true;

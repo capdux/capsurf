@@ -62,10 +62,16 @@ pub struct DoctypeToken {
     force_quirks: bool = false;
 }
 
+pub struct ProcessingInstructionToken {
+    target: []const u8 = "";
+    data: []const u8 = "";
+}
+
 pub union(enum) Token {
     Doctype: DoctypeToken,
     Tag: TagToken,
     Comment: []const u8,
+    ProcessingInstruction: ProcessingInstructionToken,
     Characters: []const u8,
     CData: []const u8,
     NullChar: bool,
