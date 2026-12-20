@@ -769,6 +769,8 @@ fn sg_taffyTrackKindToNumeric(k: taffy.TrackSizingKind): NumericGridTrackKind {
         .Fr => return .Fr,
         .MinContent => return .MinContent,
         .MaxContent => return .MaxContent,
+        .FitContentPx => return .FitContentPx,
+        .FitContentPercent => return .FitContentPercent,
         .MinMax => return .MinMax,
         .RepeatCount => return .RepeatCount,
         .RepeatAutoFill => return .RepeatAutoFill,

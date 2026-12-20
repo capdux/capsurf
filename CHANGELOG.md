@@ -1612,3 +1612,8 @@
 - `cap_modules/taffy/src/table.cp`（`+60/-8`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK` 31s）：
   - `TableLayout.Auto` 记录 `col_has_explicit_w` 与 `row_has_explicit_h`，多余宽高优先均分给 auto 列/行（仅全为显式列/行时才退回平均分配）。
 - **`fr-unit.html` 与 `fr-unit-with-percentage.html` 一修双杀 `14,317px → 0px PASS`**！`/css/css-grid/grid-definition/` 跃升至 **`39 / 41`（`403/405` 子测，仅剩 2 条 `fit-content`！）**；`/css/css-tables/` **`18/18`**、`border-spacing-095`/`caption-side-applies-to-{001,005}` 前后 diff 像素完全一致（零回归）。WPT 达 **`11,241 / 11,801` (`95.25%`, `FAIL = 554`, `UPSTREAM_BUG = 6`)**！
+
+## Phase 2040 (2026-12-20)
+- `cap_modules/taffy/src/{style,style_parse,grid}.cp` + `src/layout/style_gradient.cp`（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK`）：
+  - 新增真实 `FitContentPx`/`FitContentPercent` 轨道类型，初始化 `GridTrack.fit_content_limit`，补齐 `distributePlannedToGrowthLimit` 迭代钳制与跨轨 `flushPlannedBaseIncreases`/`LimitIncreases`。
+- **`grid-template-columns-fit-content-001.html` `31,393px → 2,865px`（-90.9%！）**（仅差批末清零 `infinitely_growable`），`grid-definition/` 其余 39 条与 `scrollbar-gutter-001.html` 零回归。

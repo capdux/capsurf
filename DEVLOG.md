@@ -1107,3 +1107,4 @@
   - **Phase 2037（`rows-002` `21/21 PASS`！`11,237 / 11,801 = 95.22%`，`FAIL = 558`）**：`taffy_driver.cp:1419-1430` 保持 `auto` 高度并仅替换 flex 轨道，让 Taffy 正确最大化 `minmax(min-content, 50px)`；`grid-definition/` 达 `37/41`（仅剩 4 个 reftest）。
   - **Phase 2038（`relative-color-out-of-gamut` `27/27` + `aria-element-reflection` `27/27`！`11,239 / 11,801 = 95.24%`，`FAIL = 556`）**：`cssom_color_impl.cp` 补负饱和度翻正；`element_core_impl.cp` 移除 `get/hasAttribute` 误清 ARIA 显式表；`shim_boot_bridges_impl.cp` 重命名 `global.errorMessage` 解除元素 ID 遮蔽。
   - **Phase 2039（`fr-unit` 双杀！`11,241 / 11,801 = 95.25%`，`FAIL = 554`）**：`cap_modules/taffy/src/table.cp` `TableLayout.Auto` 保护显式宽高列/行，一修双杀 `fr-unit.html` 与 `fr-unit-with-percentage.html`（`14,317px → 0px`）；`grid-definition/` 达 `39/41`。
+  - **Phase 2040（`fit-content()` 完整实装！`columns-fit-content-001` `31,393→2,865px [-90.9%]`）**：`cap_modules/taffy/src/{style,style_parse,grid}.cp` + `style_gradient.cp` 新增 `FitContentPx/Percent`、`fit_content_limit` 及跨轨 `flush`。
