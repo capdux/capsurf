@@ -995,3 +995,7 @@
 
 ## Phase 1928 (2026-12-20)
 - **`td_findVerticalBaselineOffset`**：移除按 DOM 顺序的早退 `if (!is_last) return offset_x;`，改用 `want_rightmost = (is_vrl != is_last)` 依据物理横坐标选首/末行，兼容 `.Row` 与 `.RowReverse`。
+
+## Phase 1930 (2026-12-20)
+- **`sibling-index-keyframe-registered-properties-dynamic.html`**：复用 `resolveAnimCalcInValue` 化简 `color(srgb ...)` 端点中的 `calc(...)`，避免落入 `interpolateAnimValue` 退化为 `rgb(...)`，20/20 全绿。
+- **已排除死胡同**：`window_css_used_p1_impl.cp:4905/4950` 对 flex item 的 `width/height: calc-size(...)` 强制 `_lazyWidth/_lazyHeight = true` 会使 `calc-size-flex-basis-on-row.html` 掉到 `2/33`（`expected 274px got 125px`），已回退。

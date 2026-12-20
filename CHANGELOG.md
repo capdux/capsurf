@@ -1155,3 +1155,7 @@
 
 ## Phase 1928 (2026-12-20)
 - `src/layout/taffy_driver.cp`：`td_findVerticalBaselineOffset`（L18860–18894）修复 `vertical-rl` 多行文本首/末行选择顺序（`want_rightmost = (is_vrl != is_last)`）。`grid-item-content-baseline-001..004` 与 `grid-item-mixed-baseline-001` 全部收敛（`mixed-baseline-001`: `599→379px`，`content-baseline-002`: `2528→1955px`），6/6 冒烟 PASS。
+
+## Phase 1930 (2026-12-20)
+- `src/js/impl/animations_css_impl.cp`：`interpolateCustomPropToken` L1814–1843 对 `color(srgb ... calc(...))` 端点复用 `resolveAnimCalcInValue` 保留 `color(srgb r g b)` 序列化，拿下 `css/css-values/tree-counting/sibling-index-keyframe-registered-properties-dynamic.html`（20/20 PASS）。
+- 基线：`test/stats.db` **`11,105 / 11,801 = 94.1%`（`FAIL = 696`）**。

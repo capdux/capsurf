@@ -1813,16 +1813,32 @@ fn interpolateCustomPropToken(
     const b = trimAscii(to_val);
     if (std.mem.eql(u8, ty, "<color>")) {
         if (p <= 1.0e-9 && startsWithIgnoreCase(a, "color(srgb ") && a.len >= 13 && a[a.len - 1] == ')' &&
-            std.mem.indexOf(u8, a, "calc(") == null && std.mem.indexOf(u8, a, "var(") == null &&
+            std.mem.indexOf(u8, a, "var(") == null &&
             std.mem.indexOf(u8, a, "from ") == null)
         {
-            return dupeStr(alloc, a);
+            if (std.mem.indexOf(u8, a, "calc(") == null) {
+                return dupeStr(alloc, a);
+            }
+            if (resolved := resolveAnimCalcInValue(ctx, alloc, a, fs_px)) {
+                if (std.mem.indexOf(u8, resolved, "calc(") == null) {
+                    return resolved;
+                }
+                freeSlice(alloc, resolved);
+            }
         }
         if (p >= 1.0 - 1.0e-9 && startsWithIgnoreCase(b, "color(srgb ") && b.len >= 13 && b[b.len - 1] == ')' &&
-            std.mem.indexOf(u8, b, "calc(") == null && std.mem.indexOf(u8, b, "var(") == null &&
+            std.mem.indexOf(u8, b, "var(") == null &&
             std.mem.indexOf(u8, b, "from ") == null)
         {
-            return dupeStr(alloc, b);
+            if (std.mem.indexOf(u8, b, "calc(") == null) {
+                return dupeStr(alloc, b);
+            }
+            if (resolved := resolveAnimCalcInValue(ctx, alloc, b, fs_px)) {
+                if (std.mem.indexOf(u8, resolved, "calc(") == null) {
+                    return resolved;
+                }
+                freeSlice(alloc, resolved);
+            }
         }
         return interpolateAnimValue(ctx, alloc, "color", a, b, p, fs_px);
     }
