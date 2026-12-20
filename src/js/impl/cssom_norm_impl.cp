@@ -6579,7 +6579,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
             }
         }
         if (std.mem.eql(u8, key, "outline")) {
-            const oc = if (eqlIgnoreCase(c, "currentcolor")) "" else c;
+            const oc = if (eqlIgnoreCase(c, "currentcolor") || eqlIgnoreCase(c, "invert")) "" else c;
             const ost = if (std.mem.eql(u8, st, "none")) "" else st;
             const ow = if (std.mem.eql(u8, w, "medium")) "" else w;
             let items: [3][]const u8 = [oc, ost, ow];
@@ -8970,7 +8970,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         const p = splitCssTokens(nctx.alloc, norm_v);
         let w: []const u8 = "medium";
         let st: []const u8 = "none";
-        let c: []const u8 = "currentcolor";
+        let c: []const u8 = if (std.mem.eql(u8, key, "outline")) "invert" else "currentcolor";
         for (t of p) {
             const tl = toLowerAlloc(nctx.alloc, t);
             if (std.mem.eql(u8, tl, "none") || std.mem.eql(u8, tl, "hidden") || std.mem.eql(u8, tl, "dotted") || std.mem.eql(u8, tl, "dashed") || std.mem.eql(u8, tl, "solid") || std.mem.eql(u8, tl, "double") || std.mem.eql(u8, tl, "groove") || std.mem.eql(u8, tl, "ridge") || std.mem.eql(u8, tl, "inset") || std.mem.eql(u8, tl, "outset")) {
@@ -9004,7 +9004,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         const p = splitCssTokens(nctx.alloc, norm_v);
         let w: []const u8 = "medium";
         let st: []const u8 = "none";
-        let c: []const u8 = "currentcolor";
+        let c: []const u8 = if (std.mem.eql(u8, key, "outline")) "invert" else "currentcolor";
         for (t of p) {
             const tl = toLowerAlloc(nctx.alloc, t);
             if (std.mem.eql(u8, tl, "none") || std.mem.eql(u8, tl, "hidden") || std.mem.eql(u8, tl, "dotted") || std.mem.eql(u8, tl, "dashed") || std.mem.eql(u8, tl, "solid") || std.mem.eql(u8, tl, "double") || std.mem.eql(u8, tl, "groove") || std.mem.eql(u8, tl, "ridge") || std.mem.eql(u8, tl, "inset") || std.mem.eql(u8, tl, "outset") || std.mem.eql(u8, tl, "auto")) {
@@ -9160,7 +9160,7 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         const p = splitCssTokens(nctx.alloc, norm_v);
         let w: []const u8 = "medium";
         let st: []const u8 = "none";
-        let c: []const u8 = "currentcolor";
+        let c: []const u8 = if (std.mem.eql(u8, key, "outline")) "invert" else "currentcolor";
         for (t of p) {
             const tl = toLowerAlloc(nctx.alloc, t);
             if (std.mem.eql(u8, tl, "none") || std.mem.eql(u8, tl, "hidden") || std.mem.eql(u8, tl, "dotted") || std.mem.eql(u8, tl, "dashed") || std.mem.eql(u8, tl, "solid") || std.mem.eql(u8, tl, "double") || std.mem.eql(u8, tl, "groove") || std.mem.eql(u8, tl, "ridge") || std.mem.eql(u8, tl, "inset") || std.mem.eql(u8, tl, "outset")) {
@@ -9772,7 +9772,7 @@ fn serializeExpandedShorthandVals(nctx: NormCtx, key: []const u8, vals: []const 
         return std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ vals[0], vals[1] }) catch vals[0];
     }
     if (std.mem.eql(u8, key, "outline")) {
-        const oc = if (eqlIgnoreCase(vals[0], "currentcolor")) "" else vals[0];
+        const oc = if (eqlIgnoreCase(vals[0], "currentcolor") || eqlIgnoreCase(vals[0], "invert")) "" else vals[0];
         const ost = if (std.mem.eql(u8, vals[1], "none")) "" else vals[1];
         const ow = if (std.mem.eql(u8, vals[2], "medium")) "" else vals[2];
         let items: [3][]const u8 = [oc, ost, ow];
