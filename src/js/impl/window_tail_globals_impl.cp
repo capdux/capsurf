@@ -11894,7 +11894,7 @@ fn wtgTdMutateContentEditable(
                                 return true;
                             }
                             return false;
-                        } else if (rng_in_el && is_backspace && !wtgSameObj(sc, ec)) {
+                        } else if (rng_in_el && (is_backspace || is_delete) && (!wtgSameObj(sc, ec) || eo_i > so_i)) {
                             const dc_fn = unsafe { JS_GetPropertyStr(ctx, rng, "deleteContents") };
                             if (JS_IsFunction(ctx, dc_fn)) {
                                 let ea: [0]JSValue = [];

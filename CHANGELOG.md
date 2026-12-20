@@ -1761,3 +1761,8 @@
   - `src/layout/taffy_driver.cp`: add `td_applyGridBaselineAlignmentScoped` for `is_ifc_float` grids (`L14561, 20063`), orthogonal non-overlap check (`L20118, 20208`), and subtract `box_va_shift` in `td_find{First,Last}InFlowBaselineOffset` (`L19144, 19780`) (`5/5` regressions green).
   - `src/js/impl/html_element_impl.cp`: `heGetPreserveWs` falls back to `getComputedStyle(el).whiteSpace` (`L4321-4374`).
   - `src/js/impl/window_tail_globals_impl.cp`: add `wtgTdCENormalizeEmptyHost` across all 4 delete paths in `wtgTdMutateContentEditable` (`L11660-11975`) -> **`delete-to-make-editing-host-empty.html` `4/12 -> 10/12`!**
+- **Phase 2069 (`+1 PASS`, `11,285/11,801 = 95.63%`, `FAIL=500`, `UPSTREAM_BUG=17`, `REAL_ACTIONABLE=431`, `mixed-baseline-{002,003}` `5,592 -> 108px (-98.1%)`!)**:
+  - `src/layout/taffy_driver.cp`:
+    - Empty `contenteditable` element strut `min_size.height` fallback (`L12682-12702`).
+    - Inherit `text_orientation` up DOM parent chain in `td_findVerticalBaselineOffset` (`L19973-19991`) -> **`grid-item-mixed-baseline-002.html` & `003.html` `3,829 -> 108px (-97.2%)`!** (`4/4` regressions green).
+  - `src/js/impl/window_tail_globals_impl.cp`: handle `Delete` & same-element non-collapsed `{a}` selection (`eo_i > so_i`) in `wtgTdMutateContentEditable` (`L11897-11907`) -> **`editing/run/delete-to-make-editing-host-empty.html` `4/12 -> 10/12 -> 12/12 PASS`!**

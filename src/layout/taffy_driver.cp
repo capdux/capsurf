@@ -12680,6 +12680,27 @@ fn td_buildTaffySubtree(
         td_fixGridAutoPlacementOrder(ctx, &style, child_taffy_ids.items, eff_exp_cols, eff_exp_rows)?;
     }
 
+    if (child_taffy_ids.items.len == 0
+        && text_measure_ctx == null
+        && node.kind != .Replaced
+        && node.kind != .Text
+        && node.dom_node != NULL_NODE
+        && style.min_size.height.isAuto()
+        && style.size.height.isAuto())
+    {
+        if (ce := ctx.doc.getAttribute(node.dom_node, "contenteditable")) {
+            if (!std.ascii.eqlIgnoreCase(ce, "false") && !std.ascii.eqlIgnoreCase(ce, "inherit")) {
+                const zero_lh = !node.style.parley_style.line_height_is_normal && node.style.parley_style.line_height_px == 0.0;
+                if (!zero_lh) {
+                    const p_strut = td_measureLeafText(ctx, node.dom_node, node, " ", null);
+                    if (p_strut.line_count > 0 && p_strut.height > 0.0) {
+                        style.min_size.height = taffy.Dimension.length(p_strut.height);
+                    }
+                }
+            }
+        }
+    }
+
     const tid = if (child_taffy_ids.items.len == 0)
         ctx.taffy_tree.newLeaf(style)?
     else
@@ -19949,11 +19970,21 @@ fn td_findVerticalBaselineOffset(
         const lh = if (node.style.parley_style.line_height_is_normal) fsz else node.style.parley_style.line_height_px;
         const col_w = @min(lh, if (lay.size.width > 0.0) lay.size.width else lh);
         let is_sideways = false;
-        const eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
-        if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.grid_placements.len) {
-            if (ctx.grid_placements[@as(usize, eff_dom_v)].text_orientation == 2) {
-                is_sideways = true;
+        let eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+        if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.doc.nodes.items.len && ctx.doc.nodes.items[@as(usize, eff_dom_v)].node_type == NodeType.Text) {
+            const p = ctx.doc.nodes.items[@as(usize, eff_dom_v)].parent;
+            if (p != NULL_NODE) eff_dom_v = p;
+        }
+        let cur_dom_v = eff_dom_v;
+        let hops_v: u32 = 0;
+        while (cur_dom_v != NULL_NODE && @as(usize, cur_dom_v) < ctx.grid_placements.len && hops_v < 16) : (hops_v += 1) {
+            const to_v = ctx.grid_placements[@as(usize, cur_dom_v)].text_orientation;
+            if (to_v != 0) {
+                is_sideways = (to_v == 2);
+                break;
             }
+            if (@as(usize, cur_dom_v) >= ctx.doc.nodes.items.len) break;
+            cur_dom_v = ctx.doc.nodes.items[@as(usize, cur_dom_v)].parent;
         }
         if (is_sideways) {
             const bl_m = ctx.box_baseline.items[@as(usize, box_id)];
