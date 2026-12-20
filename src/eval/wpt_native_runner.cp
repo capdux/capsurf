@@ -4783,6 +4783,139 @@ fn wptParseAtPageContentWidth(css: []const u8): f32 {
     return 0.0;
 }
 
+fn wptParseAtPageContentHeight(css: []const u8): f32 {
+    let i: usize = 0;
+    let has_size = false;
+    let page_h: f32 = 0.0;
+    let mt: f32 = 0.0;
+    let mb: f32 = 0.0;
+    while (i + 5 <= css.len) {
+        if (css[i] == '@' && std.ascii.eqlIgnoreCase(css[i .. i + 5], "@page")) {
+            let j = i + 5;
+            while (j < css.len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\r' || css[j] == '\n')) : (j += 1) {}
+            if (j < css.len && css[j] == '{') {
+                const body_start = j + 1;
+                let k = body_start;
+                while (k < css.len && css[k] != '}') : (k += 1) {}
+                const body = css[body_start..k];
+                let dit = std.mem.splitScalar(u8, body, ';');
+                while (decl_raw := dit.next()) {
+                    const decl = std.mem.trim(u8, decl_raw, " \t\r\n");
+                    if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+                        const prop = std.mem.trim(u8, decl[0..colon], " \t\r\n");
+                        const val = std.mem.trim(u8, decl[colon + 1 ..], " \t\r\n");
+                        if (std.ascii.eqlIgnoreCase(prop, "size")) {
+                            let tit = std.mem.tokenizeAny(u8, val, " \t\r\n");
+                            if (first := tit.next()) {
+                                let h_tok = first;
+                                if (second := tit.next()) {
+                                    h_tok = second;
+                                }
+                                if (ph := wptParseCssLenPx(h_tok)) {
+                                    page_h = ph;
+                                    has_size = true;
+                                }
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(prop, "margin")) {
+                            let lens: [4]f32 = [0.0, 0.0, 0.0, 0.0];
+                            let cnt: usize = 0;
+                            let tit = std.mem.tokenizeAny(u8, val, " \t\r\n");
+                            while (tok := tit.next()) {
+                                if (cnt >= 4) break;
+                                if (lv := wptParseCssLenPx(tok)) {
+                                    lens[cnt] = lv;
+                                    cnt += 1;
+                                }
+                            }
+                            if (cnt == 1 || cnt == 2) {
+                                mt = lens[0];
+                                mb = lens[0];
+                            } else if (cnt == 3 || cnt == 4) {
+                                mt = lens[0];
+                                mb = lens[2];
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(prop, "margin-top")) {
+                            if (lv := wptParseCssLenPx(val)) mt = lv;
+                        } else if (std.ascii.eqlIgnoreCase(prop, "margin-bottom")) {
+                            if (lv := wptParseCssLenPx(val)) mb = lv;
+                        }
+                    }
+                }
+                i = if (k < css.len) k + 1 else css.len;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if (has_size && page_h > mt + mb) {
+        return page_h - mt - mb;
+    }
+    return 0.0;
+}
+
+fn wptShiftSubtreeY(doc: *const Document, rects: []Rect, nid: NodeId, dy: f32, depth: usize) {
+    if (nid == NULL_NODE || depth > 256) return;
+    const idx = @as(usize, nid);
+    if (idx >= rects.len || idx >= doc.nodeCount()) return;
+    rects[idx].y += dy;
+    let c = doc.nodes.items[idx].first_child;
+    while (c != NULL_NODE) {
+        wptShiftSubtreeY(doc, rects, c, dy, depth + 1);
+        c = doc.nodes.items[@as(usize, c)].next_sibling;
+    }
+}
+
+fn wptApplyPrintPageBreaks(
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    layout: *const LayoutTree,
+    rects: []Rect,
+    page_h: f32,
+) {
+    if (page_h <= 1.0) return;
+    const limit = @min(@min(styles.len, rects.len), doc.nodeCount());
+    let nid: usize = 1;
+    while (nid < limit) : (nid += 1) {
+        const node = &doc.nodes.items[nid];
+        if (!node.isElement()) continue;
+        const st = &styles[nid];
+        if (st.display.isNone()) continue;
+        if (st.position == .Absolute || st.position == .Fixed) continue;
+        if (!st.break_before.forcesPageBreak()) continue;
+        const mt: f32 = if (nid < layout.boxes.items.len) layout.boxes.items[nid].margin_top else 0.0;
+        const flow_y = rects[nid].y - mt;
+        if (flow_y <= 0.5) continue;
+        const page_top = @ceil((flow_y - 0.5) / page_h) * page_h;
+        const target_y = page_top + mt;
+        const dy = target_y - rects[nid].y;
+        if (dy <= 0.5) continue;
+
+        wptShiftSubtreeY(doc, rects, @as(u32, @intCast(nid)), dy, 0);
+
+        let cur: u32 = @as(u32, @intCast(nid));
+        let depth: usize = 0;
+        while (cur != NULL_NODE && depth < 128) : (depth += 1) {
+            const cidx = @as(usize, cur);
+            if (cidx >= doc.nodeCount()) break;
+            let sib = doc.nodes.items[cidx].next_sibling;
+            while (sib != NULL_NODE) {
+                const sidx = @as(usize, sib);
+                if (sidx >= limit) break;
+                if (styles[sidx].position != .Absolute && styles[sidx].position != .Fixed) {
+                    wptShiftSubtreeY(doc, rects, sib, dy, 0);
+                }
+                sib = doc.nodes.items[sidx].next_sibling;
+            }
+            const par = doc.nodes.items[cidx].parent;
+            if (par == NULL_NODE || @as(usize, par) >= limit) break;
+            const pidx = @as(usize, par);
+            if (!styles[pidx].height.is_auto) break;
+            rects[pidx].height += dy;
+            cur = par;
+        }
+    }
+}
+
 fn wptRenderHtmlToRgba(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -4948,6 +5081,11 @@ fn wptRenderHtmlToRgba(
     let nid: usize = 0;
     while (nid < node_count) : (nid += 1) {
         rects[nid] = layout.getBoundingClientRect(@as(u32, @intCast(nid)));
+    }
+    if (is_print && node_count > 0) {
+        const parsed_ph = wptParseAtPageContentHeight(css_buf.items);
+        const page_h: f32 = if (parsed_ph > 1.0) parsed_ph else vh;
+        wptApplyPrintPageBreaks(&doc, styles[0..node_count], &layout, rects[0..node_count], page_h);
     }
 
     const vw_u32 = @as(u32, @intFromFloat(vw));
