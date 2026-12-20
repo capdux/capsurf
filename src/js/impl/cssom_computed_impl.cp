@@ -670,14 +670,39 @@ const LenParser = struct {
         if (std.mem.eql(u8, unit, "cm")) return v * 96.0 / 2.54;
         if (std.mem.eql(u8, unit, "mm")) return v * 96.0 / 25.4;
         if (std.mem.eql(u8, unit, "q")) return v * 96.0 / 101.6;
-        if (std.mem.eql(u8, unit, "vw")) return v * _.vw / 100.0;
-        if (std.mem.eql(u8, unit, "vh")) return v * _.vh / 100.0;
-        if (std.mem.eql(u8, unit, "vmin")) return v * @min(_.vw, _.vh) / 100.0;
-        if (std.mem.eql(u8, unit, "vmax")) return v * @max(_.vw, _.vh) / 100.0;
+        if (vp := cmConvertViewportUnitToPx(unit, v, _.vw, _.vh)) return vp;
         _.failed = true;
         return 0.0;
     }
 };
+
+fn cmConvertViewportUnitToPx(unit: []const u8, v: f64, vw: f64, vh: f64): f64? {
+    if (cmEqlIgnoreCase(unit, "vw") || cmEqlIgnoreCase(unit, "vi") ||
+        cmEqlIgnoreCase(unit, "svw") || cmEqlIgnoreCase(unit, "svi") ||
+        cmEqlIgnoreCase(unit, "lvw") || cmEqlIgnoreCase(unit, "lvi") ||
+        cmEqlIgnoreCase(unit, "dvw") || cmEqlIgnoreCase(unit, "dvi"))
+    {
+        return v * vw / 100.0;
+    }
+    if (cmEqlIgnoreCase(unit, "vh") || cmEqlIgnoreCase(unit, "vb") ||
+        cmEqlIgnoreCase(unit, "svh") || cmEqlIgnoreCase(unit, "svb") ||
+        cmEqlIgnoreCase(unit, "lvh") || cmEqlIgnoreCase(unit, "lvb") ||
+        cmEqlIgnoreCase(unit, "dvh") || cmEqlIgnoreCase(unit, "dvb"))
+    {
+        return v * vh / 100.0;
+    }
+    if (cmEqlIgnoreCase(unit, "vmin") || cmEqlIgnoreCase(unit, "svmin") ||
+        cmEqlIgnoreCase(unit, "lvmin") || cmEqlIgnoreCase(unit, "dvmin"))
+    {
+        return v * @min(vw, vh) / 100.0;
+    }
+    if (cmEqlIgnoreCase(unit, "vmax") || cmEqlIgnoreCase(unit, "svmax") ||
+        cmEqlIgnoreCase(unit, "lvmax") || cmEqlIgnoreCase(unit, "dvmax"))
+    {
+        return v * @max(vw, vh) / 100.0;
+    }
+    return null;
+}
 
 fn cmIsValidLengthUnitLower(unit: []const u8): bool {
     if (unit.len == 0) return false;
@@ -2948,11 +2973,7 @@ fn cmConvertRelLenToPx(unit: []const u8, v: f64, font_px: f64, root_px: f64, vw:
     if (cmEqlIgnoreCase(unit, "cm")) return v * 96.0 / 2.54;
     if (cmEqlIgnoreCase(unit, "mm")) return v * 96.0 / 25.4;
     if (cmEqlIgnoreCase(unit, "q")) return v * 96.0 / 101.6;
-    if (cmEqlIgnoreCase(unit, "vw")) return v * vw / 100.0;
-    if (cmEqlIgnoreCase(unit, "vh")) return v * vh / 100.0;
-    if (cmEqlIgnoreCase(unit, "vmin")) return v * @min(vw, vh) / 100.0;
-    if (cmEqlIgnoreCase(unit, "vmax")) return v * @max(vw, vh) / 100.0;
-    return null;
+    return cmConvertViewportUnitToPx(unit, v, vw, vh);
 }
 
 fn cmResolveShapeComputedLengths(alloc: std.mem.Allocator, s: []const u8, font_px: f64, root_px: f64, vw: f64, vh: f64): []const u8 {
