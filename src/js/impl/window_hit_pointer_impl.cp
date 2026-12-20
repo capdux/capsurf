@@ -731,6 +731,12 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
     const doc = unsafe { JS_GetPropertyStr(ctx, win_target, "document") };
     defer JS_FreeValue(ctx, doc);
     if (!whpIsObj(doc)) return 0;
+    // Do not wipe top-level window indexed/named globals when globalThis.document
+    // is temporarily shadowed by an iframe's document (e.g. during withIframeGlobals).
+    const iframe_el = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+    const is_iframe_doc = whpIsObj(iframe_el);
+    JS_FreeValue(ctx, iframe_el);
+    if (is_iframe_doc) return -1;
     const doc_el = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
     defer JS_FreeValue(ctx, doc_el);
     if (!whpIsObj(doc_el)) return 0;

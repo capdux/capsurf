@@ -1355,3 +1355,6 @@
 - `src/js/impl/window_tail_globals_impl.cp:8576-8653`：`wpProxy` `resolveNamedProp` 首行快返回 `__capsurf_*` 内部属性并将 `doc.querySelectorAll("*")` 改为定向选择器查询，彻底消除全引擎每次内部属性访问的全树扫描，一举拿下 **`css/cssom/CSSStyleSheet-constructable.html`（`32 / 32` PASS，21.1s！）**，**新达成 100.0% 目录 `/css/cssom/`（`122 / 122`）！**
 - 确认 `css/css-values/viewport-units-scrollbars-dynamic-001.html`（`1/1`）与 `viewport-units-scrollbars-scroll-vw-001.html`（`1/1`）通过；`moli_adapter.cp` + `painter.cp` 滚动条尝试引发 `1500px` 回退已即时回滚（零回退铁律）。
 - 基线升至 **`11,170 / 11,801 = 94.7%`（`FAIL = 628`，`UPSTREAM_BUG = 3`，净增 `+69 PASS`！）**。
+
+## Phase 1989 (2026-12-20)
+- `src/js/impl/window_hit_pointer_impl.cp:731-742`：`whpSyncNamedGlobalsImpl` 在 `globalThis.document` 被 iframe 阴影期间早退，避免误删顶层 `frames[0]`/`frames[1]` getter；`html/browsers/windows/nested-browsing-contexts/frameElement-siblings.sub.html` 推进至 **`1 / 2`（267ms，仅剩跨域 `SecurityError` vs `TypeError`）**。
