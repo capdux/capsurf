@@ -12870,6 +12870,20 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
     return false;
 }
 
+fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool {
+    if (!wtgIsObj(el)) return false;
+    if (wtgTdTagIs(ctx, el, "BUTTON")) return true;
+    if (wtgTdTagIs(ctx, el, "INPUT")) {
+        const tv = unsafe { JS_GetPropertyStr(ctx, el, "type") };
+        const ts = wtgToSlice(ctx, alloc, tv);
+        JS_FreeValue(ctx, tv);
+        const is_btn = std.ascii.eqlIgnoreCase(ts, "button");
+        alloc.free(ts);
+        return is_btn;
+    }
+    return false;
+}
+
 @c fn wtgTdSendKeysRun(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = argc;
@@ -12934,11 +12948,13 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
         JS_FreeValue(ctx, foc);
     }
 
-    const is_input = wtgTdTagIs(ctx, el, "INPUT");
+    const is_button_el = wtgTdIsButtonEl(ctx, alloc, el);
+    const is_input = wtgTdTagIs(ctx, el, "INPUT") && !is_button_el;
     const is_ta = wtgTdTagIs(ctx, el, "TEXTAREA");
     const is_form = is_input || is_ta;
-    const is_ce = !is_form && wtgTdIsContentEditableEl(ctx, alloc, el);
-    const is_disabled = wtgTdGetBoolProp(ctx, el, "disabled") || wtgTdGetBoolProp(ctx, el, "readOnly");
+    const is_ce = !is_form && !is_button_el && wtgTdIsContentEditableEl(ctx, alloc, el);
+    const is_btn_disabled = wtgTdGetBoolProp(ctx, el, "disabled");
+    const is_disabled = is_btn_disabled || wtgTdGetBoolProp(ctx, el, "readOnly");
 
     let pos: usize = 0;
     while (pos < keys_s.len) {
@@ -12986,6 +13002,7 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
             is_printable = true;
         }
 
+        const is_space = std.mem.eql(u8, key_name, " ");
         const kd_ok = wtgTdDispatchKeyEv(ctx, ewin, global, el, "keydown", key_name);
         let kp_ok = true;
         if (kd_ok && (is_printable || is_enter)) {
@@ -13029,7 +13046,16 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
             }
         }
 
-        * = wtgTdDispatchKeyEv(ctx, ewin, global, el, "keyup", key_name);
+        const ku_ok = wtgTdDispatchKeyEv(ctx, ewin, global, el, "keyup", key_name);
+        if (is_button_el && (is_enter || is_space) && kd_ok && ku_ok && !is_btn_disabled) {
+            const click_fn = unsafe { JS_GetPropertyStr(ctx, el, "click") };
+            if (JS_IsFunction(ctx, click_fn)) {
+                let ca: [0]JSValue = [];
+                const cr = unsafe { JS_Call(ctx, click_fn, el, 0, &ca) };
+                if (jsIsException(cr)) wtgClearExc(ctx) else JS_FreeValue(ctx, cr);
+            }
+            JS_FreeValue(ctx, click_fn);
+        }
     }
 
     return jsUndefined();
@@ -13133,7 +13159,8 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
         return wtgPromiseResolve(ctx, global, jsUndefined());
     }
 
-    if (is_editable && keys_s.len > 0 && !wtgTdTagIs(ctx, el, "SELECT")) {
+    const is_button_el = wtgTdIsButtonEl(ctx, alloc, el);
+    if ((is_editable || is_button_el) && keys_s.len > 0 && !wtgTdTagIs(ctx, el, "SELECT")) {
         wtgResetStickyScrollIfNeeded(ctx, alloc, global, el);
         // Defer via Promise.resolve().then(...) so callers doing el.focus(); setSelection(...)
         // have applied selection before key events fire.
