@@ -1216,3 +1216,7 @@
 ## Phase 1961 (2026-12-20)
 - `src/js/impl/xhr_sse_impl.cp:931-933`：`qjs_xhr_open` 在 `resolveUrlPartsWithOwner` 失败时抛出 `SyntaxError` DOMException（与 L902 一致），不再静默回退原始 URL。
 - 横扫 190 个失败子测试，拿下 `url/failure.html`（**1175/1175 PASS**），`/url/` 升至 `32/34`，基线 **`11,131 / 11,801 = 94.3%`（`FAIL = 670`）**。
+
+## Phase 1963 (2026-12-20)
+- `src/js/impl/window_kbd_focus_impl.cp`：新增 `JS_TAG_BOOL`、`JS_IsInstanceOf` 与 `wkfContainsCryptoKeyRec` / `wkfContainsCryptoKey`（深度上限 16，覆盖数组与普通对象 own 属性）；当 `target_win.isSecureContext === false` 且消息包含 `CryptoKey` 实例时，`wkfDeliverMsgFn` 改为派发 `MessageEvent("messageerror", { data: null, origin, source, ports: [] })`（无 `dispatchEvent` 时回退 `onmessageerror`）。
+- 拿下 `webmessaging/postMessage_CryptoKey_insecure.sub.html`（**1/1 PASS**），`/webmessaging/` 升至 **`45/46`**（仅剩 1 条失败），基线 **`11,133 / 11,801 = 94.3%`（`FAIL = 668`）**。

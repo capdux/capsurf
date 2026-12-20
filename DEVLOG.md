@@ -1040,3 +1040,4 @@
   - `url/failure.html`（`985/1175 → 1175/1175`）根因在 `xhr_sse_impl.cp:931-933` 静默吞掉了 URL 解析错误；1 行改为抛 `SyntaxError` 后一次满分全绿。
   - 上游 WPT 笔误记录：`css/css-syntax/non-ascii-codepoints.html:73-74` 缺少逗号导致 `[0x203f, 0x2040][0x218f] === undefined`（不硬改引擎）。
   - Release 待收割记录：`url/a-element.html` Debug 下 `152/152` 全过，仅触发 `variant-timeout`。
+  - Phase 1963 (`window_kbd_focus_impl.cp`)：非安全上下文（`isSecureContext === false`）下 `postMessage` 携带 `CryptoKey` 时需派发 `messageerror` 事件而非静默投递 `message`；补齐递归检测后 `postMessage_CryptoKey_insecure.sub.html` `1/1 PASS`（`8776ms`）。

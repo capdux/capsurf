@@ -11,6 +11,7 @@ import {
     JSContext,
     JSValue,
     JS_TAG_OBJECT,
+    JS_TAG_BOOL,
     JS_TAG_STRING,
     JS_TAG_INT,
     JS_TAG_FLOAT64,
@@ -72,6 +73,7 @@ import {
     "quickjs.h",
     fn JS_HasProperty(ctx: *JSContext, this_obj: JSValue, prop: u32): i32;
     fn JS_IsConstructor(ctx: *JSContext, val: JSValue): i32;
+    fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
     fn JS_Eval(ctx: *JSContext, input: [*]const u8, input_len: usize, filename: [*:0]const u8, eval_flags: i32): JSValue;
 }
 
@@ -4008,6 +4010,54 @@ fn wkfGetActiveWindowStack(ctx: *JSContext, global: JSValue): JSValue {
     return stk;
 }
 
+fn wkfContainsCryptoKeyRec(ctx: *JSContext, ck_ctor: JSValue, val: JSValue, depth: i32): bool {
+    if (depth >= 16 || !wkfIsObj(val)) return false;
+    const inst = JS_IsInstanceOf(ctx, val, ck_ctor);
+    if (inst < 0) {
+        wkfClearExc(ctx);
+    } else if (inst > 0) {
+        return true;
+    }
+    if (JS_IsArray(val)) {
+        const len = wkfGetArrayLen(ctx, val);
+        let i: u32 = 0;
+        while (i < len) : (i += 1) {
+            const elem = JS_GetPropertyUint32(ctx, val, i);
+            const found = wkfContainsCryptoKeyRec(ctx, ck_ctor, elem, depth + 1);
+            JS_FreeValue(ctx, elem);
+            if (found) return true;
+        }
+        return false;
+    }
+    let ptab: [*]JSPropertyEnum! = undefined;
+    let plen: u32 = 0;
+    if (unsafe { JS_GetOwnPropertyNames(ctx, &ptab, &plen, val, 1 | 16) } == 0) {
+        let ki: u32 = 0;
+        while (ki < plen) : (ki += 1) {
+            const atom = unsafe { ptab[ki].atom };
+            const prop_val = JS_GetProperty(ctx, val, atom);
+            const found = wkfContainsCryptoKeyRec(ctx, ck_ctor, prop_val, depth + 1);
+            JS_FreeValue(ctx, prop_val);
+            if (found) {
+                JS_FreePropertyEnum(ctx, ptab, plen);
+                return true;
+            }
+        }
+        JS_FreePropertyEnum(ctx, ptab, plen);
+    }
+    return false;
+}
+
+fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
+    if (depth >= 16 || !wkfIsObj(val)) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ck_ctor = wkfGetStrProp(ctx, global, "CryptoKey");
+    defer JS_FreeValue(ctx, ck_ctor);
+    if (!JS_IsFunction(ctx, ck_ctor)) return false;
+    return wkfContainsCryptoKeyRec(ctx, ck_ctor, val, depth);
+}
+
 @c fn wkfDeliverMsgFn(
     ctx: *JSContext,
     this_val: JSValue,
@@ -4025,6 +4075,7 @@ fn wkfGetActiveWindowStack(ctx: *JSContext, global: JSValue): JSValue {
     const sender_orig = unsafe { func_data[2] };
     const cloned_data = unsafe { func_data[3] };
     const cloned_ports = unsafe { func_data[4] };
+    const is_error = jsToBool(ctx, unsafe { func_data[5] });
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
@@ -4033,13 +4084,19 @@ fn wkfGetActiveWindowStack(ctx: *JSContext, global: JSValue): JSValue {
     defer JS_FreeValue(ctx, msg_ctor);
     const opts = JS_NewObject(ctx);
     unsafe {
-        * = JS_SetPropertyStr(ctx, opts, "data", JS_DupValue(ctx, cloned_data));
+        if (is_error) {
+            * = JS_SetPropertyStr(ctx, opts, "data", jsNull());
+            * = JS_SetPropertyStr(ctx, opts, "ports", JS_NewArray(ctx));
+        } else {
+            * = JS_SetPropertyStr(ctx, opts, "data", JS_DupValue(ctx, cloned_data));
+            * = JS_SetPropertyStr(ctx, opts, "ports", JS_DupValue(ctx, cloned_ports));
+        }
         * = JS_SetPropertyStr(ctx, opts, "origin", JS_DupValue(ctx, sender_orig));
         * = JS_SetPropertyStr(ctx, opts, "source", JS_DupValue(ctx, sender_win));
-        * = JS_SetPropertyStr(ctx, opts, "ports", JS_DupValue(ctx, cloned_ports));
         * = JS_SetPropertyStr(ctx, opts, "_preserveUndefinedData", jsBool(true));
     }
-    const evt = wkfNewEvent2(ctx, msg_ctor, "message", opts);
+    const evt_type: []const u8 = if (is_error) "messageerror" else "message";
+    const evt = wkfNewEvent2(ctx, msg_ctor, evt_type, opts);
     JS_FreeValue(ctx, opts);
     if (!wkfIsObj(evt)) return jsUndefined();
     defer JS_FreeValue(ctx, evt);
@@ -4051,7 +4108,7 @@ fn wkfGetActiveWindowStack(ctx: *JSContext, global: JSValue): JSValue {
 
     const dt = wkfGetStrProp(ctx, global, "__capsurf_dispatchTrustedEvent");
     const tw_de = wkfGetStrProp(ctx, target_win, "dispatchEvent");
-    const tw_om = wkfGetStrProp(ctx, target_win, "onmessage");
+    const tw_om = if (is_error) wkfGetStrProp(ctx, target_win, "onmessageerror") else wkfGetStrProp(ctx, target_win, "onmessage");
     if (JS_IsFunction(ctx, dt) && JS_IsFunction(ctx, tw_de)) {
         let args: [2]JSValue = [target_win, evt];
         const r = unsafe { JS_Call(ctx, dt, global, 2, &args) };
@@ -4183,16 +4240,26 @@ fn wkfGetActiveWindowStack(ctx: *JSContext, global: JSValue): JSValue {
     defer JS_FreeValue(ctx, cloned_data);
     defer JS_FreeValue(ctx, cloned_ports);
 
-    let ddata: [5]JSValue = [
+    let is_error = false;
+    const is_sc_val = wkfGetStrProp(ctx, target_win, "isSecureContext");
+    if (is_sc_val.tag == JS_TAG_BOOL && !jsToBool(ctx, is_sc_val)) {
+        if (wkfContainsCryptoKey(ctx, message, 0)) {
+            is_error = true;
+        }
+    }
+    JS_FreeValue(ctx, is_sc_val);
+
+    let ddata: [6]JSValue = [
         JS_DupValue(ctx, target_win),
         JS_DupValue(ctx, sender_win),
         jsNewString(ctx, sender_origin),
         JS_DupValue(ctx, cloned_data),
         JS_DupValue(ctx, cloned_ports),
+        jsBool(is_error),
     ];
-    const deliver_fn = unsafe { JS_NewCFunctionData2(ctx, wkfDeliverMsgFn, "", 0, 0, 5, &ddata) };
+    const deliver_fn = unsafe { JS_NewCFunctionData2(ctx, wkfDeliverMsgFn, "", 0, 0, 6, &ddata) };
     let di: usize = 0;
-    while (di < 5) : (di += 1) JS_FreeValue(ctx, ddata[di]);
+    while (di < 6) : (di += 1) JS_FreeValue(ctx, ddata[di]);
     defer JS_FreeValue(ctx, deliver_fn);
 
     const st_fn = wkfGetStrProp(ctx, global, "setTimeout");
