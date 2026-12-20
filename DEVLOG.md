@@ -1084,3 +1084,4 @@
   - Phase 2008（`typed_arithmetic` **`34/38`**、`progress-computed` **`27/36`**）：`UgExprParser` 内置 `progress()` + 量纲转换，`css_values_valid_impl.cp` 括号深度修复嵌套 `sign()`。
   - Phase 2011（**`progress-computed.html` 引擎侧 `34/36` 全绿，`FAIL = 606`**）：剩余 2 项证实为上游 `numeric-testcommon.js:186` 对 `matrix(...)` 调 `parseFloat` 得 `NaN`（标记 `UPSTREAM_BUG`）。
   - Phase 2012（**双连满分全绿 + `progress-serialize` `64/68`**，累计 **`+92 PASS`**，`FAIL = 604`）：`css_values_valid_impl.cp` `hasTooManyCalcTerms` 拿下 `typed_arithmetic.html` (`38/38`)；`window_tail_globals_impl.cp` `wtgPopupOriginGet` 拿下 `sandbox-inherit-to-blank-document-unsandboxed.html` (`4/4`)；`css_style_decl_impl.cp` `pgSimplifyAll` 推动 `progress-serialize.html` `26/68 → 64/68`。
+  - Phase 2013（**双连全绿 `94.9%`**，累计 **`+94 PASS`**，`FAIL = 602`）：`window_css_used_p1_impl.cp` 补 `"progress"` 拿下 `progress-serialize.html` (`68/68`)；`window_lifecycle_doc_impl.cp` `wldDocBaseDomainSlice` 拿下 `cross-origin-to-whom-part-2.window.html` (`1/1`)。

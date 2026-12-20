@@ -1452,3 +1452,8 @@
 - `src/js/impl/window_tail_globals_impl.cp:3416-3871` + `src/js/impl/events_core_impl.cp:4375-4398`：新增 `wtgPopupOriginGet` 抛 `SecurityError` 并修复 `<a target="_blank">` 调用方窗口，拿下 **`html/semantics/embedded-content/the-iframe-element/sandbox-inherit-to-blank-document-unsandboxed.html`（`4 / 4` PASS，1.2s！）**。
 - `src/js/impl/css_style_decl_impl.cp`：新增 `pgSimplifyAll`，**`css/css-values/progress-serialize.html`** 从 `26/68` 狂飙至 **`64 / 68`（`+38`，仅剩最后 4 条！）**。
 - **本段累计净增 `+92 PASS`**（`11,101 → 11,193`），基线升至 **`11,193 / 11,801 = 94.8%`（`FAIL = 604`，`UPSTREAM_BUG = 4`，`TIMEOUT = 0`）**！
+
+## Phase 2013 (2026-12-20)
+- `src/js/impl/window_css_used_p1_impl.cp:3086-3091`：`wpHasMathFnPrefix` 补 `"progress"`，拿下 **`css/css-values/progress-serialize.html`（`68 / 68` 满分 PASS，1.3s！）**。
+- `src/js/impl/window_lifecycle_doc_impl.cp:2650-2767`：`wldDocBaseDomainSlice` 对 `about:blank`/`about:srcdoc` 继承来源域名（保留无上下文文档与 `data:` 不透明域），拿下 **`html/semantics/embedded-content/the-iframe-element/cross-origin-to-whom-part-2.window.html`（`1 / 1` PASS，277ms！）**。
+- **本段累计净增 `+94 PASS`**（`11,101 → 11,195`），通过率跃升至 **`94.9%`（`11,195 / 11,801`，`FAIL = 602`，`UPSTREAM_BUG = 4`）**！

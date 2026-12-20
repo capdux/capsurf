@@ -3084,10 +3084,10 @@ fn wpGetParentFontSize(wctx: WpCtx): f64 {
 }
 
 fn wpHasMathFnPrefix(s: []const u8): bool {
-    const fns: [21][]const u8 = [
+    const fns: [22][]const u8 = [
         "calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign",
         "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt",
-        "hypot", "log", "exp",
+        "hypot", "log", "exp", "progress",
     ];
     let i: usize = 0;
     while (i < fns.len) : (i += 1) {

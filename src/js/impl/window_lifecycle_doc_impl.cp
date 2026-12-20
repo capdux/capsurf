@@ -2647,6 +2647,38 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     return jsNewString(ctx, wldDetectDocumentCharsetSlice(ctx, this_val));
 }
 
+fn wldHostnameFromUrlVal(ctx: *JSContext, alloc: std.mem.Allocator, url_ctor: JSValue, url_v: JSValue): ([]u8)? {
+    if (url_v.tag != JS_TAG_STRING || !JS_IsFunction(ctx, url_ctor)) return null;
+    let uargs: [1]JSValue = [url_v];
+    const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&uargs[0])) };
+    if (!jsIsException(uobj) && wldIsObj(uobj)) {
+        const hn = unsafe { JS_GetPropertyStr(ctx, uobj, "hostname") };
+        JS_FreeValue(ctx, uobj);
+        if (hn.tag == JS_TAG_STRING) {
+            const hs = wldToSliceLower(ctx, alloc, hn);
+            JS_FreeValue(ctx, hn);
+            if (hs.len > 0) return hs;
+            alloc.free(hs);
+            return null;
+        }
+        JS_FreeValue(ctx, hn);
+        return null;
+    }
+    if (jsIsException(uobj)) wldClearExc(ctx) else JS_FreeValue(ctx, uobj);
+    return null;
+}
+
+fn wldDocUrlIsInheritableBlank(ctx: *JSContext, url_v: JSValue): bool {
+    if (jsIsUndefined(url_v) || jsIsNull(url_v)) return true;
+    if (url_v.tag != JS_TAG_STRING) return false;
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, url_v, 0);
+    if (ptr == null) return true;
+    defer JS_FreeCString(ctx, ptr);
+    const s = std.mem.trim(u8, unsafe { ptr.?[0..len] }, " \t\r\n");
+    return s.len == 0 || std.mem.eql(u8, s, "about:blank") || std.mem.eql(u8, s, "about:srcdoc");
+}
+
 fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue): []u8 {
     if (wldIsObj(doc)) {
         const cur_d = unsafe { JS_GetPropertyStr(ctx, doc, "_capsurf_domain") };
@@ -2663,29 +2695,74 @@ fn wldDocBaseDomainSlice(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue
         defer JS_FreeValue(ctx, g);
         const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
         defer JS_FreeValue(ctx, url_ctor);
-        let url_v = unsafe { JS_GetPropertyStr(ctx, doc, "URL") };
-        if (jsIsUndefined(url_v) || jsIsNull(url_v)) {
+
+        const url_v = unsafe { JS_GetPropertyStr(ctx, doc, "URL") };
+        if (hs := wldHostnameFromUrlVal(ctx, alloc, url_ctor, url_v)) {
             JS_FreeValue(ctx, url_v);
-            url_v = unsafe { JS_GetPropertyStr(ctx, doc, "documentURI") };
+            return hs;
         }
-        if (url_v.tag == JS_TAG_STRING && JS_IsFunction(ctx, url_ctor)) {
-            let uargs: [1]JSValue = [url_v];
-            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 1, @ptrCast(&uargs[0])) };
-            JS_FreeValue(ctx, url_v);
-            if (!jsIsException(uobj) && wldIsObj(uobj)) {
-                const hn = unsafe { JS_GetPropertyStr(ctx, uobj, "hostname") };
-                JS_FreeValue(ctx, uobj);
-                if (hn.tag == JS_TAG_STRING) {
-                    const hs = wldToSliceLower(ctx, alloc, hn);
-                    JS_FreeValue(ctx, hn);
-                    return hs;
-                }
-                JS_FreeValue(ctx, hn);
-                return alloc.dupe(u8, "") catch unreachable;
+        const can_inherit = wldDocUrlIsInheritableBlank(ctx, url_v);
+        JS_FreeValue(ctx, url_v);
+
+        const duri_v = unsafe { JS_GetPropertyStr(ctx, doc, "documentURI") };
+        if (hs := wldHostnameFromUrlVal(ctx, alloc, url_ctor, duri_v)) {
+            JS_FreeValue(ctx, duri_v);
+            return hs;
+        }
+        const duri_blank = wldDocUrlIsInheritableBlank(ctx, duri_v);
+        JS_FreeValue(ctx, duri_v);
+
+        if (can_inherit || duri_blank) {
+            const base_v = unsafe { JS_GetPropertyStr(ctx, doc, "baseURI") };
+            if (hs := wldHostnameFromUrlVal(ctx, alloc, url_ctor, base_v)) {
+                JS_FreeValue(ctx, base_v);
+                return hs;
             }
-            if (jsIsException(uobj)) wldClearExc(ctx); else JS_FreeValue(ctx, uobj);
-        } else {
-            JS_FreeValue(ctx, url_v);
+            JS_FreeValue(ctx, base_v);
+
+            const b2_v = unsafe { JS_GetPropertyStr(ctx, doc, "_baseUrl") };
+            if (hs := wldHostnameFromUrlVal(ctx, alloc, url_ctor, b2_v)) {
+                JS_FreeValue(ctx, b2_v);
+                return hs;
+            }
+            JS_FreeValue(ctx, b2_v);
+
+            // Inherit creator/embedder origin for about:blank / about:srcdoc / unset URL documents
+            const dv = unsafe { JS_GetPropertyStr(ctx, doc, "defaultView") };
+            if (wldIsObj(dv)) {
+                const loc = unsafe { JS_GetPropertyStr(ctx, dv, "location") };
+                if (wldIsObj(loc)) {
+                    const href = unsafe { JS_GetPropertyStr(ctx, loc, "href") };
+                    if (hs := wldHostnameFromUrlVal(ctx, alloc, url_ctor, href)) {
+                        JS_FreeValue(ctx, href);
+                        JS_FreeValue(ctx, loc);
+                        JS_FreeValue(ctx, dv);
+                        return hs;
+                    }
+                    JS_FreeValue(ctx, href);
+                }
+                JS_FreeValue(ctx, loc);
+                const fe = unsafe { JS_GetPropertyStr(ctx, dv, "frameElement") };
+                if (wldIsObj(fe)) {
+                    const odoc = unsafe { JS_GetPropertyStr(ctx, fe, "ownerDocument") };
+                    if (wldIsObj(odoc) && !wldSameObj(odoc, doc)) {
+                        if (!wldGetPropBool(ctx, odoc, "_opaqueSandbox")) {
+                            const ourl = unsafe { JS_GetPropertyStr(ctx, odoc, "URL") };
+                            if (hs := wldHostnameFromUrlVal(ctx, alloc, url_ctor, ourl)) {
+                                JS_FreeValue(ctx, ourl);
+                                JS_FreeValue(ctx, odoc);
+                                JS_FreeValue(ctx, fe);
+                                JS_FreeValue(ctx, dv);
+                                return hs;
+                            }
+                            JS_FreeValue(ctx, ourl);
+                        }
+                    }
+                    JS_FreeValue(ctx, odoc);
+                }
+                JS_FreeValue(ctx, fe);
+            }
+            JS_FreeValue(ctx, dv);
         }
     }
     return alloc.dupe(u8, "") catch unreachable;
