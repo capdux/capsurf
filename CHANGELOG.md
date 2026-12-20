@@ -1159,3 +1159,8 @@
 ## Phase 1930 (2026-12-20)
 - `src/js/impl/animations_css_impl.cp`：`interpolateCustomPropToken` L1814–1843 对 `color(srgb ... calc(...))` 端点复用 `resolveAnimCalcInValue` 保留 `color(srgb r g b)` 序列化，拿下 `css/css-values/tree-counting/sibling-index-keyframe-registered-properties-dynamic.html`（20/20 PASS）。
 - 基线：`test/stats.db` **`11,105 / 11,801 = 94.1%`（`FAIL = 696`）**。
+
+## Phase 1934 (2026-12-20)
+- `src/html/tokenizer.cp`：`.SelfClosingStartTag`（L515–528）遇非 `>` 且未到 EOF 时按 HTML5 规范切回 `State.BeforeAttributeName` 重新消费，拿下 `css/css-grid/abspos/grid-paint-positioned-children-001.html`（1/1 PASS，`207px → 0px`）。
+- `src/js/impl/element_ext_impl.cp` & `src/js/impl/cssom_cascade_impl.cp`：`attr()` 优先调用 `getAttributeNS(null, ...)`，`qjs_element_sync_attrs` 读取 `item.namespace` 并沿自身/祖先查找 `xmlns:<prefix>`，仅在 XML/XHTML 下拆分 `prefix:localName`，`attr-null-namespace.xhtml` 由 `2/5` 升至 `4/5`。
+- 基线：`test/stats.db` **`11,106 / 11,801 = 94.1%`（`FAIL = 695`）**。

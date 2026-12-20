@@ -3562,10 +3562,29 @@ fn ccResolveAttrExpressionsDepth(
             }
 
             let attr_val: ([]const u8)? = null;
-            if (parsed.attr_name.len > 0) {
+            if (parsed.attr_name.len > 0 && qjsIsValidObj(el)) {
                 const j_an = jsNewString(cctx.ctx, parsed.attr_name);
                 defer JS_FreeValue(cctx.ctx, j_an);
-                const attr_js = qjsCallMethod1(cctx.ctx, el, "getAttribute", j_an);
+                let attr_js = jsNull();
+                const get_ns_fn = JS_GetPropertyStr(cctx.ctx, el, "getAttributeNS");
+                if (jsIsException(get_ns_fn)) {
+                    qjsClearException(cctx.ctx);
+                    attr_js = qjsCallMethod1(cctx.ctx, el, "getAttribute", j_an);
+                } else {
+                    defer JS_FreeValue(cctx.ctx, get_ns_fn);
+                    if (JS_IsFunction(cctx.ctx, get_ns_fn)) {
+                        let ns_args: [2]JSValue = [jsNull(), j_an];
+                        const r = JS_Call(cctx.ctx, get_ns_fn, el, 2, unsafe { @ptrCast(&ns_args[0]) });
+                        if (jsIsException(r)) {
+                            qjsClearException(cctx.ctx);
+                            attr_js = jsNull();
+                        } else {
+                            attr_js = r;
+                        }
+                    } else {
+                        attr_js = qjsCallMethod1(cctx.ctx, el, "getAttribute", j_an);
+                    }
+                }
                 defer JS_FreeValue(cctx.ctx, attr_js);
                 if (attr_js.tag == JS_TAG_STRING) {
                     attr_val = qjsToAllocStr(cctx.ctx, cctx.alloc, attr_js);

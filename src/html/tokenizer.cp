@@ -514,9 +514,14 @@ pub struct Tokenizer {
 
                 .SelfClosingStartTag => {
                     _.skipWhitespace();
-                    if (_.pos < _.input.len && _.input[_.pos] == '>') {
-                        _.pos += 1;
-                        _.current_tag.self_closing = true;
+                    if (_.pos < _.input.len) {
+                        if (_.input[_.pos] == '>') {
+                            _.pos += 1;
+                            _.current_tag.self_closing = true;
+                        } else {
+                            _.state = State.BeforeAttributeName;
+                            continue;
+                        }
                     }
                     _.state = State.Data;
                     return _.emitCurrentTag();

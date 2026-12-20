@@ -662,14 +662,6 @@ fn extIsElementCanBeDisabled(ctx: *JSContext, el: JSValue): bool {
 
 fn extIsHtmlDocNode(ctx: *JSContext, doc: JSValue): bool {
     if (doc.tag != JS_TAG_OBJECT) return true;
-    const is_html = JS_GetPropertyStr(ctx, doc, "_isHtml");
-    if (!jsIsUndefined(is_html)) {
-        const res = extIsTruthy(ctx, is_html);
-        JS_FreeValue(ctx, is_html);
-        return res;
-    }
-    JS_FreeValue(ctx, is_html);
-
     const ct = JS_GetPropertyStr(ctx, doc, "contentType");
     if (!jsIsUndefined(ct)) {
         defer JS_FreeValue(ctx, ct);
@@ -677,7 +669,21 @@ fn extIsHtmlDocNode(ctx: *JSContext, doc: JSValue): bool {
         const ptr = JS_ToCStringLen2(ctx, &len, ct, 0);
         if (ptr != null) {
             defer JS_FreeCString(ctx, ptr);
-            return std.mem.eql(u8, unsafe { ptr.?[0..len] }, "text/html");
+            const ct_s = unsafe { ptr.?[0..len] };
+            if (std.mem.eql(u8, ct_s, "application/xhtml+xml") || std.mem.eql(u8, ct_s, "application/xml") || std.mem.eql(u8, ct_s, "text/xml")) {
+                return false;
+            }
+            if (std.mem.eql(u8, ct_s, "text/html")) {
+                const is_html = JS_GetPropertyStr(ctx, doc, "_isHtml");
+                if (!jsIsUndefined(is_html)) {
+                    const res = extIsTruthy(ctx, is_html);
+                    JS_FreeValue(ctx, is_html);
+                    return res;
+                }
+                JS_FreeValue(ctx, is_html);
+                return true;
+            }
+            return false;
         }
         extClearExc(ctx);
         return false;
@@ -691,12 +697,28 @@ fn extIsHtmlDocNode(ctx: *JSContext, doc: JSValue): bool {
         const ptr = JS_ToCStringLen2(ctx, &len, ct2, 0);
         if (ptr != null) {
             defer JS_FreeCString(ctx, ptr);
-            return std.mem.eql(u8, unsafe { ptr.?[0..len] }, "text/html");
+            const ct2_s = unsafe { ptr.?[0..len] };
+            if (std.mem.eql(u8, ct2_s, "application/xhtml+xml") || std.mem.eql(u8, ct2_s, "application/xml") || std.mem.eql(u8, ct2_s, "text/xml")) {
+                return false;
+            }
+            if (!std.mem.eql(u8, ct2_s, "text/html")) {
+                return false;
+            }
+        } else {
+            extClearExc(ctx);
+            return false;
         }
-        extClearExc(ctx);
-        return false;
+    } else {
+        JS_FreeValue(ctx, ct2);
     }
-    JS_FreeValue(ctx, ct2);
+
+    const is_html = JS_GetPropertyStr(ctx, doc, "_isHtml");
+    if (!jsIsUndefined(is_html)) {
+        const res = extIsTruthy(ctx, is_html);
+        JS_FreeValue(ctx, is_html);
+        return res;
+    }
+    JS_FreeValue(ctx, is_html);
     return true;
 }
 
@@ -2095,6 +2117,42 @@ fn extMakeAttrEntry(
     return entry;
 }
 
+fn extFindXmlnsInRawAttrs(ctx: *JSContext, raw: JSValue, xmlns_key: []const u8): JSValue {
+    if (!JS_IsArray(raw)) return jsNull();
+    const len_v = JS_GetPropertyStr(ctx, raw, "length");
+    const len = extGetInt32(ctx, len_v);
+    JS_FreeValue(ctx, len_v);
+    let j: i32 = 0;
+    while (j < len) : (j += 1) {
+        const aitem = JS_GetPropertyUint32(ctx, raw, @as(u32, @intCast(j)));
+        if (aitem.tag == JS_TAG_OBJECT) {
+            const aname = JS_GetPropertyStr(ctx, aitem, "name");
+            if (aname.tag == JS_TAG_STRING) {
+                let alen: usize = 0;
+                const aptr = JS_ToCStringLen2(ctx, &alen, aname, 0);
+                if (aptr != null) {
+                    const matched = std.mem.eql(u8, unsafe { aptr.?[0..alen] }, xmlns_key);
+                    JS_FreeCString(ctx, aptr);
+                    if (matched) {
+                        const av = JS_GetPropertyStr(ctx, aitem, "value");
+                        let res = jsNull();
+                        if (extIsTruthy(ctx, av)) {
+                            res = extToStringVal(ctx, av);
+                        }
+                        JS_FreeValue(ctx, av);
+                        JS_FreeValue(ctx, aname);
+                        JS_FreeValue(ctx, aitem);
+                        return res;
+                    }
+                }
+            }
+            JS_FreeValue(ctx, aname);
+        }
+        JS_FreeValue(ctx, aitem);
+    }
+    return jsNull();
+}
+
 @c fn qjs_element_sync_attrs(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -2166,20 +2224,76 @@ fn extMakeAttrEntry(
                             let pfx_slice: []const u8 = "";
                             if (colon := colon_opt) {
                                 pfx_slice = adj_name[0..colon];
-                                pfx_val = jsNewString(ctx, pfx_slice);
-                                local_val = jsNewString(ctx, adj_name[colon + 1 ..]);
+                                if (!is_html || !is_html_doc) {
+                                    pfx_val = jsNewString(ctx, pfx_slice);
+                                    local_val = jsNewString(ctx, adj_name[colon + 1 ..]);
+                                } else {
+                                    local_val = jsNewString(ctx, adj_name);
+                                }
                             } else {
                                 local_val = jsNewString(ctx, adj_name);
                             }
 
                             let ns_val = jsNull();
-                            if (!is_html || !is_html_doc) {
+                            let ns_found = false;
+                            const ins = JS_GetPropertyStr(ctx, item, "namespace");
+                            if (ins.tag == JS_TAG_STRING) {
+                                let ins_len: usize = 0;
+                                const ins_ptr = JS_ToCStringLen2(ctx, &ins_len, ins, 0);
+                                if (ins_ptr != null) {
+                                    JS_FreeCString(ctx, ins_ptr);
+                                    if (ins_len > 0) {
+                                        ns_val = ins;
+                                        ns_found = true;
+                                    }
+                                }
+                            }
+                            if (!ns_found) {
+                                JS_FreeValue(ctx, ins);
+                            }
+
+                            if (!ns_found && (!is_html || !is_html_doc)) {
                                 if (std.mem.eql(u8, pfx_slice, "xml")) {
                                     ns_val = jsNewString(ctx, "http://www.w3.org/XML/1998/namespace");
                                 } else if (std.mem.eql(u8, pfx_slice, "xmlns") || std.mem.eql(u8, adj_name, "xmlns")) {
                                     ns_val = jsNewString(ctx, "http://www.w3.org/2000/xmlns/");
                                 } else if (std.mem.eql(u8, pfx_slice, "xlink")) {
                                     ns_val = jsNewString(ctx, "http://www.w3.org/1999/xlink");
+                                } else if (pfx_slice.len > 0) {
+                                    let qbuf: [140]u8 = [0; 140];
+                                    if (pfx_slice.len + 6 <= qbuf.len) {
+                                        std.mem.copyForwards(u8, qbuf[0..6], "xmlns:");
+                                        std.mem.copyForwards(u8, qbuf[6 .. 6 + pfx_slice.len], pfx_slice);
+                                        const xmlns_key = qbuf[0 .. 6 + pfx_slice.len];
+                                        const self_ns = extFindXmlnsInRawAttrs(ctx, raw, xmlns_key);
+                                        if (!jsIsNull(self_ns)) {
+                                            ns_val = self_ns;
+                                            ns_found = true;
+                                        }
+                                        if (!ns_found) {
+                                            let cur = JS_GetPropertyStr(ctx, this_val, "parentElement");
+                                            let depth: usize = 0;
+                                            while (!ns_found && cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
+                                                const cur_get_raw = JS_GetPropertyStr(ctx, cur, "_getRawAttrs");
+                                                if (JS_IsFunction(ctx, cur_get_raw)) {
+                                                    const cur_raw = unsafe { JS_Call(ctx, cur_get_raw, cur, 0, @ptrCast(&dummy[0])) };
+                                                    const anc_ns = extFindXmlnsInRawAttrs(ctx, cur_raw, xmlns_key);
+                                                    JS_FreeValue(ctx, cur_raw);
+                                                    if (!jsIsNull(anc_ns)) {
+                                                        ns_val = anc_ns;
+                                                        ns_found = true;
+                                                    }
+                                                }
+                                                JS_FreeValue(ctx, cur_get_raw);
+                                                if (!ns_found) {
+                                                    const next = JS_GetPropertyStr(ctx, cur, "parentElement");
+                                                    JS_FreeValue(ctx, cur);
+                                                    cur = next;
+                                                }
+                                            }
+                                            JS_FreeValue(ctx, cur);
+                                        }
+                                    }
                                 }
                             }
 
