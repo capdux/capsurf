@@ -786,8 +786,8 @@ fn sg_numericTrackKindToTaffy(k: NumericGridTrackKind): taffy.TrackSizingKind {
         .Fr => return .Fr,
         .MinContent => return .MinContent,
         .MaxContent => return .MaxContent,
-        .FitContentPx => return .MinMax,
-        .FitContentPercent => return .MinMax,
+        .FitContentPx => return .FitContentPx,
+        .FitContentPercent => return .FitContentPercent,
         .MinMax => return .MinMax,
         .RepeatCount => return .RepeatCount,
         .RepeatAutoFill => return .RepeatAutoFill,
@@ -972,16 +972,10 @@ pub struct NumericGridTrack {
             .MinContent => return taffy.TrackSizingFunction.minContent(),
             .MaxContent => return taffy.TrackSizingFunction.maxContent(),
             .FitContentPx => {
-                return taffy.TrackSizingFunction.minmax(
-                    taffy.TrackSizingFunction.auto(),
-                    taffy.TrackSizingFunction.length(_.value),
-                );
+                return taffy.TrackSizingFunction.fitContentPx(_.value);
             },
             .FitContentPercent => {
-                return taffy.TrackSizingFunction.minmax(
-                    taffy.TrackSizingFunction.auto(),
-                    taffy.TrackSizingFunction.percent(_.value),
-                );
+                return taffy.TrackSizingFunction.fitContentPercent(_.value);
             },
             .MinMax => {
                 return taffy.TrackSizingFunction{

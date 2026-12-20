@@ -1151,6 +1151,60 @@ fn wctHasTopLevelAddSub(s: []const u8): bool {
     return false;
 }
 
+fn wctEvalSimpleMinMaxPx(s: []const u8, font_size_px: f64): f64? {
+    const t = wctTrim(s);
+    let is_min = false;
+    let open_len: usize = 0;
+    if (wctStartsWithCaseInsensitive(t, "min(") && t.len >= 6 && t[t.len - 1] == ')') {
+        is_min = true;
+        open_len = 4;
+    } else if (wctStartsWithCaseInsensitive(t, "max(") && t.len >= 6 && t[t.len - 1] == ')') {
+        is_min = false;
+        open_len = 4;
+    } else {
+        return null;
+    }
+    const inner = wctTrim(t[open_len .. t.len - 1]);
+    if (inner.len == 0) return null;
+    let pd: i32 = 0;
+    let start: usize = 0;
+    let best: f64? = null;
+    let i: usize = 0;
+    while (i <= inner.len) : (i += 1) {
+        const at_end = i == inner.len;
+        if (!at_end) {
+            if (inner[i] == '(') pd += 1
+            else if (inner[i] == ')' && pd > 0) pd -= 1;
+        }
+        if (at_end || (inner[i] == ',' && pd == 0)) {
+            const part = wctTrim(inner[start..i]);
+            if (part.len == 0) return null;
+            const px = wctResolveSimpleLenPx(part, font_size_px) ?? wctEvalSimpleMinMaxPx(part, font_size_px) ?? return null;
+            if (cur := best) {
+                if (is_min) {
+                    if (px < cur) best = px;
+                } else {
+                    if (px > cur) best = px;
+                }
+            } else {
+                best = px;
+            }
+            start = i + 1;
+        }
+    }
+    return best;
+}
+
+fn wctIsFracTimesSize(s: []const u8): bool {
+    const mul_idx = std.mem.indexOf(u8, s, " * ") ?? return false;
+    const lhs = wctTrim(s[0..mul_idx]);
+    const rhs = wctTrim(s[(mul_idx + 3)..]);
+    if (!std.mem.eql(u8, rhs, "size")) return false;
+    if (lhs.len == 0 || std.mem.indexOfScalar(u8, lhs, '.') == null) return false;
+    const n = wctParseFloatPrefix(lhs) ?? return false;
+    return std.math.isFinite(n) && @abs(n - @round(n)) > 1.0e-9;
+}
+
 fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, font_size_px: f64): []u8 {
     const s = wctTrim(raw);
     if (!wctStartsWithCaseInsensitive(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') {
@@ -1185,7 +1239,9 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
     let norm_expr: []u8 = undefined;
     if (px := wctResolveSimpleLenPx(raw_expr, font_size_px)) {
         norm_expr = wctFormatCalcSizePx(alloc, px);
-    } else if (raw_expr.len >= 3 && raw_expr[0] != '(' && !wctHasTopLevelAddSub(raw_expr) && std.mem.indexOf(u8, raw_expr, " * ") != null) {
+    } else if (mm := wctEvalSimpleMinMaxPx(raw_expr, font_size_px)) {
+        norm_expr = wctFormatCalcSizePx(alloc, mm);
+    } else if (raw_expr.len >= 3 && raw_expr[0] != '(' && !wctHasTopLevelAddSub(raw_expr) && wctIsFracTimesSize(raw_expr)) {
         norm_expr = std.fmt.allocPrint(alloc, "({s})", .{ raw_expr }) catch alloc.dupe(u8, raw_expr) catch unreachable;
     } else {
         norm_expr = alloc.dupe(u8, raw_expr) catch unreachable;

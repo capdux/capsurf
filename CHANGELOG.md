@@ -1727,3 +1727,6 @@
   - `src/js/impl/window_css_typed_om_impl.cp`: normalize `calc-size(` units & multiplication parens -> `calc-size-typed-om.html` `0/19 -> 15/19`.
   - `src/js/impl/window_tail_globals_impl.cp`: set `relatedTarget` in `wtgTdDispatchWheel` -> `wheel-event-related-target.html` `null -> <div id="host">`.
   - `src/layout/taffy_driver.cp`: `TdFitContentParseResult` + `td_parseFitContentTracks` (fixed `repeat(N, ...)`) and drop extra `@min(avail, ...)` clamp on single-track `fit-content()`.
+- **Phase 2058 (`+1 PASS`, `11,270/11,801 = 95.50%`, `FAIL=519`, `UPSTREAM_BUG=12`, `REAL_ACTIONABLE=450`!)**:
+  - `src/js/impl/window_css_typed_om_impl.cp`: add `wctEvalSimpleMinMaxPx` & `wctIsFracTimesSize` in `wctNormalizeCalcSizeForTypedOm` -> **`css/css-values/calc-size/calc-size-typed-om.html` `15/19 -> 19/19 PASS`!** (`/css/css-values/calc-size/` `13/14`, only `calc-size-flex-basis-on-row.html` left!)
+  - `src/layout/style_gradient.cp`: preserve `.FitContentPx`/`.FitContentPercent` instead of downgrading to `.MinMax` (note: not linked by `wpt_native_cli`).
