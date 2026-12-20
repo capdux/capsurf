@@ -2535,7 +2535,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.data = init ? init.data : undefined;\n" ++
     "    this.origin = init && init.origin !== undefined ? String(init.origin) : '';\n" ++
     "    this.lastEventId = init && init.lastEventId !== undefined ? String(init.lastEventId) : '';\n" ++
-    "    this.source = null; this.ports = Object.freeze([]);\n" ++
+    "    this.source = (init && init.source !== undefined) ? init.source : null;\n" ++
+    "    this.ports = Object.freeze((init && Array.isArray(init.ports)) ? init.ports.slice() : []);\n" ++
     "    this.userActivation = (init && init.userActivation !== undefined) ? init.userActivation : null;\n" ++
     "  }\n" ++
     "  MessageEvent.prototype = Object.create(Event.prototype);\n" ++
@@ -2664,7 +2665,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false, _isShared = false, _sharedPort = null;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -2956,7 +2957,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.addEventListener = function(t, l, o) { addL(String(t), l, o); };\n" ++
     "  g.removeEventListener = function(t, l) { remL(String(t), l); };\n" ++
     "  g.dispatchEvent = function(ev) { dispatchOnScope(ev.type, ev); return !ev.defaultPrevented; };\n" ++
-    "  ['message', 'messageerror', 'error', 'rejectionhandled', 'unhandledrejection'].forEach(function(t) {\n" ++
+    "  ['message', 'messageerror', 'error', 'rejectionhandled', 'unhandledrejection', 'connect'].forEach(function(t) {\n" ++
     "    Object.defineProperty(g, 'on' + t, { configurable: true, enumerable: true, get: function(){ return _handlers.get(t) || null; }, set: function(fn){ _handlers.set(t, typeof fn === 'function' ? fn : null); } });\n" ++
     "  });\n" ++
   "  function reportException(err) {\n" ++
@@ -2979,6 +2980,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.__capsurf_worker_report_exception = reportException;\n" ++
     "  g.__capsurf_worker_deliver = function(jsonStr, includeUserActivation) {\n" ++
     "    if (_closing) return;\n" ++
+    "    if (_isShared && _sharedPort) {\n" ++
+    "      if (_sharedPort._closed) return;\n" ++
+    "      _sharedPort._queue.push(jsonStr);\n" ++
+    "      if (_sharedPort._started) _sharedPort._flush();\n" ++
+    "      return;\n" ++
+    "    }\n" ++
     "    var data = _decodePayload(jsonStr);\n" ++
     "    var ua = includeUserActivation ? { hasBeenActive: false, isActive: false } : null;\n" ++
     "    dispatchOnScope('message', new MessageEvent('message', { data: data, _trusted: true, userActivation: ua }));\n" ++
@@ -3331,20 +3338,38 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  };\n" ++
     "  function WorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  function DedicatedWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
+    "  function SharedWorkerGlobalScope() { throw new TypeError('Illegal constructor'); }\n" ++
     "  Object.setPrototypeOf(DedicatedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
+    "  Object.setPrototypeOf(SharedWorkerGlobalScope.prototype, WorkerGlobalScope.prototype);\n" ++
     "  Object.defineProperty(WorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g; } });\n" ++
-    "  Object.defineProperty(DedicatedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g; } });\n" ++
+    "  Object.defineProperty(DedicatedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && !_isShared; } });\n" ++
+    "  Object.defineProperty(SharedWorkerGlobalScope, Symbol.hasInstance, { value: function(v) { return v === g && _isShared; } });\n" ++
     "  g.WorkerGlobalScope = WorkerGlobalScope;\n" ++
     "  g.DedicatedWorkerGlobalScope = DedicatedWorkerGlobalScope;\n" ++
+    "  g.SharedWorkerGlobalScope = SharedWorkerGlobalScope;\n" ++
     "  g.self = g;\n" ++
-    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey) {\n" ++
+    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey, isShared) {\n" ++
     "    _workerId = wid; _scriptUrl = url; _creatorOrigin = creatorOrigin || 'null';\n" ++
     "    _bcPartKey = bcPartKey || _creatorOrigin;\n" ++
+    "    _isShared = Boolean(isShared);\n" ++
     "    if (typeof timeOrigin === 'number' && timeOrigin > 0) _timeOrigin = timeOrigin;\n" ++
     "    g.name = wname || '';\n" ++
     "    var loc = new URL(url);\n" ++
     "    g.location = Object.freeze({ href: loc.href, origin: loc.origin !== 'null' ? loc.origin : _creatorOrigin, protocol: loc.protocol, host: loc.host, hostname: loc.hostname, port: loc.port, pathname: loc.pathname, search: loc.search, hash: loc.hash, toString: function(){ return loc.href; } });\n" ++
     "    g.navigator = Object.freeze({ userAgent: ua || '', language: 'en-US', languages: Object.freeze(['en-US']), platform: 'Linux x86_64', onLine: true, hardwareConcurrency: 1 });\n" ++
+    "  };\n" ++
+    "  g.__capsurf_shared_worker_connect = function() {\n" ++
+    "    if (!_isShared || _closing) return;\n" ++
+    "    var port = Object.create(MessagePort.prototype);\n" ++
+    "    port._peer = null; port._started = false; port._closed = false; port._queue = []; port._listeners = new Map(); port._onmessage = null; port._onmessageerror = null;\n" ++
+    "    port.postMessage = function(msg, transferOrOpts) {\n" ++
+    "      if (arguments.length === 0) throw new TypeError(\"Failed to execute 'postMessage' on 'MessagePort': 1 argument required, but only 0 present.\");\n" ++
+    "      if (this._closed || _closing) return;\n" ++
+    "      var enc = _encodePayload(msg, transferOrOpts);\n" ++
+    "      g.__capsurf_worker_emit(_workerId, 'worker.message', enc);\n" ++
+    "    };\n" ++
+    "    _sharedPort = port;\n" ++
+    "    dispatchOnScope('connect', new MessageEvent('connect', { ports: [port], source: port, _trusted: true }));\n" ++
     "  };\n" ++
     "})(globalThis);\n";
 
@@ -3415,6 +3440,13 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     const passed_bc_part_key_ptr = if (argc >= 8) JS_ToCStringLen2(ctx, &passed_bc_part_key_len, unsafe { argv[7] }, 0) else null;
     defer if (passed_bc_part_key_ptr != null) JS_FreeCString(ctx, passed_bc_part_key_ptr);
     const passed_bc_part_key_s = if (passed_bc_part_key_ptr != null) unsafe { passed_bc_part_key_ptr.?[0..passed_bc_part_key_len] } else "";
+
+    let is_shared: bool = false;
+    if (argc >= 9) {
+        let is_shared_i: i32 = 0;
+        * = JS_ToInt32(ctx, &is_shared_i, unsafe { argv[8] });
+        is_shared = (is_shared_i != 0);
+    }
 
     let slot_idx: usize = MAX_WORKER_SLOTS;
     let i: usize = 0;
@@ -3529,7 +3561,7 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
 
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
     if (JS_IsFunction(w_ctx, init_fn)) {
-        let init_args: [7]JSValue = [
+        let init_args: [8]JSValue = [
             jsInt(wid),
             jsNewString(w_ctx, url_s),
             jsNewString(w_ctx, name_s),
@@ -3537,13 +3569,14 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
             jsNewString(w_ctx, orig_s),
             jsFloat(time_orig),
             jsNewString(w_ctx, bc_part_key_s),
+            if (is_shared) jsTrue() else jsFalse(),
         ];
         const wg2 = JS_GetGlobalObject(w_ctx);
-        const ir = JS_Call(w_ctx, init_fn, wg2, 7, &init_args);
+        const ir = JS_Call(w_ctx, init_fn, wg2, 8, &init_args);
         JS_FreeValue(w_ctx, ir);
         JS_FreeValue(w_ctx, wg2);
         let k: usize = 0;
-        while (k < 7) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
+        while (k < 8) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
     }
     JS_FreeValue(w_ctx, init_fn);
 
@@ -3619,6 +3652,17 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
         JS_FreeValue(w_ctx, exc);
     }
     JS_FreeValue(w_ctx, eval_res);
+    if (is_shared) {
+        const conn_fn = getGlobalProp(w_ctx, "__capsurf_shared_worker_connect");
+        if (JS_IsFunction(w_ctx, conn_fn)) {
+            const wg4 = JS_GetGlobalObject(w_ctx);
+            let no_args: [1]JSValue = [jsUndefined()];
+            const cr = unsafe { JS_Call(w_ctx, conn_fn, wg4, 0, @ptrCast(&no_args[0])) };
+            JS_FreeValue(w_ctx, cr);
+            JS_FreeValue(w_ctx, wg4);
+        }
+        JS_FreeValue(w_ctx, conn_fn);
+    }
     if (wid > 0) {
         if (pool := pool_opt) {
             deliverDownQueueToWorker(w_ctx, pool, @as(u32, @intCast(wid)));

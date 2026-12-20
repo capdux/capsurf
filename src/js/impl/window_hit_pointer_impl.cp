@@ -2409,6 +2409,19 @@ fn whpDispatchWorkerEvent(ctx: *JSContext, global: JSValue, ws: JSValue, ev: JSV
     if (std.mem.eql(u8, ev_name, "worker.message")) {
         const data = whpDecodeFromWorker(ctx, global, payload_v);
         defer JS_FreeValue(ctx, data);
+        const shared_port = unsafe { JS_GetPropertyStr(ctx, ws, "shared_port") };
+        if (whpIsObj(shared_port)) {
+            const pm_fn = unsafe { JS_GetPropertyStr(ctx, shared_port, "postMessage") };
+            if (JS_IsFunction(ctx, pm_fn)) {
+                const pargs: [1]JSValue = [ data ];
+                const pr = unsafe { JS_Call(ctx, pm_fn, shared_port, 1, @ptrCast(&pargs[0])) };
+                if (jsIsException(pr)) whpClearExc(ctx) else JS_FreeValue(ctx, pr);
+            }
+            JS_FreeValue(ctx, pm_fn);
+            JS_FreeValue(ctx, shared_port);
+            return jsUndefined();
+        }
+        JS_FreeValue(ctx, shared_port);
         const me_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MessageEvent") };
         defer JS_FreeValue(ctx, me_ctor);
         if (JS_IsFunction(ctx, me_ctor)) {
@@ -2505,6 +2518,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     const ua_v = unsafe { JS_GetPropertyStr(ctx, ws, "ua") };
     const orig_v = unsafe { JS_GetPropertyStr(ctx, ws, "origin") };
     const bc_part_key_v = unsafe { JS_GetPropertyStr(ctx, ws, "bc_part_key") };
+    const is_shared_v = unsafe { JS_GetPropertyStr(ctx, ws, "is_shared") };
 
     const date_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Date") };
     const now_fn = unsafe { JS_GetPropertyStr(ctx, date_ctor, "now") };
@@ -2513,8 +2527,8 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, now_fn);
     JS_FreeValue(ctx, date_ctor);
 
-    const sargs: [8]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v ];
-    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 8, @ptrCast(&sargs[0])) };
+    const sargs: [9]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v, is_shared_v ];
+    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 9, @ptrCast(&sargs[0])) };
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -2531,6 +2545,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         JS_FreeValue(ctx, ua_v);
         JS_FreeValue(ctx, orig_v);
         JS_FreeValue(ctx, bc_part_key_v);
+        JS_FreeValue(ctx, is_shared_v);
         JS_FreeValue(ctx, now_v);
         whpFinishWorker(ctx, wstate, ws);
         const ev = whpNewEvent(ctx, global, "error");
@@ -2569,7 +2584,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
                 }
                 JS_FreeValue(ctx, old_ws);
             }
-            const retry_v = unsafe { JS_Call(ctx, spawn_fn, global, 8, @ptrCast(&sargs[0])) };
+            const retry_v = unsafe { JS_Call(ctx, spawn_fn, global, 9, @ptrCast(&sargs[0])) };
             if (!jsIsException(retry_v)) {
                 status_s = whpToStr(ctx, alloc, retry_v);
                 JS_FreeValue(ctx, retry_v);
@@ -2588,6 +2603,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, ua_v);
     JS_FreeValue(ctx, orig_v);
     JS_FreeValue(ctx, bc_part_key_v);
+    JS_FreeValue(ctx, is_shared_v);
     JS_FreeValue(ctx, now_v);
 
     if (std.mem.eql(u8, status_s, "NO_SLOT")) {
@@ -3374,14 +3390,77 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     return jsUndefined();
 }
 
-@c fn whpSharedWorkerCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+@c fn whpSharedWorkerPortMsgFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
-    * = argc;
-    * = argv;
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const de = whpNewDOMException(ctx, global, "Failed to construct 'SharedWorker': SharedWorker is not supported.", "SecurityError");
-    return JS_Throw(ctx, de);
+    * = magic;
+    const sw_obj = unsafe { func_data[0] };
+    const ev = whpGetArg(argc, argv, 0);
+    const data = if (whpIsObj(ev)) unsafe { JS_GetPropertyStr(ctx, ev, "data") } else jsUndefined();
+    defer JS_FreeValue(ctx, data);
+    const pargs: [1]JSValue = [ data ];
+    return unsafe { whpWorkerPostMessageFn(ctx, sw_obj, 1, @ptrCast(&pargs[0])) };
+}
+
+@c fn whpSharedWorkerCtorFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    if (argc == 0) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'SharedWorker': 1 argument required, but only 0 present.");
+    }
+    if (!JS_IsFunction(ctx, this_val)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'SharedWorker': Please use the 'new' operator.");
+    }
+    let opts_obj = jsUndefined();
+    let owned_opts = false;
+    const arg1 = whpGetArg(argc, argv, 1);
+    if (argc >= 2 && !jsIsUndefined(arg1) && !jsIsNull(arg1)) {
+        if (whpIsObj(arg1)) {
+            opts_obj = JS_DupValue(ctx, arg1);
+            owned_opts = true;
+        } else {
+            opts_obj = JS_NewObject(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, opts_obj, "name", JS_DupValue(ctx, arg1)); }
+            owned_opts = true;
+        }
+    }
+    const cargs: [2]JSValue = [ unsafe { argv[0] }, opts_obj ];
+    const sw_obj = unsafe { whpWorkerCtorFn(ctx, this_val, 2, @ptrCast(&cargs[0]), 0, func_data) };
+    if (owned_opts) JS_FreeValue(ctx, opts_obj);
+    if (jsIsException(sw_obj)) return sw_obj;
+
+    const ws = unsafe { JS_GetPropertyStr(ctx, sw_obj, "_ws") };
+    defer JS_FreeValue(ctx, ws);
+    if (whpIsObj(ws)) {
+        unsafe { * = JS_SetPropertyStr(ctx, ws, "is_shared", jsBool(true)); }
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const mc_ctor = unsafe { JS_GetPropertyStr(ctx, global, "MessageChannel") };
+        if (JS_IsFunction(ctx, mc_ctor)) {
+            let empty: [0]JSValue = [];
+            const mc = unsafe { JS_CallConstructor(ctx, mc_ctor, 0, @ptrCast(&empty)) };
+            if (!jsIsException(mc)) {
+                const p1 = unsafe { JS_GetPropertyStr(ctx, mc, "port1") };
+                const p2 = unsafe { JS_GetPropertyStr(ctx, mc, "port2") };
+                if (whpIsObj(p1)) {
+                    unsafe { * = JS_DefinePropertyValueStr(ctx, sw_obj, "port", JS_DupValue(ctx, p1), JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE); }
+                }
+                if (whpIsObj(p2)) {
+                    let pdata: [1]JSValue = [ sw_obj ];
+                    const onmsg_fn = unsafe { JS_NewCFunctionData2(ctx, whpSharedWorkerPortMsgFn, "", 1, 0, 1, @ptrCast(&pdata[0])) };
+                    unsafe {
+                        * = JS_SetPropertyStr(ctx, p2, "onmessage", onmsg_fn);
+                        * = JS_SetPropertyStr(ctx, ws, "shared_port", JS_DupValue(ctx, p2));
+                    }
+                }
+                JS_FreeValue(ctx, p1);
+                JS_FreeValue(ctx, p2);
+                JS_FreeValue(ctx, mc);
+            } else {
+                whpClearExc(ctx);
+            }
+        }
+        JS_FreeValue(ctx, mc_ctor);
+    }
+    return sw_obj;
 }
 
 fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
@@ -3431,8 +3510,21 @@ fn installDedicatedWorkers(ctx: *JSContext, global: JSValue) {
     whpMarkNative(ctx, global, w_ctor, "Worker");
     JS_FreeValue(ctx, w_proto);
 
-    const sw_ctor = JS_NewCFunction2(ctx, whpSharedWorkerCtorFn, "SharedWorker", 0, WHP_CFUNC_CONSTRUCTOR_OR_FUNC, 0);
+    const sw_ctor = unsafe { JS_NewCFunctionData2(ctx, whpSharedWorkerCtorFn, "SharedWorker", 2, 0, 1, @ptrCast(&wdata[0])) };
+    * = unsafe { JS_SetConstructorBit(ctx, sw_ctor, true) };
+    const sw_proto = whpInheritEventTarget(ctx, global, sw_ctor);
+    {
+        const kv = jsNewString(ctx, "_onerror");
+        let kdata: [1]JSValue = [ kv ];
+        const g = unsafe { JS_NewCFunctionData2(ctx, whpWorkerOnGet, "", 0, 0, 1, @ptrCast(&kdata[0])) };
+        const s = unsafe { JS_NewCFunctionData2(ctx, whpWorkerOnSet, "", 1, 0, 1, @ptrCast(&kdata[0])) };
+        const atom = JS_NewAtom(ctx, "onerror");
+        * = JS_DefinePropertyGetSet(ctx, sw_proto, atom, g, s, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
+        JS_FreeAtom(ctx, atom);
+        JS_FreeValue(ctx, kv);
+    }
     whpMarkNative(ctx, global, sw_ctor, "SharedWorker");
+    JS_FreeValue(ctx, sw_proto);
 
     whpSetGlobalAll(ctx, global, "Worker", w_ctor);
     whpSetGlobalAll(ctx, global, "SharedWorker", sw_ctor);

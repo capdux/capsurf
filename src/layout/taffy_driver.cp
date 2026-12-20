@@ -16364,6 +16364,7 @@ fn td_projectSubtree(
         }
         if (node.style.display == .Inline && node.kind != .Replaced && lbox_id != NULL_BOX) {
             td_alignInlinePostBrRows(ctx, layout_tree, node, lbox_id);
+            td_adjustInlineWrapperAroundInlineBlock(ctx, layout_tree, node, lbox_id);
             if (establishes_abs_cb) {
                 td_resolveFragmentedInlineAbspos(ctx, layout_tree, node, lbox_id);
             }
@@ -19192,6 +19193,67 @@ fn td_ifcRowJustifyContent(ta: stylo.TextAlignKind, is_rtl: bool, flex_is_rtl: b
     }
     if (phys_right) return .FlexEnd;
     return null;
+}
+
+/// CSS 2.1 §10.6.1 / §10.8.1: When a non-replaced `display: inline` element wraps only
+/// `display: inline-block` children (e.g. `<span><div class="content">4</div></span>`),
+/// its own inline box height is determined by its font metrics rather than the inline-block's
+/// padding/border/height, and its top edge aligns with the baseline-aligned inline content area
+/// without shifting the child boxes.
+fn td_adjustInlineWrapperAroundInlineBlock(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *MoliLayoutTree,
+    pnode: *const BoxNode,
+    inline_lbox_id: u32,
+) {
+    if (pnode.style.display != .Inline || pnode.kind == .Replaced || pnode.kind == .Text || pnode.is_anonymous || pnode.style.out_of_flow) return;
+    if (!layout_tree.isValidBox(inline_lbox_id)) return;
+    if (pnode.first_child == NULL_BOX_ID) return;
+
+    let inflow_cnt: usize = 0;
+    let first_child_lbox_id: u32 = NULL_BOX;
+    let cid = pnode.first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 256) : (guard += 1) {
+        const cn = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        if (!cn.style.out_of_flow && cn.style.display != .None) {
+            if (cn.style.display != .InlineBlock || cn.kind == .Replaced) return;
+            if (inflow_cnt == 0 && cn.dom_node != NULL_NODE) {
+                first_child_lbox_id = layout_tree.boxForDomNode(cn.dom_node);
+            }
+            inflow_cnt += 1;
+        }
+        cid = cn.next_sibling;
+    }
+    if (inflow_cnt == 0 || !layout_tree.isValidBox(first_child_lbox_id)) return;
+
+    const c_lbox = layout_tree.boxes.items[@as(usize, first_child_lbox_id)];
+    const c_pad_border_top = c_lbox.padding.top + c_lbox.border.top;
+    if (c_pad_border_top <= 0.01) return;
+
+    const fs: f32 = if (pnode.style.parley_style.font_size > 0.0) pnode.style.parley_style.font_size else 16.0;
+    const is_mono = pnode.style.parley_style.is_monospace;
+    const nat_ascent: f32 = if (is_mono) @round(fs * 0.80) else @round(fs * (17.0 / 16.0));
+    const nat_descent: f32 = if (is_mono) @round(fs * 0.20) else @round(fs * (5.0 / 16.0));
+    const content_h: f32 = nat_ascent + nat_descent;
+
+    let lb = *layout_tree.boxes.items[@as(usize, inline_lbox_id)];
+    const own_pb_top = lb.padding.top + lb.border.top;
+    const own_pb_bot = lb.padding.bottom + lb.border.bottom;
+    const new_h = content_h + own_pb_top + own_pb_bot;
+
+    let content_top = c_lbox.content_box.y;
+    if (c_lbox.baseline_offset >= c_pad_border_top
+        && c_lbox.baseline_offset <= c_pad_border_top + c_lbox.content_box.height + 2.0)
+    {
+        content_top = (c_lbox.border_box.y + c_lbox.baseline_offset) - nat_ascent;
+    }
+    const new_y = content_top - own_pb_top;
+    if (new_y > lb.border_box.y + 0.01 && new_h < lb.border_box.height - 0.01) {
+        lb.border_box.y = new_y;
+        lb.border_box.height = new_h;
+        lb.syncBoxesFromBorderBox();
+    }
 }
 
 /// Aligns in-flow lines following a `<br>` inside a `display: inline` wrapper to the
