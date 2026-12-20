@@ -10999,12 +10999,12 @@ fn td_buildTaffySubtree(
             const item_eff_dom_cb = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
             const item_wm_cb = td_getNodeWritingMode(ctx, item_eff_dom_cb);
             const item_is_vert_cb = (item_wm_cb == .VerticalLr || item_wm_cb == .VerticalRl);
-            const cb_row_axis = (item_is_vert_cb != parent_grid_is_vert);
-            const already_on_axis = if (cb_row_axis) is_grid_justify_baseline_item else is_grid_baseline_item;
-            if (!already_on_axis) {
+            const is_ortho_stretched_cb = (item_is_vert_cb != parent_grid_is_vert) && (style.align_self == .Stretch);
+            const already_on_axis = is_grid_baseline_item;
+            if (!already_on_axis && !is_ortho_stretched_cb) {
                 is_grid_content_baseline_item = true;
                 is_grid_content_last_baseline = (gp_val.align_content_kind == .LastBaseline);
-                is_grid_content_row_axis = cb_row_axis;
+                is_grid_content_row_axis = false;
             }
         }
         if (parent_grid_is_vert) {
@@ -20128,12 +20128,14 @@ fn td_applyGridBaselineAlignmentScoped(ctx: *TaffyDriverCtx, target_grid_box_id:
         if (target_grid_box_id != NULL_BOX_ID && seed_owner.owner_grid_box_id != target_grid_box_id) continue;
         if (target_grid_box_id == NULL_BOX_ID && seed_lay.size.width <= 0.0 && seed_lay.size.height <= 0.0) continue;
         let grid_is_vrl = false;
+        let grid_is_vert = false;
         const grid_box_idx = @as(usize, seed_owner.owner_grid_box_id);
         if (grid_box_idx < ctx.box_tree.nodes.items.len) {
             const g_node = &ctx.box_tree.nodes.items[grid_box_idx];
             const g_dom = if (g_node.dom_node != NULL_NODE) g_node.dom_node else g_node.owner_dom_node;
             const g_wm = td_getNodeWritingMode(ctx, g_dom);
             grid_is_vrl = (g_wm == .VerticalRl);
+            grid_is_vert = (g_wm == .VerticalLr || grid_is_vrl);
         }
         const seed_eff_x_axis = seed_owner.lifted_eff_x_axis;
         const seed_node = &ctx.box_tree.nodes.items[@as(usize, seed.item_box_id)];
@@ -20263,8 +20265,13 @@ fn td_applyGridBaselineAlignmentScoped(ctx: *TaffyDriverCtx, target_grid_box_id:
                 const rec = ctx.grid_baseline_items.items[grp_idx[gi]];
                 const lay = ctx.taffy_tree.layout(rec.item_tid) catch continue;
                 const st = ctx.taffy_tree.style(rec.item_tid) catch continue;
+                const item_node_s = &ctx.box_tree.nodes.items[@as(usize, rec.item_box_id)];
+                const item_dom_s = if (item_node_s.dom_node != NULL_NODE) item_node_s.dom_node else item_node_s.owner_dom_node;
+                const item_wm_s = td_getNodeWritingMode(ctx, item_dom_s);
+                const item_is_vert_s = (item_wm_s == .VerticalLr || item_wm_s == .VerticalRl);
+                const use_content_pad = rec.is_content_baseline && (item_is_vert_s == grid_is_vert);
                 let mut_st = st;
-                if (rec.is_content_baseline) {
+                if (use_content_pad) {
                     if (seed_eff_x_axis) {
                         if (seed_align_to_right) {
                             mut_st.padding.right = taffy.LengthPercentage.length(lay.padding.right + shim);

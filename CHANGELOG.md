@@ -1766,3 +1766,5 @@
     - Empty `contenteditable` element strut `min_size.height` fallback (`L12682-12702`).
     - Inherit `text_orientation` up DOM parent chain in `td_findVerticalBaselineOffset` (`L19973-19991`) -> **`grid-item-mixed-baseline-002.html` & `003.html` `3,829 -> 108px (-97.2%)`!** (`4/4` regressions green).
   - `src/js/impl/window_tail_globals_impl.cp`: handle `Delete` & same-element non-collapsed `{a}` selection (`eo_i > so_i`) in `wtgTdMutateContentEditable` (`L11897-11907`) -> **`editing/run/delete-to-make-editing-host-empty.html` `4/12 -> 10/12 -> 12/12 PASS`!**
+- **Phase 2070 (`+3 PASS`, `11,290/11,801 = 95.67%`, `FAIL=494`, `UPSTREAM_BUG=17`, `REAL_ACTIONABLE=425`!)**:
+  - `src/layout/taffy_driver.cp`: orthogonal `align-content: baseline/last baseline` items participate on block axis (`cb_row_axis = false`, skipped when `align_self == .Stretch`, `L10999-11009`) and use `margin` shim when orthogonal to grid (`L20130-20141, 20265-20275`) -> **3-kill (`0px PASS`, `7/7` green)**: **`grid-item-mixed-baseline-001.html`**, **`002.html`**, **`003.html`** (`/css/css-grid/alignment/` now `129/138`!).
