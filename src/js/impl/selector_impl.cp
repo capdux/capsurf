@@ -531,7 +531,9 @@ fn preprocessCssInput(alloc: std.mem.Allocator, str: []const u8): []u8 {
 }
 
 fn stripSelectorComments(alloc: std.mem.Allocator, str: []const u8): ([]u8)? {
+    if (std.mem.indexOf(u8, str, "/*") == null) return unsafe { @constCast(str) };
     let out: std.ArrayListUnmanaged(u8) = .empty;
+    out.ensureTotalCapacity(alloc, str.len) catch {};
     let q: u8 = 0;
     let i: usize = 0;
     while (i < str.len) : (i += 1) {
@@ -1983,7 +1985,7 @@ fn canonicalizeSelectorList(
     defer alloc.free(prep);
     if (hasControlChars(prep)) return null;
     const no_comments = stripSelectorComments(alloc, prep) orelse return null;
-    defer alloc.free(no_comments);
+    defer if (no_comments.ptr != prep.ptr) alloc.free(no_comments);
     let parts_opt = splitTopLevelSelectorList(alloc, trimCssWs(no_comments));
     if (parts_opt == null) return null;
     let parts = parts_opt.?;
@@ -4048,7 +4050,7 @@ fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const 
     const str = jsToSliceAlloc(ctx, unsafe { argv[0] }, alloc) orelse return jsNull();
     defer alloc.free(str);
     const res = stripSelectorComments(alloc, str) orelse return jsNull();
-    defer alloc.free(res);
+    defer if (res.ptr != str.ptr) alloc.free(res);
     return jsNewString(ctx, res);
 }
 

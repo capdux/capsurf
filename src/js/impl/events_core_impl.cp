@@ -3989,7 +3989,6 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             const r_rel = retargetEventTarget(ctx, orig_related, pnode);
             const r_tgt = retargetEventTarget(ctx, event_target, pnode);
             const same_retarget = jsSameObj(r_rel, r_tgt);
-            const r_tgt_same_ev = jsSameObj(r_tgt, event_target);
             let has_listener = false;
             if (same_retarget && ri == 0) {
                 if (m := getListenersMap(ctx, core, pnode, false)) {
@@ -4006,7 +4005,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
             JS_FreeValue(ctx, pnode);
             JS_FreeValue(ctx, r_rel);
             JS_FreeValue(ctx, r_tgt);
-            if (same_retarget && (!jsSameObj(orig_related, event_target) || !r_tgt_same_ev)) {
+            if (same_retarget && !jsSameObj(orig_related, event_target)) {
                 if (ri == 0) {
                     if (is_canceled || has_listener) {
                         skip_all = true;

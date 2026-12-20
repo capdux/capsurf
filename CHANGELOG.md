@@ -1518,3 +1518,11 @@
   - `src/js/impl/window_css_used_p1_impl.cp`（`:3599-3612`）：`wpResolveRandomItemInStr` 接入 `wpEvalArith` 处理 `fixed calc(...)`。
   - `src/eval/wpt_native_runner.cp`（`:3278-3323`, `:10540-10550`, `:10635-10720`）：新增永久 `WPT_DEBUG_DIFF=1` `DIFF_BBOX x0..x1 y0..y1` 诊断输出，已抓取 `table-anonymous-objects-{017,087,079}.xht` 精确 bbox。
 - 回归验证：`Node-isConnected.html` (`2/2`, `314ms`)、`scrollbar-gutter-001.html` (`1/1`, `121ms`) 零回归；WPT 达 **`11,204 / 11,801` (`FAIL = 593`)**！
+
+## Phase 2025 (2026-12-20)
+- **Batch 2025 合批 4 点**（4 文件全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK`）：
+  - `src/js/impl/html_image_iframe_impl.cp`（`:3976-4003`）：在 iframe `with (__capsurf_scope)` 的 `scopeWin` `get` 陷阱中为 25 个 `winCheckedOps` 绑定真实接收者 `t`，根治 `common.js` 裸调 `getSelection()` 触发 `Illegal invocation` 导致 `setupRangeTests` 未导出。**`selection/deleteFromDocument.html` 从 `1/60` 一举达成 `60 / 60 = 100.0%` PASS（`4.5s`，+59 子测！）**，`/selection/` 跃升至 **`76/84`**！
+  - `src/js/impl/selector_impl.cp`（`:533-536`, `:1988`, `:4053`）：`stripSelectorComments` 补无 `/*` 零分配快路径并保护释放，GDB 热点成功迁至 `element_core_impl.isHtmlElementJs`。
+  - `src/js/impl/window_css_used_geom_impl.cp`（`:2763-2828`）：`ugShapeEvalTok` 放行 `sibling-index(`/`sibling-count(` 并泛化 `ugReplaceSiblingFn`。
+  - `src/js/impl/events_core_impl.cp`（`:3992`, `:4008`）：`orig_related == event_target` 时不再在 shadow 边界截断事件传播路径。
+- 回归验证：`names.wast.js.html` (`496/496`, `251ms`)、`scrollbar-gutter-001.html` (`1/1`, `101ms`) 零回归；WPT 达 **`11,205 / 11,801` (`94.95%`, `FAIL = 592`)**！

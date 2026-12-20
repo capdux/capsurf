@@ -2760,14 +2760,13 @@ fn ugIsCalcZeroPctPx(t: []const u8): bool {
     return false;
 }
 
-fn ugReplaceSiblingIndex(alloc: std.mem.Allocator, expr: []const u8, si: usize): []const u8 {
+fn ugReplaceSiblingFn(alloc: std.mem.Allocator, expr: []const u8, target: []const u8, val: usize): []const u8 {
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let i: usize = 0;
-    const target = "sibling-index()";
     while (i < expr.len) {
         if (i + target.len <= expr.len && ugEqlIgnoreCase(expr[i .. i + target.len], target)) {
-            const si_s = std.fmt.allocPrint(alloc, "{d}", .{si}) catch "1";
-            out.appendSlice(alloc, si_s) catch {};
+            const vs = std.fmt.allocPrint(alloc, "{d}", .{val}) catch "1";
+            out.appendSlice(alloc, vs) catch {};
             i += target.len;
         } else {
             out.append(alloc, expr[i]) catch {};
@@ -2790,13 +2789,17 @@ fn ugShapeEvalTok(
     const first_num = t.len > 0 && (ugIsDigit(t[0]) || t[0] == '.' ||
         ((t[0] == '+' || t[0] == '-') && t.len > 1 && (ugIsDigit(t[1]) || t[1] == '.')));
     if (!(first_num || ugStartsWithIgnoreCase(t, "calc(") || ugStartsWithIgnoreCase(t, "min(") ||
-        ugStartsWithIgnoreCase(t, "max(") || ugStartsWithIgnoreCase(t, "clamp("))) {
+        ugStartsWithIgnoreCase(t, "max(") || ugStartsWithIgnoreCase(t, "clamp(") ||
+        ugStartsWithIgnoreCase(t, "sibling-index(") || ugStartsWithIgnoreCase(t, "sibling-count("))) {
         return t;
     }
 
     let expr = t;
-    if (ugIndexOfIgnoreCase(expr, "sibling-index()") != null) {
+    const has_si = ugIndexOfIgnoreCase(expr, "sibling-index()") != null;
+    const has_sc = ugIndexOfIgnoreCase(expr, "sibling-count()") != null;
+    if (has_si || has_sc) {
         let si: usize = 1;
+        let sc: usize = 1;
         if (ugIsValidObj(element)) {
             let pe = ugGetPropStr(uctx.ctx, element, "parentElement");
             if (!ugIsValidObj(pe)) {
@@ -2809,19 +2812,23 @@ fn ugShapeEvalTok(
                 defer JS_FreeValue(uctx.ctx, ch);
                 if (ugIsValidObj(ch)) {
                     const len = ugGetIntProp(uctx.ctx, ch, "length", 0);
-                    let k: i32 = 0;
-                    while (k < len) : (k += 1) {
-                        const c = JS_GetPropertyUint32(uctx.ctx, ch, @as(u32, @intCast(k)));
-                        defer JS_FreeValue(uctx.ctx, c);
-                        if (ugSameJsValue(c, element)) {
-                            si = @as(usize, @intCast(k + 1));
-                            break;
+                    if (len > 0) sc = @as(usize, @intCast(len));
+                    if (has_si) {
+                        let k: i32 = 0;
+                        while (k < len) : (k += 1) {
+                            const c = JS_GetPropertyUint32(uctx.ctx, ch, @as(u32, @intCast(k)));
+                            defer JS_FreeValue(uctx.ctx, c);
+                            if (ugSameJsValue(c, element)) {
+                                si = @as(usize, @intCast(k + 1));
+                                break;
+                            }
                         }
                     }
                 }
             }
         }
-        expr = ugReplaceSiblingIndex(uctx.alloc, expr, si);
+        if (has_si) expr = ugReplaceSiblingFn(uctx.alloc, expr, "sibling-index()", si);
+        if (has_sc) expr = ugReplaceSiblingFn(uctx.alloc, expr, "sibling-count()", sc);
     }
 
     if (ugIndexOfIgnoreCase(expr, "sign(") != null) {

@@ -3975,6 +3975,14 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\          var exportTail = fnNames.length > 0
             \\            ? "\n" + fnNames.map(function (n) { return "try{if(typeof " + n + "==='function'){if(typeof __capsurf_export_fn==='function'){__capsurf_export_fn(window,'" + n + "'," + n + ");}else{window." + n + "=" + n + ";Object.defineProperty(" + n + ",'__capsurf_realm',{value:window,configurable:true,writable:true});}}}catch(_){}"; }).join("")
             \\            : "";
+            \\          var winCheckedBindSet = {
+            \\            setInterval: 1, clearInterval: 1, setTimeout: 1, clearTimeout: 1,
+            \\            addEventListener: 1, removeEventListener: 1, dispatchEvent: 1,
+            \\            focus: 1, blur: 1, postMessage: 1, close: 1, stop: 1, open: 1,
+            \\            alert: 1, confirm: 1, prompt: 1, print: 1, getSelection: 1,
+            \\            getComputedStyle: 1, matchMedia: 1, atob: 1, btoa: 1, fetch: 1,
+            \\            structuredClone: 1, reportError: 1
+            \\          };
             \\          var scopeWin = (typeof Proxy === "function" && doc && typeof doc.getElementById === "function")
             \\            ? new Proxy(win, {
             \\                has: function (t, prop) {
@@ -3988,7 +3996,13 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\                  return false;
             \\                },
             \\                get: function (t, prop) {
-            \\                  if (prop in t) return Reflect.get(t, prop, t);
+            \\                  if (prop in t) {
+            \\                    var gv = Reflect.get(t, prop, t);
+            \\                    if (typeof gv === "function" && typeof prop === "string" && winCheckedBindSet[prop] === 1) {
+            \\                      return gv.bind(t);
+            \\                    }
+            \\                    return gv;
+            \\                  }
             \\                  if (typeof prop === "string" && doc && typeof doc.getElementById === "function") {
             \\                    try {
             \\                      var el = doc.getElementById(prop);
