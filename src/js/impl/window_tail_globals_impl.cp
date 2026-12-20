@@ -6872,12 +6872,46 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 }
                 if (reused_t) continue;
                 wtgEnsureWasmTableClass(ctx);
-                const t_obj = JS_NewObject(ctx);
+                const t_obj = JS_NewObjectClass(ctx, g_wasm_table_class_id);
                 const t_proto = JS_GetClassProto(ctx, g_wasm_table_class_id);
                 if (wtgIsObj(t_proto)) {
                     * = JS_SetPrototype(ctx, t_obj, t_proto);
                 }
                 JS_FreeValue(ctx, t_proto);
+                let eti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
+                const has_eti = unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &eti) };
+                let exported_ext: (*WasmExternT)? = null;
+                if (c_inst := inst_data.handle.c_inst) {
+                    let c_exports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+                    unsafe { wasm_instance_exports(c_inst, &c_exports); }
+                    const eidx_u: usize = @as(usize, @intCast(ei));
+                    if (eidx_u < c_exports.num_elems && c_exports.data != null) {
+                        const exp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(c_exports.data.?)) };
+                        if (src_ext := unsafe { exp_data[eidx_u] }) {
+                            exported_ext = unsafe { wasm_extern_copy(src_ext) };
+                        }
+                    }
+                    unsafe { wasm_extern_vec_delete(&c_exports); }
+                }
+                const td_opt: (*WasmTableObjData)? = alloc.create(WasmTableObjData) catch null;
+                if (td := td_opt) {
+                    const has_max_v: bool = has_eti && eti.max_size < @as(u32, 0xFFFFFFFF);
+                    td.* = WasmTableObjData{
+                        elems: null,
+                        len: if (has_eti) @as(usize, eti.cur_size) else 0,
+                        cap: 0,
+                        max_len: if (has_max_v) @as(u64, eti.max_size) else 0,
+                        has_max: has_max_v,
+                        is_i64: false,
+                        is_externref: has_eti && eti.elem_kind == WASM_VALKIND_EXTERNREF,
+                        backing_inst: null,
+                        backing_mod: null,
+                        backing_ext: exported_ext,
+                    };
+                    * = JS_SetOpaque(t_obj, td);
+                } else if (e := exported_ext) {
+                    unsafe { wasm_extern_delete(e); }
+                }
                 let tdata: [2]JSValue = [ inst_obj, name_js ];
                 const len_getter = unsafe { JS_NewCFunctionData2(ctx, wtgWasmTableGetLength, "get length", 0, 0, 2, @ptrCast(&tdata[0])) };
                 const atom = JS_NewAtom(ctx, "length");
@@ -6885,8 +6919,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 JS_FreeAtom(ctx, atom);
                 const get_fn = unsafe { JS_NewCFunctionData2(ctx, wtgWasmTableGet, "get", 1, 0, 2, @ptrCast(&tdata[0])) };
                 unsafe { * = JS_SetPropertyStr(ctx, t_obj, "get", get_fn); }
-                let eti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
-                if (unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &eti) }) {
+                if (has_eti) {
                     unsafe { * = JS_DefinePropertyValueStr(ctx, t_obj, "__cap_wasm_table_len", jsInt(@as(i32, @intCast(eti.cur_size))), 0); }
                 }
                 * = JS_DefinePropertyValue(ctx, exports, exp_atom, t_obj, JS_PROP_ENUMERABLE);

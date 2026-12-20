@@ -1976,6 +1976,65 @@ pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: 
         }
     }
 
+    let has_export_table: bool = false;
+    const exp_cnt = unsafe { wasm_runtime_get_export_count(active_mod) };
+    let eci: i32 = 0;
+    while (eci < exp_cnt) : (eci += 1) {
+        let et = WasmExportT{ name: null, kind: 0, type_ptr: null };
+        unsafe { wasm_runtime_get_export_type(active_mod, eci, &et); }
+        if (et.kind == WASM_KIND_TABLE) {
+            has_export_table = true;
+            break;
+        }
+    }
+    if (has_export_table) {
+        if (store_ptr := wasmRtStore()) {
+            let empty_imports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+            let trap: (*WasmTrapT)? = null;
+            let mod_ptr_opt: (*WASMModuleCommon)? = active_mod;
+            const prev_ee_t = unsafe { wasm_runtime_get_exec_env_tls() };
+            if (prev_ee_t != null) {
+                unsafe { wasm_runtime_set_exec_env_tls(null); }
+            }
+            const ci_opt = unsafe { wasm_instance_new_with_args(store_ptr, &mod_ptr_opt, &empty_imports, &trap, stack_size, heap_size) };
+            if (prev_ee_t != null) {
+                unsafe { wasm_runtime_set_exec_env_tls(prev_ee_t); }
+            }
+            if (t := trap) {
+                let msg_vec = WasmByteVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+                unsafe { wasm_trap_message(t, &msg_vec); }
+                const msg_len = if (msg_vec.num_elems > 0) msg_vec.num_elems else msg_vec.size;
+                if (msg_vec.data != null && msg_len > 0 && err_out.len > 0) {
+                    const src = unsafe { @as([*]const u8!, @ptrCast(msg_vec.data.?)) };
+                    const n = @min(msg_len, err_out.len - 1);
+                    if (n > 0) {
+                        unsafe { @memcpy(err_out[0..n], src[0..n]); }
+                        err_out[n] = 0;
+                    }
+                }
+                unsafe { wasm_byte_vec_delete(&msg_vec); }
+                unsafe { wasm_trap_delete(t); }
+            }
+            if (ci := ci_opt) {
+                if (inst := ci.inst_comm_rt) {
+                    const ee_opt = unsafe { wasm_runtime_create_exec_env(inst, stack_size) };
+                    if (ee_opt != null) {
+                        if (is_aux) {
+                            wasmRtRegisterAuxModule(inst, active_mod, aux_bytes);
+                        }
+                        return WasmInstanceHandle{ raw: inst, exec_env: ee_opt, c_inst: ci };
+                    }
+                }
+                unsafe { wasm_instance_delete(ci); }
+            }
+            if (is_aux) {
+                unsafe { wasm_runtime_unload(active_mod); }
+                if (aux_bytes.len > 0) alloc.free(aux_bytes);
+            }
+            return WasmInstanceHandle{ raw: null, exec_env: null, c_inst: null };
+        }
+    }
+
     const err_len: u32 = @as(u32, @intCast(err_out.len));
     const prev_ee = unsafe { wasm_runtime_get_exec_env_tls() };
     if (prev_ee != null) {
