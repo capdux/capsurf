@@ -976,7 +976,28 @@ struct GcsVpDims {
     vh: f64,
 }
 
+@tls let g_in_gcs_vp_dims: bool = false;
+@tls let g_gcs_cached_vw: f64 = 0.0;
+@tls let g_gcs_cached_vh: f64 = 0.0;
+
 fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): GcsVpDims {
+    if (g_in_gcs_vp_dims) {
+        return GcsVpDims{
+            vw: if (g_gcs_cached_vw > 0.0) g_gcs_cached_vw else 800.0,
+            vh: if (g_gcs_cached_vh > 0.0) g_gcs_cached_vh else 600.0,
+        };
+    }
+    g_in_gcs_vp_dims = true;
+    if (gcsIsObj(global_obj)) {
+        * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(true));
+    }
+    defer {
+        g_in_gcs_vp_dims = false;
+        if (gcsIsObj(global_obj)) {
+            * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_in_vp_dims", jsBool(false));
+        }
+    }
+
     let vw: f64 = 0.0;
     let vh: f64 = 0.0;
     let view = jsNull();
@@ -994,6 +1015,8 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
         vh = gcsGetNumProp(ctx, target, "innerHeight");
         if (std.math.isNan(vw)) vw = 0.0;
         if (std.math.isNan(vh)) vh = 0.0;
+        if (vw > 0.0) g_gcs_cached_vw = vw;
+        if (vh > 0.0) g_gcs_cached_vh = vh;
     }
     return GcsVpDims{ vw: vw, vh: vh };
 }
@@ -3305,6 +3328,10 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
     defer JS_FreeValue(ctx, live_doc);
 
     let computed_map = JS_GetPropertyStr(ctx, state_obj, "cmap");
+    const vp_reentrant = g_in_gcs_vp_dims;
+    if (vp_reentrant && !gcsIsNullOrUndef(computed_map)) {
+        return computed_map;
+    }
     const cur_style_attr = gcsGetAttrStr(ctx, alloc, element, "style");
     const cur_active_el = if (gcsIsObj(live_doc)) JS_GetPropertyStr(ctx, live_doc, "activeElement") else jsNull();
     defer JS_FreeValue(ctx, cur_active_el);
@@ -3321,10 +3348,11 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
     const cur_vh = vp.vh;
 
     const active_changed = (cur_active_el.u.uint64 != last_active_el.u.uint64) || (cur_active_el.tag != last_active_el.tag);
+    const vp_changed = !vp_reentrant && (cur_vw != st.last_vw || cur_vh != st.last_vh);
     if (gcsIsNullOrUndef(computed_map) || !std.mem.eql(u8, cur_style_attr, st.last_style_attr) ||
         active_changed || cur_dom_epoch != st.last_dom_epoch || cur_cssom_epoch != st.last_cssom_epoch ||
         cur_hovered_nid != st.last_hovered_nid || cur_anim_tick != st.last_anim_tick ||
-        cur_vw != st.last_vw || cur_vh != st.last_vh) {
+        vp_changed) {
         JS_FreeValue(ctx, computed_map);
         gcsReplaceOwnedStr(&st.last_style_attr, cur_style_attr);
         * = JS_SetPropertyStr(ctx, state_obj, "act", JS_DupValue(ctx, cur_active_el));
@@ -3332,8 +3360,10 @@ fn gcsEnsureLiveComputed(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: 
         st.last_cssom_epoch = cur_cssom_epoch;
         st.last_hovered_nid = cur_hovered_nid;
         st.last_anim_tick = cur_anim_tick;
-        st.last_vw = cur_vw;
-        st.last_vh = cur_vh;
+        if (!vp_reentrant) {
+            st.last_vw = cur_vw;
+            st.last_vh = cur_vh;
+        }
         * = JS_SetPropertyStr(ctx, state_obj, "plist", jsNull());
 
         const cap_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_capturingBeforeChange");

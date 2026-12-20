@@ -314,6 +314,13 @@ pub fn registerHttpGetWithTypeHook(hook: HttpGetWithTypeHookFn) {
     g_http_get_with_type_hook = hook;
 }
 
+pub type WorkerImportScriptHookFn = *const fn (url: []const u8, out_buf: []u8): i64;
+@tls let g_worker_import_script_hook: (WorkerImportScriptHookFn)? = null;
+
+pub fn registerWorkerImportScriptHook(hook: (WorkerImportScriptHookFn)?) {
+    g_worker_import_script_hook = hook;
+}
+
 pub type HttpRequestHookFn = *const fn (session_ptr: *void, url: []const u8, method: []const u8, post_data: []const u8, content_type: []const u8, headers_json: []const u8, out_buf: []u8): i64;
 @tls let g_http_req_hook: (HttpRequestHookFn)? = null;
 
@@ -2461,14 +2468,18 @@ fn findPoolForNativeWid(wid: i32): (*DedicatedWorkerPool)? {
     const url = unsafe { url_ptr.?[0..url_len] };
 
     const resolved_sess_ptr = resolveSessionForCtx(ctx);
-    if (sess_ptr := resolved_sess_ptr) {
+    if (resolved_sess_ptr != null || g_worker_import_script_hook != null) {
         let buf = std.heap.c_allocator.alloc(u8, 524288) catch return jsNewString(ctx, "ERR_OOM");
         defer std.heap.c_allocator.free(buf);
         let n: i64 = -1;
-        if (typed_hook := g_http_get_with_type_hook) {
-            n = typed_hook(sess_ptr, url, "Script", buf[0 .. buf.len - 1]);
-        } else if (hook := g_http_get_hook) {
-            n = hook(sess_ptr, url, buf[0 .. buf.len - 1]);
+        if (sess_ptr := resolved_sess_ptr) {
+            if (typed_hook := g_http_get_with_type_hook) {
+                n = typed_hook(sess_ptr, url, "Script", buf[0 .. buf.len - 1]);
+            } else if (hook := g_http_get_hook) {
+                n = hook(sess_ptr, url, buf[0 .. buf.len - 1]);
+            }
+        } else if (fallback_hook := g_worker_import_script_hook) {
+            n = fallback_hook(url, buf[0 .. buf.len - 1]);
         }
         if (n >= 0) {
             const code_len = @as(usize, @intCast(n));

@@ -4519,9 +4519,10 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                         }
                         JS_FreeValue(ctx, tgt_val);
 
-                        const open_fn = getPropStr(ctx, global, "open");
-                        if (is_blank && JS_IsFunction(ctx, open_fn)) {
-                            let open_this = JS_DupValue(ctx, global);
+                        let open_this = jsUndefined();
+                        let open_fn = jsUndefined();
+                        if (is_blank) {
+                            open_this = JS_DupValue(ctx, global);
                             const od = getPropStr(ctx, act_el, "ownerDocument");
                             if (od.tag == JS_TAG_OBJECT) {
                                 const dv = getPropStr(ctx, od, "defaultView");
@@ -4533,6 +4534,15 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                                 }
                             }
                             JS_FreeValue(ctx, od);
+                            if (open_this.tag == JS_TAG_OBJECT) {
+                                open_fn = getPropStr(ctx, open_this, "open");
+                            }
+                            if (!JS_IsFunction(ctx, open_fn)) {
+                                JS_FreeValue(ctx, open_fn);
+                                open_fn = getPropStr(ctx, global, "open");
+                            }
+                        }
+                        if (is_blank && JS_IsFunction(ctx, open_fn)) {
                             const blank_js = newJsStr(ctx, "_blank");
                             const feat_js = newJsStr(ctx, "");
                             let oargs: [3]JSValue = [href_val, blank_js, feat_js];
@@ -4542,6 +4552,7 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
                             JS_FreeValue(ctx, feat_js);
                             JS_FreeValue(ctx, open_this);
                         } else {
+                            JS_FreeValue(ctx, open_this);
                             let loc = getPropStr(ctx, global, "location");
                             if (loc.tag != JS_TAG_OBJECT && win_ref.tag == JS_TAG_OBJECT) {
                                 JS_FreeValue(ctx, loc);

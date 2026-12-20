@@ -16264,6 +16264,8 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
     JS_FreeValue(ctx, orig);
 }
 
+@tls let g_in_wtg_cv_client_prop: bool = false;
+
 @c fn wtgCvClientPropGetWrapper(
     ctx: *JSContext,
     this_val: JSValue,
@@ -16281,13 +16283,26 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
     let raw_val: f64 = 0.0;
     if (JS_ToFloat64(ctx, &raw_val, raw_res) < 0 || std.math.isNan(raw_val)) return raw_res;
 
+    if (g_in_wtg_cv_client_prop) return raw_res;
+    g_in_wtg_cv_client_prop = true;
+    defer { g_in_wtg_cv_client_prop = false; }
+
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    const vp_guard = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_in_vp_dims") };
+    const in_vp_guard = !jsIsException(vp_guard) && jsToBool(ctx, vp_guard);
+    if (jsIsException(vp_guard)) wtgClearExc(ctx);
+    else JS_FreeValue(ctx, vp_guard);
+    if (in_vp_guard) return raw_res;
     const gcs = unsafe { JS_GetPropertyStr(ctx, global, "getComputedStyle") };
     defer JS_FreeValue(ctx, gcs);
     if (!JS_IsFunction(ctx, gcs)) return raw_res;
 
     const alloc = std.heap.c_allocator;
+
+    let self_cs = jsNull();
+    let self_cs_loaded = false;
+    defer JS_FreeValue(ctx, self_cs);
 
     // 1. Root element (documentElement): clientWidth/Height match viewport minus scrollbars (ignoring :root margin)
     if (magic == 0 || magic == 1) {
@@ -16300,13 +16315,17 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
                 const cm_s = wtgCvGetPropSlice(ctx, alloc, doc, "compatMode");
                 defer alloc.free(cm_s);
                 if (!std.mem.eql(u8, cm_s, "BackCompat")) {
-                    let g_args: [1]JSValue = [this_val];
-                    const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&g_args[0])) };
-                    defer JS_FreeValue(ctx, cs);
-                    if (jsIsException(cs)) {
-                        wtgClearExc(ctx);
-                    } else if (wtgIsObj(cs)) {
-                        const sbw_s = wtgCvGetPropSlice(ctx, alloc, cs, "scrollbarWidth");
+                    if (!self_cs_loaded) {
+                        let g_args: [1]JSValue = [this_val];
+                        self_cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&g_args[0])) };
+                        self_cs_loaded = true;
+                        if (jsIsException(self_cs)) {
+                            wtgClearExc(ctx);
+                            self_cs = jsNull();
+                        }
+                    }
+                    if (wtgIsObj(self_cs)) {
+                        const sbw_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "scrollbarWidth");
                         defer alloc.free(sbw_s);
                         if (std.ascii.eqlIgnoreCase(wtgCvTrimAscii(sbw_s), "none")) {
                             const iv = wtgCvPropF64(ctx, global, if (magic == 0) "innerWidth" else "innerHeight", raw_val);
@@ -16321,24 +16340,29 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
 
     // 2. Table with content-box + border (separated/collapsed)
     if (magic == 0 || magic == 1) {
-        let g_args: [1]JSValue = [this_val];
-        const cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&g_args[0])) };
-        if (jsIsException(cs)) {
-            wtgClearExc(ctx);
-        } else if (wtgIsObj(cs)) {
-            const disp_s = wtgCvGetPropSlice(ctx, alloc, cs, "display");
-            const bsz_s = wtgCvGetPropSlice(ctx, alloc, cs, "boxSizing");
+        if (!self_cs_loaded) {
+            let g_args: [1]JSValue = [this_val];
+            self_cs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&g_args[0])) };
+            self_cs_loaded = true;
+            if (jsIsException(self_cs)) {
+                wtgClearExc(ctx);
+                self_cs = jsNull();
+            }
+        }
+        if (wtgIsObj(self_cs)) {
+            const disp_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "display");
+            const bsz_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "boxSizing");
             if (std.ascii.eqlIgnoreCase(wtgCvTrimAscii(disp_s), "table") &&
                 std.ascii.eqlIgnoreCase(wtgCvTrimAscii(bsz_s), "content-box"))
             {
-                const bc_s = wtgCvGetPropSlice(ctx, alloc, cs, "borderCollapse");
+                const bc_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "borderCollapse");
                 const is_col = std.ascii.eqlIgnoreCase(wtgCvTrimAscii(bc_s), "collapse");
                 alloc.free(bc_s);
-                const sz_s = wtgCvGetPropSlice(ctx, alloc, cs, if (magic == 0) "width" else "height");
-                const p1_s = wtgCvGetPropSlice(ctx, alloc, cs, if (magic == 0) "paddingLeft" else "paddingTop");
-                const p2_s = wtgCvGetPropSlice(ctx, alloc, cs, if (magic == 0) "paddingRight" else "paddingBottom");
-                const b1_s = wtgCvGetPropSlice(ctx, alloc, cs, if (magic == 0) "borderLeftWidth" else "borderTopWidth");
-                const b2_s = wtgCvGetPropSlice(ctx, alloc, cs, if (magic == 0) "borderRightWidth" else "borderBottomWidth");
+                const sz_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "width" else "height");
+                const p1_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "paddingLeft" else "paddingTop");
+                const p2_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "paddingRight" else "paddingBottom");
+                const b1_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "borderLeftWidth" else "borderTopWidth");
+                const b2_s = wtgCvGetPropSlice(ctx, alloc, self_cs, if (magic == 0) "borderRightWidth" else "borderBottomWidth");
                 const sz = wtgCvParseLeadingF64(sz_s);
                 const pad = wtgCvParseLeadingF64(p1_s) + wtgCvParseLeadingF64(p2_s);
                 let bdr = wtgCvParseLeadingF64(b1_s) + wtgCvParseLeadingF64(b2_s);
@@ -16351,16 +16375,12 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
                 if (sz > 0.0 && bdr > 0.0 && raw_val < sz + pad + bdr - 0.5) {
                     alloc.free(disp_s);
                     alloc.free(bsz_s);
-                    JS_FreeValue(ctx, cs);
                     JS_FreeValue(ctx, raw_res);
                     return jsFloat(@round(sz + pad + bdr));
                 }
             }
             alloc.free(disp_s);
             alloc.free(bsz_s);
-            JS_FreeValue(ctx, cs);
-        } else {
-            JS_FreeValue(ctx, cs);
         }
     }
 
@@ -16370,19 +16390,30 @@ fn wtgCvWrapElemScrollFn(ctx: *JSContext, global: JSValue, el_proto: JSValue, nm
         let cur = JS_DupValue(ctx, this_val);
         let depth: usize = 0;
         while (wtgIsObj(cur) && depth < 32) : (depth += 1) {
-            let z_args: [1]JSValue = [cur];
-            const zcs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&z_args[0])) };
-            if (jsIsException(zcs)) {
-                wtgClearExc(ctx);
-            } else if (wtgIsObj(zcs)) {
-                const z_s = wtgCvGetPropSlice(ctx, alloc, zcs, "zoom");
-                const z_v = wtgCvParseLeadingF64(z_s);
-                alloc.free(z_s);
-                if (z_v > 0.0 && !std.math.isNan(z_v)) {
-                    eff_zoom *= z_v;
+            if (depth == 0 && self_cs_loaded) {
+                if (wtgIsObj(self_cs)) {
+                    const z_s = wtgCvGetPropSlice(ctx, alloc, self_cs, "zoom");
+                    const z_v = wtgCvParseLeadingF64(z_s);
+                    alloc.free(z_s);
+                    if (z_v > 0.0 && !std.math.isNan(z_v)) {
+                        eff_zoom *= z_v;
+                    }
                 }
+            } else {
+                let z_args: [1]JSValue = [cur];
+                const zcs = unsafe { JS_Call(ctx, gcs, global, 1, @ptrCast(&z_args[0])) };
+                if (jsIsException(zcs)) {
+                    wtgClearExc(ctx);
+                } else if (wtgIsObj(zcs)) {
+                    const z_s = wtgCvGetPropSlice(ctx, alloc, zcs, "zoom");
+                    const z_v = wtgCvParseLeadingF64(z_s);
+                    alloc.free(z_s);
+                    if (z_v > 0.0 && !std.math.isNan(z_v)) {
+                        eff_zoom *= z_v;
+                    }
+                }
+                JS_FreeValue(ctx, zcs);
             }
-            JS_FreeValue(ctx, zcs);
             const nxt = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
             JS_FreeValue(ctx, cur);
             cur = nxt;

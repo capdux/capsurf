@@ -72,7 +72,7 @@ import {
     preflightCacheStore,
     clearPreflightCache,
 } from "../net/cors.cp";
-import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hooks.cp";
+import { registerWorkerHooksOnly, registerWorkerImportScriptHook, terminateAllWorkers } from "../cdp/session_hooks.cp";
 import { recordResourceTiming } from "../js/impl/performance_impl.cp";
 
 @c {
@@ -348,6 +348,75 @@ fn wptIsBinaryResource(path: []const u8): bool {
         out_body = sb;
     }
     return JS_NewStringLen(raw_ctx, out_body.ptr, out_body.len);
+}
+
+fn wptWorkerImportScriptHook(raw_url: []const u8, out_buf: []u8): i64 {
+    if (g_wpt_fixture_root.len == 0 || raw_url.len == 0) return -1;
+    let path_part = raw_url;
+    const wpt_hosts: [24][]const u8 = [
+        "http://web-platform.test:8000",
+        "http://web-platform.test:8001",
+        "http://www1.web-platform.test:8000",
+        "http://www1.web-platform.test:8001",
+        "http://www2.web-platform.test:8000",
+        "http://www2.web-platform.test:8001",
+        "https://web-platform.test:8443",
+        "https://web-platform.test:8444",
+        "https://www1.web-platform.test:8443",
+        "https://www1.web-platform.test:8444",
+        "https://www2.web-platform.test:8443",
+        "https://www2.web-platform.test:8444",
+        "http://not-web-platform.test:8000",
+        "http://not-web-platform.test:8001",
+        "http://www1.not-web-platform.test:8000",
+        "http://www1.not-web-platform.test:8001",
+        "http://www2.not-web-platform.test:8000",
+        "http://www2.not-web-platform.test:8001",
+        "https://not-web-platform.test:8443",
+        "https://not-web-platform.test:8444",
+        "https://www1.not-web-platform.test:8443",
+        "https://www1.not-web-platform.test:8444",
+        "https://www2.not-web-platform.test:8443",
+        "https://www2.not-web-platform.test:8444",
+    ];
+    let matched_wpt = false;
+    for (prefix of wpt_hosts) {
+        if (std.mem.startsWith(u8, raw_url, prefix)) {
+            path_part = raw_url[prefix.len..];
+            matched_wpt = true;
+            break;
+        }
+    }
+    const local_prefix = "http://localhost";
+    if (!matched_wpt && std.mem.startsWith(u8, raw_url, local_prefix)) {
+        path_part = raw_url[local_prefix.len..];
+        if (slash_i := std.mem.indexOfScalar(u8, path_part, '/')) {
+            if (path_part.len > 0 && path_part[0] == ':') {
+                path_part = path_part[slash_i..];
+            }
+        }
+    } else if (!matched_wpt && (std.mem.startsWith(u8, raw_url, "data:") || std.mem.indexOf(u8, raw_url, "://") != null)) {
+        return -1;
+    }
+    const alloc = std.heap.c_allocator;
+    const rel_resolved = wptResolveRelPath(alloc, g_wpt_fixture_rel, path_part) catch return -1;
+    defer alloc.free(rel_resolved);
+    if (wptEndsWithIgnoreCase(rel_resolved, ".py")) {
+        return -1;
+    }
+    const full_path = wptJoinPath(alloc, g_wpt_fixture_root, rel_resolved) catch return -1;
+    defer alloc.free(full_path);
+    const content = wptReadFileAlloc(alloc, full_path) catch return -1;
+    defer alloc.free(content);
+    let sub_buf = wptApplySubVarsAlloc(alloc, raw_url, content);
+    defer if (sb := sub_buf) alloc.free(sb);
+    let out_body: []const u8 = content;
+    if (sb := sub_buf) {
+        out_body = sb;
+    }
+    if (out_body.len > out_buf.len) return -1;
+    if (out_body.len > 0) @memcpy(out_buf[0..out_body.len], out_body);
+    return @as(i64, @intCast(out_body.len));
 }
 
 @c fn wptNativeLoadBinaryFixture(raw_ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -11335,6 +11404,8 @@ pub struct WptNativeRunner {
         let ctx = rt.createContext()?;
         defer ctx.deinit();
         registerWorkerHooksOnly(ctx.raw_ctx);
+        registerWorkerImportScriptHook(&wptWorkerImportScriptHook);
+        defer registerWorkerImportScriptHook(null);
         defer terminateAllWorkers();
 
         let wpt_jar = CookieJar.init(allocator);

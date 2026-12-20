@@ -6191,7 +6191,11 @@ fn wkfActivateClickedElement(ctx: *JSContext, global: JSValue, target: JSValue, 
                             }
                         }
                         JS_FreeValue(ctx, od);
-                        const open_fn = wkfGetStrProp(ctx, global, "open");
+                        let open_fn = if (wkfIsObj(opener_win)) wkfGetStrProp(ctx, opener_win, "open") else jsUndefined();
+                        if (!JS_IsFunction(ctx, open_fn)) {
+                            JS_FreeValue(ctx, open_fn);
+                            open_fn = wkfGetStrProp(ctx, global, "open");
+                        }
                         if (JS_IsFunction(ctx, open_fn)) {
                             const ujs = jsNewString(ctx, href);
                             const tjs = jsNewString(ctx, "_blank");

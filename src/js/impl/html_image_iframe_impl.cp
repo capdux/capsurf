@@ -5161,37 +5161,44 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      }
             \\    });
             \\  } catch (e) {}
+            \\  var __in_iframe_vp_dim = false;
             \\  function getIframeViewportDim(el, axis) {
+            \\    if (__in_iframe_vp_dim) return axis === "width" ? 300 : 150;
+            \\    __in_iframe_vp_dim = true;
             \\    try {
-            \\      var inlineRaw = el && el.style && el.style[axis] ? String(el.style[axis]).trim() : "";
-            \\      var im = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(inlineRaw);
-            \\      if (im) { var n = parseFloat(im[1]); if (Number.isFinite(n) && n > 0) return Math.round(n); }
-            \\    } catch (e) {}
-            \\    try {
-            \\      if (axis === "width" && typeof el.clientWidth === "number" && el.clientWidth > 0) return el.clientWidth;
-            \\      if (axis === "height" && typeof el.clientHeight === "number" && el.clientHeight > 0) return el.clientHeight;
-            \\    } catch (e) {}
-            \\    try {
-            \\      if (typeof el.getBoundingClientRect === "function") {
-            \\        var r = el.getBoundingClientRect();
-            \\        var val = axis === "width" ? r.width : r.height;
-            \\        if (typeof val === "number" && val > 0) return Math.round(val);
-            \\      }
-            \\    } catch (e) {}
-            \\    try {
-            \\      var gcs = g.getComputedStyle || (typeof getComputedStyle === "function" ? getComputedStyle : null);
-            \\      if (typeof gcs === "function") {
-            \\        var cs = gcs(el);
-            \\        var raw = cs ? cs[axis] : "";
-            \\        var m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(String(raw || "").trim());
-            \\        if (m) { var n2 = parseFloat(m[1]); if (Number.isFinite(n2) && n2 > 0) return Math.round(n2); }
-            \\      }
-            \\    } catch (e) {}
-            \\    try {
-            \\      var attr = el.getAttribute ? el.getAttribute(axis) : null;
-            \\      if (attr !== null && attr !== "") { var n3 = parseFloat(attr); if (Number.isFinite(n3) && n3 >= 0) return n3; }
-            \\    } catch (e) {}
-            \\    return axis === "width" ? 300 : 150;
+            \\      try {
+            \\        var inlineRaw = el && el.style && el.style[axis] ? String(el.style[axis]).trim() : "";
+            \\        var im = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(inlineRaw);
+            \\        if (im) { var n = parseFloat(im[1]); if (Number.isFinite(n) && n > 0) return Math.round(n); }
+            \\      } catch (e) {}
+            \\      try {
+            \\        var cval = axis === "width" ? el.clientWidth : el.clientHeight;
+            \\        if (typeof cval === "number" && cval > 0) return cval;
+            \\      } catch (e) {}
+            \\      try {
+            \\        if (typeof el.getBoundingClientRect === "function") {
+            \\          var r = el.getBoundingClientRect();
+            \\          var val = axis === "width" ? r.width : r.height;
+            \\          if (typeof val === "number" && val > 0) return Math.round(val);
+            \\        }
+            \\      } catch (e) {}
+            \\      try {
+            \\        var gcs = g.getComputedStyle || (typeof getComputedStyle === "function" ? getComputedStyle : null);
+            \\        if (typeof gcs === "function") {
+            \\          var cs = gcs(el);
+            \\          var raw = cs ? cs[axis] : "";
+            \\          var m = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i.exec(String(raw || "").trim());
+            \\          if (m) { var n2 = parseFloat(m[1]); if (Number.isFinite(n2) && n2 > 0) return Math.round(n2); }
+            \\        }
+            \\      } catch (e) {}
+            \\      try {
+            \\        var attr = el.getAttribute ? el.getAttribute(axis) : null;
+            \\        if (attr !== null && attr !== "") { var n3 = parseFloat(attr); if (Number.isFinite(n3) && n3 >= 0) return n3; }
+            \\      } catch (e) {}
+            \\      return axis === "width" ? 300 : 150;
+            \\    } finally {
+            \\      __in_iframe_vp_dim = false;
+            \\    }
             \\  }
             \\  Object.defineProperty(contentWindow, "innerWidth", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "width"); } });
             \\  Object.defineProperty(contentWindow, "innerHeight", { enumerable: true, configurable: true, get: function () { return getIframeViewportDim(iframeEl, "height"); } });
