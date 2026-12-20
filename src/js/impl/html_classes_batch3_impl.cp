@@ -396,18 +396,73 @@ fn getLowerTagName(ctx: *JSContext, node: JSValue): []const u8 {
     return "";
 }
 
+fn b3HasCesu8Surrogate(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 2 < s.len) : (i += 1) {
+        if (s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn b3SanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
+                out.appendSlice(alloc, s[i .. i + 6]) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+                i += 6;
+                continue;
+            }
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
+                out.deinit(alloc);
+                return null;
+            };
+            i += 3;
+            continue;
+        }
+        out.append(alloc, s[i]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
+fn b3ToUSVJsValue(ctx: *JSContext, val: JSValue): JSValue {
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (cstr == null) return JS_DupValue(ctx, val);
+    defer JS_FreeCString(ctx, cstr);
+    const slice = unsafe { cstr.?[0..len] };
+    if (!b3HasCesu8Surrogate(slice)) return jsNewString(ctx, slice);
+    const alloc = std.heap.c_allocator;
+    const san = b3SanitizeUSVAlloc(slice, alloc) orelse return jsNewString(ctx, slice);
+    defer alloc.free(san);
+    return jsNewString(ctx, san);
+}
+
 fn resolveUrlAgainstBase(ctx: *JSContext, raw_js: JSValue, base_js: JSValue): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const url_ctor = unsafe { JS_GetPropertyStr(ctx, g, "URL") };
     defer JS_FreeValue(ctx, url_ctor);
-    if (!JS_IsFunction(ctx, url_ctor)) return JS_DupValue(ctx, raw_js);
+    if (!JS_IsFunction(ctx, url_ctor)) return b3ToUSVJsValue(ctx, raw_js);
     let args: [2]JSValue = [raw_js, base_js];
     const u = JS_CallConstructor(ctx, url_ctor, 2, unsafe { @ptrCast(&args[0]) });
     if (jsIsException(u)) {
         const exc = JS_GetException(ctx);
         JS_FreeValue(ctx, exc);
-        return JS_DupValue(ctx, raw_js);
+        return b3ToUSVJsValue(ctx, raw_js);
     }
     defer JS_FreeValue(ctx, u);
     const href = unsafe { JS_GetPropertyStr(ctx, u, "href") };
@@ -417,7 +472,7 @@ fn resolveUrlAgainstBase(ctx: *JSContext, raw_js: JSValue, base_js: JSValue): JS
             JS_FreeValue(ctx, exc);
         }
         JS_FreeValue(ctx, href);
-        return JS_DupValue(ctx, raw_js);
+        return b3ToUSVJsValue(ctx, raw_js);
     }
     return href;
 }
@@ -1210,7 +1265,9 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
 @c fn qjs_source_src_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const res = callSetAttribute(ctx, this_val, "src", v);
+    const uv = b3ToUSVJsValue(ctx, v);
+    defer JS_FreeValue(ctx, uv);
+    const res = callSetAttribute(ctx, this_val, "src", uv);
     JS_FreeValue(ctx, res);
     return jsUndefined();
 }

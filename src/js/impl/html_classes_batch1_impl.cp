@@ -1410,7 +1410,7 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 // ============================================================================
 
 fn parseValidHtmlFloat(s_raw: []const u8): f64? {
-    const s = std.mem.trim(u8, s_raw, " \t\n\r\x0c\x0b");
+    const s = std.mem.trim(u8, s_raw, " \t\n\r\x0c");
     if (s.len == 0) return null;
     let i: usize = 0;
     if (s[i] == '+' || s[i] == '-') i += 1;

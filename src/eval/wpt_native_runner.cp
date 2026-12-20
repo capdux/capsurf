@@ -72,6 +72,7 @@ import {
     clearPreflightCache,
 } from "../net/cors.cp";
 import { registerWorkerHooksOnly, terminateAllWorkers } from "../cdp/session_hooks.cp";
+import { recordResourceTiming } from "../js/impl/performance_impl.cp";
 
 @c {
     "unistd.h",
@@ -11007,6 +11008,11 @@ pub struct WptNativeRunner {
             harness_ok = false;
         } else {
             ctx.freeValue(shim_val);
+            const rt_name = if (std.mem.indexOf(u8, name, ".https.") != null)
+                "https://web-platform.test:8443/resources/testharness.js"
+            else
+                "http://web-platform.test:8000/resources/testharness.js";
+            recordResourceTiming(ctx.raw_ctx, rt_name, "script");
         }
 
         // 1b. Mount HTML [id] named globals onto globalThis before scripts run

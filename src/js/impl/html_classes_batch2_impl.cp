@@ -558,6 +558,11 @@ const REFLECT_STR_ATTRS_2: [16][]const u8 = [
     }
     const idx2 = idx - REFLECT_STR_ATTRS.len;
     if (idx2 < REFLECT_STR_ATTRS_2.len) {
+        if (idx == 20 && jsIsNull(v)) {
+            const empty_s = jsNewString(ctx, "");
+            defer JS_FreeValue(ctx, empty_s);
+            return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS_2[idx2], empty_s);
+        }
         return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS_2[idx2], v);
     }
     return jsUndefined();

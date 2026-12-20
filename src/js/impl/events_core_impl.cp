@@ -1543,13 +1543,48 @@ fn isWindowDetachedNative(ctx: *JSContext, global: JSValue, win: JSValue): bool 
         JS_FreeValue(ctx, fe);
     }
 
+    const rw = getPropStr(ctx, win, "__capsurf_raw_win");
+    if (rw.tag == JS_TAG_OBJECT) {
+        const rdet_v = getPropStr(ctx, rw, "_detached");
+        const r_det = jsToBool(ctx, rdet_v);
+        JS_FreeValue(ctx, rdet_v);
+        const rcl_v = getPropStr(ctx, rw, "_closed");
+        const r_cl = jsToBool(ctx, rcl_v);
+        JS_FreeValue(ctx, rcl_v);
+        JS_FreeValue(ctx, rw);
+        if (r_det || r_cl) return true;
+    } else {
+        JS_FreeValue(ctx, rw);
+    }
+
+    const par_v = getPropStr(ctx, win, "parent");
+    const par_null = jsIsNull(par_v);
+    JS_FreeValue(ctx, par_v);
+    if (par_null) return true;
+
     const doc_v = getPropStr(ctx, win, "document");
     if (doc_v.tag == JS_TAG_OBJECT) {
         const dv_v = getPropStr(ctx, doc_v, "defaultView");
         const dv_null = jsIsNull(dv_v);
         JS_FreeValue(ctx, dv_v);
+        if (dv_null) {
+            JS_FreeValue(ctx, doc_v);
+            return true;
+        }
+        const ife = getPropStr(ctx, doc_v, "_iframeElement");
         JS_FreeValue(ctx, doc_v);
-        if (dv_null) return true;
+        if (ife.tag == JS_TAG_OBJECT) {
+            const idisc_v = getPropStr(ctx, ife, "_capsurf_disconnected");
+            const i_disc = jsToBool(ctx, idisc_v);
+            JS_FreeValue(ctx, idisc_v);
+            const iconn_v = getPropStr(ctx, ife, "isConnected");
+            const i_conn_false = (!jsIsUndefined(iconn_v) && !jsIsNull(iconn_v) && !jsToBool(ctx, iconn_v));
+            JS_FreeValue(ctx, iconn_v);
+            JS_FreeValue(ctx, ife);
+            if (i_disc || i_conn_false) return true;
+        } else {
+            JS_FreeValue(ctx, ife);
+        }
     } else {
         JS_FreeValue(ctx, doc_v);
     }

@@ -5,6 +5,8 @@ import {
     JSContext,
     JSValue,
     JS_TAG_OBJECT,
+    JS_GetPropertyStr,
+    JS_GetException,
     JS_ToCStringLen2,
     JS_FreeCString,
     JS_ToBool,
@@ -49,8 +51,27 @@ fn callElHasAttr(ctx: *JSContext, this_val: JSValue, attr: []const u8): bool {
     return JS_ToBool(ctx, res) > 0;
 }
 
+fn isElementReflectReceiver(ctx: *JSContext, this_val: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT || jsIsNull(this_val)) return false;
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, this_val, "nodeType") };
+    if (jsIsException(nt_v)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    let nt: i32 = 0;
+    if (JS_ToInt32(ctx, &nt, nt_v) != 0) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        JS_FreeValue(ctx, nt_v);
+        return false;
+    }
+    JS_FreeValue(ctx, nt_v);
+    return nt == 1;
+}
+
 pub fn htmlReflectGetStr(ctx: *JSContext, this_val: JSValue, attr: []const u8): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const res = callElGetAttr(ctx, this_val, attr);
     if (jsIsException(res)) return res;
     if (jsIsNull(res) || jsIsUndefined(res)) {
@@ -61,7 +82,7 @@ pub fn htmlReflectGetStr(ctx: *JSContext, this_val: JSValue, attr: []const u8): 
 }
 
 pub fn htmlReflectSetStr(ctx: *JSContext, this_val: JSValue, attr: []const u8, val: JSValue): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let len: usize = 0;
     const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (ptr == null) return jsUndefined();
@@ -74,12 +95,12 @@ pub fn htmlReflectSetStr(ctx: *JSContext, this_val: JSValue, attr: []const u8, v
 }
 
 pub fn htmlReflectGetBool(ctx: *JSContext, this_val: JSValue, attr: []const u8): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return jsBool(callElHasAttr(ctx, this_val, attr));
 }
 
 pub fn htmlReflectSetBool(ctx: *JSContext, this_val: JSValue, attr: []const u8, val: JSValue): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     if (JS_ToBool(ctx, val) > 0) {
         const empty = jsNewString(ctx, "");
         defer JS_FreeValue(ctx, empty);
@@ -91,7 +112,7 @@ pub fn htmlReflectSetBool(ctx: *JSContext, this_val: JSValue, attr: []const u8, 
 }
 
 pub fn htmlReflectGetInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, def_val: i32): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const res = callElGetAttr(ctx, this_val, attr);
     defer JS_FreeValue(ctx, res);
     if (jsIsNull(res) || jsIsUndefined(res)) return jsInt(def_val);
@@ -111,7 +132,7 @@ pub fn htmlReflectGetInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, d
 }
 
 pub fn htmlReflectSetInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, val: JSValue): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let n: i32 = 0;
     * = JS_ToInt32(ctx, &n, val);
     let buf: [32]u8 = undefined;
@@ -123,7 +144,7 @@ pub fn htmlReflectSetInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, v
 }
 
 pub fn htmlReflectGetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, def_val: i32): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const res = callElGetAttr(ctx, this_val, attr);
     defer JS_FreeValue(ctx, res);
     if (jsIsNull(res) || jsIsUndefined(res)) return jsInt(def_val);
@@ -151,7 +172,7 @@ pub fn htmlReflectGetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, 
 }
 
 pub fn htmlReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, val: JSValue, def_val: i32): JSValue {
-    if (this_val.tag != JS_TAG_OBJECT) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (!isElementReflectReceiver(ctx, this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     let f: f64 = 0.0;
     * = JS_ToFloat64(ctx, &f, val);
     let u_val: i32 = def_val;

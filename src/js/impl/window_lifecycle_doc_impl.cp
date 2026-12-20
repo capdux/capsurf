@@ -2607,12 +2607,33 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
 
     let out = std.ArrayListUnmanaged(u8).empty;
     defer out.deinit(alloc);
-    for (b of s) {
+    let i: usize = 0;
+    while (i < s.len) {
+        const b = s[i];
         if (b < 0x80) {
             out.append(alloc, b) catch {};
-        } else {
-            wldAppendHexByte(&out, alloc, b);
+            i += 1;
+            continue;
         }
+        if (b == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
+                const hi: u32 = 0xD800 | (@as(u32, s[i + 1] & 0x0F) << 6) | @as(u32, s[i + 2] & 0x3F);
+                const lo: u32 = 0xDC00 | (@as(u32, s[i + 4] & 0x0F) << 6) | @as(u32, s[i + 5] & 0x3F);
+                const cp: u21 = @as(u21, @intCast(0x10000 + (((hi - 0xD800) << 10) | (lo - 0xDC00))));
+                let ubuf: [4]u8 = [0, 0, 0, 0];
+                const ulen = std.unicode.utf8Encode(cp, &ubuf) catch 0;
+                for (ub of ubuf[0..ulen]) {
+                    wldAppendHexByte(&out, alloc, ub);
+                }
+                i += 6;
+                continue;
+            }
+            out.appendSlice(alloc, "%EF%BF%BD") catch {};
+            i += 3;
+            continue;
+        }
+        wldAppendHexByte(&out, alloc, b);
+        i += 1;
     }
     return jsNewString(ctx, out.items);
 }

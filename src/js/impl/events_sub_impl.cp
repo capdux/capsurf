@@ -118,6 +118,82 @@ fn dupeJsValueToString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, 
     return copy;
 }
 
+fn evSanitizeUSVBytes(s: []const u8, alloc: std.mem.Allocator, ok: *bool): []u8 {
+    let has_surr = false;
+    let j: usize = 0;
+    while (j + 2 < s.len) : (j += 1) {
+        if (s[j] == 0xED && s[j + 1] >= 0xA0 && s[j + 1] <= 0xBF && s[j + 2] >= 0x80 && s[j + 2] <= 0xBF) {
+            has_surr = true;
+            break;
+        }
+    }
+    if (!has_surr) {
+        const copy = alloc.alloc(u8, s.len) catch {
+            ok.* = false;
+            return "";
+        };
+        @memcpy(copy, s);
+        return copy;
+    }
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
+                out.appendSlice(alloc, s[i .. i + 6]) catch {
+                    out.deinit(alloc);
+                    ok.* = false;
+                    return "";
+                };
+                i += 6;
+                continue;
+            }
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
+                out.deinit(alloc);
+                ok.* = false;
+                return "";
+            };
+            i += 3;
+            continue;
+        }
+        out.append(alloc, s[i]) catch {
+            out.deinit(alloc);
+            ok.* = false;
+            return "";
+        };
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        ok.* = false;
+        return "";
+    };
+}
+
+fn dupeJsValueToUSVString(ctx: *JSContext, val: JSValue, alloc: std.mem.Allocator, ok: *bool): []u8 {
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (ptr == null) {
+        ok.* = false;
+        return "";
+    }
+    defer JS_FreeCString(ctx, ptr);
+    if (len == 0) return "";
+    return evSanitizeUSVBytes(unsafe { ptr.?[0..len] }, alloc, ok);
+}
+
+fn readPropUSVStringOrEmpty(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, alloc: std.mem.Allocator, ok: *bool): []u8 {
+    if (!ok.* || opts.tag != JS_TAG_OBJECT) return "";
+    const val = unsafe { JS_GetPropertyStr(ctx, opts, prop) };
+    if (jsIsException(val)) {
+        ok.* = false;
+        return "";
+    }
+    defer JS_FreeValue(ctx, val);
+    if (jsIsUndefined(val)) return "";
+    return dupeJsValueToUSVString(ctx, val, alloc, ok);
+}
+
 fn readPropStringOrEmpty(ctx: *JSContext, opts: JSValue, prop: [*c]const u8, alloc: std.mem.Allocator, ok: *bool): []u8 {
     if (!ok.* || opts.tag != JS_TAG_OBJECT) return "";
     const val = unsafe { JS_GetPropertyStr(ctx, opts, prop) };
@@ -1216,7 +1292,7 @@ struct StorageEventData {
     const key = readPropNullableString(ctx, opts, "key", alloc, &ok);
     const old_val = readPropNullableString(ctx, opts, "oldValue", alloc, &ok);
     const new_val = readPropNullableString(ctx, opts, "newValue", alloc, &ok);
-    const url = readPropStringOrEmpty(ctx, opts, "url", alloc, &ok);
+    const url = readPropUSVStringOrEmpty(ctx, opts, "url", alloc, &ok);
     const area = readPropOrNull(ctx, opts, "storageArea", &ok);
     if (!ok) {
         freeOptSlice(alloc, key);
@@ -1317,7 +1393,7 @@ struct StorageEventData {
     let url: []u8 = "";
     if (argc >= 7 && ok) {
         const v6 = unsafe { argv[6] };
-        if (!jsIsUndefined(v6)) url = dupeJsValueToString(ctx, v6, alloc, &ok);
+        if (!jsIsUndefined(v6)) url = dupeJsValueToUSVString(ctx, v6, alloc, &ok);
     }
     if (!ok) {
         freeOptSlice(alloc, key);

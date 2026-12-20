@@ -987,7 +987,21 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
     if (h.len == 0 || h[0] != '#') {
         new_buf.append(alloc, '#') catch return jsUndefined();
     }
-    new_buf.appendSlice(alloc, h) catch return jsUndefined();
+    let hi: usize = 0;
+    while (hi < h.len) {
+        if (h[hi] == 0xED && hi + 2 < h.len && h[hi + 1] >= 0xA0 && h[hi + 1] <= 0xBF && h[hi + 2] >= 0x80 && h[hi + 2] <= 0xBF) {
+            if (h[hi + 1] <= 0xAF && hi + 5 < h.len && h[hi + 3] == 0xED && h[hi + 4] >= 0xB0 && h[hi + 4] <= 0xBF && h[hi + 5] >= 0x80 && h[hi + 5] <= 0xBF) {
+                new_buf.appendSlice(alloc, h[hi .. hi + 6]) catch return jsUndefined();
+                hi += 6;
+                continue;
+            }
+            new_buf.appendSlice(alloc, "\xEF\xBF\xBD") catch return jsUndefined();
+            hi += 3;
+            continue;
+        }
+        new_buf.append(alloc, h[hi]) catch return jsUndefined();
+        hi += 1;
+    }
 
     if (!std.mem.eql(u8, new_buf.items, nav.current_href)) {
         const prev_href = dupBytes(nav.current_href);

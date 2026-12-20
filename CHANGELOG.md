@@ -1284,3 +1284,12 @@
 - `src/js/impl/html_forms_core_impl.cp`：`select.size` 与 `textarea.{maxLength,minLength}` 复用 `fcParseHtmlNonNegInt`，`reflection-forms.html` 推进至 **`8,244 / 8,271`**（仅剩 `progress.max` 27 条）。
 - `src/js/impl/html_classes_batch2_impl.cp`：`img.{width,height}` 补齐 `b2ParseReflectUint` + `ToUint32` clamp，`b2IsAsciiWhitespace` 修正 `0x0c`，`reflection-embedded.html` 推进至 **`8,888 / 8,922`**（仅剩 `border` `LegacyNullToEmptyString` 34 条）。
 - 基线升至 **`11,149 / 11,801 = 94.5%`（`FAIL = 649`，`UPSTREAM_BUG = 3`，净增 `+48 PASS`！）**。
+
+## Phase 1977 (2026-12-20)
+- `src/eval/wpt_native_runner.cp:11009-11016`：在 `WPT_TESTHARNESS_SHIM` 注入处补齐 `recordResourceTiming` 调用，拿下 **`performance-timeline/case-sensitivity.any.html`（3/3 PASS）**。
+- `src/js/impl/html_reflect_impl.cp`：为全部 8 个共用反射 getter/setter（297 处调用点）补齐 `isElementReflectReceiver` WebIDL 品牌校验（`+29/-8` 行）。
+- 6 文件 USVString 未配对 UTF-16 代理项 → `U+FFFD` 修复（`window_lifecycle_doc_impl.cp`, `html_innertext_slot_impl.cp`, `html_classes_batch3_impl.cp`, `html_image_iframe_impl.cp`, `events_sub_impl.cp`, `history_location_impl.cp`）：`html/dom/usvstring-reflection.https.html` **`9/19 → 13/19`**（仅剩 `anchor`/`area` `qjs_hyperlink_href_set`）。
+- `src/js/impl/html_classes_batch1_impl.cp:1412`（`parseValidHtmlFloat` 移除 `\v`）：`reflection-forms.html` **`8,244 → 8,249 / 8,271`**（仅剩 22 条）。
+- `src/js/impl/html_classes_batch2_impl.cp:560`（`border` `LegacyNullToEmptyString`）：`reflection-embedded.html` **`8,888 → 8,890 / 8,922`**（仅剩 `param.type` 32 条）。
+- `src/js/impl/events_core_impl.cp:1546-1590`：对齐 `isWindowDetachedNative` 检查逻辑。
+- 基线升至 **`11,150 / 11,801 = 94.5%`（`FAIL = 648`，`UPSTREAM_BUG = 3`，净增 `+49 PASS`！）**。

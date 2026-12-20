@@ -3635,6 +3635,58 @@ fn itsDispatchSignalSlotsImpl(ctx: *JSContext, slots_arr: JSValue) {
 // 6. Hyperlink Decomposition & defineAttrTokenList
 // ============================================================================
 
+fn itsHasCesu8Surrogate(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 2 < s.len) : (i += 1) {
+        if (s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn itsSanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
+                out.appendSlice(alloc, s[i .. i + 6]) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+                i += 6;
+                continue;
+            }
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
+                out.deinit(alloc);
+                return null;
+            };
+            i += 3;
+            continue;
+        }
+        out.append(alloc, s[i]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
+fn itsToUSVJsValue(ctx: *JSContext, val: JSValue): JSValue {
+    const alloc = std.heap.c_allocator;
+    const raw_s = itsToSliceAlloc(ctx, val, alloc) orelse return JS_DupValue(ctx, val);
+    defer alloc.free(raw_s);
+    if (!itsHasCesu8Surrogate(raw_s)) return JS_DupValue(ctx, val);
+    const san = itsSanitizeUSVAlloc(raw_s, alloc) orelse return JS_DupValue(ctx, val);
+    defer alloc.free(san);
+    return unsafe { JS_NewStringLen(ctx, san.ptr, san.len) };
+}
+
 fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val: JSValue): JSValue {
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
@@ -3667,7 +3719,7 @@ fn itsResolveHyperlinkHrefWithCharsetImpl(ctx: *JSContext, el: JSValue, raw_val:
     const parsed = itsNewGlobal2(ctx, "URL", raw_val, base);
     if (jsIsException(parsed)) {
         itsClearException(ctx);
-        return JS_DupValue(ctx, raw_val);
+        return itsToUSVJsValue(ctx, raw_val);
     }
     defer JS_FreeValue(ctx, parsed);
 
@@ -3811,11 +3863,19 @@ const URL_PROP_NAMES: [8]cstring = [
 
 @c fn qjs_its_link_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    const s = itsToSliceAlloc(ctx, v, std.heap.c_allocator) orelse return jsException();
-    defer std.heap.c_allocator.free(s);
+    const alloc = std.heap.c_allocator;
+    const s = itsToSliceAlloc(ctx, v, alloc) orelse return jsException();
+    defer alloc.free(s);
     const k = jsNewString(ctx, "href");
-    const sv = unsafe { JS_NewStringLen(ctx, s.ptr, s.len) };
     defer JS_FreeValue(ctx, k);
+    let sv = unsafe { JS_NewStringLen(ctx, s.ptr, s.len) };
+    if (itsHasCesu8Surrogate(s)) {
+        if (san := itsSanitizeUSVAlloc(s, alloc)) {
+            defer alloc.free(san);
+            JS_FreeValue(ctx, sv);
+            sv = unsafe { JS_NewStringLen(ctx, san.ptr, san.len) };
+        }
+    }
     defer JS_FreeValue(ctx, sv);
     const res = itsCallMethod2(ctx, this_val, "setAttribute", k, sv);
     if (jsIsException(res)) return res;
