@@ -1465,3 +1465,7 @@
 ## Phase 2015 (2026-12-20)
 - `src/js/impl/window_css_gcs_impl.cp:2346-2357`：`gcsFixSubgridComputedAxes` 改用 `__capsurf_win_collectRawComputedMap` 消除递归 `getComputedStyle(parent_el)` $O(2^N)$ 爆炸，拿下 **`css/css-grid/subgrid/repeat-auto-fill-006.html`（`TIMEOUT >20s → 1 / 1 PASS`，1.26s！）**，`line-names-005.html` 降至 `2.4s`（`21,696px`）。
 - `/css/css-grid/subgrid/` 升至 **`82 / 99`**；基线升至 **`11,199 / 11,801 = 94.9%`（`FAIL = 598`，`UPSTREAM_BUG = 4`，距 `11,200` 仅差 1 项！）**。
+
+## Phase 2016 (2026-12-20)
+- `src/js/impl/html_classes_batch3_impl.cp` + `navigator_impl.cp` + `window_core_env_impl.cp`：`source.srcset` USVString 清洗 + `navigator.{register,unregister}ProtocolHandler`，**`html/dom/usvstring-reflection.https.html`** 推进至 **`18 / 19`（`+3`，228ms，仅剩 WebRTC `RTCDataChannel.send`！）**。
+- `src/eval/wpt_native_runner.cp`：新增 `_imgSelPt(el, px)` 拖拽选区辅助。

@@ -1281,6 +1281,20 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
     return jsUndefined();
 }
 
+@c fn qjs_source_srcset_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    return htmlReflectGetStr(ctx, this_val, "srcset");
+}
+
+@c fn qjs_source_srcset_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const uv = b3ToUSVJsValue(ctx, v);
+    defer JS_FreeValue(ctx, uv);
+    return htmlReflectSetStr(ctx, this_val, "srcset", uv);
+}
+
 @c fn qjs_source_uint_get(
     ctx: *JSContext,
     this_val: JSValue,
@@ -3564,7 +3578,7 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     const src_proto = initBatch3Class(ctx, rt, global_obj, &g_html_source_element_class_id, "HTMLSourceElement", "HTMLSourceElement", html_el_ctor, html_el_proto, qjs_html_batch3_noop_ctor);
     defer JS_FreeValue(ctx, src_proto);
     webidlDefineGetterSetter(ctx, src_proto, "src", qjs_source_src_get, qjs_source_src_set);
-    defineB3ReflectStr(ctx, src_proto, "srcset", 1);
+    webidlDefineGetterSetter(ctx, src_proto, "srcset", qjs_source_srcset_get, qjs_source_srcset_set);
     defineB3ReflectStr(ctx, src_proto, "type", 2);
     defineB3ReflectStr(ctx, src_proto, "media", 3);
     defineB3ReflectStr(ctx, src_proto, "sizes", 4);

@@ -2147,6 +2147,21 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "        return null;\n" ++
     "      }\n" ++
+    "      function _imgSelPt(el, px) {\n" ++
+    "        if (!el || String(el.tagName || '').toUpperCase() !== 'IMG' || !el.parentNode || !el.parentNode.childNodes) return null;\n" ++
+    "        var ch = el.parentNode.childNodes;\n" ++
+    "        for (var ci = 0; ci < ch.length; ci++) {\n" ++
+    "          if (ch[ci] === el) {\n" ++
+    "            var off = ci;\n" ++
+    "            if (typeof el.getBoundingClientRect === 'function') {\n" ++
+    "              var rr = el.getBoundingClientRect();\n" ++
+    "              if (rr && rr.width > 0 && px > rr.left + rr.width * 0.5) off = ci + 1;\n" ++
+    "            }\n" ++
+    "            return { node: el.parentNode, off: off };\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        return null;\n" ++
+    "      }\n" ++
     "      var maxTicks = 0;\n" ++
     "      for (var mi = 0; mi < actions.length; mi++) {\n" ++
     "        var mseq = actions[mi];\n" ++
@@ -2269,8 +2284,14 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                var focusTarget = curTarget || doc.body;\n" ++
     "                var focusOff = 0;\n" ++
     "                if (act.origin && typeof act.origin === 'object') {\n" ++
-    "                  focusTarget = act.origin.firstChild || act.origin;\n" ++
-    "                  focusOff = 0;\n" ++
+    "                  var _fImgPt = _imgSelPt(act.origin, curX);\n" ++
+    "                  if (_fImgPt) {\n" ++
+    "                    focusTarget = _fImgPt.node;\n" ++
+    "                    focusOff = _fImgPt.off;\n" ++
+    "                  } else {\n" ++
+    "                    focusTarget = act.origin.firstChild || act.origin;\n" ++
+    "                    focusOff = 0;\n" ++
+    "                  }\n" ++
     "                }\n" ++
     "                if (typeof sel.extend === 'function') {\n" ++
     "                  try { sel.extend(focusTarget, focusOff); } catch (_e) {}\n" ++
@@ -2332,11 +2353,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            }\n" ++
     "            if (!mdPrev && selOrigin && typeof root.getSelection === 'function') {\n" ++
     "              var sel2 = root.getSelection();\n" ++
-    "              var targetNode = selOrigin.firstChild || selOrigin;\n" ++
+    "              var _dImgPt = _imgSelPt(selOrigin, curX);\n" ++
+    "              var targetNode = _dImgPt ? _dImgPt.node : (selOrigin.firstChild || selOrigin);\n" ++
+    "              var targetOff = _dImgPt ? _dImgPt.off : 0;\n" ++
     "              if (sel2 && kMod.shiftKey && btnD !== 2 && !_isLinkAncestor(downTarget || selOrigin) && sel2.rangeCount > 0 && typeof sel2.extend === 'function') {\n" ++
-    "                try { sel2.extend(targetNode, 0); } catch (_e2) {}\n" ++
+    "                try { sel2.extend(targetNode, targetOff); } catch (_e2) {}\n" ++
     "              } else if (sel2 && typeof sel2.collapse === 'function') {\n" ++
-    "                try { sel2.collapse(targetNode, 0); } catch (_e2) {}\n" ++
+    "                try { sel2.collapse(targetNode, targetOff); } catch (_e2) {}\n" ++
     "              }\n" ++
     "              if (doc && typeof doc.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
     "                doc.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++

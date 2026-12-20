@@ -422,6 +422,38 @@ fn getBeaconDataByteLength(ctx: *JSContext, data: JSValue): usize {
     return 0;
 }
 
+@c fn qjs_navigator_register_protocol_handler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'registerProtocolHandler' on 'Navigator': 2 arguments required, but fewer present.");
+    }
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[0] }, 0);
+    if (sptr == null) return jsException();
+    JS_FreeCString(ctx, sptr);
+    let ulen: usize = 0;
+    const uptr = JS_ToCStringLen2(ctx, &ulen, unsafe { argv[1] }, 0);
+    if (uptr == null) return jsException();
+    JS_FreeCString(ctx, uptr);
+    return jsUndefined();
+}
+
+@c fn qjs_navigator_unregister_protocol_handler(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but fewer present.");
+    }
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[0] }, 0);
+    if (sptr == null) return jsException();
+    JS_FreeCString(ctx, sptr);
+    let ulen: usize = 0;
+    const uptr = JS_ToCStringLen2(ctx, &ulen, unsafe { argv[1] }, 0);
+    if (uptr == null) return jsException();
+    JS_FreeCString(ctx, uptr);
+    return jsUndefined();
+}
+
 @c fn qjs_navigator_send_beacon(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (webidlCheckBrand(ctx, this_val, g_navigator_class_id) == null) return jsException();
     if (argc < 1) {
@@ -2010,6 +2042,8 @@ pub fn registerNavigatorClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSV
     webidlDefineGetterSetter(ctx, nav_proto, "webdriver", qjs_navigator_get_webdriver, null);
     webidlDefineGetterSetter(ctx, nav_proto, "pdfViewerEnabled", qjs_navigator_get_pdf_viewer_enabled, null);
     webidlDefineMethod(ctx, nav_proto, "sendBeacon", qjs_navigator_send_beacon, 1);
+    webidlDefineMethod(ctx, nav_proto, "registerProtocolHandler", qjs_navigator_register_protocol_handler, 2);
+    webidlDefineMethod(ctx, nav_proto, "unregisterProtocolHandler", qjs_navigator_unregister_protocol_handler, 2);
     webidlDefineToStringTag(ctx, nav_proto, "Navigator");
     JS_SetClassProto(ctx, g_navigator_class_id, JS_DupValue(ctx, nav_proto));
 

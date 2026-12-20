@@ -1313,6 +1313,38 @@ fn wceBodyToPostBytes(ctx: *JSContext, data: JSValue): JSValue {
     return jsUndefined();
 }
 
+@c fn wceRegisterProtocolHandlerFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'registerProtocolHandler' on 'Navigator': 2 arguments required, but fewer present.");
+    }
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[0] }, 0);
+    if (sptr == null) return jsException();
+    JS_FreeCString(ctx, sptr);
+    let ulen: usize = 0;
+    const uptr = JS_ToCStringLen2(ctx, &ulen, unsafe { argv[1] }, 0);
+    if (uptr == null) return jsException();
+    JS_FreeCString(ctx, uptr);
+    return jsUndefined();
+}
+
+@c fn wceUnregisterProtocolHandlerFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'unregisterProtocolHandler' on 'Navigator': 2 arguments required, but fewer present.");
+    }
+    let slen: usize = 0;
+    const sptr = JS_ToCStringLen2(ctx, &slen, unsafe { argv[0] }, 0);
+    if (sptr == null) return jsException();
+    JS_FreeCString(ctx, sptr);
+    let ulen: usize = 0;
+    const uptr = JS_ToCStringLen2(ctx, &ulen, unsafe { argv[1] }, 0);
+    if (uptr == null) return jsException();
+    JS_FreeCString(ctx, uptr);
+    return jsUndefined();
+}
+
 @c fn wceSendBeaconFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc == 0) {
@@ -1724,6 +1756,10 @@ fn installNavigator(ctx: *JSContext, global: JSValue) {
 
     const send_beacon_fn = JS_NewCFunction2(ctx, wceSendBeaconFn, "sendBeacon", 2, JS_CFUNC_generic, 0);
     wceMarkNative(ctx, send_beacon_fn, "sendBeacon");
+    const reg_proto_fn = JS_NewCFunction2(ctx, wceRegisterProtocolHandlerFn, "registerProtocolHandler", 2, JS_CFUNC_generic, 0);
+    wceMarkNative(ctx, reg_proto_fn, "registerProtocolHandler");
+    const unreg_proto_fn = JS_NewCFunction2(ctx, wceUnregisterProtocolHandlerFn, "unregisterProtocolHandler", 2, JS_CFUNC_generic, 0);
+    wceMarkNative(ctx, unreg_proto_fn, "unregisterProtocolHandler");
 
     unsafe {
         * = JS_SetPropertyStr(ctx, nav_obj, "locks", locks_val);
@@ -1747,6 +1783,8 @@ fn installNavigator(ctx: *JSContext, global: JSValue) {
         * = JS_SetPropertyStr(ctx, nav_obj, "pdfViewerEnabled", jsBool(true));
         * = JS_SetPropertyStr(ctx, nav_obj, "geolocation", geo_val);
         * = JS_SetPropertyStr(ctx, nav_obj, "sendBeacon", send_beacon_fn);
+        * = JS_SetPropertyStr(ctx, nav_obj, "registerProtocolHandler", reg_proto_fn);
+        * = JS_SetPropertyStr(ctx, nav_obj, "unregisterProtocolHandler", unreg_proto_fn);
 
         * = JS_SetPropertyStr(ctx, global, "__capsurf_navigator_obj", JS_DupValue(ctx, nav_obj));
     }
