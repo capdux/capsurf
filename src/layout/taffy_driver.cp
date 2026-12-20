@@ -2916,7 +2916,13 @@ fn td_injectGridTemplateTracks(
     if (gp := gp_opt) {
         const ac_raw = td_trimAscii(gp.grid_auto_columns_raw);
         if (ac_raw.len > 0) {
-            if (ac_t := taffy.parseTrackSizingFunction(ac_raw) catch null) {
+            if (pr := taffy.parseGridTemplateTracks(ac_raw) catch null) {
+                if (pr.track_len > 0) {
+                    const ac_list = ctx.owned_grid.dupeTracks(ctx.allocator, pr.tracks[0..pr.track_len])?;
+                    style.grid_auto_columns_list = ac_list;
+                    style.grid_auto_columns = ac_list[0];
+                }
+            } else if (ac_t := taffy.parseTrackSizingFunction(ac_raw) catch null) {
                 style.grid_auto_columns = ac_t;
             } else if (fb_ac := td_parseSingleTrackToken(ac_raw)) {
                 style.grid_auto_columns = fb_ac;
@@ -2924,7 +2930,13 @@ fn td_injectGridTemplateTracks(
         }
         const ar_raw = td_trimAscii(gp.grid_auto_rows_raw);
         if (ar_raw.len > 0) {
-            if (ar_t := taffy.parseTrackSizingFunction(ar_raw) catch null) {
+            if (pr := taffy.parseGridTemplateTracks(ar_raw) catch null) {
+                if (pr.track_len > 0) {
+                    const ar_list = ctx.owned_grid.dupeTracks(ctx.allocator, pr.tracks[0..pr.track_len])?;
+                    style.grid_auto_rows_list = ar_list;
+                    style.grid_auto_rows = ar_list[0];
+                }
+            } else if (ar_t := taffy.parseTrackSizingFunction(ar_raw) catch null) {
                 style.grid_auto_rows = ar_t;
             } else if (fb_ar := td_parseSingleTrackToken(ar_raw)) {
                 style.grid_auto_rows = fb_ar;
