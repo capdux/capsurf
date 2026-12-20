@@ -1583,3 +1583,9 @@
   - `src/js/impl/element_ext_impl.cp`（`:8568`）：移除误挂在 `Element.prototype` 上的 `value` 访问器。**`uievents/textInput/api.html` `8/9 → 9/9 PASS`（`378ms`），`/uievents/textInput/` 达成 `7 / 7 = 100.0%` 满贯！**（本轮第 **17、18** 个全新 100% 目录！）
   - `src/css/bidi.cp`（`:164-165`）：补齐 `0x00A0 => CS`、`0x00D7/0x00F7 => ON`，`bidi-breaking-001.xht` 差异 `540px → 432px` (-20%)。
 - 回归验证：`install/invalid-css-properties.tentative.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,231 / 11,801` (`95.17%`, `FAIL = 564`, `UPSTREAM_BUG = 6`)**！
+
+## Phase 2035 (2026-12-20)
+- `cap_modules/taffy/src/grid.cp`（`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK` 34s）：
+  - `isFitContentLikeTrack`（`:1623-1630`）：收窄为 `track.func.min_kind == .Auto`（移除误含的 `.MinContent`）。
+  - `resolveFrTracks`（`:2397-2432`）：补齐 CSS Grid §11.7 `container_inner == null` 时的 indefinite `flex_fraction` 分支。
+- **`css/css-grid/grid-definition/flex-content-resolution-columns-002.html` `9/11 → 11/11 PASS`**（`grid-definition/` **`36/41`**, `399/405` subtests），`rows-001.html` / `scrollbar-gutter-001.html` 零回归；顺带抓出 `rows-002.html` 的 `.grid 7`/`.grid 11` `exp_h=40` 疑似同 class `inline style` 串扰漏洞。WPT 达 **`11,232 / 11,801` (`95.18%`, `FAIL = 563`, `UPSTREAM_BUG = 6`)**！
