@@ -509,6 +509,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  }\n" ++
     "  if (root.__capsurfWptBaseUrl && typeof root.__capsurf_set_document_url === 'function') {\n" ++
     "    try { root.__capsurf_set_document_url(root.__capsurfWptBaseUrl); } catch (_e) {}\n" ++
+    "    if (typeof root.__capsurf_sync_crypto_secure_ctx === 'function') {\n" ++
+    "      try { root.__capsurf_sync_crypto_secure_ctx(); } catch (_e) {}\n" ++
+    "    }\n" ++
     "  }\n" ++
     "  function format_value(val, seen) {\n" ++
     "    if (val === null) return 'null';\n" ++

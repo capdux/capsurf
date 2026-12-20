@@ -1701,7 +1701,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
     const body = trimCss(tok[fn_name.len + 1 .. tok.len - 1]);
     if (body.len == 0) return false;
     if (containsStr(body, "/*") || containsStr(body, "*/")) return false;
-    if (containsFuncIgnoreCase(body, "var") || containsFuncIgnoreCase(body, "env") || containsFuncIgnoreCase(body, "attr")) return true;
+    if (containsFuncIgnoreCase(body, "var") || containsFuncIgnoreCase(body, "env") || containsFuncIgnoreCase(body, "attr") || containsFuncIgnoreCase(body, "random")) return true;
     if (!has_unit_mul_div && hasUnitMulOrStar(body, false)) return false;
 
     let i: usize = 0;
@@ -1968,6 +1968,59 @@ fn isValidRandomItemCall(alloc: std.mem.Allocator, raw_tok: []const u8): bool {
     return d == 0 && bd == 0 && cd == 0 && in_q == 0 && comma_count >= 1;
 }
 
+fn isValidRandomCall(raw_tok: []const u8): bool {
+    const t = trimCss(raw_tok);
+    if (t.len < 9 || !startsWithIgnoreCase(t, "random(") || t[t.len - 1] != ')') return false;
+    let d: i32 = 1;
+    let bd: i32 = 0;
+    let cd: i32 = 0;
+    let i: usize = 7;
+    let in_q: u8 = 0;
+    let comma_count: usize = 0;
+    let seg_start: usize = 7;
+    while (i < t.len) : (i += 1) {
+        const ch = t[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < t.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+        } else if (ch == '(') {
+            d += 1;
+        } else if (ch == ')') {
+            d -= 1;
+            if (d == 0) {
+                if (i != t.len - 1) return false;
+                if (bd != 0 || cd != 0) return false;
+                if (trimCss(t[seg_start..i]).len == 0) return false;
+                break;
+            }
+        } else if (ch == '[') {
+            bd += 1;
+        } else if (ch == ']') {
+            if (bd == 0) return false;
+            bd -= 1;
+        } else if (ch == '{') {
+            cd += 1;
+        } else if (ch == '}') {
+            if (cd == 0) return false;
+            cd -= 1;
+        } else if ((ch == ';' || ch == '!') && d == 1 && bd == 0 && cd == 0) {
+            return false;
+        } else if (ch == ',' && d == 1 && bd == 0 && cd == 0) {
+            if (trimCss(t[seg_start..i]).len == 0) return false;
+            comma_count += 1;
+            seg_start = i + 1;
+        }
+    }
+    return d == 0 && bd == 0 && cd == 0 && in_q == 0 && comma_count >= 1 && comma_count <= 3;
+}
+
 fn isAnchorAllowedProp(prop: []const u8): bool {
     return std.mem.eql(u8, prop, "top") || std.mem.eql(u8, prop, "right") ||
         std.mem.eql(u8, prop, "bottom") || std.mem.eql(u8, prop, "left") ||
@@ -2190,7 +2243,7 @@ fn isValidPositionArea(alloc: std.mem.Allocator, v_lower: []const u8): bool {
 
 fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bool {
     let tok = raw_tok;
-    if (startsWithIgnoreCase(tok, "var(") || startsWithIgnoreCase(tok, "attr(") || isValidRandomItemCall(vctx.alloc, tok)) return true;
+    if (startsWithIgnoreCase(tok, "var(") || startsWithIgnoreCase(tok, "attr(") || isValidRandomItemCall(vctx.alloc, tok) || isValidRandomCall(tok)) return true;
     if (startsWithIgnoreCase(tok, "anchor(") || startsWithIgnoreCase(tok, "anchor-size(")) {
         return isValidAnchorCall(vctx, tok, true);
     }
@@ -4990,7 +5043,7 @@ fn hasDisallowedBraces(trimmed: []const u8, v_lower: []const u8): bool {
         }
     }
     if (!has_brace) return false;
-    if (containsFuncIgnoreCase(v_lower, "var") || containsFuncIgnoreCase(v_lower, "env") || containsFuncIgnoreCase(v_lower, "url") || containsFuncIgnoreCase(v_lower, "random-item")) {
+    if (containsFuncIgnoreCase(v_lower, "var") || containsFuncIgnoreCase(v_lower, "env") || containsFuncIgnoreCase(v_lower, "url") || containsFuncIgnoreCase(v_lower, "random-item") || containsFuncIgnoreCase(v_lower, "random")) {
         return false;
     }
     return true;
@@ -5452,6 +5505,13 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (!isValidCustomDeclValue(trimmed, false)) return false;
         if (startsWithIgnoreCase(trimmed, "random-item(") && splitCssTokens(vctx.alloc, trimmed).len == 1) {
             return isValidRandomItemCall(vctx.alloc, trimmed);
+        }
+        return true;
+    }
+    if (containsFuncIgnoreCase(trimmed, "random")) {
+        if (!isValidCustomDeclValue(trimmed, false)) return false;
+        if (startsWithIgnoreCase(trimmed, "random(") && splitCssTokens(vctx.alloc, trimmed).len == 1) {
+            return isValidRandomCall(trimmed);
         }
         return true;
     }

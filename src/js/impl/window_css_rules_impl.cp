@@ -995,7 +995,7 @@ fn wcrHasVarOrEnvCall(s: []const u8): bool {
         wcrIndexOfIgnoreCase(s, "env(") != null ||
         wcrIndexOfIgnoreCase(s, "attr(") != null ||
         wcrHasIfCall(s) ||
-        wcrIndexOfIgnoreCase(s, "random-item(") != null ||
+        wcrHasRandomCall(s) ||
         wcrIndexOfIgnoreCase(s, "ident(") != null ||
         wcrHasDashedFuncCall(s);
 }

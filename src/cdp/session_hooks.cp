@@ -3963,12 +3963,15 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      if (g.__capsurf_nav_tty_stripped && typeof u === 'string' && u.indexOf('ks_') !== -1) {\n" ++
     "        u = u.replace(/([?&])(ks_color_scheme|ks_tty_css|ks_tty_cell)=[^&#]*/g, '$1').replace(/\\?&/, '?').replace(/&&+/g, '&').replace(/[?&](?=#|$)/, '');\n" ++
     "      }\n" ++
-    "      return OrigSetDocUrl.call(this, u);\n" ++
+    "      var resUrl = OrigSetDocUrl.call(this, u);\n" ++
+    "      if (typeof g.__capsurf_sync_crypto_secure_ctx === 'function') g.__capsurf_sync_crypto_secure_ctx();\n" ++
+    "      return resUrl;\n" ++
     "    };\n" ++
     "    wrappedSetDocUrl.__tty_wrapped = true;\n" ++
     "    g.__capsurf_set_document_url = wrappedSetDocUrl;\n" ++
     "    if (typeof globalThis !== 'undefined') globalThis.__capsurf_set_document_url = wrappedSetDocUrl;\n" ++
     "  }\n" ++
+    "  if (typeof g.__capsurf_sync_crypto_secure_ctx === 'function') g.__capsurf_sync_crypto_secure_ctx();\n" ++
     "  if (typeof g.HTMLFormElement === 'function' && g.HTMLFormElement.prototype && typeof g.HTMLFormElement.prototype.reset === 'function' && !g.HTMLFormElement.prototype.reset.__select_fixed) {\n" ++
     "    var OrigFormReset = g.HTMLFormElement.prototype.reset;\n" ++
     "    var wrappedFormReset = function() {\n" ++

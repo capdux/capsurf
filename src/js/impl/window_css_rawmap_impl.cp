@@ -3935,7 +3935,7 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
             h = rwFnv1aBytes(h, "el:");
             h = rwFnv1aU64(h, @as(u64, @bitCast(@as(i64, nid))));
         }
-        if (has_property_scoped || (dashed_name.len == 0 && ua_name.len == 0)) {
+        if (has_property_scoped || (!has_element_scoped && dashed_name.len == 0 && ua_name.len == 0)) {
             h = rwFnv1aBytes(h, "prop:");
             h = rwFnv1aBytes(h, rwNormalizeRandomPropName(st.cur_prop_name));
         }

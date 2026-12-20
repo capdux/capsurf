@@ -137,6 +137,7 @@ import {
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_GetClassProto(ctx: *JSContext, class_id: u32): JSValue;
 }
 
 pub let g_crypto_class_id: u32 = 0;
@@ -298,10 +299,107 @@ struct CryptoData {
     }
 }
 
+fn isCryptoSecureContext(ctx: *JSContext, global_obj: JSValue): bool {
+    const sec_val = unsafe { JS_GetPropertyStr(ctx, global_obj, "isSecureContext") };
+    defer JS_FreeValue(ctx, sec_val);
+    if (jsIsException(sec_val)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return true;
+    }
+    if (jsIsUndefined(sec_val)) return true;
+    return jsToBool(ctx, sec_val);
+}
+
+fn deleteCryptoPropStr(ctx: *JSContext, obj: JSValue, name: [*:0]const u8) {
+    const atom = JS_NewAtom(ctx, name);
+    * = JS_DeleteProperty(ctx, obj, atom, 0);
+    JS_FreeAtom(ctx, atom);
+}
+
+fn defineCryptoSecureApis(ctx: *JSContext, global_obj: JSValue) {
+    // CryptoKey ctor
+    const cur_key = unsafe { JS_GetPropertyStr(ctx, global_obj, "CryptoKey") };
+    const need_key = jsIsUndefined(cur_key);
+    JS_FreeValue(ctx, cur_key);
+    if (need_key && g_crypto_key_class_id != 0) {
+        const key_proto = JS_GetClassProto(ctx, g_crypto_key_class_id);
+        const key_ctor = unsafe { JS_NewCFunction2(ctx, qjs_cryptokey_ctor, "CryptoKey", 0, JS_CFUNC_constructor, 0) };
+        * = JS_SetConstructor(ctx, key_ctor, key_proto);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CryptoKey", key_ctor, JS_PROP_C_W_E); }
+        JS_FreeValue(ctx, key_proto);
+    }
+
+    // CryptoKeyPair ctor
+    const cur_pair = unsafe { JS_GetPropertyStr(ctx, global_obj, "CryptoKeyPair") };
+    const need_pair = jsIsUndefined(cur_pair);
+    JS_FreeValue(ctx, cur_pair);
+    if (need_pair && g_crypto_key_pair_class_id != 0) {
+        const pair_proto = JS_GetClassProto(ctx, g_crypto_key_pair_class_id);
+        const pair_ctor = unsafe { JS_NewCFunction2(ctx, qjs_cryptokeypair_ctor, "CryptoKeyPair", 0, JS_CFUNC_constructor, 0) };
+        * = JS_SetConstructor(ctx, pair_ctor, pair_proto);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CryptoKeyPair", pair_ctor, JS_PROP_C_W_E); }
+        JS_FreeValue(ctx, pair_proto);
+    }
+
+    // SubtleCrypto ctor
+    const cur_subtle_ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, "SubtleCrypto") };
+    const need_subtle_ctor = jsIsUndefined(cur_subtle_ctor);
+    JS_FreeValue(ctx, cur_subtle_ctor);
+    if (need_subtle_ctor && g_subtle_crypto_class_id != 0) {
+        const subtle_proto = JS_GetClassProto(ctx, g_subtle_crypto_class_id);
+        const subtle_ctor = unsafe { JS_NewCFunction2(ctx, qjs_subtle_ctor, "SubtleCrypto", 0, JS_CFUNC_constructor, 0) };
+        webidlDefineMethod(ctx, subtle_ctor, "supports", qjs_subtle_supports, 2);
+        * = JS_SetConstructor(ctx, subtle_ctor, subtle_proto);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "SubtleCrypto", subtle_ctor, JS_PROP_C_W_E); }
+        JS_FreeValue(ctx, subtle_proto);
+    }
+
+    // Crypto.prototype.subtle getter
+    if (g_crypto_class_id != 0) {
+        const crypto_proto = JS_GetClassProto(ctx, g_crypto_class_id);
+        const cur_subtle = unsafe { JS_GetPropertyStr(ctx, crypto_proto, "subtle") };
+        const need_subtle = jsIsUndefined(cur_subtle);
+        JS_FreeValue(ctx, cur_subtle);
+        if (need_subtle) {
+            webidlDefineGetterSetter(ctx, crypto_proto, "subtle", qjs_crypto_get_subtle, null);
+        }
+        JS_FreeValue(ctx, crypto_proto);
+    }
+}
+
+pub fn syncCryptoSecureContext(ctx: *JSContext, global_obj: JSValue) {
+    if (isCryptoSecureContext(ctx, global_obj)) {
+        defineCryptoSecureApis(ctx, global_obj);
+        return;
+    }
+    deleteCryptoPropStr(ctx, global_obj, "CryptoKey");
+    deleteCryptoPropStr(ctx, global_obj, "CryptoKeyPair");
+    deleteCryptoPropStr(ctx, global_obj, "SubtleCrypto");
+    if (g_crypto_class_id != 0) {
+        const crypto_proto = JS_GetClassProto(ctx, g_crypto_class_id);
+        deleteCryptoPropStr(ctx, crypto_proto, "subtle");
+        JS_FreeValue(ctx, crypto_proto);
+    }
+}
+
+@c fn qjs_capsurf_sync_crypto_secure_ctx(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    syncCryptoSecureContext(ctx, global);
+    return jsUndefined();
+}
+
 @c fn qjs_crypto_get_subtle(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_crypto_class_id);
     if (ptr == null) return jsException();
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    if (!isCryptoSecureContext(ctx, global)) return jsUndefined();
     const data = unsafe { @as(*CryptoData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, data.subtle);
 }
@@ -5531,7 +5629,9 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     * = JS_NewClass(rt, g_crypto_class_id, &crypto_def);
     webidlRegisterDescriptor(g_crypto_class_id, 0, "Crypto");
 
-    // CryptoKey prototype & ctor
+    // CryptoKey prototype (always registered for internal class proto; ctor exposed only in secure contexts)
+    const is_secure = isCryptoSecureContext(ctx, global_obj);
+
     const key_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, key_proto, "type", qjs_cryptokey_get_type, null);
     webidlDefineGetterSetter(ctx, key_proto, "extractable", qjs_cryptokey_get_extractable, null);
@@ -5539,18 +5639,22 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineGetterSetter(ctx, key_proto, "usages", qjs_cryptokey_get_usages, null);
     webidlDefineToStringTag(ctx, key_proto, "CryptoKey");
     JS_SetClassProto(ctx, g_crypto_key_class_id, JS_DupValue(ctx, key_proto));
-    const key_ctor = unsafe { JS_NewCFunction2(ctx, qjs_cryptokey_ctor, "CryptoKey", 0, JS_CFUNC_constructor, 0) };
-    * = JS_SetConstructor(ctx, key_ctor, key_proto);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CryptoKey", key_ctor, JS_PROP_C_W_E); }
+    if (is_secure) {
+        const key_ctor = unsafe { JS_NewCFunction2(ctx, qjs_cryptokey_ctor, "CryptoKey", 0, JS_CFUNC_constructor, 0) };
+        * = JS_SetConstructor(ctx, key_ctor, key_proto);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CryptoKey", key_ctor, JS_PROP_C_W_E); }
+    }
     JS_FreeValue(ctx, key_proto);
 
     // CryptoKeyPair prototype & ctor
     const pair_proto = JS_NewObject(ctx);
     webidlDefineToStringTag(ctx, pair_proto, "CryptoKeyPair");
     JS_SetClassProto(ctx, g_crypto_key_pair_class_id, JS_DupValue(ctx, pair_proto));
-    const pair_ctor = unsafe { JS_NewCFunction2(ctx, qjs_cryptokeypair_ctor, "CryptoKeyPair", 0, JS_CFUNC_constructor, 0) };
-    * = JS_SetConstructor(ctx, pair_ctor, pair_proto);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CryptoKeyPair", pair_ctor, JS_PROP_C_W_E); }
+    if (is_secure) {
+        const pair_ctor = unsafe { JS_NewCFunction2(ctx, qjs_cryptokeypair_ctor, "CryptoKeyPair", 0, JS_CFUNC_constructor, 0) };
+        * = JS_SetConstructor(ctx, pair_ctor, pair_proto);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "CryptoKeyPair", pair_ctor, JS_PROP_C_W_E); }
+    }
     JS_FreeValue(ctx, pair_proto);
 
     // SubtleCrypto prototype & ctor
@@ -5574,15 +5678,19 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineMethod(ctx, subtle_proto, "decapsulateKey", qjs_subtle_decapsulate_key, 6);
     webidlDefineToStringTag(ctx, subtle_proto, "SubtleCrypto");
     JS_SetClassProto(ctx, g_subtle_crypto_class_id, JS_DupValue(ctx, subtle_proto));
-    const subtle_ctor = unsafe { JS_NewCFunction2(ctx, qjs_subtle_ctor, "SubtleCrypto", 0, JS_CFUNC_constructor, 0) };
-    webidlDefineMethod(ctx, subtle_ctor, "supports", qjs_subtle_supports, 2);
-    * = JS_SetConstructor(ctx, subtle_ctor, subtle_proto);
-    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "SubtleCrypto", subtle_ctor, JS_PROP_C_W_E); }
+    if (is_secure) {
+        const subtle_ctor = unsafe { JS_NewCFunction2(ctx, qjs_subtle_ctor, "SubtleCrypto", 0, JS_CFUNC_constructor, 0) };
+        webidlDefineMethod(ctx, subtle_ctor, "supports", qjs_subtle_supports, 2);
+        * = JS_SetConstructor(ctx, subtle_ctor, subtle_proto);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "SubtleCrypto", subtle_ctor, JS_PROP_C_W_E); }
+    }
     JS_FreeValue(ctx, subtle_proto);
 
     // Crypto prototype & ctor
     const crypto_proto = JS_NewObject(ctx);
-    webidlDefineGetterSetter(ctx, crypto_proto, "subtle", qjs_crypto_get_subtle, null);
+    if (is_secure) {
+        webidlDefineGetterSetter(ctx, crypto_proto, "subtle", qjs_crypto_get_subtle, null);
+    }
     webidlDefineMethod(ctx, crypto_proto, "getRandomValues", qjs_crypto_get_random_values, 1);
     webidlDefineMethod(ctx, crypto_proto, "randomUUID", qjs_crypto_random_uuid, 0);
     webidlDefineToStringTag(ctx, crypto_proto, "Crypto");
@@ -5591,6 +5699,9 @@ pub fn registerCryptoClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     * = JS_SetConstructor(ctx, crypto_ctor, crypto_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "Crypto", crypto_ctor, JS_PROP_C_W_E); }
     JS_FreeValue(ctx, crypto_proto);
+
+    const sync_fn = unsafe { JS_NewCFunction2(ctx, qjs_capsurf_sync_crypto_secure_ctx, "__capsurf_sync_crypto_secure_ctx", 0, JS_CFUNC_generic, 0) };
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_sync_crypto_secure_ctx", sync_fn, JS_PROP_CONFIGURABLE); }
 
     // Instantiate global crypto + subtle (crypto exposed as readonly getter on global)
     const subtle_inst = JS_NewObjectClass(ctx, g_subtle_crypto_class_id);

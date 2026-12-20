@@ -1282,7 +1282,7 @@ fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)?
 
 fn canonicalizeCalcToken(alloc: std.mem.Allocator, raw_t: []const u8): []const u8 {
     const clean_t = stripComments(alloc, raw_t);
-    if (hasWordPrefixCI(clean_t, "inherit(") || hasWordPrefixCI(clean_t, "random-item(")) return clean_t;
+    if (hasWordPrefixCI(clean_t, "inherit(") || hasWordPrefixCI(clean_t, "random-item(") || hasWordPrefixCI(clean_t, "random(")) return clean_t;
     return canonicalizeCalcTokenInner(alloc, padCalcClosingParens(alloc, clean_t));
 }
 
@@ -5796,7 +5796,7 @@ fn normalizeCalcSizeExpr(alloc: std.mem.Allocator, raw: []const u8): []const u8 
 fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): []const u8 {
     if (raw.len == 0 || startsWithIgnoreCase(key, "--")) return raw;
     let s = trimCss(raw);
-    if (!std.mem.eql(u8, key, "content") && indexOfChar(s, '"') == null && indexOfChar(s, '\'') == null && indexOfStrIgnoreCase(s, "url(") == null && indexOfStrIgnoreCase(s, "var(") == null && indexOfStrIgnoreCase(s, "inherit(") == null && indexOfStrIgnoreCase(s, "random-item(") == null) {
+    if (!std.mem.eql(u8, key, "content") && indexOfChar(s, '"') == null && indexOfChar(s, '\'') == null && indexOfStrIgnoreCase(s, "url(") == null && indexOfStrIgnoreCase(s, "var(") == null && indexOfStrIgnoreCase(s, "inherit(") == null && indexOfStrIgnoreCase(s, "random-item(") == null && indexOfStrIgnoreCase(s, "random(") == null) {
         s = addLeadingZeroEverywhere(nctx.alloc, s);
     }
     if (isCssWideKeyword(s)) return toLowerAlloc(nctx.alloc, s);
@@ -5862,7 +5862,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         const gr_p = parseGridShorthand(nctx, s);
         return if (pv := gr_p) pv.canonical else s;
     }
-    if (hasWordPrefixCI(s, "var(") || hasWordPrefixCI(s, "inherit(") || hasWordPrefixCI(s, "random-item(")) return s;
+    if (hasWordPrefixCI(s, "var(") || hasWordPrefixCI(s, "inherit(") || hasWordPrefixCI(s, "random-item(") || hasWordPrefixCI(s, "random(")) return s;
 
     if (std.mem.eql(u8, key, "font-weight") || std.mem.eql(u8, key, "font-width") || std.mem.eql(u8, key, "font-stretch")) {
         if (startsWithIgnoreCase(s, "calc(")) {

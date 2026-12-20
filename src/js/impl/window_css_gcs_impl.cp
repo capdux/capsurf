@@ -1751,7 +1751,7 @@ fn gcsTryNativeComputedProp(
         gcsContainsAsciiCI(res, "sign(") || gcsContainsAsciiCI(res, "sibling-") ||
         gcsContainsAsciiCI(res, "calc-size(") ||
         gcsContainsAsciiCI(res, "if(") || gcsContainsAsciiCI(res, "ident(") ||
-        gcsContainsAsciiCI(res, "inherit(") || gcsContainsAsciiCI(res, "random-item(") ||
+        gcsContainsAsciiCI(res, "inherit(") || gcsContainsAsciiCI(res, "random-item(") || gcsContainsAsciiCI(res, "random(") ||
         gcsHasDashedFuncCall(res)) {
         return null;
     }
