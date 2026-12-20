@@ -1567,3 +1567,12 @@
   - `src/js/impl/window_tail_globals_impl.cp`（`:10258-10268`, `:10296-10366`, `:10415-10417`）：`wtgTdHasShadowRoot` 补 `_shadowRoot` 检查让 closed shadow host 进入原生 DnD 状态机；新增 `wtgTdRetargetRelatedTarget` 在 `wtgTdDispatchDragEvent` 正确 retarget `relatedTarget`。**`shadow-dom/dragenter-related-target.html` `0/1 → 1/1 PASS`（`1300ms`）**，**`/shadow-dom/` 跃升至 `97 / 100`（仅剩 3 项！）**！
   - `src/js/impl/window_css_gcs_impl.cp`（`:1847-1856`）：将 `maybe_math_disp` 判定提前到 `namespaceURI` 之前，彻底消除 `gcsTryNativeComputedProp -> namespaceURI` 热点。
 - 回归验证：`scroll-restore-shadow.html` (`1/1`)、`fire-selectionchange...` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,211 / 11,801` (`94.99%`, `FAIL = 585`, `UPSTREAM_BUG = 5`)**（**距 `95.0%` 仅差 1 条！**）
+
+## Phase 2033 (2026-12-20)
+- **Batch 2033 合批 5 文件**（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK`）：
+  - `src/js/impl/window_css_used_mid_impl.cp`（`:2268-2289`）+ `src/js/impl/window_css_gcs_impl.cp`（`:1746-1752`）：`wmClampPermissionElementUsedValues` 强制重置 `<permission>`/`<install>`/`<usermedia>`/`<geolocation>` 禁用属性（`border-image`/`background-image`/`clip-path`/`filter`/`mask`/`transform`/`cursor`/`content-visibility`/`contain`/`corner-*-shape`/`padding-left`）。**一修三杀**：
+    - `html/semantics/permission-element/install/invalid-css-properties.tentative.html` -> **PASS**（**`install/` `3/3 = 100.0%`！** 本轮第 15 个 100% 满贯目录！）
+    - `html/semantics/permission-element/geolocation-element/invalid-css-properties.tentative.html` -> **PASS**（`3/4`）
+    - `html/semantics/permission-element/usermedia/invalid-css-properties.html` -> **PASS**（`1/2`）
+  - `src/js/impl/window_tail_globals_impl.cp`（`:15335-15368`）、`src/js/impl/editing_modelcontext_impl.cp`（`:18949-19022`）、`src/js/impl/cssom_cascade_impl.cp`（`:4499-4502`）：补强 `contenteditable` `insertText` `input` 派发与相对 URL 兜底解析。
+- 回归验证：`bounded-sizes.tentative.html`、`dragenter-related-target.html`、`scrollbar-gutter-001.html` 零回归；WPT 达 **`11,225 / 11,801` (`95.12%`, `FAIL = 571`, `UPSTREAM_BUG = 5`)**！

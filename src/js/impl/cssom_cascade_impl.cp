@@ -4496,6 +4496,11 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
         return jsNewString(ctx, out_urls);
     }
 
+    if (val_is_str && ccHasRelativeUrlCall(val_s)) {
+        const resolved_urls = ccResolveCssUrlsIfNeeded(cctx, el, val_s, if (w := win_opt) w.sheet_href else "");
+        return jsNewString(ctx, resolved_urls);
+    }
+
     return JS_DupValue(ctx, val_js);
 }
 

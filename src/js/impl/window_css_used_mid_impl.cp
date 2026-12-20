@@ -2265,6 +2265,27 @@ fn wmClampPermissionElementUsedValues(wctx: WmCtx, st_tag: []const u8, font_size
     if (bs_cur.len > 0 && !wmEqlIgnoreCase(bs_cur, "none") && wmHasInsetToken(bs_cur)) {
         wmMapSet(wctx.ctx, wctx.computed_map, "box-shadow", "none");
     }
+
+    wmMapSet(wctx.ctx, wctx.computed_map, "border-image-source", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "border-image", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "background-image", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "clip-path", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "filter", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "mask", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "mask-image", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "transform", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "cursor", "pointer");
+    wmMapSet(wctx.ctx, wctx.computed_map, "content-visibility", "visible");
+    wmMapSet(wctx.ctx, wctx.computed_map, "contain", "none");
+    wmMapSet(wctx.ctx, wctx.computed_map, "corner-shape", "superellipse(1)");
+    wmMapSet(wctx.ctx, wctx.computed_map, "corner-top-left-shape", "superellipse(1)");
+    wmMapSet(wctx.ctx, wctx.computed_map, "corner-top-right-shape", "superellipse(1)");
+    wmMapSet(wctx.ctx, wctx.computed_map, "corner-bottom-right-shape", "superellipse(1)");
+    wmMapSet(wctx.ctx, wctx.computed_map, "corner-bottom-left-shape", "superellipse(1)");
+    const w_cur = wmTrim(wmMapGet(wctx, wctx.computed_map, "width"));
+    if (w_cur.len > 0 && !wmEqlIgnoreCase(w_cur, "auto")) {
+        wmMapSet(wctx.ctx, wctx.computed_map, "padding-left", "0px");
+    }
 }
 
 fn wmApplySiblingFunctions(wctx: WmCtx) {

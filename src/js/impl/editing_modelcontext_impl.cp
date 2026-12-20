@@ -18950,10 +18950,30 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         if (ok_it) {
             const ae_ce = if (jsIsObj(doc)) getPropCStr(ctx, doc, "activeElement") else jsNull();
             defer JS_FreeValue(ctx, ae_ce);
+            let target_ce = jsNull();
             if (jsIsObj(ae_ce) && isNodeEditable(ctx, ae_ce)) {
+                target_ce = JS_DupValue(ctx, ae_ce);
+            }
+            if (!jsIsObj(target_ce)) {
+                const sc_ev = getPropCStr(ctx, range, "startContainer");
+                if (jsIsObj(sc_ev)) {
+                    if (getPropInt(ctx, sc_ev, "nodeType", 0) == 1) {
+                        target_ce = JS_DupValue(ctx, sc_ev);
+                    } else {
+                        target_ce = getPropCStr(ctx, sc_ev, "parentElement");
+                    }
+                }
+                JS_FreeValue(ctx, sc_ev);
+            }
+            defer JS_FreeValue(ctx, target_ce);
+            if (jsIsObj(target_ce) && isNodeEditable(ctx, target_ce)) {
                 const g_ev2 = JS_GetGlobalObject(ctx);
                 defer JS_FreeValue(ctx, g_ev2);
-                const ie_ctor2 = getPropCStr(ctx, g_ev2, "InputEvent");
+                let ie_ctor2 = getPropCStr(ctx, g_ev2, "InputEvent");
+                if (!JS_IsFunction(ctx, ie_ctor2)) {
+                    JS_FreeValue(ctx, ie_ctor2);
+                    ie_ctor2 = getPropCStr(ctx, g_ev2, "Event");
+                }
                 defer JS_FreeValue(ctx, ie_ctor2);
                 const ev_init2 = JS_NewObject(ctx);
                 defer JS_FreeValue(ctx, ev_init2);
@@ -18967,16 +18987,34 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 const ev_type_s2 = jsNewString(ctx, "input");
                 defer JS_FreeValue(ctx, ev_type_s2);
                 let ev_args2: [2]JSValue = [ev_type_s2, ev_init2];
-                const ev_obj2 = if (JS_IsFunction(ctx, ie_ctor2))
-                    JS_CallConstructor(ctx, ie_ctor2, 2, &ev_args2)
-                else
-                    jsUndefined();
+                let ev_obj2 = jsUndefined();
+                if (JS_IsFunction(ctx, ie_ctor2)) {
+                    ev_obj2 = JS_CallConstructor(ctx, ie_ctor2, 2, &ev_args2);
+                }
+                if (jsIsException(ev_obj2)) {
+                    * = JS_GetException(ctx);
+                    const ev_ctor_fb = getPropCStr(ctx, g_ev2, "Event");
+                    if (JS_IsFunction(ctx, ev_ctor_fb)) {
+                        ev_obj2 = JS_CallConstructor(ctx, ev_ctor_fb, 2, &ev_args2);
+                        if (jsIsException(ev_obj2)) {
+                            * = JS_GetException(ctx);
+                            ev_obj2 = jsUndefined();
+                        }
+                    } else {
+                        ev_obj2 = jsUndefined();
+                    }
+                    JS_FreeValue(ctx, ev_ctor_fb);
+                }
                 if (jsIsObj(ev_obj2)) {
-                    const disp_fn2 = getPropCStr(ctx, ae_ce, "dispatchEvent");
+                    const disp_fn2 = getPropCStr(ctx, target_ce, "dispatchEvent");
                     if (JS_IsFunction(ctx, disp_fn2)) {
                         let dargs2: [1]JSValue = [ev_obj2];
-                        const dr2 = unsafe { JS_Call(ctx, disp_fn2, ae_ce, 1, &dargs2) };
-                        JS_FreeValue(ctx, dr2);
+                        const dr2 = unsafe { JS_Call(ctx, disp_fn2, target_ce, 1, &dargs2) };
+                        if (jsIsException(dr2)) {
+                            * = JS_GetException(ctx);
+                        } else {
+                            JS_FreeValue(ctx, dr2);
+                        }
                     }
                     JS_FreeValue(ctx, disp_fn2);
                 }

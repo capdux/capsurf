@@ -1743,6 +1743,14 @@ fn gcsTryNativeComputedProp(
         if (p_is_contents || std.mem.indexOf(u8, anim_style_attr, "inherit") != null) return null;
     }
 
+    if (std.mem.eql(u8, kebab_prop, "padding-left")) {
+        const tag_pl = gcsGetStrProp(ctx, alloc, element, "tagName");
+        if (gcsEqlCI(tag_pl, "permission") || gcsEqlCI(tag_pl, "usermedia") || gcsEqlCI(tag_pl, "geolocation") || gcsEqlCI(tag_pl, "install")) {
+            alloc.free(res);
+            return null;
+        }
+    }
+
     const is_box_geom = std.mem.eql(u8, kebab_prop, "width") || std.mem.eql(u8, kebab_prop, "height") ||
         std.mem.eql(u8, kebab_prop, "min-width") || std.mem.eql(u8, kebab_prop, "max-width") ||
         std.mem.eql(u8, kebab_prop, "min-height") || std.mem.eql(u8, kebab_prop, "max-height") ||

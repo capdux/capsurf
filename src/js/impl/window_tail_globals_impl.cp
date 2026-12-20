@@ -15333,6 +15333,7 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
                 defer JS_FreeValue(ctx, ewin);
 
                 const is_form = wtgTdTagIs(ctx, ae, "INPUT") || wtgTdTagIs(ctx, ae, "TEXTAREA");
+                const is_ce = wtgTdIsContentEditableEl(ctx, alloc, ae);
                 const is_disabled = wtgTdGetBoolProp(ctx, ae, "disabled") || wtgTdGetBoolProp(ctx, ae, "readOnly");
                 if (!is_disabled && is_form) {
                     const mutated = wtgTdInsertTextIntoFormEl(ctx, alloc, ae, val_s, false, false);
@@ -15341,6 +15342,37 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
                         * = wtgTdDispatchInputEv(ctx, ewin, global, ae, "input", false, "insertText", val_s);
                         return jsBool(true);
                     }
+                } else if (is_ce) {
+                    const res_ce = if (JS_IsFunction(ctx, orig_fn))
+                        unsafe { JS_Call(ctx, orig_fn, this_val, argc, argv) }
+                    else
+                        jsBool(false);
+                    if (jsIsException(res_ce)) return res_ce;
+                    if (jsToBool(ctx, res_ce)) {
+                        return res_ce;
+                    }
+                    JS_FreeValue(ctx, res_ce);
+                    if (val_s.len > 0) {
+                        const prev_tc_v = unsafe { JS_GetPropertyStr(ctx, ae, "textContent") };
+                        const prev_tc = if (!jsIsNull(prev_tc_v) && !jsIsUndefined(prev_tc_v))
+                            wtgToSlice(ctx, alloc, prev_tc_v)
+                        else
+                            alloc.dupe(u8, "") catch "";
+                        JS_FreeValue(ctx, prev_tc_v);
+                        defer alloc.free(prev_tc);
+                        const next_buf_opt = alloc.alloc(u8, prev_tc.len + val_s.len) catch null;
+                        if (buf := next_buf_opt) {
+                            defer alloc.free(buf);
+                            @memcpy(buf[0..prev_tc.len], prev_tc);
+                            @memcpy(buf[prev_tc.len..], val_s);
+                            const j_next = jsNewString(ctx, buf);
+                            unsafe { * = JS_SetPropertyStr(ctx, ae, "textContent", j_next); }
+                            // Spec: execCommand('insertText') fires 'input' (NOT 'textInput').
+                            * = wtgTdDispatchInputEv(ctx, ewin, global, ae, "input", false, "insertText", val_s);
+                            return jsBool(true);
+                        }
+                    }
+                    return jsBool(false);
                 }
             }
         }
