@@ -1088,6 +1088,59 @@ fn isValidVtIdent(id: []const u8): bool {
     return true;
 }
 
+fn isSimpleAsciiStart(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+fn isSimpleAsciiIdent(c: u8): bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+fn isSimpleAsciiSelector(s: []const u8, allow_comma: bool): bool {
+    if (s.len == 0) return false;
+    let i: usize = 0;
+    let need_compound = true;
+    while (i < s.len) {
+        const c = s[i];
+        if (need_compound) {
+            if (c == '.' || c == '#') {
+                i += 1;
+                if (i >= s.len || !isSimpleAsciiStart(s[i])) return false;
+                i += 1;
+                while (i < s.len && isSimpleAsciiIdent(s[i])) : (i += 1) {}
+                need_compound = false;
+                continue;
+            }
+            if (!isSimpleAsciiStart(c)) return false;
+            i += 1;
+            while (i < s.len && isSimpleAsciiIdent(s[i])) : (i += 1) {}
+            need_compound = false;
+            continue;
+        }
+        if (c == '.' || c == '#') {
+            i += 1;
+            if (i >= s.len || !isSimpleAsciiStart(s[i])) return false;
+            i += 1;
+            while (i < s.len && isSimpleAsciiIdent(s[i])) : (i += 1) {}
+            continue;
+        }
+        if (c == ' ') {
+            if (i + 1 >= s.len) return false;
+            i += 1;
+            need_compound = true;
+            continue;
+        }
+        if (allow_comma && c == ',') {
+            if (i + 2 >= s.len || s[i + 1] != ' ') return false;
+            i += 2;
+            need_compound = true;
+            continue;
+        }
+        return false;
+    }
+    return !need_compound;
+}
+
 fn canonicalizeComplexSelector(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -1097,6 +1150,7 @@ fn canonicalizeComplexSelector(
     in_part: bool,
     ns_opts: JSValue,
 ): ([]u8)? {
+    if (!in_part && isSimpleAsciiSelector(raw, false)) return dupSlice(alloc, raw);
     const has_default_ns = jsGetPropBool(ctx, ns_opts, "hasDefaultNs");
     if (hasControlChars(raw)) return null;
     const s = trimCssWs(raw);
@@ -1981,6 +2035,7 @@ fn canonicalizeSelectorList(
     in_func: bool,
     ns_opts: JSValue,
 ): ([]u8)? {
+    if (isSimpleAsciiSelector(selector, true)) return dupSlice(alloc, selector);
     const prep = preprocessCssInput(alloc, selector);
     defer alloc.free(prep);
     if (hasControlChars(prep)) return null;

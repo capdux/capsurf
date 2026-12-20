@@ -7682,6 +7682,62 @@ fn rwPushScopedLayer(alloc: std.mem.Allocator, ls: *RwScopedLayerState, layer_pr
     return alloc.dupe(u8, res) catch "";
 }
 
+fn rwParentSelNeedsIsWrap(parent_sel: []const u8): bool {
+    let paren: i32 = 0;
+    let bracket: i32 = 0;
+    let in_q: u8 = 0;
+    const tr = rwTrim(parent_sel);
+    for (ch of tr) {
+        if (in_q != 0) {
+            if (ch == in_q) in_q = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (ch == '(') paren += 1;
+        else if (ch == ')' && paren > 0) paren -= 1;
+        else if (ch == '[') bracket += 1;
+        else if (ch == ']' && bracket > 0) bracket -= 1;
+        else if (paren == 0 && bracket == 0) {
+            if (ch == ',' || ch == ' ' || ch == '\t' || ch == '>' || ch == '+' || ch == '~') return true;
+        }
+    }
+    return false;
+}
+
+fn rwExpandNestedSel(alloc: std.mem.Allocator, raw_sel: []const u8, parent_sel: []const u8): []const u8 {
+    if (parent_sel.len == 0) return raw_sel;
+    const needs_is = rwParentSelNeedsIsWrap(parent_sel);
+    if (std.mem.indexOfScalar(u8, raw_sel, '&') == null) {
+        if (needs_is) {
+            let out: std.ArrayListUnmanaged(u8) = .empty;
+            out.appendSlice(alloc, ":is(") catch {};
+            out.appendSlice(alloc, parent_sel) catch {};
+            out.appendSlice(alloc, ") ") catch {};
+            out.appendSlice(alloc, raw_sel) catch {};
+            return out.items;
+        }
+        return rwJoin3(alloc, parent_sel, " ", raw_sel);
+    }
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    for (ch of raw_sel) {
+        if (ch == '&') {
+            if (needs_is) {
+                out.appendSlice(alloc, ":is(") catch {};
+                out.appendSlice(alloc, parent_sel) catch {};
+                out.append(alloc, ')') catch {};
+            } else {
+                out.appendSlice(alloc, parent_sel) catch {};
+            }
+        } else {
+            out.append(alloc, ch) catch {};
+        }
+    }
+    return out.items;
+}
+
 fn rwVisitScopedRules(
     ctx: *JSContext,
     global_obj: JSValue,
@@ -7697,6 +7753,27 @@ fn rwVisitScopedRules(
     require_host_pseudo: bool,
     ls: *RwScopedLayerState,
     layer_prefix: []const u8,
+    out_decls: *std.ArrayListUnmanaged(RwScopedDecl),
+) {
+    rwVisitScopedRulesNested(ctx, global_obj, alloc, parse_fn, rules_arr, kind, element, normalized_pseudo, slot_or_host, scope_node, exposed_parts, require_host_pseudo, ls, layer_prefix, "", out_decls);
+}
+
+fn rwVisitScopedRulesNested(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    alloc: std.mem.Allocator,
+    parse_fn: JSValue,
+    rules_arr: JSValue,
+    kind: i32, // 0 = host, 1 = slotted, 2 = part
+    element: JSValue,
+    normalized_pseudo: []const u8,
+    slot_or_host: JSValue,
+    scope_node: JSValue,
+    exposed_parts: JSValue,
+    require_host_pseudo: bool,
+    ls: *RwScopedLayerState,
+    layer_prefix: []const u8,
+    parent_sel: []const u8,
     out_decls: *std.ArrayListUnmanaged(RwScopedDecl),
 ) {
     if (!rwIsValidObj(rules_arr)) return;
@@ -7726,20 +7803,32 @@ fn rwVisitScopedRules(
             }
             continue;
         }
+        if (st_text.len == 0) continue;
         if (!rwStartsWith(st_text, "@")) {
             let sels = rwSplitSelectorsTopLevel(alloc, st_text);
-            for (sel of sels.items) {
+            let matched_this = false;
+            let expanded_buf: std.ArrayListUnmanaged(u8) = .empty;
+            const need_nested = std.mem.indexOfScalar(u8, decl_text, '{') != null;
+            for (raw_sel of sels.items) {
+                const sel = if (parent_sel.len > 0) rwExpandNestedSel(alloc, raw_sel, parent_sel) else raw_sel;
+                if (need_nested) {
+                    if (expanded_buf.items.len > 0) expanded_buf.appendSlice(alloc, ", ") catch {};
+                    expanded_buf.appendSlice(alloc, sel) catch {};
+                }
+                if (matched_this) continue;
                 if (kind == 0) {
                     if (rwIndexOf(sel, ":host") != null && rwMatchOwnHostSel(ctx, global_obj, alloc, element, normalized_pseudo, sel)) {
                         out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
                         ls.decl_seq += 1;
-                        break;
+                        matched_this = true;
+                        if (!need_nested) break;
                     }
                 } else if (kind == 1) {
                     if (rwIndexOfIgnoreCase(sel, "::slotted(") != null && rwMatchSlottedSelector(ctx, global_obj, alloc, element, normalized_pseudo, sel, slot_or_host)) {
                         out_decls.append(alloc, RwScopedDecl{ decl: decl_text, layer: layer_prefix, order: ls.decl_seq }) catch {};
                         ls.decl_seq += 1;
-                        break;
+                        matched_this = true;
+                        if (!need_nested) break;
                     }
                 } else {
                     if (rwIndexOfIgnoreCase(sel, "::part(") != null && rwMatchPartSelector(ctx, global_obj, alloc, element, normalized_pseudo, exposed_parts, sel, slot_or_host, scope_node, require_host_pseudo)) {
@@ -7827,8 +7916,22 @@ fn rwVisitScopedRules(
                         }
                         out_decls.append(alloc, RwScopedDecl{ decl: resolved_decl, layer: layer_prefix, order: ls.decl_seq }) catch {};
                         ls.decl_seq += 1;
-                        break;
+                        matched_this = true;
+                        if (!need_nested) break;
                     }
+                }
+            }
+            if (need_nested) {
+                const next_parent = if (expanded_buf.items.len > 0) expanded_buf.items else st_text;
+                const j_decl = jsNewString(ctx, decl_text);
+                let args: [1]JSValue = [j_decl];
+                const sub = JS_Call(ctx, parse_fn, global_obj, 1, unsafe { @ptrCast(&args[0]) });
+                JS_FreeValue(ctx, j_decl);
+                if (jsIsException(sub)) {
+                    rwClearEx(ctx);
+                } else {
+                    rwVisitScopedRulesNested(ctx, global_obj, alloc, parse_fn, sub, kind, element, normalized_pseudo, slot_or_host, scope_node, exposed_parts, require_host_pseudo, ls, layer_prefix, next_parent, out_decls);
+                    JS_FreeValue(ctx, sub);
                 }
             }
         } else if (rwStartsWithIgnoreCase(st_text, "@media") || rwStartsWithIgnoreCase(st_text, "@supports") || rwStartsWithIgnoreCase(st_text, "@layer")) {
@@ -7854,7 +7957,7 @@ fn rwVisitScopedRules(
             if (jsIsException(sub)) {
                 rwClearEx(ctx);
             } else {
-                rwVisitScopedRules(ctx, global_obj, alloc, parse_fn, sub, kind, element, normalized_pseudo, slot_or_host, scope_node, exposed_parts, require_host_pseudo, ls, next_layer, out_decls);
+                rwVisitScopedRulesNested(ctx, global_obj, alloc, parse_fn, sub, kind, element, normalized_pseudo, slot_or_host, scope_node, exposed_parts, require_host_pseudo, ls, next_layer, parent_sel, out_decls);
                 JS_FreeValue(ctx, sub);
             }
         }

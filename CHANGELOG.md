@@ -1549,3 +1549,9 @@
   - `src/layout/taffy_driver.cp`（`:16180-16520`, `:16575-16950`）：水平/垂直 IFC 支持 Multicol `lines_per_col` 跨列分片，**`position-absolute-in-inline-*` 差异暴降**（`007a/011: 35660→9600 [-73.1%]`、`009: 33420→3200 [-90.4%]`、`010: 3600→3200`、`007b: 44040→29600`），水平与垂直完全对称（`007a==008a==011==012==9600 = 2×4800[005]`）！
   - `src/js/impl/element_core_impl.cp`（`:319-391`）：`isHtmlElementJs` 直读 `_tagName` 绕开 `localName`/`tagName` getter 链；GDB 新热点迁至 `canonicalizeComplexSelector`。
 - 回归验证：`trig-functions-with-runtime-angle-arguments.html` (`4/4`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,208 / 11,801` (`94.97%`, `FAIL = 589`)**！
+
+## Phase 2029 (2026-12-20)
+- **Batch 2029 合批 2 点**（2 文件全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 32s）：
+  - `src/js/impl/window_css_rawmap_impl.cp`（`:7685-7964`）：`rwVisitScopedRules` 新增 `rwExpandNestedSel` 与 `rwVisitScopedRulesNested` 递归展开 `decl_text` 中的嵌套规则（`&::part`/`&:host`/`&::slotted`）并透传 `parent_sel`。
+  - `src/js/impl/selector_impl.cp`（`:1091-1149`, `:2031-2039`）：`canonicalizeComplexSelector` / `canonicalizeSelectorList` 新增纯 ASCII 简单选择器快路径（跳过预处理/去注释/切分与 `ArrayList.append`），GDB 热点成功迁至 `element_ext_impl.qjs_element_get_tag_name -> qjs_element_get_namespace_uri -> qjs_el_get_parent_node`。
+- 回归验证：`fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归。
