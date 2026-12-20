@@ -19464,11 +19464,13 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         const p_wm_bl = td_getNodeWritingMode(ctx, p_dom_bl);
         if (p_wm_bl == .HorizontalTb) {
             let orth_tids: [64]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 64];
+            let orth_idxs: [64]usize = [0; 64];
             let orth_metrics: [64]f32 = [0.0; 64];
             let orth_orig_mt: [64]f32 = [0.0; 64];
+            let orth_orig_mb: [64]f32 = [0.0; 64];
             let orth_cnt: usize = 0;
             let has_orth_ib = false;
-            let all_orth_ib = true;
+            let all_ib_only = true;
             let max_orth_m: f32 = -1.0e9;
 
             let ocid = p_node.first_child;
@@ -19487,34 +19489,46 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                         const oc_dom = if (oc_node.dom_node != NULL_NODE) oc_node.dom_node else oc_node.owner_dom_node;
                         const oc_wm = td_getNodeWritingMode(ctx, oc_dom);
                         const oc_is_vert = (oc_wm == .VerticalLr || oc_wm == .VerticalRl);
-                        if (oc_va_bl && oc_node.style.display == .InlineBlock && oc_is_vert) {
-                            has_orth_ib = true;
-                        } else if (oc_va_bl && oc_node.kind != .Text) {
-                            all_orth_ib = false;
-                        } else if (oc_node.kind == .Text && !(td_isWhitespaceOnly(oc_node.text_slice) && td_nodeIsCollapsibleWs(ctx, oc_node))) {
-                            all_orth_ib = false;
-                        }
-                        if (oc_va_bl && oc_node.style.display == .InlineBlock && oc_is_vert) {
+                        if (oc_va_bl && oc_node.style.display == .InlineBlock) {
+                            if (oc_is_vert) has_orth_ib = true;
                             if (oc_lay := ctx.taffy_tree.layout(oc_tid) catch null) {
                                 if (oc_st := ctx.taffy_tree.style(oc_tid) catch null) {
                                     if (!oc_st.margin.top.isAuto() && !oc_st.margin.bottom.isAuto() && oc_st.align_self == .Auto) {
-                                        const omt = oc_lay.margin.top;
-                                        const omb = oc_lay.margin.bottom;
-                                        const om = omt + oc_lay.size.height + omb;
+                                        let orig_mt: f32 = oc_lay.margin.top;
+                                        let orig_mb: f32 = oc_lay.margin.bottom;
+                                        let om: f32 = 0.0;
+                                        if (oc_is_vert) {
+                                            om = orig_mt + oc_lay.size.height + orig_mb;
+                                        } else {
+                                            const va_s = if (oc_idx < ctx.box_va_shift.items.len) ctx.box_va_shift.items[oc_idx] else 0.0;
+                                            orig_mt -= va_s;
+                                            orig_mb += va_s;
+                                            let bl_from_top: f32 = oc_lay.size.height + orig_mb;
+                                            if (oc_idx < ctx.box_baseline.items.len && ctx.box_baseline.items[oc_idx] >= 0.0) {
+                                                bl_from_top = ctx.box_baseline.items[oc_idx];
+                                            }
+                                            om = orig_mt + bl_from_top;
+                                        }
                                         orth_tids[orth_cnt] = oc_tid;
+                                        orth_idxs[orth_cnt] = oc_idx;
                                         orth_metrics[orth_cnt] = om;
-                                        orth_orig_mt[orth_cnt] = omt;
+                                        orth_orig_mt[orth_cnt] = orig_mt;
+                                        orth_orig_mb[orth_cnt] = orig_mb;
                                         if (om > max_orth_m) max_orth_m = om;
                                         orth_cnt += 1;
                                     }
                                 }
                             }
+                        } else if (oc_va_bl && oc_node.kind != .Text) {
+                            all_ib_only = false;
+                        } else if (oc_node.kind == .Text && !(td_isWhitespaceOnly(oc_node.text_slice) && td_nodeIsCollapsibleWs(ctx, oc_node))) {
+                            all_ib_only = false;
                         }
                     }
                 }
                 ocid = oc_node.next_sibling;
             }
-            if (has_orth_ib && all_orth_ib && orth_cnt >= 2) {
+            if (has_orth_ib && all_ib_only && orth_cnt >= 2) {
                 let oi: usize = 0;
                 while (oi < orth_cnt) : (oi += 1) {
                     const shim = max_orth_m - orth_metrics[oi];
@@ -19523,6 +19537,12 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                         mut_st.align_self = .FlexStart;
                         if (shim > 0.01 && std.math.isFinite(shim)) {
                             mut_st.margin.top = taffy.LengthPercentageAuto.length(orth_orig_mt[oi] + shim);
+                        } else {
+                            mut_st.margin.top = taffy.LengthPercentageAuto.length(orth_orig_mt[oi]);
+                        }
+                        mut_st.margin.bottom = taffy.LengthPercentageAuto.length(orth_orig_mb[oi]);
+                        if (orth_idxs[oi] < ctx.box_va_shift.items.len) {
+                            ctx.box_va_shift.items[orth_idxs[oi]] = 0.0;
                         }
                         td_setStylePreservingTracks(ctx, orth_tids[oi], mut_st)?;
                         changed = true;
