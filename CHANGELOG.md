@@ -1684,3 +1684,9 @@
 - `src/css/cascade.cp`（`:4391-4438`, `:7304-7310`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）：`BgGradient` 新增 `no_repeat_x`/`no_repeat_y` 字段并在 `sampleAt` 中跳过越界平铺（返回透明色），在 `ComputedStyle.extractPaintStyle` 透传 `BgRepeatMode.NoRepeat`。
 - **`flex-sizing-rows-indefinite-height.html` 与 `grid-template-flexible-rerun-track-sizing.html` 一修双杀 `30,000px → 0px PASS`！** `/css/css-grid/layout-algorithm/` 仅剩 **2 项**真实 FAIL！
 - 回归验证：`rows-002.html` (`21/21`)、`OOF-016` (`1/1`)、`subgrid/abs-pos-001` (`1/1`) 零回归（`5/5` 文件、`25/25` 子测全绿）；WPT 达 **`11,259 / 11,801` (`95.41%`, `FAIL = 534`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2052 (2026-12-20)
+- **Batch 2052 合批 2 文件**（双文件过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 35s）— **`/css/css-grid/abspos/` 达成 `149 / 149 (268/268) = 100.0%` 满贯！**：
+  - `src/layout/taffy_driver.cp`（`:13598-13612`, `:13718-13756`, 4 处调用点）：`td_resolveOutOfFlowBox` 新增 `parent_is_grid`，垂直书写模式 `auto insets` 按 `definite(cb_h)` 折行且网格容器下改用 `cb_w - margin` 避免 stale `static_x`。**`positioned-grid-items-sizing-001.html` `25,720px → 0px PASS`，`/css/css-grid/abspos/` 满贯关停（`149/149`，本轮第 `26` 个全新 100% 目录！）**
+  - `src/layout/box_builder.cp`（`:916-947`）：`normalizeFlexOrGridChildren` 对 flex/grid 直系 inline-flow 子节点 blockify 后同步置 `establishes_ifc = true; formatting_context = .Inline;`。**`grid-items-002.html` `5,000px → 1,500px` (-70.0%)**、**`grid-inline-items-002.html` `15,000px → 7,000px` (-53.3%)**！
+- 回归验证：`flex-sizing-rows-indefinite-height.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,260 / 11,801` (`95.42%`, `FAIL = 533`, `UPSTREAM_BUG = 8`)**！

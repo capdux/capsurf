@@ -913,10 +913,36 @@ struct BoxBuilderCtx {
                 continue;
             }
             _.flushInlineRun(owner_dom, parent_cv, reason, true, &output, &text_run)?;
+            let was_inline_flow: bool = false;
+            let first_child_id: u32 = NULL_BOX_ID;
+            let already_ifc: bool = false;
             if (*child_box := _.tree.getBoxMut(cid)) {
                 if (!child_box.style.out_of_flow && child_box.style.display.isInlineLevel()) {
+                    was_inline_flow = child_box.style.display.isInlineFlow();
+                    first_child_id = child_box.first_child;
+                    already_ifc = child_box.establishes_ifc;
                     child_box.style.display = .Block;
                     child_box.style.taffy_style.display = .Block;
+                }
+            }
+            if (was_inline_flow && first_child_id != NULL_BOX_ID && !already_ifc) {
+                let has_inl: bool = false;
+                let has_blk: bool = false;
+                let gc = first_child_id;
+                while (gc != NULL_BOX_ID && _.tree.isValid(gc)) {
+                    if (bb_isMeaningfulInlineInFlow(&_.tree, gc)) {
+                        has_inl = true;
+                    }
+                    if (bb_isBlockInFlow(&_.tree, gc)) {
+                        has_blk = true;
+                    }
+                    gc = _.tree.nodes.items[@as(usize, gc)].next_sibling;
+                }
+                if (has_inl && !has_blk) {
+                    if (*cb := _.tree.getBoxMut(cid)) {
+                        cb.establishes_ifc = true;
+                        cb.formatting_context = .Inline;
+                    }
                 }
             }
             output.append(_.allocator, cid)?;

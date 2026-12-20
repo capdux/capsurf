@@ -13606,6 +13606,7 @@ fn td_resolveOutOfFlowBox(
     cb_w: f32,
     cb_h: f32,
     is_fixed: bool,
+    parent_is_grid: bool,
     t_layout: *taffy.Layout,
 ): OofProjectionResult! {
     const TSize = taffy.Size;
@@ -13715,26 +13716,30 @@ fn td_resolveOutOfFlowBox(
                 // while still clamping shrink-to-fit width to the containing block's available space (CSS 2.1 §10.3.7).
                 const orig_margin_l = t_layout.margin.left;
                 const orig_margin_r = t_layout.margin.right;
-                const max_avail = TSize<TAvail>{ width: TAvail.maxContent(), height: TAvail.maxContent() };
+                const use_def_cb_h = has_gp_oof && gp_oof.writing_mode != 0 && top_px == null && bottom_px == null && cb_h > 0.0 && std.math.isFinite(cb_h);
+                const avail_h_val = if (use_def_cb_h) TAvail.definite(cb_h) else TAvail.maxContent();
+                const max_avail = TSize<TAvail>{ width: TAvail.maxContent(), height: avail_h_val };
                 ctx.taffy_tree.computeLayoutWithMeasure(tid, max_avail, td_measureTaffyNode, null)?;
                 t_layout.* = ctx.taffy_tree.layout(tid)?;
                 const max_w = t_layout.size.width;
                 const is_rtl = (cv.inherited_box.direction == .Rtl);
                 const orig_static_right = static_x + orig_box_w;
-                const raw_avail_w = if (is_rtl)
+                const raw_avail_w = if (parent_is_grid)
+                    (cb_w - orig_margin_l - orig_margin_r)
+                else if (is_rtl)
                     (orig_static_right - cb_x - orig_margin_l - orig_margin_r)
                 else
                     ((cb_x + cb_w) - static_x - orig_margin_l - orig_margin_r);
                 const cb_avail_w = if (raw_avail_w > 0.0) raw_avail_w else cb_w;
                 let fit_w_floor: f32 = 0.0;
                 if (cb_avail_w > 0.0 && std.math.isFinite(cb_avail_w) && max_w > cb_avail_w) {
-                    const min_avail = TSize<TAvail>{ width: TAvail.minContent(), height: TAvail.maxContent() };
+                    const min_avail = TSize<TAvail>{ width: TAvail.minContent(), height: avail_h_val };
                     ctx.taffy_tree.computeLayoutWithMeasure(tid, min_avail, td_measureTaffyNode, null)?;
                     const min_lay = ctx.taffy_tree.layout(tid)?;
                     const min_w = min_lay.size.width;
                     const fit_w = @min(max_w, @max(min_w, cb_avail_w));
                     const fit_avail = if (fit_w < max_w)
-                        TSize<TAvail>{ width: TAvail.definite(fit_w), height: TAvail.maxContent() }
+                        TSize<TAvail>{ width: TAvail.definite(fit_w), height: avail_h_val }
                     else
                         max_avail;
                     ctx.taffy_tree.computeLayoutWithMeasure(tid, fit_avail, td_measureTaffyNode, null)?;
@@ -14447,6 +14452,7 @@ fn td_projectSubtree(
             cb.fixed_width,
             cb.fixed_height,
             true,
+            parent_display.isGridContainer(),
             &t_layout,
         )?;
         abs_x = res.abs_x;
@@ -14578,6 +14584,7 @@ fn td_projectSubtree(
                     row_r.size,
                     col_r.size,
                     false,
+                    parent_display.isGridContainer(),
                     &t_layout,
                 )?;
                 abs_x = res.abs_x;
@@ -14671,6 +14678,7 @@ fn td_projectSubtree(
                     col_r.size,
                     row_r.size,
                     false,
+                    parent_display.isGridContainer(),
                     &t_layout,
                 )?;
                 abs_x = res.abs_x;
@@ -14836,6 +14844,7 @@ fn td_projectSubtree(
                 eff_cb_w,
                 eff_cb_h,
                 false,
+                parent_display.isGridContainer(),
                 &t_layout,
             )?;
             abs_x = res.abs_x;
