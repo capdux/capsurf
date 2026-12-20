@@ -7137,6 +7137,17 @@ pub struct ComputedStyle {
         return false;
     }
 
+    fn isPrimaryGenericMonospace(): bool {
+        if (_.font_family_len == 0) return false;
+        const ff = _.font_family_buf[0.._.font_family_len];
+        let it = std.mem.splitScalar(u8, ff, ',');
+        if (first := it.next()) {
+            const trimmed = std.mem.trim(u8, first, " \t\r\n'\"");
+            return std.ascii.eqlIgnoreCase(trimmed, "monospace");
+        }
+        return false;
+    }
+
     fn tryClaimSlot(*_, slot: usize, weight: u64): bool {
         if (weight >= _.weights[slot]) {
             _.weights[slot] = weight;
@@ -19967,6 +19978,24 @@ pub struct Cascade {
                 }
             }
 
+            // Blink/Gecko/WebKit UA default: generic monospace defaults to 13px when
+            // switching from non-monospace with no explicit author font-size.
+            if (style.weights[PROP_FONT_SIZE] == 0 && style.weights[PROP_FONT_FAMILY] > 0 && style.font_size_px == 16.0 && style.isPrimaryGenericMonospace()) {
+                let p_allows_mono13 = true;
+                if (ps := parent_style_ptr) {
+                    if (ps.weights[PROP_FONT_SIZE] != 0 || ps.hasFontFamily("monospace")) {
+                        p_allows_mono13 = false;
+                    }
+                }
+                const mono_tag = HtmlTag.fromName(node.tag_name);
+                if (p_allows_mono13 && mono_tag != .H1 && mono_tag != .H2 && mono_tag != .H3 && mono_tag != .H4 && mono_tag != .H5 && mono_tag != .H6) {
+                    style.font_size_px = 13.0;
+                    if (style.line_height_is_number) {
+                        style.line_height_px = style.font_size_px * style.line_height_number;
+                    }
+                }
+            }
+
             if (style.has_own_tab_size_lpa) {
                 const ts_px = style.own_tab_size_lpa.resolvePx(0.0, style.font_size_px, effective_root_font_px, 0.0, 0.0);
                 if (std.math.isFinite(ts_px) && ts_px >= 0.0) {
@@ -22895,6 +22924,22 @@ pub struct Cascade {
                         const w = Cascade.packWeight(prop.important, true, 0, source_order);
                         source_order += 1;
                         out_styles[nid].applyProperty(&prop, w, root_font_px);
+                    }
+                }
+            }
+            if (out_styles[nid].weights[PROP_FONT_SIZE] == 0 && out_styles[nid].weights[PROP_FONT_FAMILY] > 0 && out_styles[nid].font_size_px == 16.0 && out_styles[nid].isPrimaryGenericMonospace()) {
+                let p_allows_mono13 = true;
+                if (node.parent != NULL_NODE && @as(usize, node.parent) < nid && @as(usize, node.parent) < out_styles.len) {
+                    const p_st_m = &out_styles[@as(usize, node.parent)];
+                    if (p_st_m.weights[PROP_FONT_SIZE] != 0 || p_st_m.hasFontFamily("monospace")) {
+                        p_allows_mono13 = false;
+                    }
+                }
+                const mono_tag = HtmlTag.fromName(node.tag_name);
+                if (p_allows_mono13 && mono_tag != .H1 && mono_tag != .H2 && mono_tag != .H3 && mono_tag != .H4 && mono_tag != .H5 && mono_tag != .H6) {
+                    out_styles[nid].font_size_px = 13.0;
+                    if (out_styles[nid].line_height_is_number) {
+                        out_styles[nid].line_height_px = out_styles[nid].font_size_px * out_styles[nid].line_height_number;
                     }
                 }
             }

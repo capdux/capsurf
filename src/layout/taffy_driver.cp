@@ -11227,10 +11227,9 @@ fn td_buildTaffySubtree(
             const item_eff_dom_cb = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
             const item_wm_cb = td_getNodeWritingMode(ctx, item_eff_dom_cb);
             const item_is_vert_cb = (item_wm_cb == .VerticalLr || item_wm_cb == .VerticalRl);
-            const is_ortho_stretched_cb = (item_is_vert_cb != parent_grid_is_vert) && (style.align_self == .Stretch);
             const is_ortho_cb = (item_is_vert_cb != parent_grid_is_vert);
             const already_on_axis = if (is_ortho_cb) is_grid_justify_baseline_item else is_grid_baseline_item;
-            if (!already_on_axis && !is_ortho_stretched_cb) {
+            if (!already_on_axis) {
                 is_grid_content_baseline_item = true;
                 is_grid_content_last_baseline = (gp_val.align_content_kind == .LastBaseline);
                 is_grid_content_row_axis = is_ortho_cb;
@@ -11248,6 +11247,18 @@ fn td_buildTaffySubtree(
                 } else if (style.align_self == .End) {
                     style.align_self = .Start;
                 }
+            }
+        }
+        // CSS Align 3 §5.1 / Writing Modes §7.1: `justify-self: self-start / self-end` flips when
+        // a horizontal grid container holds a vertical item whose block-start opposes the grid's
+        // inline-start (e.g. `vertical-rl` in `horizontal-tb ltr`, or `vertical-lr` in `rtl`).
+        if (has_gp && !parent_grid_is_vert && (gp_val.justify_self_kind == .SelfStart || gp_val.justify_self_kind == .SelfEnd)) {
+            const item_eff_dom_js = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+            const item_wm_js = td_getNodeWritingMode(ctx, item_eff_dom_js);
+            if (item_wm_js == .VerticalLr || item_wm_js == .VerticalRl) {
+                const is_self_end_js = (gp_val.justify_self_kind == .SelfEnd);
+                const want_phys_right_js = (item_wm_js == .VerticalRl) != is_self_end_js;
+                style.justify_self = if (want_phys_right_js != parent_is_rtl) .End else .Start;
             }
         }
         if (parent_grid_is_vert) {
