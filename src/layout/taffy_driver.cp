@@ -1416,7 +1416,17 @@ fn td_resolveIndefiniteFlexAxis(
         if (pass1_sz < mn_c) pass1_sz = mn_c;
     }
 
-    if (sum_fr < 0.9999) {
+    let has_nonflex_minmax_len = false;
+    let ti_m: usize = 0;
+    while (ti_m < flat_len) : (ti_m += 1) {
+        const tf = flat[ti_m];
+        if (td_trackFlexFactor(tf) == null && tf.kind == .MinMax && tf.max_kind == .Length) {
+            has_nonflex_minmax_len = true;
+            break;
+        }
+    }
+
+    if (sum_fr < 0.9999 || has_nonflex_minmax_len) {
         let frozen: [64]bool = [false; 64];
         let sz: [64]f32 = [0.0; 64];
         let flex_cnt: usize = 0;

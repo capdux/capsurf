@@ -1596,3 +1596,7 @@
   - `src/js/impl/fonts_impl.cp`（`:1354-1386`, `:1730-1738`）：`parseAndAddFontFaces` 标记 `__cssConnected = 1`、`qjs_fontfaceset_load_then` 重同步并移除 `stand_in_faces` 伪合成，**`/css/css-font-loading/` `4/4 (3/3) = 100.0%`！**（本轮第 **19、20、21** 个全新 100% 目录！）
   - `src/html/tree_builder.cp`（`:1395-1413`, `:1474-1492`）：`processInHead` / `processAfterHead` 剥离前导 HTML5 ASCII 空白，**`module-tla-promise.html` `0/1 → 1/1 PASS`（`168ms`）！**
 - 回归验证：`install/` (`3/3`)、`flex-content-resolution-columns-002.html` (`11/11`) 零回归；WPT 达 **`11,236 / 11,801` (`95.21%`, `FAIL = 559`, `UPSTREAM_BUG = 6`)**！
+
+## Phase 2037 (2026-12-20)
+- `src/layout/taffy_driver.cp`（`:1419-1430`，`td_resolveIndefiniteFlexAxis`）：扫描存在非 flex 的 `MinMax` 且 `max_kind == .Length` 轨道时，改为替换 flex 轨道为 `TrackSizingFunction.length(sz[ti_o])` 而保持容器 `style.size.height`/`width` 为 `auto`，交给 Taffy 按 growth limit 最大化 `minmax(min-content, 50px)`。
+- **`css/css-grid/grid-definition/flex-content-resolution-rows-002.html` `19/21 → 21/21 = 100.0%` PASS（`1113ms`）**，`grid-definition/` **`37/41`（`401/405` 子测）**，`scrollbar-gutter-001.html` (`97ms`) 零回归；WPT 达 **`11,237 / 11,801` (`95.22%`, `FAIL = 558`, `UPSTREAM_BUG = 6`)**！
