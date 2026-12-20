@@ -1793,3 +1793,6 @@
   - Banked FREE PASS: `html/semantics/scripting-1/the-script-element/module/dynamic-import/microtasks/basic.any.html` (`2/3 -> 3/3 PASS`, `2607ms`).
 - **Phase 2079 (`+1 PASS`, `11,318/11,801 = 95.91%`, `FAIL=466`, `UPSTREAM_BUG=17`, `REAL_ACTIONABLE=397`!)**:
   - `src/js/wasm_rt.cp`, `src/js/impl/window_tail_globals_impl.cp`: back JS `new WebAssembly.Memory`/`Table` with tiny 1-export WAMR modules (`inst_comm_rt != NULL`) and pass `wasm_extern_copy(backing_ext)` during import linking (activating Phase 2078's `interp_link_memory`/`interp_link_table`) -> **`wasm/core/data.wast.js.html` `185/191 -> 191/191 PASS`!**, `elem.wast.js.html` `347/364 -> 351/364` (`3/3` regressions green).
+- **Phase 2080 (`linking.wast` `326 -> 327/360`, `event-global-is-still-set` root cause 1 fixed, `3/3` regressions green)**:
+  - `src/eval/wpt_native_runner.cp`: bind `__capsurf_realm` + `__capsurf_setCallbackRealm(fn, win)` on WPT iframe `win.Function` wrapper (`L2531-2534`).
+  - `src/js/impl/window_tail_globals_impl.cp`: reuse live imported `WebAssembly.Global` object when re-exporting (`L6822-6826`) -> `linking.wast.js.html` `#118` PASS (`326 -> 327/360`).

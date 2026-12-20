@@ -2528,6 +2528,10 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var fn = root.Function.apply(root, arguments);\n" ++
     "          if (fn && typeof fn === 'function') {\n" ++
     "            try { fn.__capsurfWptRealmWin = win; } catch (_e) {}\n" ++
+    "            try { Object.defineProperty(fn, '__capsurf_realm', { value: win, configurable: true, writable: true }); } catch (_e2) {}\n" ++
+    "            if (typeof root.__capsurf_setCallbackRealm === 'function') {\n" ++
+    "              try { root.__capsurf_setCallbackRealm(fn, win); } catch (_e3) {}\n" ++
+    "            }\n" ++
     "          }\n" ++
     "          return fn;\n" ++
     "        };\n" ++

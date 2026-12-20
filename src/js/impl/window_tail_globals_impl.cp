@@ -6821,16 +6821,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     if (gidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, real_exp_name, 3)) {
                         if (@as(usize, gidx) < imp_globals.items.len && wtgIsObj(imp_globals.items[gidx])) {
                             const ig_val = imp_globals.items[gidx];
-                            let is_mut_reexport: bool = false;
-                            if (JS_GetOpaque(ig_val, g_wasm_global_class_id) == null) {
-                                const gm_prop = unsafe { JS_GetPropertyStr(ctx, ig_val, "__cap_wasm_global_mut") };
-                                is_mut_reexport = jsToBool(ctx, gm_prop);
-                                JS_FreeValue(ctx, gm_prop);
-                            }
-                            if (!is_mut_reexport) {
-                                * = JS_DefinePropertyValue(ctx, exports, exp_atom, JS_DupValue(ctx, ig_val), JS_PROP_ENUMERABLE);
-                                reused_g = true;
-                            }
+                            * = JS_DefinePropertyValue(ctx, exports, exp_atom, JS_DupValue(ctx, ig_val), JS_PROP_ENUMERABLE);
+                            reused_g = true;
                         }
                     }
                 }
