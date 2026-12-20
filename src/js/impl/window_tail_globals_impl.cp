@@ -226,6 +226,13 @@ import {
 } from "../wasm_rt.cp";
 
 @c {
+    fn wasm_obj_is_array_obj(obj: *!?): bool;
+    fn wasm_array_obj_length(array_obj: *!?): u32;
+    fn wasm_array_obj_get_elem(array_obj: *!?, elem_idx: u32, sign_extend: bool, value: *!?);
+    fn wasm_array_obj_set_elem(array_obj: *!?, elem_idx: u32, value: *!?);
+}
+
+@c {
     "quickjs.h",
     fn JS_NewAtomLen(ctx: *JSContext, str: [*]const u8, len: usize): u32;
     fn JS_ValueToAtom(ctx: *JSContext, val: JSValue): u32;
@@ -4518,6 +4525,19 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
         return wasmValF64(d);
     } else if (kind == WASM_VALKIND_EXTERNREF || kind == WASM_VALKIND_ANYREF) {
         if (jsIsNull(val)) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
+        if (wtgIsObj(val)) {
+            const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
+            if (wtgIsBigInt(gc_p_val)) {
+                let ptr_i64: i64 = 0;
+                const ok = unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } == 0;
+                JS_FreeValue(ctx, gc_p_val);
+                if (ok && ptr_i64 != 0) {
+                    return wasmValRef(WASM_VALKIND_EXTERNREF, @as(usize, @intCast(@as(u64, @bitCast(ptr_i64)))));
+                }
+            } else {
+                JS_FreeValue(ctx, gc_p_val);
+            }
+        }
         const slot_id = wtgWasmInternExternref(ctx, val);
         if (slot_id == 0) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
         if (ee := exec_env) {
@@ -4557,6 +4577,12 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
                 return wtgWasmLookupExternref(ctx, unsafe { @intFromPtr(hp) });
             }
             return jsNull();
+        }
+        if (unsafe { wasm_obj_is_array_obj(gc_ptr) }) {
+            const arr_obj = JS_NewObject(ctx);
+            const ptr_i64: i64 = @as(i64, @bitCast(@as(u64, raw_u)));
+            unsafe { * = JS_DefinePropertyValueStr(ctx, arr_obj, "__cap_wasm_gc_ptr", JS_NewBigInt64(ctx, ptr_i64), 0); }
+            return arr_obj;
         }
         if (expected_kind == WASM_VALKIND_FUNCREF || unsafe { wasm_obj_is_func_obj(gc_ptr) }) {
             return JS_NewCFunction2(ctx, wtgWasmFuncrefStub, "", 0, JS_CFUNC_generic, 0);
@@ -5224,7 +5250,36 @@ fn wtgWasmJsStringBuiltinMagic(name: []const u8): i32 {
     if (std.mem.eql(u8, name, "charCodeAt")) return 8;
     if (std.mem.eql(u8, name, "codePointAt")) return 9;
     if (std.mem.eql(u8, name, "substring")) return 10;
+    if (std.mem.eql(u8, name, "fromCharCodeArray")) return 11;
+    if (std.mem.eql(u8, name, "intoCharCodeArray")) return 12;
     return -1;
+}
+
+fn wtgWasmGetGcArrayPtr(ctx: *JSContext, val: JSValue): *!? {
+    if (!wtgIsObj(val)) return null;
+    const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
+    defer JS_FreeValue(ctx, gc_p_val);
+    if (!wtgIsBigInt(gc_p_val)) return null;
+    let ptr_i64: i64 = 0;
+    if (unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } != 0 || ptr_i64 == 0) return null;
+    const p: *!? = unsafe { @ptrFromInt(@as(usize, @intCast(@as(u64, @bitCast(ptr_i64))))) };
+    if (!unsafe { wasm_obj_is_array_obj(p) }) return null;
+    return p;
+}
+
+@c fn wtgWasmForwardedImportCall(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    const fn_val = unsafe { func_data[0] };
+    const res = unsafe { JS_Call(ctx, fn_val, jsUndefined(), argc, argv) };
+    if (jsIsException(res)) return res;
+    if (magic == 1) {
+        let i: i32 = 0;
+        const ok = JS_ToInt32(ctx, &i, res) == 0;
+        JS_FreeValue(ctx, res);
+        if (!ok) return jsException();
+        return jsInt(i);
+    }
+    return res;
 }
 
 @c fn wtgWasmJsStringBuiltinCall(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -5254,11 +5309,14 @@ fn wtgWasmJsStringBuiltinMagic(name: []const u8): i32 {
     }
     if (magic == 2) {
         // wasm:js-string.equals
-        if (a.tag != JS_TAG_STRING || b.tag != JS_TAG_STRING) {
-            if (jsIsNull(a) && jsIsNull(b)) return jsInt(1);
-            if (jsIsNull(a) || jsIsNull(b)) return jsInt(0);
+        if (!jsIsNull(a) && a.tag != JS_TAG_STRING) {
             return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.equals: arguments must be strings or null");
         }
+        if (!jsIsNull(b) && b.tag != JS_TAG_STRING) {
+            return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.equals: arguments must be strings or null");
+        }
+        if (jsIsNull(a) && jsIsNull(b)) return jsInt(1);
+        if (jsIsNull(a) || jsIsNull(b)) return jsInt(0);
         const sa = wtgToSlice(ctx, alloc, a);
         defer alloc.free(sa);
         const sb = wtgToSlice(ctx, alloc, b);
@@ -5388,7 +5446,157 @@ fn wtgWasmJsStringBuiltinMagic(name: []const u8): i32 {
         let sargs: [2]JSValue = [ jsInt(@as(i32, @intCast(start_u))), jsInt(@as(i32, @intCast(eff_end_u))) ];
         return unsafe { JS_Call(ctx, sub_fn, a, 2, @ptrCast(&sargs[0])) };
     }
+    if (magic == 11) {
+        // wasm:js-string.fromCharCodeArray
+        const arr_ptr = wtgWasmGetGcArrayPtr(ctx, a);
+        if (arr_ptr == null) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.fromCharCodeArray: null or invalid array");
+        const c = wtgGetArg(argc, argv, 2);
+        let start_i: i32 = 0;
+        let count_i: i32 = 0;
+        * = JS_ToInt32(ctx, &start_i, b);
+        * = JS_ToInt32(ctx, &count_i, c);
+        const start_u: u32 = @as(u32, @bitCast(start_i));
+        const count_u: u32 = @as(u32, @bitCast(count_i));
+        const len_u: u32 = unsafe { wasm_array_obj_length(arr_ptr) };
+        if (@as(u64, start_u) + @as(u64, count_u) > @as(u64, len_u)) {
+            return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.fromCharCodeArray: out of bounds");
+        }
+        const glob = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, glob);
+        const str_ctor = unsafe { JS_GetPropertyStr(ctx, glob, "String") };
+        defer JS_FreeValue(ctx, str_ctor);
+        const fcc_fn = unsafe { JS_GetPropertyStr(ctx, str_ctor, "fromCharCode") };
+        defer JS_FreeValue(ctx, fcc_fn);
+        if (count_u == 0) return jsNewString(ctx, "");
+        let args_list = alloc.alloc(JSValue, @as(usize, count_u)) catch return webidlThrowRangeError(ctx, "Out of memory");
+        defer alloc.free(args_list);
+        let k: u32 = 0;
+        while (k < count_u) : (k += 1) {
+            let wv: [4]u64 = @splat(0);
+            unsafe { wasm_array_obj_get_elem(arr_ptr, start_u + k, false, @ptrCast(&wv[0])); }
+            const cu: i32 = @as(i32, @intCast(@as(u32, @truncate(wv[0])) & 0xFFFF));
+            args_list[@as(usize, k)] = jsInt(cu);
+        }
+        return unsafe { JS_Call(ctx, fcc_fn, str_ctor, @as(i32, @intCast(count_u)), @ptrCast(args_list.ptr)) };
+    }
+    if (magic == 12) {
+        // wasm:js-string.intoCharCodeArray
+        if (a.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.intoCharCodeArray: argument is not a string");
+        const arr_ptr = wtgWasmGetGcArrayPtr(ctx, b);
+        if (arr_ptr == null) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.intoCharCodeArray: null or invalid array");
+        const c = wtgGetArg(argc, argv, 2);
+        let start_i: i32 = 0;
+        * = JS_ToInt32(ctx, &start_i, c);
+        const start_u: u32 = @as(u32, @bitCast(start_i));
+        const arr_len_u: u32 = unsafe { wasm_array_obj_length(arr_ptr) };
+        const lv = unsafe { JS_GetPropertyStr(ctx, a, "length") };
+        let str_len_i: i32 = 0;
+        * = JS_ToInt32(ctx, &str_len_i, lv);
+        JS_FreeValue(ctx, lv);
+        const str_len_u: u32 = @as(u32, @intCast(if (str_len_i > 0) str_len_i else 0));
+        if (@as(u64, start_u) + @as(u64, str_len_u) > @as(u64, arr_len_u)) {
+            return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.intoCharCodeArray: out of bounds");
+        }
+        const cca_fn = unsafe { JS_GetPropertyStr(ctx, a, "charCodeAt") };
+        defer JS_FreeValue(ctx, cca_fn);
+        let k: u32 = 0;
+        while (k < str_len_u) : (k += 1) {
+            let idx_arg: [1]JSValue = [ jsInt(@as(i32, @intCast(k))) ];
+            const cv = unsafe { JS_Call(ctx, cca_fn, a, 1, @ptrCast(&idx_arg[0])) };
+            let code_i: i32 = 0;
+            * = JS_ToInt32(ctx, &code_i, cv);
+            JS_FreeValue(ctx, cv);
+            let wv: [4]u64 = @splat(0);
+            wv[0] = @as(u64, @as(u32, @bitCast(code_i)) & 0xFFFF);
+            unsafe { wasm_array_obj_set_elem(arr_ptr, start_u + k, @ptrCast(&wv[0])); }
+        }
+        return jsInt(@as(i32, @intCast(str_len_u)));
+    }
     return jsUndefined();
+}
+
+fn wtgWasmFindForwardedImportIndex(alloc: std.mem.Allocator, bytes: []const u8, fidx: u32, expect_params: u32): i32 {
+    if (bytes.len < 8) return -1;
+    const bin_imports = wasmParseBinaryImports(alloc, bytes);
+    defer if (bin_imports.len > 0) alloc.free(bin_imports);
+    let imp_func_count: u32 = 0;
+    for (bi of bin_imports) {
+        if (bi.kind == 0) imp_func_count += 1;
+    }
+    if (fidx < imp_func_count) return -1;
+    const local_idx = fidx - imp_func_count;
+
+    let pos: usize = 8;
+    let code_payload: []const u8 = [];
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen = wasmReadUleb32(bytes, pos);
+        if (!slen.ok) return -1;
+        pos = slen.next;
+        const sec_end = pos + @as(usize, slen.val);
+        if (sec_end > bytes.len) return -1;
+        if (sid == 10) {
+            code_payload = bytes[pos..sec_end];
+            break;
+        }
+        pos = sec_end;
+    }
+    if (code_payload.len == 0) return -1;
+    const cnt = wasmReadUleb32(code_payload, 0);
+    if (!cnt.ok || local_idx >= cnt.val) return -1;
+    let cp: usize = cnt.next;
+    let ci: u32 = 0;
+    while (ci <= local_idx) : (ci += 1) {
+        const bsz = wasmReadUleb32(code_payload, cp);
+        if (!bsz.ok) return -1;
+        const b_start = bsz.next;
+        const b_end = b_start + @as(usize, bsz.val);
+        if (b_end > code_payload.len) return -1;
+        if (ci == local_idx) {
+            const body = code_payload[b_start..b_end];
+            if (body.len < 3) return -1;
+            const decl_cnt = wasmReadUleb32(body, 0);
+            if (!decl_cnt.ok) return -1;
+            let bp: usize = decl_cnt.next;
+            let di: u32 = 0;
+            while (di < decl_cnt.val) : (di += 1) {
+                const lcnt = wasmReadUleb32(body, bp);
+                if (!lcnt.ok) return -1;
+                bp = lcnt.next;
+                if (bp >= body.len) return -1;
+                const vt = body[bp];
+                bp += 1;
+                if (vt == 0x63 || vt == 0x64) {
+                    let shift_ok: bool = false;
+                    while (bp < body.len) {
+                        const hb = body[bp];
+                        bp += 1;
+                        if ((hb & 0x80) == 0) {
+                            shift_ok = true;
+                            break;
+                        }
+                    }
+                    if (!shift_ok) return -1;
+                }
+            }
+            let got_params: u32 = 0;
+            while (bp < body.len && body[bp] == 0x20) {
+                const lidx = wasmReadUleb32(body, bp + 1);
+                if (!lidx.ok || lidx.val != got_params) return -1;
+                got_params += 1;
+                bp = lidx.next;
+            }
+            if (got_params != expect_params) return -1;
+            if (bp >= body.len || body[bp] != 0x10) return -1;
+            const target = wasmReadUleb32(body, bp + 1);
+            if (!target.ok || target.next >= body.len || body[target.next] != 0x0b || target.next + 1 != body.len) return -1;
+            if (target.val >= imp_func_count) return -1;
+            return @as(i32, @intCast(target.val));
+        }
+        cp = b_end;
+    }
+    return -1;
 }
 
 fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const u8, fidx: u32): i32 {
@@ -5431,11 +5639,35 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
         if (b_end > code_payload.len) return -1;
         if (ci == local_idx) {
             const body = code_payload[b_start..b_end];
-            // Match: 0 local decls, optional local.get 0 [, local.get 1 [, local.get 2]], call <imp_idx>, end
-            if (body.len < 4 || body[0] != 0) return -1;
-            let bp: usize = 1;
-            while (bp + 2 <= body.len && body[bp] == 0x20) {
-                bp += 2;
+            if (body.len < 3) return -1;
+            const decl_cnt = wasmReadUleb32(body, 0);
+            if (!decl_cnt.ok) return -1;
+            let bp: usize = decl_cnt.next;
+            let di: u32 = 0;
+            while (di < decl_cnt.val) : (di += 1) {
+                const lcnt = wasmReadUleb32(body, bp);
+                if (!lcnt.ok) return -1;
+                bp = lcnt.next;
+                if (bp >= body.len) return -1;
+                const vt = body[bp];
+                bp += 1;
+                if (vt == 0x63 || vt == 0x64) {
+                    let shift_ok: bool = false;
+                    while (bp < body.len) {
+                        const hb = body[bp];
+                        bp += 1;
+                        if ((hb & 0x80) == 0) {
+                            shift_ok = true;
+                            break;
+                        }
+                    }
+                    if (!shift_ok) return -1;
+                }
+            }
+            while (bp < body.len && body[bp] == 0x20) {
+                const lidx = wasmReadUleb32(body, bp + 1);
+                if (!lidx.ok) return -1;
+                bp = lidx.next;
             }
             if (bp >= body.len || body[bp] != 0x10) return -1;
             const target = wasmReadUleb32(body, bp + 1);
@@ -6812,6 +7044,8 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 let fn_name_buf: [32]u8 = @splat(0);
                 let fn_name_c: [*:0]const u8 = unsafe { @ptrCast(exp_t.name) };
                 let builtin_magic: i32 = -1;
+                let fwd_imp_fn = jsUndefined();
+                let has_fwd_imp: bool = false;
                 if (mod_data.handle.orig_bytecode.len > 0) {
                     if (fidx := wasmFindExportFuncIndex(mod_data.handle.orig_bytecode, real_exp_name)) {
                         if (mod_data.builtin_js_string) {
@@ -6837,6 +7071,53 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                                 }
                             }
                         }
+                        if (builtin_magic < 0 && wtgIsObj(import_obj)) {
+                            let has_ref_sig: bool = has_unknown_vk;
+                            if (!has_ref_sig) {
+                                let sp: usize = 0;
+                                while (sp < p_buf.len) : (sp += 1) {
+                                    if (p_buf[sp] == 'e' || p_buf[sp] == 'a') { has_ref_sig = true; break; }
+                                }
+                            }
+                            if (!has_ref_sig) {
+                                let sr: usize = 0;
+                                while (sr < r_buf.len) : (sr += 1) {
+                                    if (r_buf[sr] == 'e' || r_buf[sr] == 'a') { has_ref_sig = true; break; }
+                                }
+                            }
+                            if (has_ref_sig) {
+                                const fwd_fi = wtgWasmFindForwardedImportIndex(alloc, mod_data.handle.orig_bytecode, fidx, p_count);
+                                if (fwd_fi >= 0) {
+                                    const bi_list = wasmParseBinaryImports(alloc, mod_data.handle.orig_bytecode);
+                                    defer if (bi_list.len > 0) alloc.free(bi_list);
+                                    let cur_fi: i32 = 0;
+                                    for (bi of bi_list) {
+                                        if (bi.kind != 0) continue;
+                                        if (cur_fi == fwd_fi) {
+                                            const mn_z = wtgDupeZ(alloc, bi.module_name) catch "";
+                                            const fn_z = wtgDupeZ(alloc, bi.name) catch "";
+                                            defer if (mn_z.len > 0) alloc.free(mn_z);
+                                            defer if (fn_z.len > 0) alloc.free(fn_z);
+                                            if (mn_z.len > 0 && fn_z.len > 0) {
+                                                const m_ns = unsafe { JS_GetPropertyStr(ctx, import_obj, @ptrCast(mn_z.ptr)) };
+                                                if (wtgIsObj(m_ns)) {
+                                                    const cand = unsafe { JS_GetPropertyStr(ctx, m_ns, @ptrCast(fn_z.ptr)) };
+                                                    if (JS_IsFunction(ctx, cand)) {
+                                                        fwd_imp_fn = cand;
+                                                        has_fwd_imp = true;
+                                                    } else {
+                                                        JS_FreeValue(ctx, cand);
+                                                    }
+                                                }
+                                                JS_FreeValue(ctx, m_ns);
+                                            }
+                                            break;
+                                        }
+                                        cur_fi += 1;
+                                    }
+                                }
+                            }
+                        }
                         const idx_s = std.fmt.bufPrint(fn_name_buf[0..31], "{d}", .{ fidx }) catch "";
                         if (idx_s.len > 0) {
                             fn_name_buf[idx_s.len] = 0;
@@ -6844,13 +7125,18 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         }
                     }
                 }
+                defer if (has_fwd_imp) JS_FreeValue(ctx, fwd_imp_fn);
                 const pk_js = jsNewString(ctx, p_buf);
                 defer JS_FreeValue(ctx, pk_js);
                 const rk_js = jsNewString(ctx, r_buf);
                 defer JS_FreeValue(ctx, rk_js);
                 let fdata: [4]JSValue = [ inst_obj, name_js, pk_js, rk_js ];
+                let fwd_data: [1]JSValue = [ fwd_imp_fn ];
+                const fwd_magic: i32 = if (r_buf.len == 1 && r_buf[0] == 'i') 1 else 0;
                 const fn_obj = if (builtin_magic >= 0)
                     unsafe { JS_NewCFunctionData2(ctx, wtgWasmJsStringBuiltinCall, fn_name_c, @as(i32, @intCast(p_count)), builtin_magic, 0, @ptrCast(&fdata[0])) }
+                else if (has_fwd_imp)
+                    unsafe { JS_NewCFunctionData2(ctx, wtgWasmForwardedImportCall, fn_name_c, @as(i32, @intCast(p_count)), fwd_magic, 1, @ptrCast(&fwd_data[0])) }
                 else
                     unsafe { JS_NewCFunctionData2(ctx, wtgWasmExportFuncCall, fn_name_c, @as(i32, @intCast(p_count)), 0, 4, @ptrCast(&fdata[0])) };
                 if (wtgIsObj(wasm_fn_proto_val)) {
