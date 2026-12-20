@@ -10451,6 +10451,132 @@ fn paintNodeCore(
                 }
                 return;
             }
+            if (!is_listbox && r.width > 0.0 && r.height > 0.0) {
+                const bdr_l = paint_style.border_left_width;
+                const bdr_r = paint_style.border_right_width;
+                const bdr_t = paint_style.border_top_width;
+                const bdr_b = paint_style.border_bottom_width;
+                const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+                const pad_r = style.padding_right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+                const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
+                const pad_b = style.padding_bottom.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
+                const inner_x = r.x + bdr_l + pad_l;
+                const inner_y = r.y + bdr_t + pad_t;
+                const inner_w = @max(0.0, r.width - bdr_l - bdr_r - pad_l - pad_r);
+                const inner_h = @max(0.0, r.height - bdr_t - bdr_b - pad_t - pad_b);
+                if (inner_w > 0.0 && inner_h > 0.0) {
+                    let first_opt_label: []const u8 = "";
+                    let sel_opt_label: []const u8 = "";
+                    let have_sel_opt = false;
+                    let child_id = node.first_child;
+                    while (child_id != NULL_NODE && @as(usize, child_id) < doc.nodes.items.len) {
+                        const ch = &doc.nodes.items[@as(usize, child_id)];
+                        if (ch.node_type == NodeType.Element) {
+                            if (std.ascii.eqlIgnoreCase(ch.tag_name, "option")) {
+                                let opt_label: []const u8 = "";
+                                if (lbl := ch.getAttribute("label")) {
+                                    opt_label = lbl;
+                                } else {
+                                    let tc = ch.first_child;
+                                    while (tc != NULL_NODE && @as(usize, tc) < doc.nodes.items.len) {
+                                        const tn = &doc.nodes.items[@as(usize, tc)];
+                                        if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
+                                            opt_label = std.mem.trim(u8, tn.text_content, " \t\r\n");
+                                            break;
+                                        }
+                                        tc = tn.next_sibling;
+                                    }
+                                }
+                                if (first_opt_label.len == 0) {
+                                    first_opt_label = opt_label;
+                                }
+                                if (ch.hasAttribute("selected")) {
+                                    sel_opt_label = opt_label;
+                                    have_sel_opt = true;
+                                }
+                            } else if (std.ascii.eqlIgnoreCase(ch.tag_name, "optgroup")) {
+                                let gch_id = ch.first_child;
+                                while (gch_id != NULL_NODE && @as(usize, gch_id) < doc.nodes.items.len) {
+                                    const gch = &doc.nodes.items[@as(usize, gch_id)];
+                                    if (gch.node_type == NodeType.Element && std.ascii.eqlIgnoreCase(gch.tag_name, "option")) {
+                                        let opt_label: []const u8 = "";
+                                        if (lbl := gch.getAttribute("label")) {
+                                            opt_label = lbl;
+                                        } else {
+                                            let tc = gch.first_child;
+                                            while (tc != NULL_NODE && @as(usize, tc) < doc.nodes.items.len) {
+                                                const tn = &doc.nodes.items[@as(usize, tc)];
+                                                if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
+                                                    opt_label = std.mem.trim(u8, tn.text_content, " \t\r\n");
+                                                    break;
+                                                }
+                                                tc = tn.next_sibling;
+                                            }
+                                        }
+                                        if (first_opt_label.len == 0) {
+                                            first_opt_label = opt_label;
+                                        }
+                                        if (gch.hasAttribute("selected")) {
+                                            sel_opt_label = opt_label;
+                                            have_sel_opt = true;
+                                        }
+                                    }
+                                    gch_id = gch.next_sibling;
+                                }
+                            }
+                        }
+                        child_id = ch.next_sibling;
+                    }
+                    const draw_label = if (have_sel_opt) sel_opt_label else first_opt_label;
+                    if (draw_label.len > 0 && paint_style.text_color.a > 0) {
+                        const inner_clip_rect = ClipRect.fromRect(Rect{
+                            x: inner_x,
+                            y: inner_y,
+                            width: inner_w,
+                            height: inner_h,
+                            visible: true,
+                        });
+                        let select_clip: ClipRect? = inner_clip_rect;
+                        if (ac := active_clip) {
+                            select_clip = ac.intersect(inner_clip_rect);
+                        }
+                        const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+                        if (fsz >= 14.0) {
+                            const scaled_h = fsz * 0.75;
+                            const draw_y = inner_y + @max(0.0, (inner_h - scaled_h) * 0.5);
+                            canvas.drawScaledTextClipped(inner_x, draw_y, draw_label, scaled_h, paint_style.text_color, select_clip);
+                        } else {
+                            canvas.drawTextClipped(inner_x + 1.0, inner_y + 2.0, draw_label, paint_style.text_color, select_clip);
+                        }
+                    }
+                }
+                return;
+            }
+        }
+
+        if (std.ascii.eqlIgnoreCase(tag, "details") && paint_style.text_color.a > 0) {
+            let has_elem_child = false;
+            let dcid = node.first_child;
+            while (dcid != NULL_NODE && @as(usize, dcid) < doc.nodes.items.len) {
+                if (doc.nodes.items[@as(usize, dcid)].node_type == NodeType.Element) {
+                    has_elem_child = true;
+                    break;
+                }
+                dcid = doc.nodes.items[@as(usize, dcid)].next_sibling;
+            }
+            if (!has_elem_child) {
+                const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
+                const label: []const u8 = "Details";
+                if (fsz >= 14.0) {
+                    const scaled_h = fsz * 0.75;
+                    const lh = if (style.has_line_height && style.line_height_px > 0.0) style.line_height_px else (fsz * 1.2);
+                    const draw_y = r.y + @max(0.0, (lh - scaled_h) * 0.5);
+                    canvas.drawScaledTextClipped(r.x, draw_y, label, scaled_h, paint_style.text_color, active_clip);
+                } else {
+                    canvas.drawTextClipped(r.x + 1.0, r.y + 2.0, label, paint_style.text_color, active_clip);
+                }
+                return;
+            }
         }
 
         let is_placeholder = false;
