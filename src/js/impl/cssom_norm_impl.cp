@@ -6838,7 +6838,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "color-interpolation-filters")) {
         return toLowerAlloc(nctx.alloc, s);
     }
-    if (std.mem.eql(u8, key, "outline-color")) {
+    if (std.mem.eql(u8, key, "outline-color") || std.mem.eql(u8, key, "text-decoration-color")) {
         return normOutlineColorProp(nctx, decodeCssEscapes(nctx.alloc, stripComments(nctx.alloc, s)));
     }
     if (std.mem.eql(u8, key, "color") || std.mem.eql(u8, key, "background-color") || std.mem.eql(u8, key, "accent-color") ||

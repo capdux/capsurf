@@ -1845,3 +1845,9 @@
   - `src/js/impl/cssom_norm_impl.cp`: add `normOutlineColorProp` for `outline-color` hex->`rgb()` normalization (`L5015-5021`, `L6841-6843`) -> `colors-007.html` `990/1192 -> 1091/1192 (+101)`.
   - `src/js/impl/window_css_used_p2_impl.cp`: add HTML §15.3.10 UA `unicode-bidi` defaults (`L3045-3137`) -> `unicode-bidi-ua-rules.html` `0/130 -> 118/130 (+118)`.
   - `src/cdp/dom.cp`, `src/js/impl/animations_impl.cp`: fix full-rebuild `E0209` (`L77`) and `[]u8` vs `[]const u8` initializers (`L940-950, 1963-1964`).
+- **Phase 2097 (WPT 5 brand-new `100.0%` directory closures #34–#38, `11,352/11,801 = 96.20%`!)**:
+  - `src/js/impl/cssom_norm_impl.cp`: normalize `text-decoration-color` hex->`rgb()` alongside `outline-color` (`L6841`) -> **`css/CSS2/syntax/colors-007.html` `1192/1192 PASS`** (**dir #34 `100.0%`**!).
+  - `src/css/cascade.cp`: enlarge `font_family_buf` from `[64]u8` to `[256]u8` (`L5646`) -> **`css/css-fonts/matching/font-unicode-PUA.html` `3/3 PASS`** (**dir #35 `100.0%`**!).
+  - `src/js/impl/window_css_used_p2_impl.cp`: factor `p2EnsureUaUnicodeBidi` and run it on `nobox` (`display: none` / `contents`) elements too -> **`html/rendering/bidi-rendering/unicode-bidi-ua-rules.html` `130/130 PASS`** (**dir #36 `100.0%`**!).
+  - `src/js/impl/html_forms_extra_impl.cp`: add `HTMLButtonElement.prototype.command` getter/setter with ASCII case-folding & `--*` custom preservation -> **`command-reflection.html` `16/16 PASS`** (**dir #37 `100.0%`**!).
+  - `src/js/impl/blob_file_impl.cp`, `src/js/impl/formdata_filereader_impl.cp`, `src/eval/wpt_native_runner.cp`: add `Blob.prototype.textStream`, `File.__proto__ = Blob`, `FileReader.__proto__ = EventTarget`, sync `TypeError` on `FileReader.readAs*` with 0/non-Blob args, and named `URL.revokeObjectURL` -> **`FileAPI/idlharness.any.html` `111/111 PASS`** (**dir #38 `100.0%`**!).

@@ -1723,9 +1723,11 @@ fn frStartRead(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSV
         return webidlThrowDOMException(ctx, "Failed to execute read on 'FileReader': The object is already busy reading Blobs.", "InvalidStateError");
     }
 
-    data.gen += 1;
-    const gen_val = jsFloat(@as(f64, @floatFromInt(data.gen)));
-    const blob = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute read on 'FileReader': 1 argument required, but only 0 present.");
+    }
+
+    const blob = unsafe { argv[0] };
     const encoding_arg = if (argc >= 2) unsafe { argv[1] } else jsUndefined();
 
     let is_valid_blob = false;
@@ -1739,44 +1741,12 @@ fn frStartRead(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSV
 
     if (!is_valid_blob) {
         JS_FreeValue(ctx, ab_fn);
-        const global = JS_GetGlobalObject(ctx);
-        defer JS_FreeValue(ctx, global);
-        let err_obj = jsUndefined();
-        const dom_ex = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
-        if (JS_IsFunction(ctx, dom_ex)) {
-            const emsg = ffNewJsStr(ctx, "Argument is not a Blob");
-            const ename = ffNewJsStr(ctx, "TypeError");
-            let eargs: [2]JSValue = [emsg, ename];
-            err_obj = unsafe { JS_CallConstructor(ctx, dom_ex, 2, @ptrCast(&eargs)) };
-            JS_FreeValue(ctx, emsg);
-            JS_FreeValue(ctx, ename);
-            if (jsIsException(err_obj)) {
-                ffClearPendingException(ctx);
-                err_obj = jsUndefined();
-            }
-        }
-        JS_FreeValue(ctx, dom_ex);
-        if (jsIsUndefined(err_obj)) {
-            const te_ctor = unsafe { JS_GetPropertyStr(ctx, global, "TypeError") };
-            if (JS_IsFunction(ctx, te_ctor)) {
-                const tmsg = ffNewJsStr(ctx, "FileReader: argument is not a Blob");
-                let targs: [1]JSValue = [tmsg];
-                err_obj = unsafe { JS_CallConstructor(ctx, te_ctor, 1, @ptrCast(&targs)) };
-                JS_FreeValue(ctx, tmsg);
-            }
-            JS_FreeValue(ctx, te_ctor);
-        }
-        JS_FreeValue(ctx, data.fr_error);
-        data.fr_error = err_obj;
-        data.ready_state = 2;
-
-        let fdata: [2]JSValue = [this_val, gen_val];
-        const err_cb = unsafe { JS_NewCFunctionData2(ctx, qjs_fr_error_microtask_cb, "errCb", 0, 0, 2, @ptrCast(&fdata)) };
-        frScheduleMicrotask(ctx, err_cb);
-        JS_FreeValue(ctx, err_cb);
-        return jsUndefined();
+        return webidlThrowTypeError(ctx, "Failed to execute read on 'FileReader': parameter 1 is not of type 'Blob'.");
     }
     defer JS_FreeValue(ctx, ab_fn);
+
+    data.gen += 1;
+    const gen_val = jsFloat(@as(f64, @floatFromInt(data.gen)));
 
     data.ready_state = 1;
     JS_FreeValue(ctx, data.result);
@@ -2029,6 +1999,9 @@ pub fn registerFormDataFileReaderClasses(ctx: *JSContext, rt: *JSRuntime, global
     JS_SetClassProto(ctx, g_filereader_class_id, JS_DupValue(ctx, fr_proto));
 
     const fr_ctor = unsafe { JS_NewCFunction2(ctx, qjs_filereader_ctor, "FileReader", 0, JS_CFUNC_constructor, 0) };
+    if (!jsIsUndefined(et_ctor) && !jsIsException(et_ctor)) {
+        * = JS_SetPrototype(ctx, fr_ctor, et_ctor);
+    }
     * = JS_SetConstructor(ctx, fr_ctor, fr_proto);
     webidlDefineConstant(ctx, fr_ctor, fr_proto, "EMPTY", 0);
     webidlDefineConstant(ctx, fr_ctor, fr_proto, "LOADING", 1);

@@ -892,6 +892,32 @@ fn bfParseBlobOptions(ctx: *JSContext, opts: JSValue, out_native: *bool, out_typ
     return stream;
 }
 
+@c fn qjs_blob_text_stream(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const stream = qjs_blob_stream(ctx, this_val, argc, argv);
+    if (jsIsException(stream)) return stream;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const tds_ctor = unsafe { JS_GetPropertyStr(ctx, global, "TextDecoderStream") };
+    defer JS_FreeValue(ctx, tds_ctor);
+    if (!JS_IsFunction(ctx, tds_ctor)) {
+        JS_FreeValue(ctx, stream);
+        return webidlThrowTypeError(ctx, "TextDecoderStream is not defined");
+    }
+    let empty_args: [0]JSValue = [];
+    const tds = JS_CallConstructor(ctx, tds_ctor, 0, unsafe { @ptrCast(&empty_args) });
+    if (jsIsException(tds)) {
+        JS_FreeValue(ctx, stream);
+        return tds;
+    }
+    defer JS_FreeValue(ctx, tds);
+    const pipe_fn = unsafe { JS_GetPropertyStr(ctx, stream, "pipeThrough") };
+    defer JS_FreeValue(ctx, pipe_fn);
+    let pipe_args: [1]JSValue = [tds];
+    const out = JS_Call(ctx, pipe_fn, stream, 1, unsafe { @ptrCast(&pipe_args[0]) });
+    JS_FreeValue(ctx, stream);
+    return out;
+}
+
 // ============================================================================
 // File Implementation
 // ============================================================================
@@ -1301,6 +1327,7 @@ pub fn registerBlobFileClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlDefineMethod(ctx, blob_proto, "arrayBuffer", qjs_blob_array_buffer, 0);
     webidlDefineMethod(ctx, blob_proto, "bytes", qjs_blob_bytes, 0);
     webidlDefineMethod(ctx, blob_proto, "stream", qjs_blob_stream, 0);
+    webidlDefineMethod(ctx, blob_proto, "textStream", qjs_blob_text_stream, 0);
     webidlDefineToStringTag(ctx, blob_proto, "Blob");
     JS_SetClassProto(ctx, g_blob_class_id, JS_DupValue(ctx, blob_proto));
 
@@ -1329,6 +1356,7 @@ pub fn registerBlobFileClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     JS_SetClassProto(ctx, g_file_class_id, JS_DupValue(ctx, file_proto));
 
     const file_ctor = unsafe { JS_NewCFunction2(ctx, qjs_file_ctor, "File", 2, JS_CFUNC_constructor, 0) };
+    * = JS_SetPrototype(ctx, file_ctor, blob_ctor);
     * = JS_SetConstructor(ctx, file_ctor, file_proto);
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "File", file_ctor, JS_PROP_C_W_E); }
 

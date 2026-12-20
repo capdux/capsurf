@@ -2858,6 +2858,44 @@ fn feButtonCodeToStr(code: u8): []const u8 {
     return jsUndefined();
 }
 
+@c fn qjs_btn_get_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const av = feGetAttr(ctx, this_val, "command");
+    if (jsIsNull(av) || jsIsUndefined(av)) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
+    const raw_opt = feJsValToAlloc(ctx, av);
+    if (raw_opt == null) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
+    const raw = raw_opt.?;
+    defer feFreeAlloc(raw);
+    if (raw.len == 0) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
+    if (raw.len >= 2 && raw[0] == '-' && raw[1] == '-') {
+        return av;
+    }
+    JS_FreeValue(ctx, av);
+    if (raw.len > 32) return jsNewString(ctx, "");
+    let lower: [32]u8 = [0; 32];
+    let i: usize = 0;
+    while (i < raw.len) : (i += 1) {
+        const ch = raw[i];
+        lower[i] = if (ch >= 'A' && ch <= 'Z') ch + 32 else ch;
+    }
+    const s = lower[0..raw.len];
+    if (std.mem.eql(u8, s, "show-modal") ||
+        std.mem.eql(u8, s, "close") ||
+        std.mem.eql(u8, s, "request-close") ||
+        std.mem.eql(u8, s, "show-popover") ||
+        std.mem.eql(u8, s, "hide-popover") ||
+        std.mem.eql(u8, s, "toggle-popover"))
+    {
+        return jsNewString(ctx, s);
+    }
+    return jsNewString(ctx, "");
+}
+
+@c fn qjs_btn_set_command(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    feSetAttr(ctx, this_val, "command", if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, ""));
+    return jsUndefined();
+}
+
 @c fn qjs_btn_get_value(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const av = feGetAttr(ctx, this_val, "value");
@@ -3271,6 +3309,7 @@ fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
 
     webidlDefineGetterSetter(ctx, proto, "type", qjs_btn_get_type, qjs_btn_set_type);
     webidlDefineGetterSetter(ctx, proto, "name", qjs_btn_get_name, qjs_btn_set_name);
+    webidlDefineGetterSetter(ctx, proto, "command", qjs_btn_get_command, qjs_btn_set_command);
     webidlDefineGetterSetter(ctx, proto, "value", qjs_btn_get_value, qjs_btn_set_value);
     webidlDefineGetterSetter(ctx, proto, "disabled", qjs_btn_get_disabled, qjs_btn_set_disabled);
     webidlDefineGetterSetter(ctx, proto, "form", qjs_btn_get_form, null);

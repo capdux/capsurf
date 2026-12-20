@@ -5643,7 +5643,7 @@ pub struct ComputedStyle {
     box_orient: BoxOrient = BoxOrient.Horizontal;
     webkit_line_clamp: u32 = 0;
     is_line_clamped: bool = false;
-    font_family_buf: [64]u8 = [0; 64],
+    font_family_buf: [256]u8 = [0; 256],
     font_family_len: usize = 0,
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
     before_content_buf: [64]u8 = [0; 64],
@@ -20808,6 +20808,7 @@ pub struct Cascade {
         stack: *CssCounterStack,
         pass_scope: usize,
         depth: usize,
+        tree_depth: u32,
     ) {
         if (depth > 8 || slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return;
         const slot_node = &doc.nodes.items[@as(usize, slot_id)];
@@ -20829,9 +20830,9 @@ pub struct Cascade {
                     }
                     if (matches) {
                         if (lnode.node_type == NodeType.Element && lnode.hasTag("slot")) {
-                            Cascade.resolveSlotCountersRecursive(doc, styles, lc, stack, pass_scope, depth + 1);
+                            Cascade.resolveSlotCountersRecursive(doc, styles, lc, stack, pass_scope, depth + 1, tree_depth);
                         } else {
-                            Cascade.resolveCountersRecursive(doc, styles, lc, stack, pass_scope);
+                            Cascade.resolveCountersRecursive(doc, styles, lc, stack, pass_scope, tree_depth);
                         }
                         matched += 1;
                     }
@@ -20842,7 +20843,7 @@ pub struct Cascade {
         if (matched == 0) {
             let fc = slot_node.first_child;
             while (fc != NULL_NODE && @as(usize, fc) < doc.nodes.items.len) {
-                Cascade.resolveCountersRecursive(doc, styles, fc, stack, pass_scope);
+                Cascade.resolveCountersRecursive(doc, styles, fc, stack, pass_scope, tree_depth);
                 fc = doc.nodes.items[@as(usize, fc)].next_sibling;
             }
         }
@@ -20860,12 +20861,25 @@ pub struct Cascade {
         return false;
     }
 
+    static fn stackHasAncestorCounter(stack: *const CssCounterStack, cname: []const u8, limit: usize, cur_depth: u32): bool {
+        const trimmed = std.mem.trim(u8, cname, " \t\r\n");
+        if (trimmed.len == 0) return false;
+        const bound = @min(limit, stack.count);
+        let i: usize = 0;
+        while (i < bound) : (i += 1) {
+            const e = &stack.entries[i];
+            if (std.mem.eql(u8, e.name[0..e.name_len], trimmed) && e.depth < cur_depth) return true;
+        }
+        return false;
+    }
+
     static fn resolveCountersRecursive(
         doc: *const Document,
         styles: []ComputedStyle,
         node_id: NodeId,
         stack: *CssCounterStack,
         scope_base: usize,
+        tree_depth: u32,
     ) {
         if (node_id == NULL_NODE || @as(usize, node_id) >= doc.nodes.items.len || @as(usize, node_id) >= styles.len) return;
         const node = &doc.nodes.items[@as(usize, node_id)];
@@ -20899,10 +20913,10 @@ pub struct Cascade {
                             const include_sibs = !is_lc || !Cascade.stackHasCounterBefore(stack, cname, scope_base);
                             rval = Cascade.computeReversedStart(doc, styles, node_id, cname, include_sibs);
                         }
-                        if ((is_lc || !op.reversed) && Cascade.stackHasCounterBefore(stack, cname, scope_base)) {
+                        if ((is_lc || !op.reversed) && Cascade.stackHasAncestorCounter(stack, cname, scope_base, tree_depth)) {
                             has_shadowing_reset = true;
                         }
-                        stack.pushResetScoped(cname, rval, op.reversed, scope_base);
+                        stack.pushResetScopedDepth(cname, rval, op.reversed, scope_base, tree_depth);
                     }
                 }
                 if (!reset_list_item && (!st.has_counter_reset || has_reversed_reset)) {
@@ -20926,15 +20940,15 @@ pub struct Cascade {
                             }
                             ps = psn.prev_sibling;
                         }
-                        if ((is_rev || !has_prev_elem_sib) && Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                        if ((is_rev || !has_prev_elem_sib) && Cascade.stackHasAncestorCounter(stack, "list-item", scope_base, tree_depth)) {
                             has_shadowing_reset = true;
                         }
-                        stack.pushResetScoped("list-item", init_val, is_rev, scope_base);
+                        stack.pushResetScopedDepth("list-item", init_val, is_rev, scope_base, tree_depth);
                     } else if (node.hasTag("ul") || node.hasTag("menu")) {
-                        if (Cascade.stackHasCounterBefore(stack, "list-item", scope_base)) {
+                        if (Cascade.stackHasAncestorCounter(stack, "list-item", scope_base, tree_depth)) {
                             has_shadowing_reset = true;
                         }
-                        stack.pushResetScoped("list-item", 0, false, scope_base);
+                        stack.pushResetScopedDepth("list-item", 0, false, scope_base, tree_depth);
                     }
                 }
 
@@ -20946,14 +20960,14 @@ pub struct Cascade {
                         const op = &st.counter_incs[ii];
                         const cname = op.name[0..op.name_len];
                         if (std.mem.eql(u8, cname, "list-item")) inc_list_item = true;
-                        stack.increment(cname, op.val);
+                        stack.incrementDepth(cname, op.val, tree_depth);
                     }
                     if (st.counter_inc_count == 0) inc_list_item = true; // counter-increment: none
                 }
                 const is_li_elem = st.display.isListItem() || (node.hasTag("li") && st.weights[PROP_DISPLAY] == 0);
                 if (!inc_list_item && is_li_elem) {
                     const delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
-                    stack.increment("list-item", delta);
+                    stack.incrementDepth("list-item", delta, tree_depth);
                 }
 
                 // 3. counter-set (explicit or <li value="N">)
@@ -20964,13 +20978,13 @@ pub struct Cascade {
                         const op = &st.counter_sets[si];
                         const cname = op.name[0..op.name_len];
                         if (std.mem.eql(u8, cname, "list-item")) set_list_item = true;
-                        stack.setCounter(cname, op.val);
+                        stack.setCounterDepth(cname, op.val, tree_depth);
                     }
                 }
                 if (!set_list_item && node.hasTag("li")) {
                     if (v_attr := node.getAttribute("value")) {
                         if (v_parsed := std.fmt.parseInt(i32, std.mem.trim(u8, v_attr, " \t\r\n"), 10) catch null) {
-                            stack.setCounter("list-item", v_parsed);
+                            stack.setCounterDepth("list-item", v_parsed, tree_depth);
                         }
                     }
                 }
@@ -21083,24 +21097,25 @@ pub struct Cascade {
         if (is_contain_style) {
             let sub_stack = CssCounterStack{};
             if (has_shadow) {
-                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, &sub_stack, 0);
+                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, &sub_stack, 0, 0);
             } else if (is_slot) {
-                Cascade.resolveSlotCountersRecursive(doc, styles, node_id, &sub_stack, 0, 0);
+                Cascade.resolveSlotCountersRecursive(doc, styles, node_id, &sub_stack, 0, 0, 0);
             } else {
                 while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
-                    Cascade.resolveCountersRecursive(doc, styles, ch, &sub_stack, 0);
+                    Cascade.resolveCountersRecursive(doc, styles, ch, &sub_stack, 0, 0);
                     ch = doc.nodes.items[@as(usize, ch)].next_sibling;
                 }
             }
         } else {
             const pass_scope = if (is_contents) scope_base else child_scope_base;
+            const child_depth: u32 = if (is_contents) tree_depth else tree_depth + 1;
             if (has_shadow) {
-                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, stack, pass_scope);
+                Cascade.resolveCountersRecursive(doc, styles, node.shadow_root, stack, pass_scope, child_depth);
             } else if (is_slot) {
-                Cascade.resolveSlotCountersRecursive(doc, styles, node_id, stack, pass_scope, 0);
+                Cascade.resolveSlotCountersRecursive(doc, styles, node_id, stack, pass_scope, 0, child_depth);
             } else {
                 while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
-                    Cascade.resolveCountersRecursive(doc, styles, ch, stack, pass_scope);
+                    Cascade.resolveCountersRecursive(doc, styles, ch, stack, pass_scope, child_depth);
                     ch = doc.nodes.items[@as(usize, ch)].next_sibling;
                 }
             }
@@ -21170,7 +21185,7 @@ pub struct Cascade {
                     while (read_idx < limit_base && read_idx < stack.count) : (read_idx += 1) {
                         const ent = stack.entries[read_idx];
                         const ent_name = ent.name[0..ent.name_len];
-                        if ((!is_lc_exit && ent.reversed) || !Cascade.stackHasCounterBefore(stack, ent_name, scope_base)) {
+                        if ((!is_lc_exit && ent.reversed) || !Cascade.stackHasAncestorCounter(stack, ent_name, scope_base, tree_depth)) {
                             if (write_idx != read_idx) {
                                 stack.entries[write_idx] = ent;
                             }
@@ -21188,7 +21203,7 @@ pub struct Cascade {
     static fn resolveCountersAndPseudo(doc: *const Document, styles: []ComputedStyle) {
         let stack = CssCounterStack{};
         const root_id = if (doc.root_element != NULL_NODE) doc.root_element else 1;
-        Cascade.resolveCountersRecursive(doc, styles, root_id, &stack, 0);
+        Cascade.resolveCountersRecursive(doc, styles, root_id, &stack, 0, 0);
     }
 
     static fn evalContainerCalcExpr(expr_raw: []const u8, container_style: *const ComputedStyle, container_font_px: f32, root_font_px: f32, root_lh_px: f32): f32? {

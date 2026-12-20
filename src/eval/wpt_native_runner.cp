@@ -1515,7 +1515,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      return fdoc;\n" ++
     "    }\n" ++
     "    var _wptPuaMap = {\n" ++
-    "      '\\uE003': 'Backspace', '\\uE004': 'Tab', '\\uE007': 'Enter', '\\uE008': 'Shift',\n" ++
+    "      '\\uE003': 'Backspace', '\\uE004': 'Tab', '\\uE006': 'Enter', '\\uE007': 'Enter', '\\uE008': 'Shift',\n" ++
     "      '\\uE009': 'Control', '\\uE00A': 'Alt', '\\uE00C': 'Escape', '\\uE00D': ' ',\n" ++
     "      '\\uE010': 'End', '\\uE011': 'Home',\n" ++
     "      '\\uE012': 'ArrowLeft', '\\uE013': 'ArrowUp', '\\uE014': 'ArrowRight', '\\uE015': 'ArrowDown',\n" ++
@@ -1774,12 +1774,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              }\n" ++
     "            }\n" ++
     "          }\n" ++
-    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "          if (element && (element.tagName === 'BUTTON' || (element.tagName === 'INPUT' && (element.type || '').toLowerCase() === 'button')) && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
     "            element._capsurfBtnKeyPending = !kd.defaultPrevented;\n" ++
     "          }\n" ++
     "          var ku = new KE('keyup', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
     "          disp(element, ku);\n" ++
-    "          if (element && element.tagName === 'BUTTON' && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
+    "          if (element && (element.tagName === 'BUTTON' || (element.tagName === 'INPUT' && (element.type || '').toLowerCase() === 'button')) && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
     "            var shouldClick = element._capsurfBtnKeyPending && !ku.defaultPrevented && !element.disabled;\n" ++
     "            element._capsurfBtnKeyPending = false;\n" ++
     "            if (shouldClick && typeof element.click === 'function') element.click();\n" ++
@@ -11436,7 +11436,7 @@ pub struct WptNativeRunner {
                 "if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function' && !URL.__capsurf_revoke_wrapped) {\n" ++
                 "  URL.__capsurf_revoke_wrapped = true;\n" ++
                 "  var _origRevokeObjectURL = URL.revokeObjectURL.bind(URL);\n" ++
-                "  URL.revokeObjectURL = function(u) {\n" ++
+                "  URL.revokeObjectURL = function revokeObjectURL(u) {\n" ++
                 "    var urlStr = String(u);\n" ++
                 "    Promise.resolve().then(function() { _origRevokeObjectURL(urlStr); });\n" ++
                 "  };\n" ++

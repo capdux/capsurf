@@ -2970,78 +2970,7 @@ fn p2EvalFilterAngleDeg(p: P2Ctx, raw_arg: []const u8): []const u8 {
     return raw_arg;
 }
 
-fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
-    const ro_raw = p2Trim(p2MapGet(p, p.cmap, "reading-order"));
-    if (ro_raw.len > 0 && p2IsCalcMinMaxClamp(ro_raw)) {
-        if (rv := p2EvalCssLengthExpr(p, ro_raw, 0.0, p.font_size)) {
-            p2MapSet(p, p.cmap, "reading-order", p2FmtInt(p.alloc, @intFromFloat(@round(rv))));
-        }
-    }
-
-    const ord_raw = p2Trim(p2MapGet(p, p.cmap, "order"));
-    if (ord_raw.len > 0 && p2IsCalcMinMaxClamp(ord_raw)) {
-        if (ov := p2EvalCssLengthExpr(p, ord_raw, 0.0, p.font_size)) {
-            p2MapSet(p, p.cmap, "order", p2FmtInt(p.alloc, @intFromFloat(@floor(ov + 0.5))));
-        }
-    }
-
-    const ac_raw = p2Trim(p2MapGet(p, p.cmap, "accent-color"));
-    if (ac_raw.len > 0) {
-        const acl = p2ToLowerAlloc(p.alloc, ac_raw);
-        if (std.mem.eql(u8, acl, "initial") || std.mem.eql(u8, acl, "revert") || std.mem.eql(u8, acl, "revert-layer")) {
-            p2MapSet(p, p.cmap, "accent-color", "auto");
-        } else if (!std.mem.eql(u8, acl, "auto")) {
-            p2MapSet(p, p.cmap, "accent-color", if (std.mem.eql(u8, acl, "currentcolor")) p.el_color else p2NormCol(p, ac_raw));
-        }
-    }
-
-    const sb_col_raw = p2Trim(p2MapGet(p, p.cmap, "scrollbar-color"));
-    if (sb_col_raw.len > 0) {
-        const sb_l = p2ToLowerAlloc(p.alloc, sb_col_raw);
-        if (std.mem.eql(u8, sb_l, "auto") || std.mem.eql(u8, sb_l, "initial") || std.mem.eql(u8, sb_l, "revert") || std.mem.eql(u8, sb_l, "revert-layer")) {
-            p2MapSet(p, p.cmap, "scrollbar-color", "auto");
-        } else {
-            const sb_toks = p2SplitTopLevelWs(p.alloc, sb_col_raw);
-            if (sb_toks.len == 2) {
-                const c0 = if (p2EqlIC(sb_toks[0], "currentcolor")) p.el_color else p2NormCol(p, sb_toks[0]);
-                const c1 = if (p2EqlIC(sb_toks[1], "currentcolor")) p.el_color else p2NormCol(p, sb_toks[1]);
-                p2MapSet(p, p.cmap, "scrollbar-color", p2Concat3(p.alloc, c0, " ", c1));
-            }
-        }
-    }
-
-    const sm_raw = p2Trim(p2MapGet(p, p.cmap, "shape-margin"));
-    if (sm_raw.len > 0) {
-        const ev = p2EvalLinLenPctTok(p, sm_raw);
-        if (p2IsNegPx(ev)) p2MapSet(p, p.cmap, "shape-margin", "0px")
-        else if (p2IsNegPct(ev)) p2MapSet(p, p.cmap, "shape-margin", "0%")
-        else p2MapSet(p, p.cmap, "shape-margin", ev);
-    }
-
-    const svg_props: [7][]const u8 = [ "cx", "cy", "x", "y", "r", "rx", "ry" ];
-    for (sp of svg_props) {
-        const sv_raw = p2Trim(p2MapGet(p, p.cmap, sp));
-        if (sv_raw.len > 0 && !p2EqlIC(sv_raw, "auto")) {
-            const ev = p2EvalLinLenPctTok(p, sv_raw);
-            const is_r = std.mem.eql(u8, sp, "r") || std.mem.eql(u8, sp, "rx") || std.mem.eql(u8, sp, "ry");
-            if (is_r && (p2IsNegPx(ev) || p2IsNegPct(ev))) {
-                p2MapSet(p, p.cmap, sp, if (p2EndsWith(ev, "%")) "0%" else "0px");
-            } else {
-                p2MapSet(p, p.cmap, sp, ev);
-            }
-        }
-    }
-
-    if (!p2MapHas(p, p.cmap, "direction")) {
-        let args: [1]JSValue = [p.element];
-        const res = p2CallGlobalHelper(p.ctx, p.global_obj, "__capsurf_getComputedDirection", "__capsurf_getComputedDirection", 1, unsafe { @ptrCast(&args[0]) });
-        defer JS_FreeValue(p.ctx, res);
-        const cd = p2JsToStr(p.ctx, p.alloc, res);
-        if (std.mem.eql(u8, cd, "ltr") || std.mem.eql(u8, cd, "rtl")) {
-            p2MapSet(p, p.cmap, "direction", cd);
-        }
-    }
-
+fn p2EnsureUaUnicodeBidi(p: P2Ctx) {
     if (!p2MapHas(p, p.cmap, "unicode-bidi") && p2IsValidObj(p.element)) {
         const tag_val = p2GetPropStr(p.ctx, p.element, "localName");
         defer JS_FreeValue(p.ctx, tag_val);
@@ -3134,6 +3063,81 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
         }
         p2MapSet(p, p.cmap, "unicode-bidi", ua_bidi);
     }
+}
+
+fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
+    const ro_raw = p2Trim(p2MapGet(p, p.cmap, "reading-order"));
+    if (ro_raw.len > 0 && p2IsCalcMinMaxClamp(ro_raw)) {
+        if (rv := p2EvalCssLengthExpr(p, ro_raw, 0.0, p.font_size)) {
+            p2MapSet(p, p.cmap, "reading-order", p2FmtInt(p.alloc, @intFromFloat(@round(rv))));
+        }
+    }
+
+    const ord_raw = p2Trim(p2MapGet(p, p.cmap, "order"));
+    if (ord_raw.len > 0 && p2IsCalcMinMaxClamp(ord_raw)) {
+        if (ov := p2EvalCssLengthExpr(p, ord_raw, 0.0, p.font_size)) {
+            p2MapSet(p, p.cmap, "order", p2FmtInt(p.alloc, @intFromFloat(@floor(ov + 0.5))));
+        }
+    }
+
+    const ac_raw = p2Trim(p2MapGet(p, p.cmap, "accent-color"));
+    if (ac_raw.len > 0) {
+        const acl = p2ToLowerAlloc(p.alloc, ac_raw);
+        if (std.mem.eql(u8, acl, "initial") || std.mem.eql(u8, acl, "revert") || std.mem.eql(u8, acl, "revert-layer")) {
+            p2MapSet(p, p.cmap, "accent-color", "auto");
+        } else if (!std.mem.eql(u8, acl, "auto")) {
+            p2MapSet(p, p.cmap, "accent-color", if (std.mem.eql(u8, acl, "currentcolor")) p.el_color else p2NormCol(p, ac_raw));
+        }
+    }
+
+    const sb_col_raw = p2Trim(p2MapGet(p, p.cmap, "scrollbar-color"));
+    if (sb_col_raw.len > 0) {
+        const sb_l = p2ToLowerAlloc(p.alloc, sb_col_raw);
+        if (std.mem.eql(u8, sb_l, "auto") || std.mem.eql(u8, sb_l, "initial") || std.mem.eql(u8, sb_l, "revert") || std.mem.eql(u8, sb_l, "revert-layer")) {
+            p2MapSet(p, p.cmap, "scrollbar-color", "auto");
+        } else {
+            const sb_toks = p2SplitTopLevelWs(p.alloc, sb_col_raw);
+            if (sb_toks.len == 2) {
+                const c0 = if (p2EqlIC(sb_toks[0], "currentcolor")) p.el_color else p2NormCol(p, sb_toks[0]);
+                const c1 = if (p2EqlIC(sb_toks[1], "currentcolor")) p.el_color else p2NormCol(p, sb_toks[1]);
+                p2MapSet(p, p.cmap, "scrollbar-color", p2Concat3(p.alloc, c0, " ", c1));
+            }
+        }
+    }
+
+    const sm_raw = p2Trim(p2MapGet(p, p.cmap, "shape-margin"));
+    if (sm_raw.len > 0) {
+        const ev = p2EvalLinLenPctTok(p, sm_raw);
+        if (p2IsNegPx(ev)) p2MapSet(p, p.cmap, "shape-margin", "0px")
+        else if (p2IsNegPct(ev)) p2MapSet(p, p.cmap, "shape-margin", "0%")
+        else p2MapSet(p, p.cmap, "shape-margin", ev);
+    }
+
+    const svg_props: [7][]const u8 = [ "cx", "cy", "x", "y", "r", "rx", "ry" ];
+    for (sp of svg_props) {
+        const sv_raw = p2Trim(p2MapGet(p, p.cmap, sp));
+        if (sv_raw.len > 0 && !p2EqlIC(sv_raw, "auto")) {
+            const ev = p2EvalLinLenPctTok(p, sv_raw);
+            const is_r = std.mem.eql(u8, sp, "r") || std.mem.eql(u8, sp, "rx") || std.mem.eql(u8, sp, "ry");
+            if (is_r && (p2IsNegPx(ev) || p2IsNegPct(ev))) {
+                p2MapSet(p, p.cmap, sp, if (p2EndsWith(ev, "%")) "0%" else "0px");
+            } else {
+                p2MapSet(p, p.cmap, sp, ev);
+            }
+        }
+    }
+
+    if (!p2MapHas(p, p.cmap, "direction")) {
+        let args: [1]JSValue = [p.element];
+        const res = p2CallGlobalHelper(p.ctx, p.global_obj, "__capsurf_getComputedDirection", "__capsurf_getComputedDirection", 1, unsafe { @ptrCast(&args[0]) });
+        defer JS_FreeValue(p.ctx, res);
+        const cd = p2JsToStr(p.ctx, p.alloc, res);
+        if (std.mem.eql(u8, cd, "ltr") || std.mem.eql(u8, cd, "rtl")) {
+            p2MapSet(p, p.cmap, "direction", cd);
+        }
+    }
+
+    p2EnsureUaUnicodeBidi(p);
 
     const bsft_raw = p2Trim(p2MapGet(p, p.cmap, "baseline-shift"));
     if (bsft_raw.len > 0 && !p2EqlIC(bsft_raw, "baseline") && !p2EqlIC(bsft_raw, "sub") && !p2EqlIC(bsft_raw, "super") &&
@@ -6113,6 +6117,20 @@ fn p2ApplyLoadedAhemChRewrite(
         const after_is_ahem = p2MapFontIsAhem(ctx, global_obj, rw_alloc, cmap, true);
         const ch_after = if (after_is_ahem) fs_after else (fs_after * 0.5);
         p2ResolveChInBgSize(ctx, rw_alloc, cmap, ch_after);
+        const p_bidi = P2Ctx{
+            ctx: ctx,
+            global_obj: global_obj,
+            alloc: rw_alloc,
+            element: element,
+            cmap: cmap,
+            pseudo: norm_pseudo_s,
+            state_obj: state_obj,
+            font_size: fs_after,
+            ch_unit: ch_after,
+            ex_unit: fs_after * 0.5,
+            el_color: "rgb(0, 0, 0)",
+        };
+        p2EnsureUaUnicodeBidi(p_bidi);
     }
 
     JS_FreeValue(ctx, state_obj);
