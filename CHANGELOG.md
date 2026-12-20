@@ -1164,3 +1164,11 @@
 - `src/html/tokenizer.cp`：`.SelfClosingStartTag`（L515–528）遇非 `>` 且未到 EOF 时按 HTML5 规范切回 `State.BeforeAttributeName` 重新消费，拿下 `css/css-grid/abspos/grid-paint-positioned-children-001.html`（1/1 PASS，`207px → 0px`）。
 - `src/js/impl/element_ext_impl.cp` & `src/js/impl/cssom_cascade_impl.cp`：`attr()` 优先调用 `getAttributeNS(null, ...)`，`qjs_element_sync_attrs` 读取 `item.namespace` 并沿自身/祖先查找 `xmlns:<prefix>`，仅在 XML/XHTML 下拆分 `prefix:localName`，`attr-null-namespace.xhtml` 由 `2/5` 升至 `4/5`。
 - 基线：`test/stats.db` **`11,106 / 11,801 = 94.1%`（`FAIL = 695`）**。
+
+## Phase 1936 (2026-12-20)
+- `src/layout/taffy_driver.cp`：
+  - L14084–14138：修复 `is_ifc_float` 兄弟同行 `left_cursor_x`/`right_cursor_x` 累计游标与 `<br style="clear">` 的 `row_max_bottom` 推进，拿下 7 个 `grid-abspos-staticpos-*`（其余 5 个降至 `6px`/`21px`）。
+  - L14258–14350：水平写作模式 Grid CB 分支补齐对正交子项（`c_gp_abs.writing_mode != 0`）调用 `td_resolveOutOfFlowBox` 与 `td_alignAbsposInAxis`，拿下 `orthogonal-positioned-grid-items-014.html` / `015.html`（`2850/2736px → 0px`）。
+- `src/layout/box_builder.cp`：提取 `allocListMarker` 并在 `box_kind == .Replaced` 提前返回前补生成 `.ListMarker`。
+- `src/eval/wpt_native_runner.cp`：L10939 改用 `JS_DefinePropertyValueStr(..., 7)` 设置 `doc.contentType`，消除 getter-only `TypeError` 异常污染。
+- 基线：`test/stats.db` **`11,115 / 11,801 = 94.2%`（`FAIL = 686`）**。

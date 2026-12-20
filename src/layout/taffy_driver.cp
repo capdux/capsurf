@@ -14083,19 +14083,19 @@ fn td_projectSubtree(
         box_h = res.box_h;
     } else if (is_ifc_float) {
         const p_cb = layout_tree.boxes.items[@as(usize, parent_lbox_id)].content_box;
-        if (node.style.taffy_style.float == .Left) {
-            abs_x = p_cb.x + t_layout.margin.left;
-        } else {
-            abs_x = p_cb.x + p_cb.width - box_w - t_layout.margin.right;
-        }
         let float_base_y: f32 = p_cb.y;
+        let row_max_bottom: f32 = p_cb.y;
+        let left_cursor_x: f32 = p_cb.x;
+        let right_cursor_x: f32 = p_cb.x + p_cb.width;
         if (pnode := parent_node_opt) {
             let sib_id = pnode.first_child;
+            let sib_lbox = layout_tree.boxes.items[@as(usize, parent_lbox_id)].first_child;
             let sguard: u32 = 0;
             while (sib_id != NULL_BOX_ID && sib_id != box_id && sguard < 4096) : (sguard += 1) {
                 const snode = &ctx.box_tree.nodes.items[@as(usize, sib_id)];
+                const s_tid = ctx.box_to_taffy.items[@as(usize, sib_id)];
+                const has_lbox = (s_tid != NULL_TAFFY_NODE && sib_lbox != NULL_BOX && @as(usize, sib_lbox) < layout_tree.boxes.items.len);
                 if (snode.kind == .Replaced && td_eqlIgnoreCaseAscii(snode.tag_name, "br")) {
-                    const s_tid = ctx.box_to_taffy.items[@as(usize, sib_id)];
                     if (s_tid != NULL_TAFFY_NODE) {
                         if (s_layout := ctx.taffy_tree.layout(s_tid) catch null) {
                             const br_bottom = parent_y + s_layout.location.y + s_layout.size.height;
@@ -14104,9 +14104,39 @@ fn td_projectSubtree(
                             }
                         }
                     }
+                    if (snode.style.taffy_style.clear != .None && row_max_bottom > float_base_y) {
+                        float_base_y = row_max_bottom;
+                    }
+                    left_cursor_x = p_cb.x;
+                    right_cursor_x = p_cb.x + p_cb.width;
+                } else if (snode.style.taffy_style.float != .None && has_lbox) {
+                    const sb = layout_tree.boxes.items[@as(usize, sib_lbox)];
+                    const s_bottom = sb.border_box.y + sb.border_box.height + sb.margin.bottom;
+                    if (s_bottom > row_max_bottom) {
+                        row_max_bottom = s_bottom;
+                    }
+                    if (snode.style.taffy_style.float == .Left) {
+                        const next_lx = sb.border_box.x + sb.border_box.width + sb.margin.right;
+                        if (next_lx > left_cursor_x) {
+                            left_cursor_x = next_lx;
+                        }
+                    } else {
+                        const next_rx = sb.border_box.x - sb.margin.left;
+                        if (next_rx < right_cursor_x) {
+                            right_cursor_x = next_rx;
+                        }
+                    }
+                }
+                if (has_lbox) {
+                    sib_lbox = layout_tree.boxes.items[@as(usize, sib_lbox)].next_sibling;
                 }
                 sib_id = snode.next_sibling;
             }
+        }
+        if (node.style.taffy_style.float == .Left) {
+            abs_x = left_cursor_x + t_layout.margin.left;
+        } else {
+            abs_x = right_cursor_x - box_w - t_layout.margin.right;
         }
         abs_y = float_base_y + t_layout.margin.top;
         if (node.style.position == .Relative) {
@@ -14222,6 +14252,99 @@ fn td_projectSubtree(
                         child_y_rev != col_rev,
                         true,
                         !col_rev,
+                    );
+                }
+            } else if (c_gp_abs.writing_mode != 0 && parent_tid != NULL_TAFFY_NODE && parent_lbox_id != NULL_BOX && @as(usize, parent_lbox_id) < layout_tree.boxes.items.len) {
+                // Horizontal-tb grid container with an orthogonal (vertical) abspos child:
+                // re-resolve against the grid area with writing-mode-aware inset & alignment.
+                const g_style = ctx.taffy_tree.style(parent_tid) catch taffy.Style{};
+                const c_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
+                const p_lbox = layout_tree.boxes.items[@as(usize, parent_lbox_id)];
+                const col_r = td_resolveGridAxisForDescendant(
+                    g_style.grid_template_columns,
+                    g_style.gap.width,
+                    p_lbox.padding_box.x,
+                    p_lbox.padding_box.width,
+                    p_lbox.content_box.x,
+                    p_lbox.content_box.width,
+                    c_style.grid_column.start,
+                    c_style.grid_column.end,
+                    g_style.justify_content,
+                    g_style.align_content,
+                    true,
+                    p_gp_abs.is_rtl,
+                );
+                const row_r = td_resolveGridAxisForDescendant(
+                    g_style.grid_template_rows,
+                    g_style.gap.height,
+                    p_lbox.padding_box.y,
+                    p_lbox.padding_box.height,
+                    p_lbox.content_box.y,
+                    p_lbox.content_box.height,
+                    c_style.grid_row.start,
+                    c_style.grid_row.end,
+                    g_style.justify_content,
+                    g_style.align_content,
+                    false,
+                    false,
+                );
+                const res = td_resolveOutOfFlowBox(
+                    ctx,
+                    tid,
+                    node,
+                    parent_x,
+                    parent_y,
+                    col_r.origin,
+                    row_r.origin,
+                    col_r.size,
+                    row_r.size,
+                    false,
+                    &t_layout,
+                )?;
+                abs_x = res.abs_x;
+                abs_y = res.abs_y;
+                box_w = res.box_w;
+                box_h = res.box_h;
+                let auto_x = true;
+                let auto_y = true;
+                if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+                    auto_x = (cv.position.left.kind == .Auto && cv.position.right.kind == .Auto);
+                    auto_y = (cv.position.top.kind == .Auto && cv.position.bottom.kind == .Auto);
+                }
+                if (auto_x) {
+                    const child_x_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, true);
+                    abs_x = td_alignAbsposInAxis(
+                        col_r.origin,
+                        col_r.size,
+                        box_w,
+                        t_layout.margin.left,
+                        t_layout.margin.right,
+                        c_gp_abs.justify_self_kind,
+                        c_gp_abs.justify_self_safe,
+                        p_gp_abs.justify_items_kind,
+                        p_gp_abs.justify_items_safe,
+                        p_gp_abs.is_rtl,
+                        child_x_rev != p_gp_abs.is_rtl,
+                        true,
+                        !p_gp_abs.is_rtl,
+                    );
+                }
+                if (auto_y) {
+                    const child_y_rev = td_boxAxisReversed(c_gp_abs.writing_mode, c_gp_abs.is_rtl, false);
+                    abs_y = td_alignAbsposInAxis(
+                        row_r.origin,
+                        row_r.size,
+                        box_h,
+                        t_layout.margin.top,
+                        t_layout.margin.bottom,
+                        c_gp_abs.align_self_kind,
+                        c_gp_abs.align_self_safe,
+                        p_gp_abs.align_items_kind,
+                        p_gp_abs.align_items_safe,
+                        false,
+                        child_y_rev,
+                        false,
+                        true,
                     );
                 }
             } else {

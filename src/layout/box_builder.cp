@@ -1397,8 +1397,12 @@ struct BoxBuilderCtx {
         })?;
         _.tree.mapDomToBox(dom_node, box_id)?;
 
-        // Replaced elements do not generate child layout boxes.
+        // Replaced elements do not generate child layout boxes (except list markers when display: list-item).
         if (box_kind == .Replaced) {
+            if (is_li && resolved_style.list_marker_type != .None) {
+                const marker_id = _.allocListMarker(dom_node, cv, resolved_style, item_list_index)?;
+                _.tree.appendChild(box_id, marker_id);
+            }
             out.append(_.allocator, box_id)?;
             return;
         }
@@ -1408,23 +1412,7 @@ struct BoxBuilderCtx {
         defer children.deinit(_.allocator);
 
         if (is_li && resolved_style.list_marker_type != .None) {
-            const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow() && resolved_style.display != .InlineBlock;
-            let marker_style = anonymousInlineStyle(cv);
-            if (is_outside_marker) {
-                marker_style.out_of_flow = true;
-                marker_style.position = .Absolute;
-                marker_style.taffy_style.position = .Absolute;
-            }
-            const marker_id = _.tree.allocNode(BoxNode{
-                dom_node: NULL_NODE,
-                kind: .ListMarker,
-                style: marker_style,
-                is_anonymous: true,
-                list_index: item_list_index,
-                owner_dom_node: dom_node,
-                anonymous_reason: .GeneratedMarker,
-                outside_list_marker: is_outside_marker,
-            })?;
+            const marker_id = _.allocListMarker(dom_node, cv, resolved_style, item_list_index)?;
             children.append(_.allocator, marker_id)?;
         }
 
@@ -1466,6 +1454,32 @@ struct BoxBuilderCtx {
         )?;
 
         out.append(_.allocator, box_id)?;
+    }
+
+    fn allocListMarker(
+        *_,
+        dom_node: NodeId,
+        cv: *const stylo.ComputedValues,
+        resolved_style: ResolvedLayoutStyle,
+        item_list_index: i32,
+    ): u32! {
+        const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow() && resolved_style.display != .InlineBlock;
+        let marker_style = anonymousInlineStyle(cv);
+        if (is_outside_marker) {
+            marker_style.out_of_flow = true;
+            marker_style.position = .Absolute;
+            marker_style.taffy_style.position = .Absolute;
+        }
+        return _.tree.allocNode(BoxNode{
+            dom_node: NULL_NODE,
+            kind: .ListMarker,
+            style: marker_style,
+            is_anonymous: true,
+            list_index: item_list_index,
+            owner_dom_node: dom_node,
+            anonymous_reason: .GeneratedMarker,
+            outside_list_marker: is_outside_marker,
+        });
     }
 }
 

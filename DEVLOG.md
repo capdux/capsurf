@@ -1003,3 +1003,9 @@
 ## Phase 1934 (2026-12-20)
 - **`grid-paint-positioned-children-001.html`**：`ref` 第 32 行缺 `>` 的畸形标签触发 `tokenizer.cp` `.SelfClosingStartTag` 缺陷，导致 `div>` 渲染为文本节点（207px）；补全 `BeforeAttributeName` 回退后一次全绿。
 - **`attr-null-namespace.xhtml`**：`element_ext_impl.cp` 修复后已达 `4/5`（仅剩 `Sanity check: expected null got "value1"`，下一步核查 `doc.URL` / `xmlns:nsfoo` 匹配）。
+
+## Phase 1936 (2026-12-20)
+- **超级合批 +9 PASS（`FAIL=686` / `94.2%`）**：
+  - `is_ifc_float` 游标与 `clear` 行底推进一次性打穿 7 个 `grid-abspos-staticpos-*`；
+  - 水平 Grid CB 正交子项补齐 `td_resolveOutOfFlowBox` + `td_alignAbsposInAxis`，一次双杀 `orthogonal-positioned-grid-items-014/015.html`；
+  - 固化 `-fstrip` 至 `temp/fast_build.sh`，彻底绕过 Zig 0.17 `-fno-llvm` DWARF panic。

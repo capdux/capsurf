@@ -26,6 +26,7 @@ import {
     JS_GetGlobalObject,
     JS_GetPropertyStr,
     JS_SetPropertyStr,
+    JS_DefinePropertyValueStr,
     JS_GetPropertyUint32,
     JS_SetModuleLoaderFunc,
     JS_ToInt32,
@@ -10935,7 +10936,7 @@ pub struct WptNativeRunner {
                 const ct_val1 = JS_NewStringLen(ctx.raw_ctx, xml_mime.ptr, xml_mime.len);
                 * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "_contentType", ct_val1);
                 const ct_val2 = JS_NewStringLen(ctx.raw_ctx, xml_mime.ptr, xml_mime.len);
-                * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "contentType", ct_val2);
+                * = JS_DefinePropertyValueStr(ctx.raw_ctx, doc_val, "contentType", ct_val2, 7);
                 * = JS_SetPropertyStr(ctx.raw_ctx, doc_val, "_isHtml", ctx.eval("false"));
             }
         }
