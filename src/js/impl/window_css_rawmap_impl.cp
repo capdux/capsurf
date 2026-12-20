@@ -3583,6 +3583,11 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
         } else if (iv := std.fmt.parseInt(i64, tok, 10) catch null) {
             const num_str = std.fmt.allocPrint(st.alloc, "{d}", .{iv}) catch return null;
             out.appendSlice(st.alloc, num_str) catch return null;
+        } else if (fv := std.fmt.parseFloat(f64, tok) catch null) {
+            if (!std.math.isFinite(fv)) return null;
+            const iv = @as(i64, @intFromFloat(@floor(fv + 0.5)));
+            const num_str = std.fmt.allocPrint(st.alloc, "{d}", .{iv}) catch return null;
+            out.appendSlice(st.alloc, num_str) catch return null;
         } else {
             if (tok[0] >= '0' && tok[0] <= '9') return null;
             if (tok[0] == '-' && tok.len > 1 && tok[1] >= '0' && tok[1] <= '9') return null;

@@ -1930,3 +1930,7 @@
   - `src/js/impl/window_css_rawmap_impl.cp`: align `rwEvalRandomItemFn` FNV-1a + SplitMix64 hashing with `rwEvalRandomFn`.
   - `src/js/impl/cssom_props_impl.cp:2036`: reject `random()`/`random-item()` in `@property` `initial-value` (`isComputationallyIndependentValue`).
   - `src/js/impl/window_css_used_mid_impl.cp:2425-2433`: add finite float rounding fallback in `math-depth: add(...)`.
+- **Phase 2121 (`editing/run/bold.html?1001-2000` `989 -> 991/1000`, `random-computed` `145 -> 146/160`, UPSTREAM_BUG #20 `forecolor.html?2001-last`)**:
+  - `src/js/impl/editing_modelcontext_impl.cp:6224-6225`: restrict `isPureConvertibleStyleElem` to `"bold"`/`"700"` (preserving `"600"`/`"800"`/`"900"` spans) -> **`editing/run/bold.html?1001-2000` `989/1000 -> 991/1000`**.
+  - `src/js/impl/window_css_rawmap_impl.cp:3583-3591`: add finite float rounding in `rwEvalIdentFn` -> **`css/css-values/random-computed.tentative.html` `145/160 -> 146/160`**.
+  - Verified **UPSTREAM_BUG #20** in `test/wpt/.wpt/editing/include/tests.js:5605-5615` + `common/subset-tests.js:51-57`: `subsetTest()` skips `document.execCommand(...)` setup calls on shard split boundaries while still executing trailing `queryCommand* after` subtests -> `editing/run/forecolor.html?2001-last` (`325/327`, 100% of non-split subtests pass).

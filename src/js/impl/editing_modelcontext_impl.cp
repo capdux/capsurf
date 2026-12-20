@@ -6221,8 +6221,7 @@ fn isPureConvertibleStyleElem(ctx: *JSContext, elem: JSValue, tag: []const u8, c
         if (jsToBool(ctx, fw)) {
             if (s := valueToLowerSlice(ctx, fw, alloc)) {
                 defer alloc.free(s);
-                return std.mem.eql(u8, s, "bold") || std.mem.eql(u8, s, "700") ||
-                    std.mem.eql(u8, s, "800") || std.mem.eql(u8, s, "900") || std.mem.eql(u8, s, "600");
+                return std.mem.eql(u8, s, "bold") || std.mem.eql(u8, s, "700");
             }
         }
     } else if (std.mem.eql(u8, cmd, "underline")) {
