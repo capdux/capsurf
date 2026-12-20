@@ -1965,8 +1965,8 @@ pub struct Canvas {
                         while (col < 8) : (col += 1) {
                             const shift: u3 = @intCast(7 - col);
                             if (((bits >> shift) & 1) == 1) {
-                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale_x + 1.0e-3)));
-                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale_x + 1.0e-3))));
+                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale_x + 2.0e-2)));
+                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale_x + 2.0e-2))));
                                 let py = gy0;
                                 while (py < gy1) : (py += 1) {
                                     if (c := clip) {
