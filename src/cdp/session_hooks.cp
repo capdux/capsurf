@@ -4,6 +4,7 @@
 import { JSRuntime, JSContext, JSModuleDef, JSValue, JS_Eval, JS_EvalFunction, JS_GetRuntime, JS_ExecutePendingJob, JS_GetException, JS_ToCStringLen2, JS_FreeCString, JS_GetUint8Array, JS_NewStringLen, JS_GetGlobalObject, JS_FreeValue, JS_DupValue, JS_GetContextOpaque, JS_SetPropertyStr, JS_GetPropertyStr, JS_GetImportMeta, JS_IsPromise, JS_PromiseState, JS_PromiseResult, JS_NewContext, JS_FreeContext, JS_Call, JS_ToInt32, JS_ToFloat64, JS_IsFunction, JS_TAG_OBJECT, jsNull, jsUndefined, jsTrue, jsFalse, jsInt, jsFloat, jsNewString, jsIsException, jsIsNull, jsIsUndefined, defineMethod } from "../js/qjs_engine.cp";
 import { JsDomContext } from "../js/dom_binding.cp";
 import { registerCryptoClasses } from "../js/impl/crypto_impl.cp";
+import { installWebAssemblyFallback, wasmModuleCloneId, wasmModuleFromCloneId } from "../js/impl/window_tail_globals_impl.cp";
 import { CookieJar, RequestContext } from "../net/cookies.cp";
 import { MockFixtures } from "../net/mock_fixtures.cp";
 import { CspPolicy, parseCsp, verifySriIntegrity, isScriptNosniffBlocked, isInlineScriptAllowed, isExternalScriptAllowed } from "../net/csp.cp";
@@ -2857,6 +2858,12 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v instanceof Date) { var t = v.getTime(); return { __t: 'date', v: Number.isNaN(t) ? null : t }; }\n" ++
     "      if (v instanceof RegExp) return { __t: 're', s: v.source, f: v.flags };\n" ++
     "      if (typeof Blob !== 'undefined' && v instanceof Blob) return { __t: 'blob', t: v.type || '', d: Array.from(v._getBytes ? v._getBytes() : []) };\n" ++
+    "      if (typeof WebAssembly !== 'undefined' && typeof WebAssembly.Module === 'function' && v instanceof WebAssembly.Module) {\n" ++
+    "        if (typeof g.__capsurf_wasm_mod_encode === 'function') {\n" ++
+    "          var wmId = g.__capsurf_wasm_mod_encode(v);\n" ++
+    "          if (wmId > 0) return { __t: 'wasm_mod', id: wmId };\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      if (Array.isArray(v)) return v.map(enc);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = enc(v[ks[j]]); return o;\n" ++
     "    }\n" ++
@@ -2877,6 +2884,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "      if (v.__t === 'ab') { var ab = new ArrayBuffer(v.d.length); new Uint8Array(ab).set(v.d); return ab; }\n" ++
     "      if (v.__t === 'ta') { var buf = dec(v.b); var Ctor = g[v.c] || Uint8Array; return new Ctor(buf, v.o, v.l); }\n" ++
     "      if (v.__t === 'blob' && typeof Blob !== 'undefined') return new Blob([new Uint8Array(v.d || [])], { type: v.t || '' });\n" ++
+    "      if (v.__t === 'wasm_mod' && typeof g.__capsurf_wasm_mod_decode === 'function') return g.__capsurf_wasm_mod_decode(v.id);\n" ++
     "      var o = {}; var ks = Object.keys(v); for (var j = 0; j < ks.length; j++) o[ks[j]] = dec(v[ks[j]]); return o;\n" ++
     "    }\n" ++
     "    return dec(raw);\n" ++
@@ -3331,6 +3339,23 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     return JS_GetPropertyStr(ctx, g, name);
 }
 
+@c fn js_capsurf_wasm_mod_encode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsInt(0);
+    const id = wasmModuleCloneId(ctx, unsafe { argv[0] });
+    return jsInt(@as(i32, @intCast(id)));
+}
+
+@c fn js_capsurf_wasm_mod_decode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsUndefined();
+    let id: i32 = 0;
+    if (JS_ToInt32(ctx, &id, unsafe { argv[0] }) != 0 || id <= 0) {
+        return jsUndefined();
+    }
+    return wasmModuleFromCloneId(ctx, @as(u32, @intCast(id)));
+}
+
 @c fn js_capsurf_worker_spawn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 7) return jsNewString(ctx, "ERR");
@@ -3425,6 +3450,9 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     defineMethod(w_ctx, wg, "__capsurf_should_intercept_fetch", js_capsurf_should_intercept_fetch, 2);
     defineMethod(w_ctx, wg, "__capsurf_fetch_pause", js_capsurf_fetch_pause, 5);
     registerCryptoClasses(w_ctx, JS_GetRuntime(w_ctx), wg);
+    installWebAssemblyFallback(w_ctx, wg);
+    defineMethod(w_ctx, wg, "__capsurf_wasm_mod_encode", js_capsurf_wasm_mod_encode, 1);
+    defineMethod(w_ctx, wg, "__capsurf_wasm_mod_decode", js_capsurf_wasm_mod_decode, 1);
     JS_FreeValue(w_ctx, wg);
 
     const boot_res = JS_Eval(w_ctx, WORKER_BOOTSTRAP_JS.ptr, WORKER_BOOTSTRAP_JS.len, "<worker-bootstrap>", 0);

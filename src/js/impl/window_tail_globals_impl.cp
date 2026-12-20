@@ -4115,6 +4115,82 @@ fn wtgWasmModRelease(data: *WasmModObjData) {
     std.heap.c_allocator.destroy(data);
 }
 
+const MAX_WASM_MOD_CLONES: usize = 64;
+
+struct WasmModCloneEntry {
+    id: u32 = 0;
+    data: (*WasmModObjData)? = null;
+}
+
+@tls let g_wasm_mod_clones: [MAX_WASM_MOD_CLONES]WasmModCloneEntry = [WasmModCloneEntry{}; MAX_WASM_MOD_CLONES];
+@tls let g_wasm_mod_next_clone_id: u32 = 1;
+
+pub fn wasmModuleCloneId(ctx: *JSContext, val: JSValue): u32 {
+    * = ctx;
+    if (g_wasm_mod_class_id == 0) return 0;
+    if (!wtgIsObj(val)) return 0;
+    const mod_ptr = JS_GetOpaque(val, g_wasm_mod_class_id);
+    if (mod_ptr == null) return 0;
+    let mod_data = unsafe { @as(*WasmModObjData, @ptrCast(mod_ptr.?)) };
+    let slot_idx: usize = MAX_WASM_MOD_CLONES;
+    let i: usize = 0;
+    while (i < MAX_WASM_MOD_CLONES) : (i += 1) {
+        if (g_wasm_mod_clones[i].id == 0) {
+            slot_idx = i;
+            break;
+        }
+    }
+    if (slot_idx >= MAX_WASM_MOD_CLONES) {
+        return 0;
+    }
+    const id = g_wasm_mod_next_clone_id;
+    g_wasm_mod_next_clone_id +%= 1;
+    if (g_wasm_mod_next_clone_id == 0 || g_wasm_mod_next_clone_id > 0x7fff_ffff) {
+        g_wasm_mod_next_clone_id = 1;
+    }
+    mod_data.ref_count += 1;
+    g_wasm_mod_clones[slot_idx] = WasmModCloneEntry{
+        id: id,
+        data: mod_data,
+    };
+    return id;
+}
+
+pub fn wasmModuleFromCloneId(ctx: *JSContext, id: u32): JSValue {
+    if (id == 0) return jsUndefined();
+    wtgEnsureWasmModClass(ctx);
+    let i: usize = 0;
+    while (i < MAX_WASM_MOD_CLONES) : (i += 1) {
+        if (g_wasm_mod_clones[i].id == id) {
+            if (mod_data := g_wasm_mod_clones[i].data) {
+                g_wasm_mod_clones[i].id = 0;
+                g_wasm_mod_clones[i].data = null;
+                const mod_obj = JS_NewObjectClass(ctx, g_wasm_mod_class_id);
+                if (jsIsException(mod_obj)) {
+                    wtgWasmModRelease(mod_data);
+                    return mod_obj;
+                }
+                const global = JS_GetGlobalObject(ctx);
+                const wa = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
+                const mod_ctor = unsafe { JS_GetPropertyStr(ctx, wa, "Module") };
+                const proto = unsafe { JS_GetPropertyStr(ctx, mod_ctor, "prototype") };
+                if (wtgIsObj(proto)) {
+                    * = JS_SetPrototype(ctx, mod_obj, proto);
+                }
+                JS_FreeValue(ctx, proto);
+                JS_FreeValue(ctx, mod_ctor);
+                JS_FreeValue(ctx, wa);
+                JS_FreeValue(ctx, global);
+                * = JS_SetOpaque(mod_obj, mod_data);
+                return mod_obj;
+            }
+            g_wasm_mod_clones[i].id = 0;
+            return jsUndefined();
+        }
+    }
+    return jsUndefined();
+}
+
 fn wtgWasmCopyErr(err_buf: []u8, msg: []const u8) {
     if (err_buf.len == 0) return;
     const n = @min(msg.len, err_buf.len - 1);
@@ -8726,7 +8802,7 @@ fn wtgEnsureWasmExcClass(ctx: *JSContext) {
     return JS_DupValue(ctx, unsafe { func_data[0] });
 }
 
-fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
+pub fn installWebAssemblyFallback(ctx: *JSContext, global: JSValue) {
     const cur = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
     const is_undef = jsIsUndefined(cur);
     JS_FreeValue(ctx, cur);

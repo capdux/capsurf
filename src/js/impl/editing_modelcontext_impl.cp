@@ -19296,23 +19296,7 @@ fn installEditingCommandsOnTarget(ctx: *JSContext, target: JSValue) {
 
     const val = if (argc >= 1) unsafe { argv[0] } else jsNull();
     if (JS_IsFunction(ctx, val)) {
-        let fn_data: [1]JSValue = [val];
-        const wrapper = unsafe { JS_NewCFunctionData2(ctx, qjs_mc_ontoolchange_dispatch, "ontoolchange", 1, 0, 1, @ptrCast(&fn_data[0])) };
-        if (!jsIsException(wrapper)) {
-            data.ontoolchange_fn = JS_DupValue(ctx, val);
-            data.ontoolchange_wrapper = wrapper;
-            const add_fn = getPropCStr(ctx, this_val, "addEventListener");
-            defer JS_FreeValue(ctx, add_fn);
-            if (JS_IsFunction(ctx, add_fn)) {
-                const ev_str = jsNewString(ctx, "toolchange");
-                defer JS_FreeValue(ctx, ev_str);
-                let add_args: [2]JSValue = [ev_str, wrapper];
-                const ar = unsafe { JS_Call(ctx, add_fn, this_val, 2, @ptrCast(&add_args[0])) };
-                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
-            }
-        } else {
-            * = JS_GetException(ctx);
-        }
+        data.ontoolchange_fn = JS_DupValue(ctx, val);
     }
 
     const doc = mcGetDoc(ctx, this_val);
@@ -19363,6 +19347,18 @@ const DECLARATIVE_WEBMCP_BOOTSTRAP_JS: []const u8 =
     \\  const docTrackedForms = new WeakMap();
     \\
     \\  // 1. Pseudo-classes :tool-form-active and :tool-submit-active in Element.prototype.matches
+    \\  if (typeof globalThis.validateSelector === 'function' && !globalThis.validateSelector.__capsurfToolPseudoWrapped) {
+    \\    const origValidateSelector = globalThis.validateSelector;
+    \\    const wrappedValidateSelector = function validateSelector(selector) {
+    \\      if (typeof selector === 'string') {
+    \\        const s = selector.trim();
+    \\        if (s === ':tool-form-active' || s === ':tool-submit-active') return s;
+    \\      }
+    \\      return origValidateSelector.call(this, selector);
+    \\    };
+    \\    wrappedValidateSelector.__capsurfToolPseudoWrapped = true;
+    \\    globalThis.validateSelector = wrappedValidateSelector;
+    \\  }
     \\  if (globalThis.Element && globalThis.Element.prototype && typeof globalThis.Element.prototype.matches === 'function') {
     \\    const origMatches = globalThis.Element.prototype.matches;
     \\    globalThis.Element.prototype.matches = function matches(selector) {

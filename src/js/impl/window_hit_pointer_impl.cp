@@ -76,6 +76,10 @@ import {
     webidlThrowTypeError,
     webidlThrowDOMException,
 } from "../webidl_runtime.cp";
+import {
+    wasmModuleCloneId,
+    wasmModuleFromCloneId,
+} from "./window_tail_globals_impl.cp";
 
 @c {
     "quickjs.h",
@@ -1901,6 +1905,16 @@ fn whpEncodeVal(ctx: *JSContext, global: JSValue, v: JSValue, seen_abs: *const s
         return o;
     }
 
+    const wm_id = wasmModuleCloneId(ctx, v);
+    if (wm_id != 0) {
+        const o = JS_NewObject(ctx);
+        unsafe {
+            * = JS_SetPropertyStr(ctx, o, "__t", jsNewString(ctx, "wasm_mod"));
+            * = JS_SetPropertyStr(ctx, o, "id", jsInt(@as(i32, @intCast(wm_id))));
+        }
+        return o;
+    }
+
     // Plain object: Object.keys(v)
     const out = JS_NewObject(ctx);
     const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
@@ -2172,6 +2186,19 @@ fn whpDecodeVal(ctx: *JSContext, global: JSValue, v: JSValue): JSValue {
             }
             const rargs: [2]JSValue = [ sv, fv ];
             return unsafe { JS_CallConstructor(ctx, re_ctor, 2, @ptrCast(&rargs[0])) };
+        }
+        if (std.mem.eql(u8, ts, "wasm_mod")) {
+            const id_v = unsafe { JS_GetPropertyStr(ctx, v, "id") };
+            let wm_id: i32 = 0;
+            if (JS_ToInt32(ctx, &wm_id, id_v) != 0) {
+                whpClearExc(ctx);
+                wm_id = 0;
+            }
+            JS_FreeValue(ctx, id_v);
+            if (wm_id > 0) {
+                return wasmModuleFromCloneId(ctx, @as(u32, @intCast(wm_id)));
+            }
+            return jsUndefined();
         }
     } else {
         JS_FreeValue(ctx, t_val);
