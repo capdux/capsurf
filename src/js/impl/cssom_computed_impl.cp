@@ -1117,6 +1117,121 @@ fn cmParseDeclsIntoOverrides(
     }
 }
 
+fn cmHasSiblingCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 14 <= s.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(s[i .. i + 13], "sibling-index") ||
+            std.ascii.eqlIgnoreCase(s[i .. i + 13], "sibling-count"))
+        {
+            let j = i + 13;
+            while (j < s.len && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r')) : (j += 1) {}
+            if (j < s.len && s[j] == '(') return true;
+        }
+    }
+    return false;
+}
+
+fn cmGetSiblingIndexCount(ctx: *JSContext, el: JSValue): [2]i32 {
+    let si: i32 = 1;
+    let sc: i32 = 1;
+    if (!cmIsObject(el)) return [si, sc];
+    const pn = JS_GetPropertyStr(ctx, el, "parentNode");
+    defer JS_FreeValue(ctx, pn);
+    if (!cmIsObject(pn)) return [si, sc];
+    const pn_nt_v = JS_GetPropertyStr(ctx, pn, "nodeType");
+    let pn_nt: i32 = 0;
+    * = JS_ToInt32(ctx, &pn_nt, pn_nt_v);
+    JS_FreeValue(ctx, pn_nt_v);
+    if (pn_nt != 11) {
+        const ch = JS_GetPropertyStr(ctx, pn, "children");
+        defer JS_FreeValue(ctx, ch);
+        if (cmIsObject(ch)) {
+            const len_v = JS_GetPropertyStr(ctx, ch, "length");
+            let len_i: i32 = 0;
+            * = JS_ToInt32(ctx, &len_i, len_v);
+            JS_FreeValue(ctx, len_v);
+            if (len_i > 0) {
+                sc = len_i;
+                let k: i32 = 0;
+                while (k < len_i) : (k += 1) {
+                    const item = JS_GetPropertyUint32(ctx, ch, @as(u32, @intCast(k)));
+                    defer JS_FreeValue(ctx, item);
+                    if (item.tag == el.tag && item.u.uint64 == el.u.uint64) {
+                        si = k + 1;
+                        break;
+                    }
+                }
+                return [si, sc];
+            }
+        }
+    }
+    const cns = JS_GetPropertyStr(ctx, pn, "childNodes");
+    defer JS_FreeValue(ctx, cns);
+    if (cmIsObject(cns)) {
+        const len_v = JS_GetPropertyStr(ctx, cns, "length");
+        let len_i: i32 = 0;
+        * = JS_ToInt32(ctx, &len_i, len_v);
+        JS_FreeValue(ctx, len_v);
+        if (len_i > 0) {
+            let elem_count: i32 = 0;
+            let k: i32 = 0;
+            while (k < len_i) : (k += 1) {
+                const item = JS_GetPropertyUint32(ctx, cns, @as(u32, @intCast(k)));
+                defer JS_FreeValue(ctx, item);
+                if (cmIsObject(item)) {
+                    const nt_v = JS_GetPropertyStr(ctx, item, "nodeType");
+                    let nt: i32 = 0;
+                    * = JS_ToInt32(ctx, &nt, nt_v);
+                    JS_FreeValue(ctx, nt_v);
+                    if (nt == 1) {
+                        elem_count += 1;
+                        if (item.tag == el.tag && item.u.uint64 == el.u.uint64) si = elem_count;
+                    }
+                }
+            }
+            if (elem_count > 0) sc = elem_count;
+        }
+    }
+    return [si, sc];
+}
+
+fn cmReplaceSiblingCalls(alloc: std.mem.Allocator, s: []const u8, si: i32, sc: i32): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (i + 13 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 13], "sibling-index")) {
+            let j = i + 13;
+            while (j < s.len && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r')) : (j += 1) {}
+            if (j < s.len && s[j] == '(') {
+                j += 1;
+                while (j < s.len && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r')) : (j += 1) {}
+                if (j < s.len && s[j] == ')') {
+                    const num_s = std.fmt.allocPrint(alloc, "{d}", .{si}) catch "1";
+                    out.appendSlice(alloc, num_s) catch return s;
+                    i = j + 1;
+                    continue;
+                }
+            }
+        } else if (i + 13 <= s.len && std.ascii.eqlIgnoreCase(s[i .. i + 13], "sibling-count")) {
+            let j = i + 13;
+            while (j < s.len && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r')) : (j += 1) {}
+            if (j < s.len && s[j] == '(') {
+                j += 1;
+                while (j < s.len && (s[j] == ' ' || s[j] == '\t' || s[j] == '\n' || s[j] == '\r')) : (j += 1) {}
+                if (j < s.len && s[j] == ')') {
+                    const num_s = std.fmt.allocPrint(alloc, "{d}", .{sc}) catch "1";
+                    out.appendSlice(alloc, num_s) catch return s;
+                    i = j + 1;
+                    continue;
+                }
+            }
+        }
+        out.append(alloc, s[i]) catch return s;
+        i += 1;
+    }
+    return out.items;
+}
+
 fn applySheetCssTextOverrides(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -1129,6 +1244,9 @@ fn applySheetCssTextOverrides(
     if (css_text.len == 0) return;
     const clean = cmStripCssComments(alloc, css_text);
     const chunks = cmSplitStylesheetRules(alloc, clean);
+    let sib_loaded = false;
+    let sib_si: i32 = 1;
+    let sib_sc: i32 = 1;
     for (raw_chunk of chunks) {
         const chunk = cmTrim(raw_chunk);
         if (chunk.len == 0 || chunk[0] == '@') continue;
@@ -1136,12 +1254,21 @@ fn applySheetCssTextOverrides(
         const close = std.mem.lastIndexOfScalar(u8, chunk, '}') orelse continue;
         if (brace == 0 || close <= brace) continue;
         const sel_text = cmTrim(chunk[0..brace]);
-        const body_text = cmTrim(chunk[brace + 1 .. close]);
+        let body_text = cmTrim(chunk[brace + 1 .. close]);
         const matched = if (is_host_rule)
             cmMatchHostRule(ctx, alloc, element, sel_text)
         else
             cmMatchShadowRule(ctx, alloc, element, sel_text);
         if (!matched) continue;
+        if (cmHasSiblingCall(body_text)) {
+            if (!sib_loaded) {
+                const pair = cmGetSiblingIndexCount(ctx, element);
+                sib_si = pair[0];
+                sib_sc = pair[1];
+                sib_loaded = true;
+            }
+            body_text = cmReplaceSiblingCalls(alloc, body_text, sib_si, sib_sc);
+        }
         has_overrides.* = true;
         cmParseDeclsIntoOverrides(alloc, body_text, true, overrides);
     }

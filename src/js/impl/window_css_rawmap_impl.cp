@@ -3624,7 +3624,19 @@ fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([
     if (opt_s.len > 6 && rwEqlIgnoreCase(opt_s[0..5], "fixed") && rwIsWs(opt_s[5])) {
         const num_s = rwTrim(opt_s[5..]);
         if (num_s.len == 0) return null;
-        const f = std.fmt.parseFloat(f64, num_s) catch return null;
+        const parsed_opt: f64? = std.fmt.parseFloat(f64, num_s) catch null;
+        let f: f64 = 0.0;
+        if (pv := parsed_opt) {
+            f = pv;
+        } else if (num_s.len >= 5 && rwEqlIgnoreCase(num_s[0..5], "calc(")) {
+            if (mv := rwEvalCssMathFull(st.alloc, num_s, 16.0, 0.0, 1.0)) {
+                f = mv.val;
+            } else {
+                return null;
+            }
+        } else {
+            return null;
+        }
         if (std.math.isNan(f) || std.math.isInf(f)) return null;
         if (f <= 0.0) {
             selected_idx = 0;

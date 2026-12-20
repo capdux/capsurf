@@ -2155,7 +2155,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            var off = ci;\n" ++
     "            if (typeof el.getBoundingClientRect === 'function') {\n" ++
     "              var rr = el.getBoundingClientRect();\n" ++
-    "              if (rr && rr.width > 0 && px > rr.left + rr.width * 0.5) off = ci + 1;\n" ++
+    "              if (rr && px > rr.left + rr.width * 0.5) off = ci + 1;\n" ++
     "            }\n" ++
     "            return { node: el.parentNode, off: off };\n" ++
     "          }\n" ++

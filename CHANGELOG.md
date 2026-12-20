@@ -1526,3 +1526,11 @@
   - `src/js/impl/window_css_used_geom_impl.cp`（`:2763-2828`）：`ugShapeEvalTok` 放行 `sibling-index(`/`sibling-count(` 并泛化 `ugReplaceSiblingFn`。
   - `src/js/impl/events_core_impl.cp`（`:3992`, `:4008`）：`orig_related == event_target` 时不再在 shadow 边界截断事件传播路径。
 - 回归验证：`names.wast.js.html` (`496/496`, `251ms`)、`scrollbar-gutter-001.html` (`1/1`, `101ms`) 零回归；WPT 达 **`11,205 / 11,801` (`94.95%`, `FAIL = 592`)**！
+
+## Phase 2026 (2026-12-20)
+- **Batch 2026 合批 4 点**（4 文件全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 34s）：
+  - `src/js/impl/cssom_computed_impl.cp`（`:1120-1275`）：`applySheetCssTextOverrides` 应用 shadow `<style>` 覆写时补齐 `sibling-index()`/`sibling-count()` 展开（新增 `cmHasSiblingCall`/`cmGetSiblingIndexCount`/`cmReplaceSiblingCalls`）。**`css/css-values/tree-counting/calc-sibling-function-in-shadow-dom.html` 从 `1/3` 达成 `3 / 3 = 100.0%` PASS（`233ms`）**，`/css/css-values/tree-counting/` 仅差最后 1 条！
+  - `src/js/impl/element_core_impl.cp`（`:350-398`）：`isHtmlElementJs` 移除冗余 `JS_GetPropertyStr("namespaceURI")`，彻底消除 `get_namespace_uri -> get_parent_element -> createJsElement` 重入链；GDB 新热点迁至 `js_element_get_tag_name -> qjs_wld_doc_contenttype_get`。
+  - `src/js/impl/window_css_rawmap_impl.cp`（`:3625-3642`）：`rwEvalRandomItemFn` 回退调用 `rwEvalCssMathFull`。
+  - `src/eval/wpt_native_runner.cp`（`:2157-2158`）：`_imgSelPt` 移除 `rr.width > 0` 门槛。
+- 回归验证：`deleteFromDocument.html` (`60/60`)、`names.wast.js.html` (`496/496`)、`scrollbar-gutter-001.html` (`1/1`, `96ms`) 零回归；WPT 达 **`11,206 / 11,801` (`94.96%`, `FAIL = 591`)**！

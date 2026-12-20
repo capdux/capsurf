@@ -347,33 +347,23 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
     }
     JS_FreeValue(ctx, ns_prop);
 
-    const pub_ns = JS_GetPropertyStr(ctx, el, "namespaceURI");
-    if (!jsIsUndefined(pub_ns)) {
-        defer JS_FreeValue(ctx, pub_ns);
-        if (jsIsNull(pub_ns)) return false;
-        if (ns_s := jsValToAllocSlice(ctx, pub_ns, alloc)) {
-            defer alloc.free(ns_s);
-            return std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml");
-        }
-        return false;
-    }
-    JS_FreeValue(ctx, pub_ns);
-
     let curr = JS_DupValue(ctx, el);
     let depth: usize = 0;
     while (curr.tag == JS_TAG_OBJECT && depth < 128) : (depth += 1) {
-        const c_ns = JS_GetPropertyStr(ctx, curr, "_namespaceURI");
-        if (!jsIsUndefined(c_ns)) {
-            defer JS_FreeValue(ctx, c_ns);
-            JS_FreeValue(ctx, curr);
-            if (jsIsNull(c_ns)) return false;
-            if (ns_s := jsValToAllocSlice(ctx, c_ns, alloc)) {
-                defer alloc.free(ns_s);
-                return std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml");
+        if (depth > 0) {
+            const c_ns = JS_GetPropertyStr(ctx, curr, "_namespaceURI");
+            if (!jsIsUndefined(c_ns)) {
+                defer JS_FreeValue(ctx, c_ns);
+                JS_FreeValue(ctx, curr);
+                if (jsIsNull(c_ns)) return false;
+                if (ns_s := jsValToAllocSlice(ctx, c_ns, alloc)) {
+                    defer alloc.free(ns_s);
+                    return std.mem.eql(u8, ns_s, "http://www.w3.org/1999/xhtml");
+                }
+                return false;
             }
-            return false;
+            JS_FreeValue(ctx, c_ns);
         }
-        JS_FreeValue(ctx, c_ns);
 
         let tag_val = JS_GetPropertyStr(ctx, curr, "localName");
         if (jsIsUndefined(tag_val) || jsIsNull(tag_val)) {
@@ -382,12 +372,24 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
         }
         if (!jsIsUndefined(tag_val) && !jsIsNull(tag_val)) {
             if (tag_s := jsValToAllocSlice(ctx, tag_val, alloc)) {
+                if (depth > 0 && std.ascii.eqlIgnoreCase(tag_s, "foreignobject")) {
+                    alloc.free(tag_s);
+                    JS_FreeValue(ctx, tag_val);
+                    JS_FreeValue(ctx, curr);
+                    return true;
+                }
                 const is_foreign = std.ascii.eqlIgnoreCase(tag_s, "svg") || std.ascii.eqlIgnoreCase(tag_s, "math");
+                const is_html_root = std.ascii.eqlIgnoreCase(tag_s, "html");
                 alloc.free(tag_s);
                 if (is_foreign) {
                     JS_FreeValue(ctx, tag_val);
                     JS_FreeValue(ctx, curr);
                     return false;
+                }
+                if (is_html_root) {
+                    JS_FreeValue(ctx, tag_val);
+                    JS_FreeValue(ctx, curr);
+                    return true;
                 }
             }
         }
