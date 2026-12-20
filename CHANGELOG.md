@@ -1630,3 +1630,9 @@
   - `src/eval/wpt_native_runner.cp`（`:4661-4766`）：新增 `wptParseCssLenPx` 与 `wptParseAtPageContentWidth`，为 `-print.html`/`-print-ref.html` 按 `@page` 内容宽设置 `layout_vw`（保持光栅宽 `vw` 不变）。**`multi-line-row-flex-fragmentation-064-print.html` `8,944px → 0px PASS`，`/css/css-break/flexbox/` 全目录达成 `39 / 39 (27/27) = 100.0%` 满贯！**（本轮第 **22** 个全新 100% 目录！）
   - `src/eval/wpt_native_runner.cp`（`:1705`, `:1814-1818`）与 `src/js/impl/css_style_decl_impl.cp`（`:1054-1056`）：移除 `:1057` 跳过并切换 `root._capsurfPendingChangeEl`；同时锁定 `input-change-event-properties` 需走原生 `wtgTdInsertTextIntoFormEl`、`color-valid-color-mix`/`relative-color` 需在 L982 仅跳过顶层 `hsl`/`hwb`。
 - 回归验证：`scrollbar-gutter-001.html` (`1/1`)、`color-valid-hsl`/`hwb` 零回归；WPT 达 **`11,242 / 11,801` (`95.26%`, `FAIL = 552`, `UPSTREAM_BUG = 7`)**！
+
+## Phase 2043 (2026-12-20)
+- **Batch 2043 合批 2 文件 — `7/7` 文件、`1,934/1,934` 子测 = `100.0%` PASS（`8.4s`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK` 31s）**：
+  - `src/js/impl/window_tail_globals_impl.cp`（`:9509-9558`, `:9757`, `:9764`, `:11626-11628`）：新增 `wtgFlushPendingChange` / `wtgTdFocusAndFlushPendingChange`，在 `wtgTdInsertTextIntoFormEl` 记录 `global._capsurfPendingChangeEl` 并在 `wtgTdClick` 失焦时派发 `change`。**`html/semantics/forms/input-change-event-properties.html` `2/11 → 11/11 PASS`，`/html/semantics/forms/` 达成 `3 / 3 = 100.0%` 满贯！**（本轮第 **23** 个全新 100% 目录！）
+  - `src/js/impl/css_style_decl_impl.cp`（`:982`, `:1055-1060`）：仅当顶层为纯 `hsl`/`hsla`/`hwb` 且不含 `color-mix(`/`from ` 时跳过改写，`color-valid-{hsl,hwb,color-mix-function,relative-color}.html` **4/4 全绿！**
+- 回归验证：`multi-line-row-flex-fragmentation-064-print.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,243 / 11,801` (`95.27%`, `FAIL = 551`, `UPSTREAM_BUG = 7`)**！

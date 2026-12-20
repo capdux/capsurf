@@ -9506,6 +9506,57 @@ fn wtgGrantTransientUserActivation(ctx: *JSContext, global: JSValue, target_win:
     }
 }
 
+fn wtgFlushPendingChange(ctx: *JSContext, global: JSValue, target: JSValue) {
+    const pending = unsafe { JS_GetPropertyStr(ctx, global, "_capsurfPendingChangeEl") };
+    if (wtgIsObj(pending)) {
+        if (!wtgSameObj(pending, target)) {
+            unsafe { * = JS_SetPropertyStr(ctx, global, "_capsurfPendingChangeEl", jsNull()); }
+            const ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+            if (JS_IsFunction(ctx, ev_ctor)) {
+                const init_obj = JS_NewObject(ctx);
+                unsafe {
+                    * = JS_SetPropertyStr(ctx, init_obj, "bubbles", jsBool(true));
+                    * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsBool(false));
+                    * = JS_SetPropertyStr(ctx, init_obj, "composed", jsBool(false));
+                }
+                const cname = jsNewString(ctx, "change");
+                const e_args: [2]JSValue = [ cname, init_obj ];
+                const ev = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&e_args[0])) };
+                JS_FreeValue(ctx, cname);
+                JS_FreeValue(ctx, init_obj);
+                if (!jsIsException(ev)) {
+                    const disp_fn = unsafe { JS_GetPropertyStr(ctx, pending, "dispatchEvent") };
+                    if (JS_IsFunction(ctx, disp_fn)) {
+                        const d_args: [1]JSValue = [ ev ];
+                        const r = unsafe { JS_Call(ctx, disp_fn, pending, 1, @ptrCast(&d_args[0])) };
+                        if (jsIsException(r)) wtgClearExc(ctx);
+                        JS_FreeValue(ctx, r);
+                    }
+                    JS_FreeValue(ctx, disp_fn);
+                } else {
+                    wtgClearExc(ctx);
+                }
+                JS_FreeValue(ctx, ev);
+            }
+            JS_FreeValue(ctx, ev_ctor);
+        }
+    }
+    JS_FreeValue(ctx, pending);
+}
+
+fn wtgTdFocusAndFlushPendingChange(ctx: *JSContext, global: JSValue, target: JSValue) {
+    if (wtgIsObj(target)) {
+        const focus_fn = unsafe { JS_GetPropertyStr(ctx, target, "focus") };
+        if (JS_IsFunction(ctx, focus_fn)) {
+            let no_args: [1]JSValue = [ jsUndefined() ];
+            const fr = unsafe { JS_Call(ctx, focus_fn, target, 0, @ptrCast(&no_args[0])) };
+            if (jsIsException(fr)) wtgClearExc(ctx) else JS_FreeValue(ctx, fr);
+        }
+        JS_FreeValue(ctx, focus_fn);
+    }
+    wtgFlushPendingChange(ctx, global, target);
+}
+
 @c fn wtgTdClick(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -9703,12 +9754,14 @@ fn wtgGrantTransientUserActivation(ctx: *JSContext, global: JSValue, target_win:
         }
         JS_FreeValue(ctx, ua_win);
         if (trusted_failed) {
+            wtgTdFocusAndFlushPendingChange(ctx, global, hit);
             return wtgPromiseResolve(ctx, global, jsUndefined());
         }
         const args: [2]JSValue = [ element, coords ];
         return unsafe { JS_Call(ctx, orig_click, this_val, 2, @ptrCast(&args[0])) };
     }
 
+    wtgTdFocusAndFlushPendingChange(ctx, global, hit);
     if (wtgIsObj(hit)) {
         const disp = unsafe { JS_GetPropertyStr(ctx, hit, "dispatchEvent") };
         if (JS_IsFunction(ctx, disp)) {
@@ -11570,6 +11623,9 @@ fn wtgTdInsertTextIntoFormEl(
         }
     }
     JS_FreeValue(ctx, ssr);
+    const pending_g = JS_GetGlobalObject(ctx);
+    unsafe { * = JS_SetPropertyStr(ctx, pending_g, "_capsurfPendingChangeEl", JS_DupValue(ctx, el)); }
+    JS_FreeValue(ctx, pending_g);
     return true;
 }
 

@@ -980,7 +980,6 @@ fn convertSingleLegacyNoneColor(alloc: std.mem.Allocator, fn_name: []const u8, i
     const is_hsl = std.ascii.eqlIgnoreCase(fn_name, "hsl") || std.ascii.eqlIgnoreCase(fn_name, "hsla");
     const is_hwb = std.ascii.eqlIgnoreCase(fn_name, "hwb");
     if (!is_rgb && !is_hsl && !is_hwb) return null;
-    if (is_hsl || is_hwb) return null;
 
     const slash_idx = std.mem.indexOfScalar(u8, inner, '/');
     const rgb_raw = if (si := slash_idx) inner[0..si] else inner;
@@ -1053,6 +1052,12 @@ fn convertSingleLegacyNoneColor(alloc: std.mem.Allocator, fn_name: []const u8, i
 
 fn rewriteLegacyNoneColors(alloc: std.mem.Allocator, v: []const u8): []const u8 {
     if (!containsIgnoreCase(v, "none")) return v;
+    const trimmed = std.mem.trim(u8, v, " \t\n\r\x0c");
+    const is_top_hsl_hwb = (trimmed.len >= 4 && (std.ascii.eqlIgnoreCase(trimmed[0..4], "hsl(") || std.ascii.eqlIgnoreCase(trimmed[0..4], "hwb("))) ||
+        (trimmed.len >= 5 && std.ascii.eqlIgnoreCase(trimmed[0..5], "hsla("));
+    if (is_top_hsl_hwb && !containsIgnoreCase(trimmed, "color-mix(") && !containsIgnoreCase(trimmed, "from ")) {
+        return v;
+    }
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let changed = false;
     let i: usize = 0;
