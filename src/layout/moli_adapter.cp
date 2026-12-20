@@ -753,7 +753,7 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.inherited_table.caption_side = ma_mapCaptionSide(cs.caption_side);
 
     // Inherited list
-    cv.inherited_list.list_style_type = if (cs.has_marker_content_none) .None else ma_mapListStyleType(cs.list_style_type);
+    cv.inherited_list.list_style_type = if (cs.has_marker_content_none || (cs.has_list_style_string && cs.list_style_string_len == 0)) .None else ma_mapListStyleType(cs.list_style_type);
     cv.inherited_list.list_style_position = ma_mapListStylePosition(cs.list_style_position);
 
     // Box style
@@ -764,7 +764,11 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
     cv.box.float_mode = ma_mapFloat(cs.float_mode);
     cv.box.clear_mode = ma_mapClear(cs.clear_mode);
     cv.box.table_layout = ma_mapTableLayout(cs.table_layout);
-    cv.box.width = ma_mapDimValue(cs.width, font_px, root_font_px, viewport_w, viewport_h, is_vert);
+    const ch_val: f32 = @floatCast(cs.width.length.value);
+    cv.box.width = if (!cs.width.is_auto && !cs.width.is_none && !cs.width.is_calc && cs.width.vp_unit == .None && cs.width.length.unit == CssUnit.Ch && cs.hasFontFamily("monospace"))
+        stylo.DimValue.px(ch_val * font_px * 0.60)
+    else
+        ma_mapDimValue(cs.width, font_px, root_font_px, viewport_w, viewport_h, is_vert);
     cv.box.height = ma_mapDimValue(cs.height, font_px, root_font_px, viewport_w, viewport_h, is_vert);
     cv.box.min_width = if (cs.weights[6] == 0 || cs.min_width.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_width, font_px, root_font_px, viewport_w, viewport_h, is_vert);
     cv.box.min_height = if (cs.weights[7] == 0 || cs.min_height.is_auto) stylo.DimValue.autoVal() else ma_mapDimValue(cs.min_height, font_px, root_font_px, viewport_w, viewport_h, is_vert);
@@ -1118,6 +1122,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             is_rtl: cs.direction == Direction.Rtl,
             writing_mode: ma_writingModeCode(cs.writing_mode),
             ruby_position: cs.ruby_position,
+            text_emphasis: cs.text_emphasis,
             text_orientation: cs.text_orientation,
             align_items_kind: ma_parseAlignKind(cs.alignItemsStr()),
             align_items_safe: ma_hasSafePrefix(cs.alignItemsStr()),

@@ -256,6 +256,7 @@ pub struct MoliGridItemPlacement {
     is_rtl: bool = false,
     writing_mode: u8 = 0,
     ruby_position: u8 = 0,
+    text_emphasis: u8 = 0,
     text_orientation: u8 = 0,
     align_items_kind: MoliAlignKind = .Normal,
     align_items_safe: bool = false,
@@ -16685,6 +16686,12 @@ fn td_vifcCollectSubtree(
                 };
                 leaf_count.* += 1;
             } else if (cbox.kind == .Inline) {
+                if (cbox.dom_node != NULL_DOM_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+                    const idn = &ctx.doc.nodes.items[@as(usize, cbox.dom_node)];
+                    if (idn.node_type == NodeType.Element && (idn.hasTag("ruby") || idn.hasTag("rt") || idn.hasTag("rtc"))) {
+                        return false;
+                    }
+                }
                 has_inline_el.* = true;
                 if (inline_count.* >= inlines.len) return false;
                 const my_idx: i32 = @intCast(inline_count.*);
@@ -18467,6 +18474,181 @@ fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) 
             }
             const anc_top = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y;
             const anc_bot = layout_tree.boxes.items[@as(usize, anc_id)].padding_box.y + layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height;
+            const ruby_top_cur = layout_tree.boxes.items[bi].border_box.y;
+            const ruby_bot_cur = ruby_top_cur + layout_tree.boxes.items[bi].border_box.height;
+
+            // Extract ruby line half-leading (for consuming leading with adjacent lines).
+            let ruby_half_lead: f32 = 0.0;
+            if (rcv := td_getComputedValues(ctx.styles, dom_id)) {
+                if (!rcv.inherited_font.line_height_is_normal && std.math.isFinite(rcv.inherited_font.line_height_px) && std.math.isFinite(rcv.inherited_font.font_size_px)) {
+                    const r_lead = rcv.inherited_font.line_height_px - rcv.inherited_font.font_size_px;
+                    if (r_lead > 0.0) ruby_half_lead = r_lead * 0.5;
+                }
+            }
+            // Extract max annotation half-leading (leading above/below rt glyph box).
+            let annot_half_lead: f32 = 0.0;
+            {
+                let acid = layout_tree.boxes.items[bi].first_child;
+                while (acid != NULL_BOX) {
+                    const acb = layout_tree.boxes.items[@as(usize, acid)];
+                    if (acb.dom_node != NULL_NODE && @as(usize, acb.dom_node) < ctx.doc.nodes.items.len) {
+                        const adn = &ctx.doc.nodes.items[@as(usize, acb.dom_node)];
+                        if (adn.node_type == NodeType.Element && adn.hasTag("rt")) {
+                            if (acv := td_getComputedValues(ctx.styles, acb.dom_node)) {
+                                if (!acv.inherited_font.line_height_is_normal && std.math.isFinite(acv.inherited_font.line_height_px) && std.math.isFinite(acv.inherited_font.font_size_px)) {
+                                    const a_lead = acv.inherited_font.line_height_px - acv.inherited_font.font_size_px;
+                                    if (a_lead > annot_half_lead) annot_half_lead = a_lead;
+                                }
+                            }
+                        }
+                    }
+                    acid = acb.next_sibling;
+                }
+            }
+
+            // Over-ruby inter-line spacing against earlier lines in `anc_id`.
+            let has_prev_line = false;
+            let prev_line_bot: f32 = anc_top;
+            let prev_line_half_lead: f32 = 0.0;
+            let prev_line_has_under_emp = false;
+            {
+                let pch = layout_tree.boxes.items[@as(usize, anc_id)].first_child;
+                while (pch != NULL_BOX) {
+                    const pcb = layout_tree.boxes.items[@as(usize, pch)];
+                    if (!pcb.is_out_of_flow && pcb.border_box.height > 0.0 && pcb.border_box.y < ruby_top_cur - 0.5) {
+                        const pb = pcb.border_box.y + pcb.border_box.height;
+                        if (!has_prev_line || pb > prev_line_bot) {
+                            has_prev_line = true;
+                            prev_line_bot = pb;
+                            prev_line_half_lead = 0.0;
+                            prev_line_has_under_emp = false;
+                            if (pcb.kind != .Block && pcb.kind != .Replaced && pcb.dom_node != NULL_NODE) {
+                                if (pcv := td_getComputedValues(ctx.styles, pcb.dom_node)) {
+                                    if (!pcv.inherited_font.line_height_is_normal && std.math.isFinite(pcv.inherited_font.line_height_px) && std.math.isFinite(pcv.inherited_font.font_size_px)) {
+                                        const p_lead = pcv.inherited_font.line_height_px - pcv.inherited_font.font_size_px;
+                                        if (p_lead > 0.0) prev_line_half_lead = p_lead * 0.5;
+                                    }
+                                }
+                                if (@as(usize, pcb.dom_node) < ctx.grid_placements.len) {
+                                    const pte = ctx.grid_placements[@as(usize, pcb.dom_node)].text_emphasis;
+                                    if ((pte & @as(u8, 0x03)) == @as(u8, 0x03)) {
+                                        prev_line_has_under_emp = true;
+                                    }
+                                }
+                            }
+                        } else if (@abs(pb - prev_line_bot) <= 0.5 && pcb.dom_node != NULL_NODE && @as(usize, pcb.dom_node) < ctx.grid_placements.len) {
+                            const pte2 = ctx.grid_placements[@as(usize, pcb.dom_node)].text_emphasis;
+                            if ((pte2 & @as(u8, 0x03)) == @as(u8, 0x03)) {
+                                prev_line_has_under_emp = true;
+                            }
+                        }
+                    }
+                    pch = pcb.next_sibling;
+                }
+            }
+            if (has_prev_line && over_cursor_y < prev_line_bot) {
+                const raw_overlap = prev_line_bot - over_cursor_y;
+                const consumable: f32 = if (prev_line_has_under_emp)
+                    0.0
+                else
+                    (prev_line_half_lead + ruby_half_lead + annot_half_lead);
+                const inter_push: f32 = @max(0.0, raw_overlap - consumable);
+                if (inter_push > 0.0) {
+                    let sch = layout_tree.boxes.items[@as(usize, anc_id)].first_child;
+                    while (sch != NULL_BOX) {
+                        const scb = layout_tree.boxes.items[@as(usize, sch)];
+                        if (!scb.is_out_of_flow && scb.border_box.y >= ruby_top_cur - 0.5) {
+                            td_rubyShiftLayoutSubtree(layout_tree, sch, 0.0, inter_push);
+                        }
+                        sch = scb.next_sibling;
+                    }
+                    over_cursor_y += inter_push;
+                    under_cursor_y += inter_push;
+                    if (anc_auto_h) {
+                        layout_tree.boxes.items[@as(usize, anc_id)].content_box.height += inter_push;
+                        layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height += inter_push;
+                        layout_tree.boxes.items[@as(usize, anc_id)].border_box.height += inter_push;
+                        let fsib = layout_tree.boxes.items[@as(usize, anc_id)].next_sibling;
+                        while (fsib != NULL_BOX) {
+                            if (!layout_tree.boxes.items[@as(usize, fsib)].is_out_of_flow) {
+                                td_rubyShiftLayoutSubtree(layout_tree, fsib, 0.0, inter_push);
+                            }
+                            fsib = layout_tree.boxes.items[@as(usize, fsib)].next_sibling;
+                        }
+                    }
+                }
+            }
+
+            // Under-ruby inter-line spacing against later lines in `anc_id`.
+            let has_next_line = false;
+            let next_line_top: f32 = 0.0;
+            let next_line_half_lead: f32 = 0.0;
+            let next_line_has_over_emp = false;
+            {
+                let nch = layout_tree.boxes.items[@as(usize, anc_id)].first_child;
+                while (nch != NULL_BOX) {
+                    const ncb = layout_tree.boxes.items[@as(usize, nch)];
+                    if (!ncb.is_out_of_flow && ncb.border_box.height > 0.0 && ncb.border_box.y >= ruby_bot_cur - 0.5) {
+                        if (!has_next_line || ncb.border_box.y < next_line_top) {
+                            has_next_line = true;
+                            next_line_top = ncb.border_box.y;
+                            next_line_half_lead = 0.0;
+                            next_line_has_over_emp = false;
+                            if (ncb.kind != .Block && ncb.kind != .Replaced && ncb.dom_node != NULL_NODE) {
+                                if (ncv := td_getComputedValues(ctx.styles, ncb.dom_node)) {
+                                    if (!ncv.inherited_font.line_height_is_normal && std.math.isFinite(ncv.inherited_font.line_height_px) && std.math.isFinite(ncv.inherited_font.font_size_px)) {
+                                        const n_lead = ncv.inherited_font.line_height_px - ncv.inherited_font.font_size_px;
+                                        if (n_lead > 0.0) next_line_half_lead = n_lead * 0.5;
+                                    }
+                                }
+                                if (@as(usize, ncb.dom_node) < ctx.grid_placements.len) {
+                                    const nte = ctx.grid_placements[@as(usize, ncb.dom_node)].text_emphasis;
+                                    if ((nte & @as(u8, 0x03)) == @as(u8, 0x01)) {
+                                        next_line_has_over_emp = true;
+                                    }
+                                }
+                            }
+                        } else if (@abs(ncb.border_box.y - next_line_top) <= 0.5 && ncb.dom_node != NULL_NODE && @as(usize, ncb.dom_node) < ctx.grid_placements.len) {
+                            const nte2 = ctx.grid_placements[@as(usize, ncb.dom_node)].text_emphasis;
+                            if ((nte2 & @as(u8, 0x03)) == @as(u8, 0x01)) {
+                                next_line_has_over_emp = true;
+                            }
+                        }
+                    }
+                    nch = ncb.next_sibling;
+                }
+            }
+            if (has_next_line && under_cursor_y > next_line_top) {
+                const raw_overlap_u = under_cursor_y - next_line_top;
+                const consumable_u: f32 = if (next_line_has_over_emp)
+                    0.0
+                else
+                    (next_line_half_lead + ruby_half_lead + annot_half_lead);
+                const under_push: f32 = @max(0.0, raw_overlap_u - consumable_u);
+                if (under_push > 0.0) {
+                    let sch_u = layout_tree.boxes.items[@as(usize, anc_id)].first_child;
+                    while (sch_u != NULL_BOX) {
+                        const scb_u = layout_tree.boxes.items[@as(usize, sch_u)];
+                        if (!scb_u.is_out_of_flow && scb_u.border_box.y >= next_line_top - 0.5) {
+                            td_rubyShiftLayoutSubtree(layout_tree, sch_u, 0.0, under_push);
+                        }
+                        sch_u = scb_u.next_sibling;
+                    }
+                    if (anc_auto_h) {
+                        layout_tree.boxes.items[@as(usize, anc_id)].content_box.height += under_push;
+                        layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height += under_push;
+                        layout_tree.boxes.items[@as(usize, anc_id)].border_box.height += under_push;
+                        let fsib = layout_tree.boxes.items[@as(usize, anc_id)].next_sibling;
+                        while (fsib != NULL_BOX) {
+                            if (!layout_tree.boxes.items[@as(usize, fsib)].is_out_of_flow) {
+                                td_rubyShiftLayoutSubtree(layout_tree, fsib, 0.0, under_push);
+                            }
+                            fsib = layout_tree.boxes.items[@as(usize, fsib)].next_sibling;
+                        }
+                    }
+                }
+            }
+
             if (over_cursor_y < anc_top) {
                 const shift_down = anc_top - over_cursor_y;
                 let ch = layout_tree.boxes.items[@as(usize, anc_id)].first_child;

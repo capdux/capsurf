@@ -3081,7 +3081,9 @@ pub const PROP_BORDER_IMAGE_WIDTH: usize = 179;
 pub const PROP_BORDER_IMAGE_OUTSET: usize = 180;
 pub const PROP_BORDER_IMAGE_REPEAT: usize = 181;
 pub const PROP_TRANSFORM_ORIGIN: usize = 182;
-pub const TOTAL_PROP_SLOTS: usize = 183;
+pub const PROP_TEXT_EMPHASIS_STYLE: usize = 183;
+pub const PROP_TEXT_EMPHASIS_POSITION: usize = 184;
+pub const TOTAL_PROP_SLOTS: usize = 185;
 
 struct ParsedBorderWidth {
     value: f32 = 3.0;
@@ -5936,6 +5938,8 @@ pub struct ComputedStyle {
     parent_writing_mode: WritingMode = WritingMode.HorizontalTb;
     ruby_position: u8 = 0; // 0=alternate/alternate over, 1=over, 2=under, 3=alternate under
     parent_ruby_position: u8 = 0;
+    text_emphasis: u8 = 0; // bit 0=has emphasis style (!= none), bit 1=under (0=over)
+    parent_text_emphasis: u8 = 0;
     text_orientation: u8 = 0; // 0=mixed, 1=upright, 2=sideways
     parent_text_orientation: u8 = 0;
     column_count: u32 = 0;
@@ -6956,6 +6960,8 @@ pub struct ComputedStyle {
             _.parent_writing_mode = p.writing_mode;
             _.ruby_position = p.ruby_position;
             _.parent_ruby_position = p.ruby_position;
+            _.text_emphasis = p.text_emphasis;
+            _.parent_text_emphasis = p.text_emphasis;
             _.text_orientation = p.text_orientation;
             _.parent_text_orientation = p.text_orientation;
             _.parent_has_filter_effect = p.has_filter_effect;
@@ -10609,6 +10615,45 @@ pub struct ComputedStyle {
                 else
                     @as(u8, 1);
                 if (_.tryClaimSlot(PROP_RUBY_POSITION, weight)) _.ruby_position = rp_code;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "text-emphasis") || std.ascii.eqlIgnoreCase(name, "-webkit-text-emphasis") ||
+            std.ascii.eqlIgnoreCase(name, "text-emphasis-style") || std.ascii.eqlIgnoreCase(name, "-webkit-text-emphasis-style"))
+        {
+            const tr_te = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tr_te, "initial") || std.ascii.eqlIgnoreCase(tr_te, "none")) {
+                if (_.tryClaimSlot(PROP_TEXT_EMPHASIS_STYLE, weight)) _.text_emphasis &= @as(u8, 0x02);
+            } else if (std.ascii.eqlIgnoreCase(tr_te, "inherit") || std.ascii.eqlIgnoreCase(tr_te, "unset")) {
+                if (_.tryClaimSlot(PROP_TEXT_EMPHASIS_STYLE, weight)) _.text_emphasis = (_.text_emphasis & @as(u8, 0x02)) | (_.parent_text_emphasis & @as(u8, 0x01));
+            } else if (tr_te.len > 0) {
+                if (_.tryClaimSlot(PROP_TEXT_EMPHASIS_STYLE, weight)) _.text_emphasis |= @as(u8, 0x01);
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "text-emphasis-position") || std.ascii.eqlIgnoreCase(name, "-webkit-text-emphasis-position")) {
+            const tr_tep = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tr_tep, "initial")) {
+                if (_.tryClaimSlot(PROP_TEXT_EMPHASIS_POSITION, weight)) _.text_emphasis &= @as(u8, 0x01);
+            } else if (std.ascii.eqlIgnoreCase(tr_tep, "inherit") || std.ascii.eqlIgnoreCase(tr_tep, "unset")) {
+                if (_.tryClaimSlot(PROP_TEXT_EMPHASIS_POSITION, weight)) _.text_emphasis = (_.text_emphasis & @as(u8, 0x01)) | (_.parent_text_emphasis & @as(u8, 0x02));
+            } else {
+                let is_under = false;
+                let has_over = false;
+                let tep_it = std.mem.tokenizeAny(u8, tr_tep, " \t\r\n");
+                while (tok := tep_it.next()) {
+                    if (std.ascii.eqlIgnoreCase(tok, "under")) is_under = true;
+                    if (std.ascii.eqlIgnoreCase(tok, "over")) has_over = true;
+                }
+                if (is_under || has_over) {
+                    if (_.tryClaimSlot(PROP_TEXT_EMPHASIS_POSITION, weight)) {
+                        if (is_under) {
+                            _.text_emphasis |= @as(u8, 0x02);
+                        } else {
+                            _.text_emphasis &= @as(u8, 0x01);
+                        }
+                    }
+                }
             }
             return;
         }
