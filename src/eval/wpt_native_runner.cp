@@ -5282,6 +5282,7 @@ fn wptRenderHtmlToRgba(
         viewport_scroll_x: win_scroll_x,
         viewport_scroll_y: win_scroll_y,
         doc_url: doc_url,
+        layout_boxes: layout.boxes.items,
     };
     return renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts);
 }

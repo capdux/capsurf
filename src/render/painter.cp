@@ -23,7 +23,7 @@ import {
     reorderVisual,
     reorderVisualWithLevels
 } from "../css/bidi.cp";
-import { Rect, LayoutTree } from "../layout/layout.cp";
+import { Rect, LayoutBox, LayoutTree } from "../layout/layout.cp";
 import { LayoutRect } from "../layout/layout_model.cp";
 import { StickyConstraints, computeStickyOffsetWithMarginsDir } from "../layout/paint_list.cp";
 import { CssColor, CssProperty } from "cap:css";
@@ -452,6 +452,7 @@ pub struct ScreenshotOptions {
     capture_beyond_viewport: bool = false,
     doc_url: []const u8 = "",
     caret_blink_epoch_ms: u64 = 0,
+    layout_boxes: []const LayoutBox = [],
 }
 
 @tls let g_capture_beyond_viewport: bool = false;
@@ -4563,6 +4564,16 @@ fn computeNodeContentRect(r: Rect, style: *const ComputedStyle, paint_style: Res
         y: r.y + paint_style.border_top_width + pad_t,
         width: @max(0.0, r.width - paint_style.border_left_width - paint_style.border_right_width - pad_l - pad_r),
         height: @max(0.0, r.height - paint_style.border_top_width - paint_style.border_bottom_width - pad_t - pad_b),
+        visible: r.visible,
+    };
+}
+
+fn computeNodeContentRectFromPaintStyle(r: Rect, paint_style: ResolvedPaintStyle): Rect {
+    return Rect {
+        x: r.x + paint_style.border_left_width + paint_style.padding_left,
+        y: r.y + paint_style.border_top_width + paint_style.padding_top,
+        width: @max(0.0, r.width - paint_style.border_left_width - paint_style.border_right_width - paint_style.padding_left - paint_style.padding_right),
+        height: @max(0.0, r.height - paint_style.border_top_width - paint_style.border_bottom_width - paint_style.padding_top - paint_style.padding_bottom),
         visible: r.visible,
     };
 }
@@ -9752,6 +9763,14 @@ fn paintNodeCore(
         tmp_style.opacity = 1.0;
         paint_style = extractPaintStyleWithBox(&tmp_style, r.width, r.height, 16.0, vw, vh);
     }
+    const has_layout_bg_pad = (style.background_clip == BackgroundClip.ContentBox && @as(usize, node_id) < opts.layout_boxes.len && !opts.layout_boxes[@as(usize, node_id)].no_box);
+    if (has_layout_bg_pad) {
+        const lbox = &opts.layout_boxes[@as(usize, node_id)];
+        paint_style.padding_top = lbox.padding_top;
+        paint_style.padding_right = lbox.padding_right;
+        paint_style.padding_bottom = lbox.padding_bottom;
+        paint_style.padding_left = lbox.padding_left;
+    }
     let pushed_mask_layer = false;
     let owned_mask_alpha: ([]u8)? = null;
     defer {
@@ -10323,7 +10342,7 @@ fn paintNodeCore(
                         || (effective_paint_style.border_bottom_width > 0.0 && effective_paint_style.border_bottom_color.a > 0 && style.border_bottom_style == 1)
                         || (effective_paint_style.border_left_width > 0.0 && effective_paint_style.border_left_color.a > 0 && style.border_left_style == 1);
                     const bg_rect = if (style.background_clip == BackgroundClip.ContentBox)
-                        computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh)
+                        (if (has_layout_bg_pad) computeNodeContentRectFromPaintStyle(paint_box_r, effective_paint_style) else computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh))
                     else if (style.background_clip == BackgroundClip.PaddingBox || has_vis_bdr)
                         computeNodePaddingRect(paint_box_r, effective_paint_style)
                     else
@@ -10332,7 +10351,7 @@ fn paintNodeCore(
                     const bg_pos_rect = if (style.bg_attachment_fixed)
                         Rect{ x: 0.0, y: 0.0, width: vw, height: vh, visible: true }
                     else if (style.background_clip == BackgroundClip.ContentBox)
-                        computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh)
+                        (if (has_layout_bg_pad) computeNodeContentRectFromPaintStyle(paint_box_r, effective_paint_style) else computeNodeContentRect(paint_box_r, style, effective_paint_style, vw, vh))
                     else if (style.display.isTable() && style.border_collapse == BorderCollapse.Collapse && (collapsed_tbl_bdr_t > 0.0 || collapsed_tbl_bdr_r > 0.0 || collapsed_tbl_bdr_b > 0.0 || collapsed_tbl_bdr_l > 0.0))
                         Rect{
                             x: paint_box_r.x + collapsed_tbl_bdr_l,
