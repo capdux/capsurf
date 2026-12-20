@@ -19611,8 +19611,12 @@ fn td_resolveGridPctItems(ctx: *TaffyDriverCtx): bool! {
             mut_st.max_size.height = taffy.Dimension.length(cmxh.resolve(area_h));
             item_changed = true;
         } else if (pmxh := rec.pct_max_h) {
-            mut_st.max_size.height = taffy.Dimension.length(pmxh * area_h);
-            item_changed = true;
+            const is_rep_indef = @as(usize, rec.box_id) < ctx.box_tree.nodes.items.len
+                && ctx.box_tree.nodes.items[@as(usize, rec.box_id)].kind == .Replaced;
+            if (!is_rep_indef) {
+                mut_st.max_size.height = taffy.Dimension.length(pmxh * area_h);
+                item_changed = true;
+            }
         }
         if (rec.restore_justify_self) {
             mut_st.justify_self = rec.orig_justify_self;

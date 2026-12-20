@@ -4378,8 +4378,16 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
     if (rem <= 0.001) return;
     let initial_active: std.ArrayListUnmanaged(usize) = .empty;
     let initial_caps: std.ArrayListUnmanaged(f64) = .empty;
+    let span_has_flex = false;
+    for (ti of span_indices) {
+        if (std.mem.eql(u8, tracks[ti].max_type, "flex")) {
+            span_has_flex = true;
+            break;
+        }
+    }
     for (ti of span_indices) {
         const tr = tracks[ti];
+        if (span_has_flex && !std.mem.eql(u8, tr.max_type, "flex")) continue;
         const ok = switch (pass_kind) {
             0 => std.mem.eql(u8, tr.min_type, "min-content") || std.mem.eql(u8, tr.min_type, "max-content") || std.mem.eql(u8, tr.min_type, "auto"),
             1 => std.mem.eql(u8, tr.min_type, "max-content"),

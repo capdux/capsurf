@@ -3765,7 +3765,29 @@ fn loadSvgAssetForImg(src: []const u8, doc_url: []const u8, out_buf: []u8): ([]c
     if (src.len == 0) return null;
     if (std.mem.startsWith(u8, src, "data:image/svg+xml")) {
         if (comma := std.mem.indexOfScalar(u8, src, ',')) {
-            return src[comma + 1 ..];
+            const payload = src[comma + 1 ..];
+            const meta = src[0..comma];
+            if (std.mem.indexOf(u8, meta, ";base64") == null && std.mem.indexOfScalar(u8, payload, '%') != null) {
+                let ri: usize = 0;
+                let wi: usize = 0;
+                while (ri < payload.len && wi < out_buf.len) {
+                    if (payload[ri] == '%' && ri + 2 < payload.len) {
+                        const hi = std.fmt.charToDigit(payload[ri + 1], 16) catch 255;
+                        const lo = std.fmt.charToDigit(payload[ri + 2], 16) catch 255;
+                        if (hi < 16 && lo < 16) {
+                            out_buf[wi] = @as(u8, (hi << 4) | lo);
+                            wi += 1;
+                            ri += 3;
+                            continue;
+                        }
+                    }
+                    out_buf[wi] = payload[ri];
+                    wi += 1;
+                    ri += 1;
+                }
+                return out_buf[0..wi];
+            }
+            return payload;
         }
         return null;
     }

@@ -1703,3 +1703,7 @@
   - `cap_modules/taffy/src/grid.cp`（`:4197-4247`）：跨 `>1` 轨含 flexible 轨道的 `min-width: auto` 项自动最小尺寸归零（CSS Grid §6.6），拿下 **`flex-and-intrinsic-sizes-002.html`（`40,000px → 0px`，`67ms`）**！`/css/css-grid/layout-algorithm/` **`32 / 33`**（仅剩最后 1 条！）
   - `src/js/impl/window_css_used_p2_impl.cp`（`:4129-5166`）：`P2GridPlacement` 补 `s_raw`、`p2DistributeSpan` 支持 flex 权重与 §11.7 迭代冻结，**`grid-flex-track-intrinsic-sizes-001.html` `22/30 → 25/30`**。
 - 回归验证：`grid-items-002.html`、`positioned-grid-items-sizing-001.html`、`scrollbar-gutter-001.html` 零回归；WPT 达 **`11,265 / 11,801` (`95.46%`, `FAIL = 528`, `UPSTREAM_BUG = 8`)**！
+- **Phase 2055 (`+2 PASS`, `11,267/11,801 = 95.47%`, `FAIL=526`)**:
+  - `src/js/impl/window_css_used_p2_impl.cp`: `p2DistributeSpan` skips non-flex tracks when a spanning item crosses any `flex` track (CSS Grid §11.5.4) -> `grid-flex-track-intrinsic-sizes-001.html` `25/30 -> 30/30`.
+  - `src/layout/taffy_driver.cp`: `td_resolveGridPctItems` skips `node.kind == .Replaced` for `pct_max_h` backfill under indefinite row height (CSS Sizing §5.3).
+  - `src/render/painter.cp`: `loadSvgAssetForImg` percent-decodes non-base64 `data:image/svg+xml,...` payloads -> `grid-auto-margin-and-replaced-item-001.html` `10,000px -> 0px PASS`.
