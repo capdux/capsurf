@@ -1908,11 +1908,16 @@ pub struct Canvas {
     }
 
     fn drawScaledTextClipped(*_, x: f32, y: f32, text: []const u8, pixel_size: f32, color: CssColor, clip: ClipRect?) {
+        _.drawScaledTextSteppedClipped(x, y, text, pixel_size, 0.0, color, clip);
+    }
+
+    fn drawScaledTextSteppedClipped(*_, x: f32, y: f32, text: []const u8, pixel_size: f32, step_x_override: f32, color: CssColor, clip: ClipRect?) {
         if (color.a == 0 || text.len == 0 || pixel_size <= 0.0) {
             return;
         }
         const scale = @max(1.0, pixel_size / 8.0);
-        const step_x = 8.0 * scale;
+        const step_x = if (step_x_override > 0.0) step_x_override else (8.0 * scale);
+        const scale_x = if (step_x_override > 0.0) (step_x_override / 8.0) else scale;
         let cursor_x = x;
 
         let ti: usize = 0;
@@ -1960,8 +1965,8 @@ pub struct Canvas {
                         while (col < 8) : (col += 1) {
                             const shift: u3 = @intCast(7 - col);
                             if (((bits >> shift) & 1) == 1) {
-                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale)));
-                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale))));
+                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale_x)));
+                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale_x))));
                                 let py = gy0;
                                 while (py < gy1) : (py += 1) {
                                     if (c := clip) {
@@ -10992,6 +10997,9 @@ fn paintNodeCore(
             const trimmed = std.mem.trim(u8, node.text_content, " \t\r\n");
             if (trimmed.len > 0) {
                 const scaled_h = if (is_ahem) fsz else (if (fsz >= 14.0) (fsz * 0.75) else 8.0);
+                const is_mono_txt = if (ps := p_style_opt) (!is_ahem && ps.hasFontFamily("monospace")) else false;
+                const text_step_x: f32 = if (is_mono_txt && fsz >= 14.0) (fsz * 0.6) else 0.0;
+                const advance_step_x: f32 = if (text_step_x > 0.0) text_step_x else scaled_h;
                 let line_box_h = r.height;
                 if (ps := p_style_opt) {
                     if (ps.white_space.preservesNewlines() && std.mem.indexOfScalar(u8, node.text_content, '\n') != null) {
@@ -11158,7 +11166,7 @@ fn paintNodeCore(
                                 }
                                 let cur_ix: f32 = 0.0;
                                 let have_ix = false;
-                                if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, scaled_h, eff_scroll_dx, &cur_ix, &have_ix, 0)) {
+                                if (advanceInlineScaledX(doc, styles, rects, ifc_root, node_id, r.y, fsz, advance_step_x, eff_scroll_dx, &cur_ix, &have_ix, 0)) {
                                     if (have_ix) {
                                         text_x = @max(text_x, cur_ix);
                                     }
@@ -11185,7 +11193,7 @@ fn paintNodeCore(
                                 const lp = std.mem.trimEnd(u8, line_part, "\r");
                                 if (lp.len > 0) {
                                     if (fsz >= 14.0) {
-                                        canvas.drawScaledTextClipped(text_x, line_y, lp, scaled_h, txt_color, active_clip);
+                                        canvas.drawScaledTextSteppedClipped(text_x, line_y, lp, scaled_h, text_step_x, txt_color, active_clip);
                                     } else {
                                         canvas.drawTextClipped(r.x + 1.0, line_y, lp, txt_color, active_clip);
                                     }
@@ -11239,12 +11247,12 @@ fn paintNodeCore(
                             if (has_fl_letter && draw_slice.len > 0) {
                                 const cp_len: usize = std.unicode.utf8ByteSequenceLength(draw_slice[0]) catch 1;
                                 const split_idx = @min(cp_len, draw_slice.len);
-                                canvas.drawScaledTextClipped(text_x, draw_y, draw_slice[0..split_idx], scaled_h, fl_letter_color, active_clip);
+                                canvas.drawScaledTextSteppedClipped(text_x, draw_y, draw_slice[0..split_idx], scaled_h, text_step_x, fl_letter_color, active_clip);
                                 if (split_idx < draw_slice.len) {
-                                    canvas.drawScaledTextClipped(text_x + scaled_h, draw_y, draw_slice[split_idx..], scaled_h, txt_color, active_clip);
+                                    canvas.drawScaledTextSteppedClipped(text_x + advance_step_x, draw_y, draw_slice[split_idx..], scaled_h, text_step_x, txt_color, active_clip);
                                 }
                             } else {
-                                canvas.drawScaledTextClipped(text_x, draw_y, draw_slice, scaled_h, txt_color, active_clip);
+                                canvas.drawScaledTextSteppedClipped(text_x, draw_y, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
                             }
                         } else {
                             if (has_fl_letter && trimmed.len > 0) {
