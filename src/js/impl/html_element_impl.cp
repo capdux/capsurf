@@ -5083,22 +5083,22 @@ fn heObjIsCrossDomainDoc(ctx: *JSContext, elem: JSValue, target_doc: JSValue): b
     return false;
 }
 
-fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const u8, has_type_attr: bool): bool {
+fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const u8, has_type_attr: bool): i32 {
     const trimmed = heTrimAscii(raw_data);
-    if (trimmed.len == 0) return false;
+    if (trimmed.len == 0) return 0;
     if (heObjAsciiStartsWithIgnoreCase(trimmed, "data:") ||
         heObjAsciiStartsWithIgnoreCase(trimmed, "about:") ||
         heObjAsciiStartsWithIgnoreCase(trimmed, "blob:") ||
         heObjAsciiStartsWithIgnoreCase(trimmed, "javascript:"))
     {
-        return true;
+        return 1;
     }
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const sync_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_sync_xhr") };
     defer JS_FreeValue(ctx, sync_fn);
-    if (!JS_IsFunction(ctx, sync_fn)) return true;
+    if (!JS_IsFunction(ctx, sync_fn)) return -1;
 
     let url_js = unsafe { JS_GetPropertyStr(ctx, this_val, "data") };
     if (jsIsException(url_js)) {
@@ -5133,36 +5133,36 @@ fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const 
     const raw_res = unsafe { JS_Call(ctx, sync_fn, g, 5, @ptrCast(&s_args[0])) };
     if (jsIsException(raw_res)) {
         heClearExc(ctx);
-        return false;
+        return 0;
     }
     defer JS_FreeValue(ctx, raw_res);
-    if (jsIsNull(raw_res) || jsIsUndefined(raw_res) || raw_res.tag != JS_TAG_STRING) return false;
+    if (jsIsNull(raw_res) || jsIsUndefined(raw_res) || raw_res.tag != JS_TAG_STRING) return 0;
 
     let res_len: usize = 0;
     const res_c = JS_ToCStringLen2(ctx, &res_len, raw_res, 0);
-    if (res_c == null) return false;
+    if (res_c == null) return 0;
     defer JS_FreeCString(ctx, res_c);
 
     const parsed = unsafe { JS_ParseJSON(ctx, res_c.?, res_len, "<object_sync_xhr>") };
     if (jsIsException(parsed)) {
         heClearExc(ctx);
-        return false;
+        return 0;
     }
     defer JS_FreeValue(ctx, parsed);
-    if (parsed.tag != JS_TAG_OBJECT) return false;
+    if (parsed.tag != JS_TAG_OBJECT) return 0;
 
     const st_val = unsafe { JS_GetPropertyStr(ctx, parsed, "status") };
     if (jsIsException(st_val)) {
         heClearExc(ctx);
-        return false;
+        return 0;
     }
     defer JS_FreeValue(ctx, st_val);
     let st_i32: i32 = 0;
     if (JS_ToInt32(ctx, &st_i32, st_val) < 0) {
         heClearExc(ctx);
-        return false;
+        return 0;
     }
-    if (st_i32 <= 0 || st_i32 >= 400) return false;
+    if (st_i32 <= 0 || st_i32 >= 400) return 0;
 
     if (!has_type_attr) {
         const hdrs_v = unsafe { JS_GetPropertyStr(ctx, parsed, "headers") };
@@ -5180,24 +5180,19 @@ fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const 
                 if (rct_c != null) {
                     defer JS_FreeCString(ctx, rct_c);
                     const rct_s = heTrimAscii(unsafe { rct_c.?[0..rct_len] });
-                    if (rct_s.len > 0 && !heObjIsNestedBCDocMime(rct_s)) return false;
+                    if (rct_s.len > 0 && !heObjIsNestedBCDocMime(rct_s)) return 0;
                 }
             }
         }
     }
 
-    return true;
+    return 1;
 }
 
 @c fn qjs_he_object_content_window_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     if (this_val.tag != JS_TAG_OBJECT) return jsNull();
-    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
-    if (cached.tag == JS_TAG_OBJECT) {
-        return cached;
-    }
-    JS_FreeValue(ctx, cached);
 
     const conn_v = unsafe { JS_GetPropertyStr(ctx, this_val, "isConnected") };
     const is_conn = JS_ToBool(ctx, conn_v) > 0;
@@ -5232,7 +5227,40 @@ fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const 
     }
     if (!type_ok) return jsNull();
 
-    if (!heObjCheckDataLoadable(ctx, this_val, data_s, has_type_attr)) {
+    const cached = unsafe { JS_GetPropertyStr(ctx, this_val, "_contentWindow") };
+    if (cached.tag == JS_TAG_OBJECT) {
+        let already_verified = false;
+        const ver_v = unsafe { JS_GetPropertyStr(ctx, this_val, "_capsurf_obj_verified_data") };
+        if (ver_v.tag == JS_TAG_STRING) {
+            let ver_len: usize = 0;
+            const ver_c = JS_ToCStringLen2(ctx, &ver_len, ver_v, 0);
+            if (ver_c != null) {
+                already_verified = std.mem.eql(u8, unsafe { ver_c.?[0..ver_len] }, data_s);
+                JS_FreeCString(ctx, ver_c);
+            }
+        }
+        JS_FreeValue(ctx, ver_v);
+        if (already_verified) return cached;
+
+        const cached_state = heObjCheckDataLoadable(ctx, this_val, data_s, has_type_attr);
+        if (cached_state == 0) {
+            unsafe {
+                * = JS_SetPropertyStr(ctx, this_val, "_contentWindow", jsNull());
+                * = JS_SetPropertyStr(ctx, this_val, "_contentDocument", jsNull());
+                * = JS_SetPropertyStr(ctx, this_val, "_capsurf_obj_verified_data", jsNewString(ctx, ""));
+            }
+            JS_FreeValue(ctx, cached);
+            return jsNull();
+        }
+        if (cached_state == 1) {
+            unsafe { * = JS_SetPropertyStr(ctx, this_val, "_capsurf_obj_verified_data", jsNewString(ctx, data_s)); }
+        }
+        return cached;
+    }
+    JS_FreeValue(ctx, cached);
+
+    const load_state = heObjCheckDataLoadable(ctx, this_val, data_s, has_type_attr);
+    if (load_state == 0) {
         return jsNull();
     }
 
@@ -5246,6 +5274,9 @@ fn heObjCheckDataLoadable(ctx: *JSContext, this_val: JSValue, raw_data: []const 
     if (jsIsException(cw)) {
         heClearExc(ctx);
         return jsNull();
+    }
+    if (load_state == 1 && cw.tag == JS_TAG_OBJECT) {
+        unsafe { * = JS_SetPropertyStr(ctx, this_val, "_capsurf_obj_verified_data", jsNewString(ctx, data_s)); }
     }
     return cw;
 }

@@ -597,29 +597,41 @@ fn installIntlFallback(ctx: *JSContext, global: JSValue) {
 // ============================================================================
 
 @c fn wtgNotifCtor(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const notif_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Notification") };
-    defer JS_FreeValue(ctx, notif_ctor);
-
-    if (!wtgIsObj(this_val) || (JS_IsFunction(ctx, notif_ctor) && unsafe { JS_IsInstanceOf(ctx, this_val, notif_ctor) } <= 0)) {
+    if (!wtgIsObj(this_val)) {
         return webidlThrowTypeError(ctx, "Failed to construct 'Notification': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
     }
     if (argc < 1) {
         return webidlThrowTypeError(ctx, "Failed to construct 'Notification': 1 argument required, but only 0 present.");
     }
 
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const notif_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Notification") };
+    defer JS_FreeValue(ctx, notif_ctor);
+
+    let proto = unsafe { JS_GetPropertyStr(ctx, this_val, "prototype") };
+    if (!wtgIsObj(proto)) {
+        JS_FreeValue(ctx, proto);
+        proto = unsafe { JS_GetPropertyStr(ctx, notif_ctor, "prototype") };
+    }
+    const inst = wtgObjectCreate(ctx, global, proto);
+    JS_FreeValue(ctx, proto);
+    if (jsIsException(inst)) return inst;
+
     const et_ctor = unsafe { JS_GetPropertyStr(ctx, global, "EventTarget") };
     if (JS_IsFunction(ctx, et_ctor)) {
-        const et_res = unsafe { JS_Call(ctx, et_ctor, this_val, 0, @ptrCast(&et_ctor)) };
+        const et_res = unsafe { JS_Call(ctx, et_ctor, inst, 0, @ptrCast(&et_ctor)) };
         if (jsIsException(et_res)) wtgClearExc(ctx);
         JS_FreeValue(ctx, et_res);
     }
     JS_FreeValue(ctx, et_ctor);
 
     const title_js = wtgToJsString(ctx, wtgGetArg(argc, argv, 0));
-    if (jsIsException(title_js)) return title_js;
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "title", title_js); }
+    if (jsIsException(title_js)) {
+        JS_FreeValue(ctx, inst);
+        return title_js;
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, inst, "title", title_js); }
 
     const raw_opts = wtgGetArg(argc, argv, 1);
     const has_opts = wtgIsObj(raw_opts);
@@ -701,6 +713,7 @@ fn installIntlFallback(ctx: *JSContext, global: JSValue) {
                 JS_FreeValue(ctx, silent_v);
                 JS_FreeValue(ctx, req_int_v);
                 JS_FreeValue(ctx, data_v);
+                JS_FreeValue(ctx, inst);
                 return cloned_data;
             }
             JS_FreeValue(ctx, data_v);
@@ -711,16 +724,16 @@ fn installIntlFallback(ctx: *JSContext, global: JSValue) {
     }
 
     unsafe {
-        * = JS_SetPropertyStr(ctx, this_val, "body", body_v);
-        * = JS_SetPropertyStr(ctx, this_val, "icon", icon_v);
-        * = JS_SetPropertyStr(ctx, this_val, "tag", tag_v);
-        * = JS_SetPropertyStr(ctx, this_val, "lang", lang_v);
-        * = JS_SetPropertyStr(ctx, this_val, "dir", dir_v);
-        * = JS_SetPropertyStr(ctx, this_val, "silent", silent_v);
-        * = JS_SetPropertyStr(ctx, this_val, "requireInteraction", req_int_v);
-        * = JS_SetPropertyStr(ctx, this_val, "data", data_v);
+        * = JS_SetPropertyStr(ctx, inst, "body", body_v);
+        * = JS_SetPropertyStr(ctx, inst, "icon", icon_v);
+        * = JS_SetPropertyStr(ctx, inst, "tag", tag_v);
+        * = JS_SetPropertyStr(ctx, inst, "lang", lang_v);
+        * = JS_SetPropertyStr(ctx, inst, "dir", dir_v);
+        * = JS_SetPropertyStr(ctx, inst, "silent", silent_v);
+        * = JS_SetPropertyStr(ctx, inst, "requireInteraction", req_int_v);
+        * = JS_SetPropertyStr(ctx, inst, "data", data_v);
     }
-    return JS_DupValue(ctx, this_val);
+    return inst;
 }
 
 @c fn wtgNotifClose(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

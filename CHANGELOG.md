@@ -1251,3 +1251,10 @@
 - `src/js/impl/window_tail_globals_impl.cp` + `src/js/impl/editing_modelcontext_impl.cp`：移除 `wtgDocExecCommandWrapper` 对 `contenteditable` `insertText` 的劫持、移除 `stylewithcss` 的 range 早退守卫、隔离 `getEditingStateObj`、补齐 `delEnsureEditingHostPlaceholderBr`。
 - 标记 2 条上游 WPT 缺陷为 `UPSTREAM_BUG`：`css/css-typed-om/the-stylepropertymap/properties/{background-position,object-position}.html`（`testsuite.js:482-485` 缺 `'<position>'`）。
 - 基线升至 **`11,141 / 11,801 = 94.4%`（`FAIL = 658`，`UPSTREAM_BUG = 2`，净增 `+40 PASS`！）**。
+
+## Phase 1971 (2026-12-20)
+- `src/js/impl/window_tail_globals_impl.cp:599-745`：修复 `wtgNotifCtor` 在 `WTG_CFUNC_CONSTRUCTOR_OR_FUNC` 下误把 `new_target` 当实例的问题（改为经 `proto = this_val.prototype` 创建新实例并返回），拿下 **`wasm/serialization/module/serialization-via-notifications-api.any.html`（2/2 PASS）**。
+- `vendor/wasm-micro-runtime/core/iwasm/common/wasm_c_api.c`（本地重编 `libiwasm.a`）：`exports` 向量分配后清零并在 `vec_delete` 判空防崩溃，且在 GC 模式下放行 `WASM_EXTERNREF`（`bh_memcpy_s` 等宽拷贝），拿下 **`wasm/jsapi/esm-integration/namespace-instance.tentative.any.html`（3/3 PASS）**，`global-exports-live-bindings` 由 GPF 崩溃推进至 **`1/2`**。
+- `src/js/impl/html_element_impl.cp:5086-5278`：将 `heObjCheckDataLoadable` 改为三态返回并引入 `_capsurf_obj_verified_data` 防止解析期提前缓存无效 `_contentWindow`，拿下 **`html/semantics/embedded-content/the-object-element/object-attributes.html`（4/4 PASS）**。
+- `GEMINI.md`：固化定时审计 #27 高杠杆批量提效规则。
+- 基线升至 **`11,144 / 11,801 = 94.4%`（`FAIL = 655`，`UPSTREAM_BUG = 2`，净增 `+43 PASS`！）**。
