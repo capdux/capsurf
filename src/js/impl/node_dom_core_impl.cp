@@ -3086,6 +3086,8 @@ fn upgradeTreeOnInnerHtml(ctx: *JSContext, el: JSValue, get_def: JSValue, upgrad
 
     if (std.mem.eql(u8, ctx_tag, "style")) {
         * = JS_SetPropertyStr(ctx, this_val, "_sheet", jsNull());
+        const ce = getPropI32(ctx, g, "__capsurf_cssom_epoch");
+        * = JS_SetPropertyStr(ctx, g, "__capsurf_cssom_epoch", jsInt(ce + 1));
     }
     const epoch = getPropI32(ctx, g, "__capsurf_domMutationEpoch");
     * = JS_SetPropertyStr(ctx, g, "__capsurf_domMutationEpoch", jsInt(epoch + 1));

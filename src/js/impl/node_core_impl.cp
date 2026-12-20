@@ -3956,7 +3956,22 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
     if (node.tag != JS_TAG_OBJECT) return;
     const nt = getNodeType(ctx, node);
     if (nt == TEXT_NODE || nt == CDATA_SECTION_NODE || nt == COMMENT_NODE || nt == PROCESSING_INSTRUCTION_NODE) {
-        const d = JS_GetPropertyStr(ctx, node, "data");
+        let d = JS_GetPropertyStr(ctx, node, "_data");
+        if (jsIsUndefined(d)) {
+            JS_FreeValue(ctx, d);
+            d = jsUndefined();
+            let st = getNodeCoreState(ctx);
+            if (st != null && JS_IsFunction(ctx, st.?.native_el_get_text_content)) {
+                let dummy: [1]JSValue = [jsUndefined()];
+                const r = unsafe { JS_Call(ctx, st.?.native_el_get_text_content, node, 0, @ptrCast(&dummy[0])) };
+                if (!jsIsException(r)) {
+                    d = r;
+                } else {
+                    clearPendingException(ctx);
+                    JS_FreeValue(ctx, r);
+                }
+            }
+        }
         if (d.tag == JS_TAG_STRING) {
             if (s := jsValToAllocSlice(ctx, d, alloc)) {
                 out.appendSlice(alloc, s) catch {};
@@ -4109,6 +4124,7 @@ fn collectTextContent(ctx: *JSContext, node: JSValue, out: *std.ArrayListUnmanag
         defer alloc.free(tag);
         if (std.mem.eql(u8, tag, "style")) {
             * = JS_SetPropertyStr(ctx, this_val, "_sheet", jsNull());
+            bumpGlobalEpoch(ctx, "__capsurf_cssom_epoch");
         } else if (std.mem.eql(u8, tag, "textarea") && old_len > 0) {
             const dirty_v = JS_GetPropertyStr(ctx, this_val, "_valueDirty");
             const is_dirty = jsToBool(ctx, dirty_v);

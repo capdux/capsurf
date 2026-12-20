@@ -1423,3 +1423,6 @@
 ## Phase 2004 (2026-12-20)
 - `src/js/impl/cssom_cascade_impl.cp:1728`：`walkCascadeBlock` 跳过 `@starting-style` 规则块，防止未污染 `--s: "x"` 覆盖 `--s: attr(href)`，拿下 **`css/css-values/attr-security-transition.html`（`1 / 1` PASS！）**，**`attr-security*` 全族 `5 / 5（52 / 52）= 100.0%`！**
 - 基线升至 **`11,188 / 11,801 = 94.8%`（`FAIL = 610`，`UPSTREAM_BUG = 3`，净增 `+87 PASS`！）**。
+
+## Phase 2005 (2026-12-20)
+- `src/js/impl/animations_css_impl.cp` + `node_core_impl.cp` + `node_dom_core_impl.cp`：`qjs_sync_at_properties` 缓存 `(at_prop_sync_epoch, doc_ptr)`、`collectTextContent` 直读自有 `_data` 绕开 `qjs_element_get_data`、`<style>.textContent`/`.innerHTML` 补递增 `__capsurf_cssom_epoch`；`viewport-relative-lengths-scaled-viewport.html` 消除超时（Debug 16.6s 完成全部 200 轮循环），`attr-security-transition.html` 保持 `1/1 PASS`（239ms）。

@@ -4015,6 +4015,8 @@ struct CssAnimEngineState {
     checked_style_count: i64,
     has_turn_now: bool,
     turn_now: f64,
+    at_prop_sync_epoch: i64,
+    at_prop_sync_doc: u64,
 }
 
 fn subAnimStateInit(): SubAnimState {
@@ -9035,6 +9037,24 @@ fn parseAtPropertiesFromCssText(
     }
     defer JS_FreeValue(ctx, doc);
 
+    let cur_cssom_epoch: i64 = 0;
+    const ep_v = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_cssom_epoch") };
+    if (!jsIsException(ep_v)) {
+        let ep_f: f64 = 0.0;
+        if (jsValToDouble(ctx, ep_v, &ep_f) && std.math.isFinite(ep_f)) {
+            cur_cssom_epoch = @intFromFloat(ep_f);
+        }
+        JS_FreeValue(ctx, ep_v);
+    } else {
+        clearPendingException(ctx);
+    }
+    const eng_opt = getEngineState(ctx);
+    if (eng := eng_opt) {
+        if (eng.at_prop_sync_epoch == cur_cssom_epoch && eng.at_prop_sync_doc == doc.u.uint64) {
+            return jsUndefined();
+        }
+    }
+
     const at_map = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_atProperties") };
     if (jsIsException(at_map) || at_map.tag != JS_TAG_OBJECT) {
         if (jsIsException(at_map)) clearPendingException(ctx) else JS_FreeValue(ctx, at_map);
@@ -9078,7 +9098,15 @@ fn parseAtPropertiesFromCssText(
     let len_f: f64 = 0.0;
     const ok_len = !jsIsException(len_v) && jsValToDouble(ctx, len_v, &len_f);
     if (jsIsException(len_v)) clearPendingException(ctx) else JS_FreeValue(ctx, len_v);
-    if (!ok_len || len_f <= 0.0) return jsUndefined();
+    if (!ok_len || len_f <= 0.0) {
+        if (ok_len) {
+            if (eng := eng_opt) {
+                eng.at_prop_sync_epoch = cur_cssom_epoch;
+                eng.at_prop_sync_doc = doc.u.uint64;
+            }
+        }
+        return jsUndefined();
+    }
 
     const alloc = std.heap.c_allocator;
     const count: u32 = @intFromFloat(len_f);
@@ -9102,6 +9130,10 @@ fn parseAtPropertiesFromCssText(
             clearPendingException(ctx);
         }
         JS_FreeValue(ctx, txt_v);
+    }
+    if (eng := eng_opt) {
+        eng.at_prop_sync_epoch = cur_cssom_epoch;
+        eng.at_prop_sync_doc = doc.u.uint64;
     }
     return jsUndefined();
 }
@@ -9158,6 +9190,8 @@ pub fn registerAnimationsCssClasses(ctx: *JSContext, rt: *JSRuntime, global_obj:
             checked_style_count: -1,
             has_turn_now: false,
             turn_now: 0.0,
+            at_prop_sync_epoch: -1,
+            at_prop_sync_doc: 0,
         };
         const holder = JS_NewObjectClass(ctx, g_css_anim_engine_state_class_id);
         * = JS_SetOpaque(holder, eng_ptr);
