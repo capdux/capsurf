@@ -10207,6 +10207,44 @@ fn wtgTdFocusAndFlushPendingChange(ctx: *JSContext, global: JSValue, target: JSV
     wtgFlushPendingChange(ctx, global, target);
 }
 
+fn wtgTdIsDisabledFormControl(ctx: *JSContext, el: JSValue): bool {
+    let cur = JS_DupValue(ctx, el);
+    let depth: i32 = 0;
+    while (wtgIsObj(cur) && depth < 128) : (depth += 1) {
+        const nt = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, cur, "nodeType", 0.0)));
+        if (nt != 1) {
+            JS_FreeValue(ctx, cur);
+            return false;
+        }
+        const tag_v = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
+        let is_ctrl = false;
+        if (!jsIsUndefined(tag_v) && !jsIsNull(tag_v)) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tag_v, 0);
+            if (tptr != null) {
+                const ts = unsafe { tptr.?[0..tlen] };
+                if (std.ascii.eqlIgnoreCase(ts, "button") ||
+                    std.ascii.eqlIgnoreCase(ts, "input") ||
+                    std.ascii.eqlIgnoreCase(ts, "select") ||
+                    std.ascii.eqlIgnoreCase(ts, "textarea")) {
+                    is_ctrl = true;
+                }
+                JS_FreeCString(ctx, tptr);
+            }
+        }
+        JS_FreeValue(ctx, tag_v);
+        if (is_ctrl && (wtgTdGetBoolProp(ctx, cur, "disabled") || wtgTdHasAttr(ctx, cur, "disabled"))) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        const parent = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
 @c fn wtgTdClick(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -10287,6 +10325,10 @@ fn wtgTdFocusAndFlushPendingChange(ctx: *JSContext, global: JSValue, target: JSV
         hit = JS_DupValue(ctx, element);
     }
     defer JS_FreeValue(ctx, hit);
+
+    if (wtgIsObj(hit) && wtgTdIsDisabledFormControl(ctx, hit)) {
+        return wtgPromiseResolve(ctx, global, jsUndefined());
+    }
 
     if (is_auto) {
         let ua_win = JS_DupValue(ctx, global);

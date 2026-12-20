@@ -1693,7 +1693,7 @@ fn ecParseStackLoc(stack_s: []const u8, skip_eval: bool, out_file: *[]const u8, 
 
         const ln = std.fmt.parseInt(i32, line_s, 10) catch continue;
         const cn = std.fmt.parseInt(i32, col_s, 10) catch continue;
-        if (skip_eval && (std.mem.eql(u8, fname, "<eval>") || std.mem.eql(u8, fname, "<input>"))) {
+        if (skip_eval && fname.len > 0 && fname[0] == '<') {
             continue;
         }
         out_file.* = fname;
@@ -1761,11 +1761,26 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
         } else {
             const s_opt = jsValToString(ctx, mv, alloc);
             JS_FreeValue(ctx, mv);
-            if (s_opt != null) {
+            if (s_opt != null && s_opt.?.len > 0) {
                 msg_val = newJsStr(ctx, s_opt.?);
                 freeSlice(alloc, s_opt.?);
             } else {
-                msg_val = newJsStr(ctx, "Error");
+                if (s_opt != null) freeSlice(alloc, s_opt.?);
+                const nv = getPropStr(ctx, err_val, "name");
+                if (jsIsException(nv)) {
+                    clearPendingException(ctx);
+                    msg_val = newJsStr(ctx, "Error");
+                } else {
+                    const n_opt = jsValToString(ctx, nv, alloc);
+                    JS_FreeValue(ctx, nv);
+                    if (n_opt != null && n_opt.?.len > 0) {
+                        msg_val = newJsStr(ctx, n_opt.?);
+                        freeSlice(alloc, n_opt.?);
+                    } else {
+                        if (n_opt != null) freeSlice(alloc, n_opt.?);
+                        msg_val = newJsStr(ctx, "Error");
+                    }
+                }
             }
         }
         const st_v = getPropStr(ctx, err_val, "stack");
@@ -1809,9 +1824,50 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
 
     const init_obj = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, init_obj);
+    let resolved_file_val = newJsStr(ctx, if (loc_found) loc_file else "");
+    if (loc_found && loc_file.len > 0 && std.mem.indexOf(u8, loc_file, "://") == null &&
+        !std.mem.startsWith(u8, loc_file, "data:") && !std.mem.startsWith(u8, loc_file, "blob:") &&
+        !std.mem.startsWith(u8, loc_file, "about:")) {
+        const loc_v = getPropStr(ctx, global, "location");
+        const href_v = if (loc_v.tag == JS_TAG_OBJECT) getPropStr(ctx, loc_v, "href") else jsUndefined();
+        const url_ctor = getPropStr(ctx, global, "URL");
+        if (href_v.tag == JS_TAG_STRING && JS_IsFunction(ctx, url_ctor)) {
+            let input_val = jsUndefined();
+            if (std.mem.startsWith(u8, loc_file, "/")) {
+                input_val = newJsStr(ctx, loc_file);
+            } else if (pbuf_opt := alloc.alloc(u8, loc_file.len + 1) catch null) {
+                let pbuf = pbuf_opt;
+                pbuf[0] = '/';
+                @memcpy(pbuf[1..], loc_file);
+                input_val = newJsStr(ctx, pbuf);
+                alloc.free(pbuf);
+            } else {
+                input_val = newJsStr(ctx, loc_file);
+            }
+            let uargs: [2]JSValue = [input_val, href_v];
+            const uobj = unsafe { JS_CallConstructor(ctx, url_ctor, 2, @ptrCast(&uargs[0])) };
+            JS_FreeValue(ctx, input_val);
+            if (!jsIsException(uobj)) {
+                const uh = getPropStr(ctx, uobj, "href");
+                if (uh.tag == JS_TAG_STRING) {
+                    JS_FreeValue(ctx, resolved_file_val);
+                    resolved_file_val = uh;
+                } else {
+                    if (jsIsException(uh)) clearPendingException(ctx) else JS_FreeValue(ctx, uh);
+                }
+                JS_FreeValue(ctx, uobj);
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+        JS_FreeValue(ctx, url_ctor);
+        JS_FreeValue(ctx, href_v);
+        JS_FreeValue(ctx, loc_v);
+    }
+    defer JS_FreeValue(ctx, resolved_file_val);
     unsafe {
         * = JS_SetPropertyStr(ctx, init_obj, "message", JS_DupValue(ctx, msg_val));
-        * = JS_SetPropertyStr(ctx, init_obj, "filename", newJsStr(ctx, if (loc_found) loc_file else ""));
+        * = JS_SetPropertyStr(ctx, init_obj, "filename", JS_DupValue(ctx, resolved_file_val));
         * = JS_SetPropertyStr(ctx, init_obj, "lineno", jsInt(if (loc_found) loc_line else 0));
         * = JS_SetPropertyStr(ctx, init_obj, "colno", jsInt(if (loc_found) loc_col else 0));
         * = JS_SetPropertyStr(ctx, init_obj, "error", JS_DupValue(ctx, err_val));
@@ -1826,6 +1882,9 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
         return;
     }
     defer JS_FreeValue(ctx, evt);
+    if (jsIsUndefined(err_val)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, evt, "error", jsUndefined(), JS_PROP_C_W_E); }
+    }
     let dargs: [1]JSValue = [evt];
     const dres = unsafe { JS_Call(ctx, dispatch_fn, target, 1, @ptrCast(&dargs[0])) };
     if (jsIsException(dres)) clearPendingException(ctx) else JS_FreeValue(ctx, dres);

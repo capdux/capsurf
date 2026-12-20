@@ -989,16 +989,14 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         defer JS_FreeValue(ctx, re_ctor);
         const src = unsafe { JS_GetPropertyStr(ctx, v, "source") };
         const flags = unsafe { JS_GetPropertyStr(ctx, v, "flags") };
-        const last_idx = unsafe { JS_GetPropertyStr(ctx, v, "lastIndex") };
         let args: [2]JSValue = [src, flags];
         const re = unsafe { JS_CallConstructor(ctx, re_ctor, 2, @ptrCast(&args)) };
         JS_FreeValue(ctx, src);
         JS_FreeValue(ctx, flags);
         if (jsIsException(re)) {
-            JS_FreeValue(ctx, last_idx);
             return jsException();
         }
-        * = unsafe { JS_SetPropertyStr(ctx, re, "lastIndex", last_idx) };
+        * = unsafe { JS_SetPropertyStr(ctx, re, "lastIndex", jsInt(0)) };
         state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, re) }) catch {};
         return re;
     }

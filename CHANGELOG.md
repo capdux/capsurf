@@ -1806,3 +1806,8 @@
   - `src/js/impl/animations_css_impl.cp`: cancel transitions/animations on `display: none` + emit `animationiteration` across delay changes (`L7988-8007, 8310-8362`) -> **`Event-dispatch-on-disabled-elements.html` `5/9 -> 8/9` (+3, only `wtgTdClick` left!)**.
   - `src/js/impl/events_core_impl.cp`: add `ecParseStackLoc` in `reportErrorNative` keeping `Error` instance guard (`L1661-1814`).
   - `src/render/painter.cp`: switch `paintBackdropFilterToCanvas` to `scaleCornerRadii` + `isInsideOuterShape` (`L5427-5440`).
+- **Phase 2084 (`+3 PASS`, `11,322/11,801 = 95.94%`, `FAIL=462`, `UPSTREAM_BUG=17`, `REAL_ACTIONABLE=393`!)**:
+  - `src/js/impl/timers_raf_impl.cp`, `src/eval/wpt_native_runner.cp`: add optional `force` parameter to `__capsurf_pump_raf` to drain up to 3 nested post-`load` rAF frames without hitting the 16ms online throttle -> **`css/filter-effects/backdrop-filter-corner-shape-change.html` `51,810px -> 0px PASS` (`448ms`)!**
+  - `src/js/impl/window_tail_globals_impl.cp`: add `wtgTdIsDisabledFormControl` guard in `wtgTdClick` (`L10210-10247, 10329-10331`) -> **`dom/events/Event-dispatch-on-disabled-elements.html` `8/9 -> 9/9 PASS`!**
+  - `src/js/impl/events_core_impl.cp`, `src/eval/wpt_native_runner.cp`: skip `<...>` pseudo frames in `ecParseStackLoc`, resolve relative `loc_file` against `location.href`, preserve `error: undefined`, and emit `<script src="/{js_rel}">` for synthetic `.any.html`/`.window.html` -> **`html/webappapis/scripting/reporterror.any.html` `2/5 -> 5/5 PASS`!**
+  - `src/js/impl/messaging_impl.cp`: reset cloned `RegExp.lastIndex = 0` (`L990-1003`) -> `structured-clone.any.html` `133 -> 136/152` (`4/4` regressions green).

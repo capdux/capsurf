@@ -4163,7 +4163,7 @@ fn wptExecuteReftestScripts(
                 ctx.freeValue(exc);
             }
             if (has_raf) {
-                const run_raf_val = ctx.eval("typeof __capsurf_pump_raf === 'function' ? __capsurf_pump_raf() : 0;");
+                const run_raf_val = ctx.eval("typeof __capsurf_pump_raf === 'function' ? __capsurf_pump_raf(undefined, true) : 0;");
                 if (!jsIsException(run_raf_val)) {
                     ctx.freeValue(run_raf_val);
                 } else {
@@ -10393,7 +10393,7 @@ fn wptReadJsPropString(ctx: *const JsContext, obj: JSValue, prop: [*c]const u8, 
     return wptDupeString(allocator, raw);
 }
 
-fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8): ([]u8)! {
+fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8, script_src_rel: []const u8): ([]u8)! {
     let meta_scripts = std.ArrayListUnmanaged(u8).empty;
     defer meta_scripts.deinit(allocator);
 
@@ -10469,13 +10469,23 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
     if (meta_scripts.items.len > 0) {
         out.appendSlice(allocator, meta_scripts.items)?;
     }
-    if (is_module_only) {
-        out.appendSlice(allocator, "<script type=\"module\">\n")?;
+    if (script_src_rel.len > 0) {
+        if (is_module_only) {
+            out.appendSlice(allocator, "<script type=\"module\" src=\"/")?;
+        } else {
+            out.appendSlice(allocator, "<script src=\"/")?;
+        }
+        out.appendSlice(allocator, script_src_rel)?;
+        out.appendSlice(allocator, "\"></script>\n</body></html>\n")?;
     } else {
-        out.appendSlice(allocator, "<script>\n")?;
+        if (is_module_only) {
+            out.appendSlice(allocator, "<script type=\"module\">\n")?;
+        } else {
+            out.appendSlice(allocator, "<script>\n")?;
+        }
+        out.appendSlice(allocator, js_code)?;
+        out.appendSlice(allocator, "\n</script>\n</body></html>\n")?;
     }
-    out.appendSlice(allocator, js_code)?;
-    out.appendSlice(allocator, "\n</script>\n</body></html>\n")?;
     return out.toOwnedSlice(allocator);
 }
 
@@ -10761,7 +10771,7 @@ pub struct WptNativeRunner {
         }
         defer if (sj := sub_js_opt) allocator.free(sj);
 
-        const synth_html = wptBuildSyntheticHtmlFromJs(allocator, js_code)?;
+        const synth_html = wptBuildSyntheticHtmlFromJs(allocator, js_code, if (is_sub) "" else js_rel)?;
         defer allocator.free(synth_html);
         if (clean_rel_path.len == rel_path.len) {
             let variants = std.ArrayListUnmanaged([]const u8).empty;

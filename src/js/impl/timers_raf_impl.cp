@@ -863,7 +863,7 @@ fn scheduleRafFallbackTimer(ctx: *JSContext, state: *TimerRafState) {
     state.raf_fallback_timer_id = scheduleInternalRafTimer(ctx, state, state.raf_fallback_fn, delay);
 }
 
-fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64): i32 {
+fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64, force: bool): i32 {
     clearRafFallbackTimer(state);
     if (state.raf_driver_active) {
         state.raf_driver_deadline_ms = nowMs() + rafDriverGraceMs(state);
@@ -871,7 +871,7 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
     if (state.raf_queue.items.len == 0) return 0;
 
     const now_before = nowMs();
-    if (state.last_raf_end_ms > 0.0 && (now_before - state.last_raf_end_ms) < 16.0) {
+    if (!force && state.last_raf_end_ms > 0.0 && (now_before - state.last_raf_end_ms) < 16.0) {
         const diff = 16.0 - (now_before - state.last_raf_end_ms);
         const wait_ms = if (diff > 1.0) diff else 1.0;
         if (state.raf_fallback_timer_id == 0) {
@@ -985,7 +985,7 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
     state.raf_driver_active = false;
     state.raf_driver_interval_ms = 0.0;
     state.raf_driver_deadline_ms = 0.0;
-    * = pumpRafImpl(ctx, state, false, 0.0);
+    * = pumpRafImpl(ctx, state, false, 0.0, false);
     return jsUndefined();
 }
 
@@ -995,7 +995,7 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
     * = argv;
     const state = getState(ctx) ?? return jsUndefined();
     state.raf_fallback_timer_id = 0;
-    * = pumpRafImpl(ctx, state, false, 0.0);
+    * = pumpRafImpl(ctx, state, false, 0.0, false);
     return jsUndefined();
 }
 
@@ -1049,7 +1049,11 @@ fn pumpRafImpl(ctx: *JSContext, state: *TimerRafState, has_ts: bool, ts_arg: f64
             }
         }
     }
-    const ran = pumpRafImpl(ctx, state, has_ts, ts_arg);
+    let force = false;
+    if (argc >= 2) {
+        force = jsToBool(ctx, unsafe { argv[1] });
+    }
+    const ran = pumpRafImpl(ctx, state, has_ts, ts_arg, force);
     return jsInt(ran);
 }
 
