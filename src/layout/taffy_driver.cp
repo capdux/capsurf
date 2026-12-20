@@ -12322,6 +12322,16 @@ fn td_buildTaffySubtree(
         td_applyQuirksTableCellImgMinWidth(ctx, box_id, &style, parent_avail_w);
     }
 
+    // Round explicit pixel widths on table cells to whole CSS pixels to avoid sub-pixel
+    // rounding drift across adjacent sticky/non-sticky table cell boundaries.
+    if (style.display == .TableCell
+        && style.size.width.kind == .Length
+        && std.math.isFinite(style.size.width.value)
+        && style.size.width.value >= 0.0)
+    {
+        style.size.width.value = @round(style.size.width.value);
+    }
+
     // Apply intrinsic leaf sizing for text, generated content, list markers, and replaced elements.
     let text_measure_ctx: taffy.MeasureContext? = null;
     if (node.kind == .Text || node.kind == .GeneratedContent) {

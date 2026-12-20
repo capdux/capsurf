@@ -1486,7 +1486,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      if (impl && typeof impl.createHTMLDocument === 'function') {\n" ++
     "        try { fdoc = impl.createHTMLDocument(''); } catch (_e) {}\n" ++
     "      }\n" ++
-    "      if (!fdoc && doc) fdoc = doc;\n" ++
+    "      if (fdoc && fdoc === frameEl.ownerDocument) fdoc = null;\n" ++
+    "      if (!fdoc && doc && doc !== frameEl.ownerDocument) fdoc = doc;\n" ++
     "      applyWptFrameContentType(frameEl, fdoc);\n" ++
     "      frameEl._capsurfWptDoc = fdoc;\n" ++
     "      return fdoc;\n" ++
@@ -2445,6 +2446,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      var fdoc = null;\n" ++
     "      try {\n" ++
     "        fdoc = win.document || fallbackDoc || ensureFrameDoc(frameEl);\n" ++
+    "        if (fdoc && fdoc === frameEl.ownerDocument) fdoc = null;\n" ++
     "      } catch (_eDoc) {\n" ++
     "        return win;\n" ++
     "      }\n" ++
@@ -2466,7 +2468,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      try { if (!win.top) win.top = (win.parent && win.parent.top) || win.parent || win; } catch (_e) {}\n" ++
     "      try { if (!win.frameElement) win.frameElement = frameEl; } catch (_e) {}\n" ++
     "      try { if (!win.frames) win.frames = win; } catch (_e) {}\n" ++
-    "      if (fdoc && fdoc.defaultView !== win) {\n" ++
+    "      if (fdoc && fdoc !== frameEl.ownerDocument && fdoc.defaultView !== win) {\n" ++
     "        try { Object.defineProperty(fdoc, 'defaultView', { value: win, writable: true, configurable: true }); } catch (_e) {}\n" ++
     "      }\n" ++
     "      var BaseComment = root.Comment;\n" ++

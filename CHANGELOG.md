@@ -1707,3 +1707,7 @@
   - `src/js/impl/window_css_used_p2_impl.cp`: `p2DistributeSpan` skips non-flex tracks when a spanning item crosses any `flex` track (CSS Grid §11.5.4) -> `grid-flex-track-intrinsic-sizes-001.html` `25/30 -> 30/30`.
   - `src/layout/taffy_driver.cp`: `td_resolveGridPctItems` skips `node.kind == .Replaced` for `pct_max_h` backfill under indefinite row height (CSS Sizing §5.3).
   - `src/render/painter.cp`: `loadSvgAssetForImg` percent-decodes non-base64 `data:image/svg+xml,...` payloads -> `grid-auto-margin-and-replaced-item-001.html` `10,000px -> 0px PASS`.
+- **Phase 2055b (`+9 real PASS` / `stats.db +1`, `11,268/11,801 = 95.48%`, `FAIL=525`, closed `/css/css-position/sticky/` `99/99=100%`)**:
+  - `src/render/painter.cp`: CSS Overflow Level 3 §3.1 — propagate root (`html`) / `body` `overflow` to viewport instead of clipping descendants in `paintNodeCore` -> `grid-as-flex-item-should-not-shrink-to-fit-001..008.html` `0/8 -> 8/8 PASS` (`layout-algorithm/` `24/33 -> 32/33`, zero regression).
+  - `src/layout/taffy_driver.cp`: `@round(...)` explicit `TableCell` pixel `size.width` -> `position-sticky-table-pixel-rounding.html` `12px -> 0px PASS` (`/css/css-position/sticky/` `p2055 69/99 -> p2055b 70/99`, zero regression; `stats.db` `99/99=100%`).
+  - `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`: guard against overwriting parent/global `document.defaultView` with iframe `contentWindow` (partial diagnosis for `eventhandler-cancellation.html`).

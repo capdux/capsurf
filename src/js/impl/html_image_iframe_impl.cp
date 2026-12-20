@@ -5359,7 +5359,12 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
     JS_FreeValue(ctx, loc_res);
 
     if (iiIsObjectOrFunction(initial_doc)) {
-        * = JS_DefinePropertyValueStr(ctx, initial_doc, "defaultView", JS_DupValue(ctx, content_win), JS_PROP_CONFIGURABLE);
+        const g_doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+        const is_gdoc = iiIsObjectOrFunction(g_doc) && initial_doc.tag == g_doc.tag && initial_doc.u.uint64 == g_doc.u.uint64;
+        JS_FreeValue(ctx, g_doc);
+        if (!is_gdoc) {
+            * = JS_DefinePropertyValueStr(ctx, initial_doc, "defaultView", JS_DupValue(ctx, content_win), JS_PROP_CONFIGURABLE);
+        }
     }
 
     unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_contentWindow", JS_DupValue(ctx, content_win)); }
@@ -5669,7 +5674,9 @@ fn iiApplyLoadedIframeHtml(ctx: *JSContext, iframe_el: JSValue, resolved_url: JS
             \\          }
             \\        } catch (e) {}
             \\      }
-            \\      try { Object.defineProperty(newDoc, "defaultView", { value: iframeEl._contentWindow, configurable: true }); } catch (e) {}
+            \\      if (newDoc !== globalThis.document && newDoc !== iframeEl.ownerDocument) {
+            \\        try { Object.defineProperty(newDoc, "defaultView", { value: iframeEl._contentWindow, configurable: true }); } catch (e) {}
+            \\      }
             \\      if (newDoc.documentElement) {
             \\        (function (de, cWin) {
             \\          try {
@@ -6159,7 +6166,7 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
             \\        if (iframeEl._opaqueSandbox) iframeEl._contentWindow._opaqueSandbox = true;
             \\        iframeEl._contentWindow.document = doc;
             \\        globalThis.__capsurf_ensureIframeLocationFacade(iframeEl._contentWindow, iframeEl, blankUrl);
-            \\        if (doc) {
+            \\        if (doc && doc !== globalThis.document && doc !== iframeEl.ownerDocument) {
             \\          try { Object.defineProperty(doc, "defaultView", { value: iframeEl._contentWindow, configurable: true }); } catch (e) {}
             \\        }
             \\      }

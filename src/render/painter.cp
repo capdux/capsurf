@@ -9802,8 +9802,18 @@ fn paintNodeCore(
 
     let child_clip = active_clip;
     let overflow_round_clip: ResolvedClipShape? = null;
-    const clip_x = style.clipsOverflowX();
-    const clip_y = style.clipsOverflowY();
+    // CSS Overflow Level 3 §3.1: overflow on the root element propagates to the viewport,
+    // and when the root element has `overflow: visible`, overflow on <body> propagates to the
+    // viewport as well, so neither clips its own descendants to its padding box.
+    let is_viewport_propagated_overflow = (node_id == doc.root_element || node.hasTag("html"));
+    if (!is_viewport_propagated_overflow && node.hasTag("body") && node.parent == doc.root_element && @as(usize, doc.root_element) < styles.len) {
+        const root_st = &styles[@as(usize, doc.root_element)];
+        if (root_st.overflow_x == OverflowMode.Visible && root_st.overflow_y == OverflowMode.Visible) {
+            is_viewport_propagated_overflow = true;
+        }
+    }
+    const clip_x = !is_viewport_propagated_overflow && style.clipsOverflowX();
+    const clip_y = !is_viewport_propagated_overflow && style.clipsOverflowY();
     if (node.node_type == NodeType.Element && (clip_x || clip_y) && r.width >= 0.0 && r.height >= 0.0) {
         const pad_r = Rect{
             x: r.x + style.border_left_width,
