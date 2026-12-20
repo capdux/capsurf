@@ -960,6 +960,73 @@ fn ugHasWordAhem(s: []const u8): bool {
     return false;
 }
 
+fn ugStripFontShorthandPrefix(s_raw: []const u8): []const u8 {
+    const s = ugTrim(s_raw);
+    let i: usize = 0;
+    let found_px = false;
+    while (i < s.len) : (i += 1) {
+        if (i + 2 <= s.len && ugEqlIgnoreCase(s[i .. i + 2], "px")) {
+            i += 2;
+            found_px = true;
+            break;
+        }
+    }
+    if (!found_px) return s;
+    if (i < s.len && s[i] == '/') {
+        i += 1;
+        while (i < s.len && s[i] != ' ' && s[i] != '\t') : (i += 1) {}
+    }
+    return ugTrim(s[i..]);
+}
+
+fn ugActiveElHasLoadedAhem(uctx: UgCtx, active_el: JSValue): bool {
+    if (!ugIsValidObj(active_el)) return false;
+    const tbl = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_loaded_ahem_families");
+    defer JS_FreeValue(uctx.ctx, tbl);
+    if (!ugIsValidObj(tbl)) return false;
+
+    const st = ugGetPropStr(uctx.ctx, active_el, "style");
+    defer JS_FreeValue(uctx.ctx, st);
+    let ff = ugGetStrProp(uctx, st, "fontFamily");
+    if (ff.len == 0) ff = ugGetComputedPropNative(uctx, active_el, "font-family");
+    if (ff.len == 0) {
+        const fsh = ugGetComputedPropNative(uctx, active_el, "font");
+        if (fsh.len > 0) ff = ugStripFontShorthandPrefix(fsh);
+    }
+    if (ff.len == 0) return false;
+
+    let start: usize = 0;
+    let in_q: u8 = 0;
+    let i: usize = 0;
+    while (i <= ff.len) : (i += 1) {
+        let is_sep = (i == ff.len);
+        if (!is_sep) {
+            const c = ff[i];
+            if (in_q != 0) {
+                if (c == '\\' && i + 1 < ff.len) { i += 1; } else if (c == in_q) { in_q = 0; }
+                continue;
+            }
+            if (c == '"' || c == '\'') { in_q = c; continue; }
+            if (c == ',') is_sep = true;
+        }
+        if (!is_sep) continue;
+        let fam = ugTrim(ff[start..i]);
+        start = i + 1;
+        if (fam.len >= 2 && ((fam[0] == '"' && fam[fam.len - 1] == '"') || (fam[0] == '\'' && fam[fam.len - 1] == '\''))) {
+            fam = ugTrim(fam[1 .. fam.len - 1]);
+        }
+        if (fam.len == 0) continue;
+        const low = ugToLowerAlloc(uctx.alloc, fam);
+        let z = uctx.alloc.allocSentinel(u8, low.len, 0) catch continue;
+        unsafe { @memcpy(z[0..low.len], low); }
+        const v = unsafe { JS_GetPropertyStr(uctx.ctx, tbl, @ptrCast(z.ptr)) };
+        const is_hit = JS_ToBool(uctx.ctx, v) != 0;
+        JS_FreeValue(uctx.ctx, v);
+        if (is_hit) return true;
+    }
+    return false;
+}
+
 fn ugResolveCqAxis(uctx: UgCtx, active_el: JSValue, need_block: bool, vp: UgViewport): f64 {
     let cur = if (ugIsValidObj(active_el)) ugGetPropStr(uctx.ctx, active_el, "parentElement") else jsNull();
     while (ugIsValidObj(cur)) {
@@ -1062,7 +1129,9 @@ fn ugResolveUnitPx(uctx: UgCtx, num: f64, unit_raw: []const u8, ref_px_opt: f64?
 
     if (std.mem.eql(u8, unit, "ch")) {
         let cw = fs * 0.5;
-        if (gw := ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_tty_cell_w")) {
+        if (ugActiveElHasLoadedAhem(uctx, active_el)) {
+            cw = fs;
+        } else if (gw := ugGetF64Prop(uctx.ctx, uctx.global_obj, "__capsurf_tty_cell_w")) {
             if (gw > 0.0) cw = gw;
         }
         return num * cw;
@@ -1403,6 +1472,20 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
                         }
                         idx = nu.end_pos;
                         continue;
+                    } else if (nu.unit.len > 0) {
+                        let unit_val: f64? = null;
+                        if (ugEqlIgnoreCase(nu.unit, "deg")) unit_val = nu.num
+                        else if (ugEqlIgnoreCase(nu.unit, "grad")) unit_val = nu.num * 0.9
+                        else if (ugEqlIgnoreCase(nu.unit, "rad")) unit_val = nu.num * (180.0 / std.math.pi)
+                        else if (ugEqlIgnoreCase(nu.unit, "turn")) unit_val = nu.num * 360.0
+                        else if (ugEqlIgnoreCase(nu.unit, "s")) unit_val = nu.num
+                        else if (ugEqlIgnoreCase(nu.unit, "ms")) unit_val = nu.num * 0.001;
+                        if (uv := unit_val) {
+                            const ps = std.fmt.allocPrint(uctx.alloc, "{d}", .{uv}) catch "";
+                            norm_buf.appendSlice(uctx.alloc, ps) catch {};
+                            idx = nu.end_pos;
+                            continue;
+                        }
                     }
                 }
             }

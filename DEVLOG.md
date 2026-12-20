@@ -1074,3 +1074,4 @@
   - Phase 1997（`progress-computed.html` `2/36 → 11/36`）：6 文件合批接线 `wmEvalProgressCalls` 并对齐 `window_css_*` 全部 `1.2`/`19.2` `lh`/`rlh` 回退。
   - Phase 1998（`typed_arithmetic.html` **`11/38 → 27/38`，`+16`**）：`css_values_valid_impl.cp` 实现 6 维量纲代数；`wpt_native_runner.cp` 点击前清选区（`user-select-on-input-and-contenteditable.html` `5/5` 零回退）。
   - Phase 1999（**本段累计 `+80 PASS`**，`FAIL = 617`）：`navigator_impl.cp` + `cssom_rules_impl.cp` 括号深度感知 `,` 切分，拿下 `css/css-values/random-in-media.tentative.html` (`4/4`，184ms)。
+  - **Phase 2000 里程碑**（`typed_arithmetic.html` **`30/38`**、`progress-computed.html` **`18/36`**）：`mathCombineAdd` + `deg/grad/rad/turn/s/ms` 归一化 + `WmLhDimParser` + `scale` 前置 `wmEvalProgressCalls`。

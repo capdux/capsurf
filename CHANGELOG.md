@@ -1400,3 +1400,7 @@
 ## Phase 1999 (2026-12-20)
 - `src/js/impl/navigator_impl.cp` + `src/js/impl/cssom_rules_impl.cp`：`serializeMediaQueryList`/`evaluateMediaQuery`/`mediaListSetTextInternal` 括号深度感知逗号切分，含 `random(` 跳过原生快路径，拿下 **`css/css-values/random-in-media.tentative.html`（`4 / 4` PASS，184ms！）**。
 - **本段累计净增 `+80 PASS`**（`11,101 → 11,181`），基线升至 **`11,181 / 11,801 = 94.7%`（`FAIL = 617`，`UPSTREAM_BUG = 3`）**！
+
+## Phase 2000 (2026-12-20)
+- `src/js/impl/css_values_valid_impl.cp` + `window_css_used_geom_impl.cp` + `window_css_used_mid_impl.cp`：`mathCombineAdd` 对齐 `len_e + pct_e`、`ugEvalCssLengthExpr` 归一化角度/时间单位、新增 `WmLhDimParser`、`scale` 前置 `wmEvalProgressCalls` 绕过裸数字守卫。
+- **`css/css-values/typed_arithmetic.html`**：`27/38 →` **`30 / 38`**（累计 **`+26`** 子测试！）；**`css/css-values/progress-computed.html`**：`11/36 →` **`18 / 36`**（累计 **`+17`** 子测试！）。

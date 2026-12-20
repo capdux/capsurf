@@ -522,6 +522,111 @@ fn wmCallWinHelper(
     return out_val;
 }
 
+struct WmLhDimParser {
+    src: []const u8,
+    p: usize,
+
+    fn skip(*_) {
+        while (_.p < _.src.len && wmIsWs(_.src[_.p])) : (_.p += 1) {}
+    }
+
+    fn parseE(*_): i32? {
+        const l = _.parseT() orelse return null;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '+' && _.src[_.p] != '-')) break;
+            _.p += 1;
+            * = _.parseT() orelse return null;
+        }
+        return l;
+    }
+
+    fn parseT(*_): i32? {
+        let l = _.parseF() orelse return null;
+        while (true) {
+            _.skip();
+            if (_.p >= _.src.len || (_.src[_.p] != '*' && _.src[_.p] != '/')) break;
+            const op = _.src[_.p];
+            _.p += 1;
+            const r = _.parseF() orelse return null;
+            if (op == '*') l += r else l -= r;
+        }
+        return l;
+    }
+
+    fn parseF(*_): i32? {
+        _.skip();
+        if (_.p >= _.src.len) return null;
+        if ((_.src[_.p] == '+' || _.src[_.p] == '-') &&
+            !(_.p + 1 < _.src.len && (wmIsDigit(_.src[_.p + 1]) || _.src[_.p + 1] == '.'))) {
+            _.p += 1;
+            return _.parseF();
+        }
+        if (wmIsAlpha(_.src[_.p])) {
+            const st = _.p;
+            while (_.p < _.src.len && (wmIsAlpha(_.src[_.p]) || wmIsDigit(_.src[_.p]) || _.src[_.p] == '-' || _.src[_.p] == '_')) : (_.p += 1) {}
+            const ident = _.src[st.._.p];
+            _.skip();
+            if (_.p < _.src.len && _.src[_.p] == '(') {
+                _.p += 1;
+                let first: i32? = null;
+                while (_.p < _.src.len) {
+                    _.skip();
+                    if (_.p < _.src.len && _.src[_.p] == ')') {
+                        _.p += 1;
+                        break;
+                    }
+                    const a = _.parseE() orelse return null;
+                    if (first == null) first = a;
+                    _.skip();
+                    if (_.p < _.src.len && _.src[_.p] == ',') {
+                        _.p += 1;
+                        continue;
+                    }
+                    if (_.p < _.src.len && _.src[_.p] == ')') {
+                        _.p += 1;
+                        break;
+                    }
+                    return null;
+                }
+                if (wmEqlIgnoreCase(ident, "sign") || wmEqlIgnoreCase(ident, "progress")) return @as(i32, 0);
+                return first;
+            }
+            return @as(i32, 0);
+        }
+        if (_.src[_.p] == '(') {
+            _.p += 1;
+            const inn = _.parseE() orelse return null;
+            _.skip();
+            if (_.p >= _.src.len || _.src[_.p] != ')') return null;
+            _.p += 1;
+            return inn;
+        }
+        if (nu := wmParseNumWithUnitAt(_.src, _.p)) {
+            _.p = nu.end;
+            if (nu.unit.len == 0) return @as(i32, 0);
+            if (wmEqlIgnoreCase(nu.unit, "deg") || wmEqlIgnoreCase(nu.unit, "rad") ||
+                wmEqlIgnoreCase(nu.unit, "grad") || wmEqlIgnoreCase(nu.unit, "turn") ||
+                wmEqlIgnoreCase(nu.unit, "s") || wmEqlIgnoreCase(nu.unit, "ms") ||
+                wmEqlIgnoreCase(nu.unit, "hz") || wmEqlIgnoreCase(nu.unit, "khz") ||
+                wmEqlIgnoreCase(nu.unit, "dpi") || wmEqlIgnoreCase(nu.unit, "dpcm") ||
+                wmEqlIgnoreCase(nu.unit, "dppx")) {
+                return @as(i32, 0);
+            }
+            return @as(i32, 1);
+        }
+        return null;
+    }
+}
+
+fn wmLineHeightExprIsNumber(expr: []const u8): bool {
+    let parser = WmLhDimParser{ src: expr, p: 0 };
+    const dim = parser.parseE() orelse return false;
+    parser.skip();
+    if (parser.p != expr.len) return false;
+    return dim == 0;
+}
+
 fn wmEvalCssLengthExpr(wctx: WmCtx, expr: []const u8, pct_base: f64?, font_size: f64, line_height: f64?): f64? {
     let eval_expr = expr;
     if (wmContainsIgnoreCase(eval_expr, "progress(")) {
@@ -2324,7 +2429,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                     wmMapSet(wctx.ctx, wctx.computed_map, "line-height", wmFormatCssPx(wctx, @max(0.0, lh_num * font_size)));
                 }
             }
-        } else if (wmHasLengthMathFnPrefix(lh_expr) && !wmContainsUnitToken(lh_expr)) {
+        } else if (wmHasLengthMathFnPrefix(lh_expr) && (!wmContainsUnitToken(lh_expr) || wmLineHeightExprIsNumber(lh_expr))) {
             if (lh_num := wmEvalCssLengthExpr(wctx, lh_expr, font_size, font_size, null)) {
                 if (!std.math.isNan(lh_num) && !std.math.isInf(lh_num)) {
                     wmMapSet(wctx.ctx, wctx.computed_map, "line-height", wmFormatCssPx(wctx, @max(0.0, lh_num * font_size)));
@@ -3016,7 +3121,20 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                     }
                     norm = nb.items;
                 }
-                n_opt = wmEvalCssLengthExprRaw(wctx, norm, 0.0, font_size, null);
+                if (wmContainsIgnoreCase(norm, "progress(")) {
+                    norm = wmTrim(wmEvalProgressCalls(wctx, norm, wctx.element));
+                }
+                if (wmIsPlainNumber(norm)) {
+                    n_opt = std.fmt.parseFloat(f64, norm) catch null;
+                } else if (wmEqlIgnoreCase(norm, "infinity")) {
+                    n_opt = std.math.inf(f64);
+                } else if (wmEqlIgnoreCase(norm, "-infinity")) {
+                    n_opt = -std.math.inf(f64);
+                } else if (wmEqlIgnoreCase(norm, "nan")) {
+                    n_opt = std.math.nan(f64);
+                } else {
+                    n_opt = wmEvalCssLengthExprRaw(wctx, norm, 0.0, font_size, null);
+                }
             }
             if (nv := n_opt) {
                 nums.append(wctx.alloc, nv) catch { all_ok = false; break; };

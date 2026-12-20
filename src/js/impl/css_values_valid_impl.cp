@@ -4484,8 +4484,10 @@ fn mathCombineAdd(a: MathRes, b: MathRes): MathRes {
         return a;
     }
     if ((a.dim == .length && b.dim == .pct) || (a.dim == .pct && b.dim == .length)) return MathRes{ ok: true, dim: .length_pct, len_e: 1 };
-    if ((a.dim == .length_pct && (b.dim == .length || b.dim == .pct)) || (b.dim == .length_pct && (a.dim == .length || a.dim == .pct))) {
-        return MathRes{ ok: true, dim: .length_pct, len_e: 1 };
+    if ((a.dim == .length_pct || a.dim == .length || a.dim == .pct) &&
+        (b.dim == .length_pct || b.dim == .length || b.dim == .pct) &&
+        a.len_e + a.pct_e == b.len_e + b.pct_e) {
+        return MathRes{ ok: true, dim: .length_pct, len_e: a.len_e + a.pct_e };
     }
     return MathRes{ ok: false, dim: .unknown };
 }
