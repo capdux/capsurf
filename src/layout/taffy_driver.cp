@@ -13942,6 +13942,66 @@ fn td_computeInlineParentAbsStaticPos(
     return out;
 }
 
+fn td_applyClearToMax(cl: taffy.Clear, max_left_b: f32, max_right_b: f32, max_cleared_b: *f32) {
+    if (cl == .Both) {
+        const m = @max(max_left_b, max_right_b);
+        if (m > max_cleared_b.*) max_cleared_b.* = m;
+    } else if (cl == .Left) {
+        if (max_left_b > max_cleared_b.*) max_cleared_b.* = max_left_b;
+    } else if (cl == .Right) {
+        if (max_right_b > max_cleared_b.*) max_cleared_b.* = max_right_b;
+    }
+}
+
+fn td_maxClearedFloatBottom(
+    ctx: *const TaffyDriverCtx,
+    layout_tree: *const MoliLayoutTree,
+    box_id: u32,
+): f32 {
+    if (box_id == NULL_BOX_ID || @as(usize, box_id) >= ctx.box_tree.nodes.items.len) {
+        return 0.0;
+    }
+    let max_left_b: f32 = 0.0;
+    let max_right_b: f32 = 0.0;
+    let max_cleared_b: f32 = 0.0;
+    let cid = ctx.box_tree.nodes.items[@as(usize, box_id)].first_child;
+    let guard: u32 = 0;
+    while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 4096) : (guard += 1) {
+        const cnode = &ctx.box_tree.nodes.items[@as(usize, cid)];
+        if (!cnode.style.out_of_flow) {
+            if (cnode.kind == .AnonymousBlock) {
+                let gcid = cnode.first_child;
+                let gguard: u32 = 0;
+                while (gcid != NULL_BOX_ID && @as(usize, gcid) < ctx.box_tree.nodes.items.len && gguard < 4096) : (gguard += 1) {
+                    const gnode = &ctx.box_tree.nodes.items[@as(usize, gcid)];
+                    if (!gnode.style.out_of_flow && gnode.kind == .Replaced && td_eqlIgnoreCaseAscii(gnode.tag_name, "br")) {
+                        td_applyClearToMax(gnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
+                    }
+                    gcid = gnode.next_sibling;
+                }
+            } else if (cnode.kind == .Replaced && td_eqlIgnoreCaseAscii(cnode.tag_name, "br")) {
+                td_applyClearToMax(cnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
+            } else if (cnode.style.taffy_style.float != .None && cnode.dom_node != NULL_NODE) {
+                const dom_idx: usize = @as(usize, cnode.dom_node);
+                if (dom_idx < layout_tree.dom_to_box.items.len) {
+                    const clb = layout_tree.dom_to_box.items[dom_idx];
+                    if (clb != NULL_BOX && @as(usize, clb) < layout_tree.boxes.items.len) {
+                        const cbox = &layout_tree.boxes.items[@as(usize, clb)];
+                        const cb_end = cbox.border_box.y + cbox.border_box.height + cbox.margin.bottom;
+                        if (cnode.style.taffy_style.float == .Left) {
+                            if (cb_end > max_left_b) max_left_b = cb_end;
+                        } else if (cb_end > max_right_b) {
+                            max_right_b = cb_end;
+                        }
+                    }
+                }
+            }
+        }
+        cid = cnode.next_sibling;
+    }
+    return max_cleared_b;
+}
+
 fn td_maxFloatedDescBottom(
     ctx: *const TaffyDriverCtx,
     layout_tree: *const MoliLayoutTree,
@@ -15335,7 +15395,16 @@ fn td_projectSubtree(
             }
         }
         let child_id = node.first_child;
+        const can_shift_float_clear = (node.style.display == .Block
+            && td_getNodeWritingMode(ctx, if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node) == .HorizontalTb);
+        let float_clear_shift_y: f32 = 0.0;
         while (child_id != NULL_BOX_ID) {
+            const cnode_fc = &ctx.box_tree.nodes.items[@as(usize, child_id)];
+            const shift_this_child = can_shift_float_clear
+                && float_clear_shift_y > 0.0
+                && !cnode_fc.style.out_of_flow
+                && cnode_fc.style.taffy_style.float == .None;
+            const eff_child_parent_y = if (shift_this_child) child_parent_y + float_clear_shift_y else child_parent_y;
             td_projectSubtree(
                 ctx,
                 layout_tree,
@@ -15343,7 +15412,7 @@ fn td_projectSubtree(
                 lbox_id,
                 tid,
                 child_parent_x,
-                child_parent_y,
+                eff_child_parent_y,
                 next_cb,
                 node.style.display,
                 node,
@@ -15352,7 +15421,42 @@ fn td_projectSubtree(
                 false,
                 depth + 1,
             )?;
+            if (can_shift_float_clear
+                && cnode_fc.style.display == .Block
+                && cnode_fc.style.taffy_style.size.height.isAuto()
+                && !cnode_fc.style.out_of_flow
+                && cnode_fc.style.taffy_style.float == .None
+                && cnode_fc.dom_node != NULL_NODE)
+            {
+                const c_dom_idx: usize = @as(usize, cnode_fc.dom_node);
+                if (c_dom_idx < layout_tree.dom_to_box.items.len) {
+                    const c_lbox_fc = layout_tree.dom_to_box.items[c_dom_idx];
+                    if (c_lbox_fc != NULL_BOX && @as(usize, c_lbox_fc) < layout_tree.boxes.items.len) {
+                        const cleared_b = td_maxClearedFloatBottom(ctx, layout_tree, child_id);
+                        const cur_cb_b = layout_tree.boxes.items[@as(usize, c_lbox_fc)].content_box.y
+                            + layout_tree.boxes.items[@as(usize, c_lbox_fc)].content_box.height;
+                        if (cleared_b > cur_cb_b) {
+                            const grow = cleared_b - cur_cb_b;
+                            let clb_mut = *layout_tree.boxes.items[@as(usize, c_lbox_fc)];
+                            clb_mut.content_box.height += grow;
+                            clb_mut.padding_box.height += grow;
+                            clb_mut.border_box.height += grow;
+                            float_clear_shift_y += grow;
+                        }
+                    }
+                }
+            }
             child_id = ctx.box_tree.nodes.items[@as(usize, child_id)].next_sibling;
+        }
+        if (float_clear_shift_y > 0.0
+            && node.style.taffy_style.size.height.isAuto()
+            && lbox_id != NULL_BOX
+            && @as(usize, lbox_id) < layout_tree.boxes.items.len)
+        {
+            let p_lb_mut = *layout_tree.boxes.items[@as(usize, lbox_id)];
+            p_lb_mut.content_box.height += float_clear_shift_y;
+            p_lb_mut.padding_box.height += float_clear_shift_y;
+            p_lb_mut.border_box.height += float_clear_shift_y;
         }
         if (node.establishes_ifc && lbox_id != NULL_BOX) {
             td_alignInlineAfterWrappedText(ctx, layout_tree, node, lbox_id);
@@ -20277,6 +20381,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     let needs_relayout = false;
     if (ctx.subgrids.items.len > 0) {
         if (td_resolveSubgridTracks(&ctx)?) {
+            // Re-run layout immediately so downstream passes (e.g. grid baseline alignment)
+            // observe concrete subgrid track positions instead of Pass 1 coordinates.
+            ctx.taffy_tree.computeLayoutWithMeasure(root_taffy, root_avail, td_measureTaffyNode, null)?;
             needs_relayout = true;
         }
     }

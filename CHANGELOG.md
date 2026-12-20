@@ -1232,3 +1232,7 @@
 - `src/js/impl/window_kbd_focus_impl.cp`：新增 `@c fn wkfXOriginSourceGetFn` 与 `wkfDeliverMsgFn` 跨域 `Proxy` 隔离包装（仅拦截 `document` 抛 `SecurityError`，并对函数属性自动 `.bind(target)` 避免 `e.source.postMessage` 的 `this` 绑定异常），拿下 `webmessaging/event.source.xorigin.sub.htm`（**1/1 PASS**），**`/webmessaging/` 达成 `46 / 46 = 100.0%`！**
 - `src/css/cascade.cp:6642-6648`：在 `.Td, .Th =>` UA 默认分支补齐 `padding: 1px`（作者样式与 `cellpadding` 仍可覆盖），`css/CSS2/tables/border-collapse-offset-002.xht` 骤降 **`664px → 200px`（-70%）**。
 - 基线升至 **`11,136 / 11,801 = 94.4%`（`FAIL = 665`，净增 `+35 PASS`）**。
+
+## Phase 1967 (2026-12-20)
+- `src/layout/taffy_driver.cp:20382-20389`：在 `td_resolveSubgridTracks(&ctx)?` 返回 `true` 后、`td_applyGridBaselineAlignment(&ctx)?` 之前补齐一次 `computeLayoutWithMeasure`，使 subgrid 子项在基线分组匹配前获得锁死后的轨道坐标，拿下 `css/css-grid/subgrid/baseline-001.html`（**`1084px → 0px` PASS**，`subgrid-baseline-001..004` 全部 4/4 无回归）。
+- 基线升至 **`11,137 / 11,801 = 94.4%`（`FAIL = 664`，净增 `+36 PASS`）**。
