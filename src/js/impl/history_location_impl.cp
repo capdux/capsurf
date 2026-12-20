@@ -60,6 +60,8 @@ import {
     jsIsUndefined,
     jsIsNull,
     jsIsException,
+    JS_TAG_OBJECT,
+    JS_TAG_STRING,
 } from "../qjs_engine.cp";
 import {
     webidlRegisterDescriptor,
@@ -598,6 +600,121 @@ fn hlPercentDecode(alloc: std.mem.Allocator, input: []const u8): []u8 {
     };
 }
 
+fn hlScrollToFragment(ctx: *JSContext, global: JSValue, full_url: []const u8) {
+    const hash_idx_opt = std.mem.indexOfScalar(u8, full_url, '#');
+    if (hash_idx_opt == null) return;
+    const raw_frag = full_url[hash_idx_opt.? + 1 ..];
+
+    const doc = hlGetPropStr(ctx, global, "document");
+    defer JS_FreeValue(ctx, doc);
+    if (doc.tag != JS_TAG_OBJECT) return;
+
+    if (raw_frag.len == 0) {
+        const scroll_fn = hlGetPropStr(ctx, global, "scrollTo");
+        defer JS_FreeValue(ctx, scroll_fn);
+        if (JS_IsFunction(ctx, scroll_fn)) {
+            let sargs: [2]JSValue = [jsInt(0), jsInt(0)];
+            const sr = hlClearException(ctx, JS_Call(ctx, scroll_fn, global, 2, unsafe { @ptrCast(&sargs[0]) }));
+            JS_FreeValue(ctx, sr);
+        }
+        return;
+    }
+
+    const alloc = std.heap.c_allocator;
+    const decoded = hlPercentDecode(alloc, raw_frag);
+    defer if (decoded.len > 0) alloc.free(decoded);
+
+    // 1. Search document tree (light DOM only) for element with matching ID.
+    let target = jsNull();
+    const get_by_id = hlGetPropStr(ctx, doc, "getElementById");
+    if (JS_IsFunction(ctx, get_by_id)) {
+        const id_js = jsNewString(ctx, decoded);
+        let id_args: [1]JSValue = [id_js];
+        const res = hlClearException(ctx, JS_Call(ctx, get_by_id, doc, 1, unsafe { @ptrCast(&id_args[0]) }));
+        JS_FreeValue(ctx, id_js);
+        if (res.tag == JS_TAG_OBJECT) {
+            target = res;
+        } else {
+            JS_FreeValue(ctx, res);
+        }
+    }
+    JS_FreeValue(ctx, get_by_id);
+
+    // 2. Fallback: search document tree (light DOM only) for <a> with matching name attribute.
+    if (target.tag != JS_TAG_OBJECT) {
+        const get_by_tag = hlGetPropStr(ctx, doc, "getElementsByTagName");
+        if (JS_IsFunction(ctx, get_by_tag)) {
+            const a_js = jsNewString(ctx, "a");
+            let tag_args: [1]JSValue = [a_js];
+            const col = hlClearException(ctx, JS_Call(ctx, get_by_tag, doc, 1, unsafe { @ptrCast(&tag_args[0]) }));
+            JS_FreeValue(ctx, a_js);
+            if (col.tag == JS_TAG_OBJECT) {
+                const len_v = hlGetPropStr(ctx, col, "length");
+                let clen: i32 = 0;
+                * = JS_ToInt32(ctx, &clen, len_v);
+                JS_FreeValue(ctx, len_v);
+                let ci: i32 = 0;
+                while (ci < clen) : (ci += 1) {
+                    const el = JS_GetPropertyUint32(ctx, col, @as(u32, @intCast(ci)));
+                    if (el.tag != JS_TAG_OBJECT) {
+                        JS_FreeValue(ctx, el);
+                        continue;
+                    }
+                    const get_attr = hlGetPropStr(ctx, el, "getAttribute");
+                    let matched = false;
+                    if (JS_IsFunction(ctx, get_attr)) {
+                        const name_js = jsNewString(ctx, "name");
+                        let aargs: [1]JSValue = [name_js];
+                        const av = hlClearException(ctx, JS_Call(ctx, get_attr, el, 1, unsafe { @ptrCast(&aargs[0]) }));
+                        JS_FreeValue(ctx, name_js);
+                        if (av.tag == JS_TAG_STRING) {
+                            let alen: usize = 0;
+                            const acstr = JS_ToCStringLen2(ctx, &alen, av, 0);
+                            if (acstr != null) {
+                                const astr = unsafe { acstr.?[0..alen] };
+                                matched = std.mem.eql(u8, astr, decoded);
+                                JS_FreeCString(ctx, acstr);
+                            }
+                        }
+                        JS_FreeValue(ctx, av);
+                    }
+                    JS_FreeValue(ctx, get_attr);
+                    if (matched) {
+                        target = el;
+                        break;
+                    }
+                    JS_FreeValue(ctx, el);
+                }
+            }
+            JS_FreeValue(ctx, col);
+        }
+        JS_FreeValue(ctx, get_by_tag);
+    }
+
+    if (target.tag == JS_TAG_OBJECT) {
+        const siv = hlGetPropStr(ctx, target, "scrollIntoView");
+        if (JS_IsFunction(ctx, siv)) {
+            let empty_argv: [1]JSValue = [jsUndefined()];
+            const sr = hlClearException(ctx, JS_Call(ctx, siv, target, 0, unsafe { @ptrCast(&empty_argv[0]) }));
+            JS_FreeValue(ctx, sr);
+        }
+        JS_FreeValue(ctx, siv);
+        JS_FreeValue(ctx, target);
+        return;
+    }
+
+    // 3. Fallback: ASCII case-insensitive "#top" scrolls to top.
+    if (std.ascii.eqlIgnoreCase(raw_frag, "top")) {
+        const scroll_fn = hlGetPropStr(ctx, global, "scrollTo");
+        defer JS_FreeValue(ctx, scroll_fn);
+        if (JS_IsFunction(ctx, scroll_fn)) {
+            let sargs: [2]JSValue = [jsInt(0), jsInt(0)];
+            const sr = hlClearException(ctx, JS_Call(ctx, scroll_fn, global, 2, unsafe { @ptrCast(&sargs[0]) }));
+            JS_FreeValue(ctx, sr);
+        }
+    }
+}
+
 @c fn qjs_hl_async_jsurl_cb(
     ctx: *JSContext,
     this_val: JSValue,
@@ -1066,6 +1183,7 @@ fn hlLocationUrlProp(ctx: *JSContext, this_val: JSValue, prop: [*:0]const u8, fa
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
         hlPushSameDocNav(ctx, global, nav.current_href, "fragment");
+        hlScrollToFragment(ctx, global, nav.current_href);
         hlScheduleHashChange(ctx, global, prev_href, nav.current_href);
     }
     return jsUndefined();

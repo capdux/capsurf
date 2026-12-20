@@ -1362,3 +1362,7 @@
 ## Phase 1990 (2026-12-20)
 - `src/dom/dom.cp`、`src/js/dom_binding.cp`、`src/js/impl/html_classes_batch3_impl.cp`、`src/layout/box_builder.cp`、`src/layout/layout.cp`：原生完整打通 `slotAssignment: "manual"` + `slot.assign(...)`（`manual_slot_order` 顺序保真 + fallback 回退），双杀 **`shadow-dom/slot-fallback-content-006.html`（`19,860px → 0px` PASS，370ms！）** 与 **`shadow-dom/imperative-slot-layout-invalidation-001.html`（`182px → 0px` PASS，317ms！）**。
 - `/shadow-dom/` 升至 **`92 / 100`**；基线升至 **`11,172 / 11,801 = 94.7%`（`FAIL = 626`，`UPSTREAM_BUG = 3`，净增 `+71 PASS`！）**。
+
+## Phase 1991 (2026-12-20)
+- `src/js/impl/history_location_impl.cp`：新增 `hlScrollToFragment`（仅检索 light DOM `#id` 与 `a[name]`，不穿透 shadow root），并在 `qjs_location_set_hash` 调用，拿下 **`shadow-dom/scroll-to-the-fragment-in-shadow-tree.html`（`10 / 10` PASS，2.2s！）**；同时确认 **`shadow-dom/directionality-001.tentative.html`（`1 / 1` PASS，245ms！）**。
+- `/shadow-dom/` 升至 **`94 / 100`**；基线升至 **`11,174 / 11,801 = 94.7%`（`FAIL = 624`，`UPSTREAM_BUG = 3`，净增 `+73 PASS`！）**。
