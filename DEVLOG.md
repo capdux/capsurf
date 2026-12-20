@@ -1025,3 +1025,6 @@
 
 ## Phase 1951 (2026-12-20)
 - **`subgrid` `flip_r` 暴降 97.6%**：补齐行轴对称反向索引与 `mbp_t/b` 交换后，`orthogonal-writing-mode-004.html` 骤降至 `300px`（`max_delta=211`），成为下一个一击清零目标；`subgrid-baseline-001..004` 与 6/6 核心冒烟全绿。
+
+## Phase 1952–1953 (2026-12-20)
+- **突破 `94.3%`（`FAIL=678`）**：全局 `stats.db` 近满贯扫矿连收 `at-container-anchored-parsing-any.html`（7/7）与 `table-client-props.html`（15/15，`dom_binding.cp` 镜像 `!is_height` 分支 8 行修复）。

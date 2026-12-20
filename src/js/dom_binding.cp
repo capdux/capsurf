@@ -3787,7 +3787,14 @@ fn computeCollapsedTableClientExtent(dom_ctx: *JsDomContext, lt: *LayoutTree, ni
             let base_ch: f32 = box.content_height + box.padding_top + box.padding_bottom;
             if (!tst.height.is_auto && !tst.height.is_none && tst.height.length.unit != CssUnit.Percent) {
                 const spec_h = tst.height.resolvePx(box.rect.height, tst.font_size_px, lt.root_font_px, lt.viewport_width, lt.viewport_height);
-                if (spec_h > base_ch) base_ch = spec_h;
+                const full_bh = tst.border_top_width + tst.border_bottom_width;
+                const p_nid = node.parent;
+                const is_flex_item = (p_nid != NULL_NODE && @as(usize, p_nid) < styles_tbl.len && styles_tbl[@as(usize, p_nid)].display.isFlex());
+                if (is_flex_item && full_bh > 0.0 && @abs(box.content_height - (spec_h + full_bh)) < 0.5) {
+                    base_ch = spec_h + box.padding_top + box.padding_bottom;
+                } else if (spec_h > base_ch) {
+                    base_ch = spec_h;
+                }
             }
             eff = base_ch + half_bh;
             let ch_nid = node.first_child;
