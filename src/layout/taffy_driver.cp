@@ -6818,6 +6818,23 @@ fn td_findSubgridIndexByTid(ctx: *const TaffyDriverCtx, tid: taffy.NodeId): usiz
     return null;
 }
 
+fn td_isVertRtlTid(ctx: *const TaffyDriverCtx, tid: taffy.NodeId): bool {
+    if (sg_i := td_findSubgridIndexByTid(ctx, tid)) {
+        return ctx.subgrids.items[sg_i].is_vertical_wm && ctx.subgrids.items[sg_i].is_rtl;
+    }
+    let bi: usize = 0;
+    while (bi < ctx.box_to_taffy.items.len) : (bi += 1) {
+        if (ctx.box_to_taffy.items[bi] == tid && bi < ctx.box_tree.nodes.items.len) {
+            const dom_idx = @as(usize, ctx.box_tree.nodes.items[bi].dom_node);
+            if (dom_idx < ctx.grid_placements.len) {
+                return ctx.grid_placements[dom_idx].is_vertical_wm && ctx.grid_placements[dom_idx].is_rtl;
+            }
+            return false;
+        }
+    }
+    return false;
+}
+
 /// CSS Grid §11.7.1: Computes the indefinite `MaxContent` flexible (`fr`) track total size
 /// for a parent grid owning subgrid proxies when Taffy's `resolveFrTracks` skips `container_inner == null`.
 fn td_resolveIndefiniteFrParentSize(
@@ -7325,8 +7342,10 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
         // interior half-diff margins must be computed relative to that target ancestor's gap.
         let proxy_half_diff_col: f32 = half_diff_col;
         let proxy_half_diff_row: f32 = half_diff_row;
+        let tp_style = p_style;
         if (target_parent_tid != rec_parent_tid) {
             if (tp_st := ctx.taffy_tree.style(target_parent_tid) catch null) {
+                tp_style = tp_st;
                 let tp_col_gap = tp_st.gap.width.resolveOrZero(p_aw);
                 let tp_row_gap = tp_st.gap.height.resolveOrZero(p_ah);
                 if (tp_sg := td_findSubgridIndexByTid(ctx, target_parent_tid)) {
@@ -7341,6 +7360,8 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                 proxy_half_diff_row = (s_row_gap - tp_row_gap) * 0.5;
             }
         }
+        const s_is_rtl_r_px = ctx.subgrids.items[sg_i].is_vertical_wm && ctx.subgrids.items[sg_i].is_rtl;
+        const tp_is_rtl_r = td_isVertRtlTid(ctx, target_parent_tid);
 
         // Determine if this subgrid is the sole in-flow non-proxy child of its parent grid.
         // If so, pin any indefinite axis during Pass 1 so injected proxies overlap it instead of
@@ -7459,7 +7480,7 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             px_style.box_sizing = .BorderBox;
 
             if (rec_subgrid_cols) {
-                const flip_c_px = (s_style.direction != p_style.direction);
+                const flip_c_px = (s_style.direction != tp_style.direction);
                 const c0_local: u32 = if (flip_c_px && cell.col_end_0 <= rec_col_span) (rec_col_span - cell.col_end_0) else cell.col_start_0;
                 const c1_local: u32 = if (flip_c_px && cell.col_end_0 <= rec_col_span) (rec_col_span - cell.col_start_0) else cell.col_end_0;
                 const pc0: i16 = @intCast(col_off_total + c0_local + 1);
@@ -7481,7 +7502,7 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             }
 
             if (rec_subgrid_rows) {
-                const flip_r_px = ctx.subgrids.items[sg_i].is_vertical_wm && ctx.subgrids.items[sg_i].is_rtl;
+                const flip_r_px = (s_is_rtl_r_px != tp_is_rtl_r);
                 const r0_local: u32 = if (flip_r_px && cell.row_end_0 <= rec_row_span) (rec_row_span - cell.row_end_0) else cell.row_start_0;
                 const r1_local: u32 = if (flip_r_px && cell.row_end_0 <= rec_row_span) (rec_row_span - cell.row_start_0) else cell.row_end_0;
                 const pr0: i16 = @intCast(row_off_total + r0_local + 1);
@@ -8099,7 +8120,8 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             let sub_rows = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
             defer sub_rows.deinit(ctx.allocator);
             const s_is_rtl_r = rec.is_vertical_wm && rec.is_rtl;
-            const flip_r = s_is_rtl_r;
+            const p_is_rtl_r = td_isVertRtlTid(ctx, rec.parent_tid);
+            const flip_r = (s_is_rtl_r != p_is_rtl_r);
             const start_mbp_r: f32 = if (s_is_rtl_r) mbp_b else mbp_t;
             const end_mbp_r: f32 = if (s_is_rtl_r) mbp_t else mbp_b;
             let can_fold_row_gap = (half_diff_row != 0.0 && rec.row_span > 1);

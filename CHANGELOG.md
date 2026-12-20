@@ -1236,3 +1236,6 @@
 ## Phase 1967 (2026-12-20)
 - `src/layout/taffy_driver.cp:20382-20389`：在 `td_resolveSubgridTracks(&ctx)?` 返回 `true` 后、`td_applyGridBaselineAlignment(&ctx)?` 之前补齐一次 `computeLayoutWithMeasure`，使 subgrid 子项在基线分组匹配前获得锁死后的轨道坐标，拿下 `css/css-grid/subgrid/baseline-001.html`（**`1084px → 0px` PASS**，`subgrid-baseline-001..004` 全部 4/4 无回归）。
 - 基线升至 **`11,137 / 11,801 = 94.4%`（`FAIL = 664`，净增 `+36 PASS`）**。
+
+## Phase 1968 (2026-12-20)
+- `src/layout/taffy_driver.cp`：新增 `td_isVertRtlTid` 并将 `td_prepareSubgridProxies` 的 `flip_c_px`/`flip_r_px`（改为对比 `target_parent_tid`）与 `td_applySubgridTracks` 的 `flip_r` 对称化；`orthogonal-writing-mode-001.html` 下降 **`16,339px → 13,495px`（-17.4%）**，`003/004.html` 与 `baseline-001.html` 全部 0 回归。
