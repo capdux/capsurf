@@ -5913,13 +5913,16 @@ fn td_applyIfcChildVerticalAlign(
                     && c_node.establishes_ifc
                     && c_node.first_child != NULL_BOX_ID)
                 {
-                    const fc = &ctx.box_tree.nodes.items[@as(usize, c_node.first_child)];
-                    if (fc.kind == .Text
-                        && fc.next_sibling == NULL_BOX_ID
-                        && fc.text_slice.len > 0
-                        && (!td_isWhitespaceOnly(fc.text_slice) || !td_nodeIsCollapsibleWs(ctx, fc)))
-                    {
-                        is_inline_block_single_text = true;
+                    const c_wm_ib = td_getNodeWritingMode(ctx, c_dom);
+                    if (c_wm_ib != .VerticalLr && c_wm_ib != .VerticalRl) {
+                        const fc = &ctx.box_tree.nodes.items[@as(usize, c_node.first_child)];
+                        if (fc.kind == .Text
+                            && fc.next_sibling == NULL_BOX_ID
+                            && fc.text_slice.len > 0
+                            && (!td_isWhitespaceOnly(fc.text_slice) || !td_nodeIsCollapsibleWs(ctx, fc)))
+                        {
+                            is_inline_block_single_text = true;
+                        }
                     }
                 }
                 const is_inline_table = (c_node.style.display == .InlineTable && c_node.kind == .Table);
@@ -17188,7 +17191,14 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                     while (layout_tree.isValidBox(sib) && sguard < 512) : (sguard += 1) {
                         const sbox = layout_tree.boxes.items[@as(usize, sib)];
                         const next_s = sbox.next_sibling;
-                        if (!sbox.is_fixed && sbox.border_box.y >= b_lbox.border_box.bottom() - 0.5) {
+                        // For in-flow siblings with negative margin-top, compare against their
+                        // un-pulled position (`border_box.y - margin.top`) so siblings following
+                        // an expanded IFC block still shift downward.
+                        const sib_check_y = if (!sbox.is_out_of_flow && sbox.margin.top < 0.0)
+                            (sbox.border_box.y - sbox.margin.top)
+                        else
+                            sbox.border_box.y;
+                        if (!sbox.is_fixed && sib_check_y >= b_lbox.border_box.bottom() - 0.5) {
                             let should_shift = !sbox.is_out_of_flow;
                             if (!should_shift && sbox.dom_node != NULL_DOM_NODE) {
                                 if (scv := td_getComputedValues(ctx.styles, sbox.dom_node)) {
@@ -19449,6 +19459,78 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         if (p_tid == NULL_TAFFY_NODE) continue;
         const p_st = ctx.taffy_tree.style(p_tid) catch continue;
         if (p_st.display != .Flex || p_st.flex_direction != .Row || p_st.align_items != .Baseline) continue;
+
+        const p_dom_bl = if (p_node.dom_node != NULL_NODE) p_node.dom_node else p_node.owner_dom_node;
+        const p_wm_bl = td_getNodeWritingMode(ctx, p_dom_bl);
+        if (p_wm_bl == .HorizontalTb) {
+            let orth_tids: [64]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 64];
+            let orth_metrics: [64]f32 = [0.0; 64];
+            let orth_orig_mt: [64]f32 = [0.0; 64];
+            let orth_cnt: usize = 0;
+            let has_orth_ib = false;
+            let all_orth_ib = true;
+            let max_orth_m: f32 = -1.0e9;
+
+            let ocid = p_node.first_child;
+            while (ocid != NULL_BOX_ID && @as(usize, ocid) < total_boxes && orth_cnt < 64) {
+                const oc_idx: usize = @as(usize, ocid);
+                const oc_node = &ctx.box_tree.nodes.items[oc_idx];
+                if (!oc_node.style.out_of_flow && oc_node.style.display != .None && oc_idx < ctx.box_to_taffy.items.len) {
+                    const oc_tid = ctx.box_to_taffy.items[oc_idx];
+                    if (oc_tid != NULL_TAFFY_NODE) {
+                        let oc_va_bl = true;
+                        if (oc_node.dom_node != NULL_NODE) {
+                            if (ocv := td_getComputedValues(ctx.styles, oc_node.dom_node)) {
+                                oc_va_bl = (ocv.text_extra.vertical_align == .Baseline);
+                            }
+                        }
+                        const oc_dom = if (oc_node.dom_node != NULL_NODE) oc_node.dom_node else oc_node.owner_dom_node;
+                        const oc_wm = td_getNodeWritingMode(ctx, oc_dom);
+                        const oc_is_vert = (oc_wm == .VerticalLr || oc_wm == .VerticalRl);
+                        if (oc_va_bl && oc_node.style.display == .InlineBlock && oc_is_vert) {
+                            has_orth_ib = true;
+                        } else if (oc_va_bl && oc_node.kind != .Text) {
+                            all_orth_ib = false;
+                        } else if (oc_node.kind == .Text && !(td_isWhitespaceOnly(oc_node.text_slice) && td_nodeIsCollapsibleWs(ctx, oc_node))) {
+                            all_orth_ib = false;
+                        }
+                        if (oc_va_bl && oc_node.style.display == .InlineBlock && oc_is_vert) {
+                            if (oc_lay := ctx.taffy_tree.layout(oc_tid) catch null) {
+                                if (oc_st := ctx.taffy_tree.style(oc_tid) catch null) {
+                                    if (!oc_st.margin.top.isAuto() && !oc_st.margin.bottom.isAuto() && oc_st.align_self == .Auto) {
+                                        const omt = oc_lay.margin.top;
+                                        const omb = oc_lay.margin.bottom;
+                                        const om = omt + oc_lay.size.height + omb;
+                                        orth_tids[orth_cnt] = oc_tid;
+                                        orth_metrics[orth_cnt] = om;
+                                        orth_orig_mt[orth_cnt] = omt;
+                                        if (om > max_orth_m) max_orth_m = om;
+                                        orth_cnt += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ocid = oc_node.next_sibling;
+            }
+            if (has_orth_ib && all_orth_ib && orth_cnt >= 2) {
+                let oi: usize = 0;
+                while (oi < orth_cnt) : (oi += 1) {
+                    const shim = max_orth_m - orth_metrics[oi];
+                    if (cst := ctx.taffy_tree.style(orth_tids[oi]) catch null) {
+                        let mut_st = cst;
+                        mut_st.align_self = .FlexStart;
+                        if (shim > 0.01 && std.math.isFinite(shim)) {
+                            mut_st.margin.top = taffy.LengthPercentageAuto.length(orth_orig_mt[oi] + shim);
+                        }
+                        td_setStylePreservingTracks(ctx, orth_tids[oi], mut_st)?;
+                        changed = true;
+                    }
+                }
+                continue;
+            }
+        }
 
         let cid = p_node.first_child;
         while (cid != NULL_BOX_ID && @as(usize, cid) < total_boxes) {

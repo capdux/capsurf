@@ -1746,3 +1746,8 @@
   - `cap_modules/taffy/src/grid.cp`: stop prematurely raising `base_size` for `fit-content()` (`fit_content_limit != null`) & aggregate multi-track `span > 1` batch flushes per CSS Grid §11.5 step -> **`css/css-grid/grid-definition/grid-template-columns-fit-content-001.html` `31,393 -> 2,325 -> 1,350 -> 0px PASS` (`781ms`)** (`4/4` regressions green).
 - **Phase 2064 (`grid-gutters-013` `2,800 -> 2,000px`, `x=0..107 -> x=8..107`, `11,277/11,801 = 95.56%`)**:
   - `src/css/cascade.cp`: `BgGradient.parse` skips non-length keywords (`no-repeat`, `repeat`, etc.) when parsing `pos_x pos_y / tile_w tile_h` (`L4731-4763`) -> eliminated the entire left-edge red bleed on `grid-gutters-013.html` (`2,800 -> 2,000px`, now a pure 10px vertical shift; `background-image-003.xht` & `flex-sizing-rows-indefinite-height.html` `1/1 PASS`).
+- **Phase 2065 (`+2 PASS`, `11,279/11,801 = 95.58%`, `FAIL=510`, `UPSTREAM_BUG=12`, `REAL_ACTIONABLE=441`)**:
+  - `src/layout/taffy_driver.cp`:
+    - `td_layoutHorizontalMultiLineIfc` (`L17193-17202`): account for negative `margin.top` when shifting following normal-flow siblings -> **`css/css-grid/alignment/grid-gutters-013.html` `219,000 -> 2,800 -> 2,000 -> 0px PASS` (`115ms`)**!
+    - `td_applyIfcChildVerticalAlign` (`L5915-5926`) + `td_applyInlineTableBaselineAlignment` (`L19462-19535`): align orthogonal `vertical-rl/lr` `inline-block` items by `margin-bottom` edge in horizontal baseline-aligned flex rows -> **`css/css-grid/alignment/self-baseline/grid-self-baseline-vertical-rl-004.html` `1,772px -> 0px PASS` (`341ms`)** (`4/4` regressions green).
+  - `cap_modules/taffy/src/grid.cp`: mirror `if (tr.fit_content_limit == null)` guard to row tracks (`L4603-4617`; `columns-fit-content-001` stays `1/1 PASS`).
