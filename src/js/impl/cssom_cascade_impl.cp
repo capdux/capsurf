@@ -3331,6 +3331,64 @@ fn ccEvalRandomItemFn(
             const raw_idx = @as(usize, @intFromFloat(@floor(f * @as(f64, @floatFromInt(n)))));
             selected_idx = if (raw_idx >= n) n - 1 else raw_idx;
         }
+    } else if (n > 1) {
+        const fnv_basis: u64 = ((0xcbf29ce4 as u64) << 32) | (0x84222325 as u64);
+        const fnv_prime: u64 = 1099511628211;
+        let h: u64 = fnv_basis;
+        let is_auto = false;
+        let is_el_scoped = false;
+        let dashed_key: []const u8 = "";
+        let ti: usize = 0;
+        while (ti < opt_s.len) {
+            while (ti < opt_s.len && ccIsWs(opt_s[ti])) : (ti += 1) {}
+            const ts = ti;
+            while (ti < opt_s.len && !ccIsWs(opt_s[ti])) : (ti += 1) {}
+            if (ti == ts) break;
+            const tok = opt_s[ts..ti];
+            if (std.ascii.eqlIgnoreCase(tok, "auto")) {
+                is_auto = true;
+            } else if (std.ascii.eqlIgnoreCase(tok, "element-scoped")) {
+                is_el_scoped = true;
+            } else if (std.mem.startsWith(u8, tok, "--")) {
+                dashed_key = tok;
+            } else {
+                for (b of tok) {
+                    h ^= @as(u64, b);
+                    h *%= fnv_prime;
+                }
+            }
+        }
+        if (dashed_key.len > 0) {
+            for (b of dashed_key) {
+                h ^= @as(u64, b);
+                h *%= fnv_prime;
+            }
+        }
+        if (is_el_scoped) {
+            h ^= @as(u64, 0xE1);
+            h *%= fnv_prime;
+        }
+        if (is_auto || is_el_scoped) {
+            const el_id: u64 = el.u.uint64;
+            let bi: u6 = 0;
+            while (true) {
+                h ^= (el_id >> bi) & 0xFF;
+                h *%= fnv_prime;
+                if (bi == 56) break;
+                bi += 8;
+            }
+        }
+        if (is_auto) {
+            if (op := owner_prop) {
+                h ^= @as(u64, '|');
+                h *%= fnv_prime;
+                for (b of op) {
+                    h ^= @as(u64, b);
+                    h *%= fnv_prime;
+                }
+            }
+        }
+        selected_idx = @as(usize, @intCast(h % @as(u64, @intCast(n))));
     }
 
     let chosen = ccTrim(parts.items[1 + selected_idx]);

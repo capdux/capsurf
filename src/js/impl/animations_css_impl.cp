@@ -1158,6 +1158,24 @@ fn lengthToPx(s: []const u8, fs_px: f64): f64? {
     if (scale := absUnitScale(unit)) return num_val * scale;
     if (eqlIgnoreCase(unit, "em")) return num_val * (if (fs_px > 0.0) fs_px else 16.0);
     if (eqlIgnoreCase(unit, "rem")) return num_val * 16.0;
+    if (eqlIgnoreCase(unit, "vw") || eqlIgnoreCase(unit, "svw") || eqlIgnoreCase(unit, "lvw") || eqlIgnoreCase(unit, "dvw")) {
+        return num_val * (g_anim_vp_vw / 100.0);
+    }
+    if (eqlIgnoreCase(unit, "vh") || eqlIgnoreCase(unit, "svh") || eqlIgnoreCase(unit, "lvh") || eqlIgnoreCase(unit, "dvh")) {
+        return num_val * (g_anim_vp_vh / 100.0);
+    }
+    if (eqlIgnoreCase(unit, "vi") || eqlIgnoreCase(unit, "svi") || eqlIgnoreCase(unit, "lvi") || eqlIgnoreCase(unit, "dvi")) {
+        return num_val * (g_anim_vp_vi / 100.0);
+    }
+    if (eqlIgnoreCase(unit, "vb") || eqlIgnoreCase(unit, "svb") || eqlIgnoreCase(unit, "lvb") || eqlIgnoreCase(unit, "dvb")) {
+        return num_val * (g_anim_vp_vb / 100.0);
+    }
+    if (eqlIgnoreCase(unit, "vmin") || eqlIgnoreCase(unit, "svmin") || eqlIgnoreCase(unit, "lvmin") || eqlIgnoreCase(unit, "dvmin")) {
+        return num_val * (@min(g_anim_vp_vw, g_anim_vp_vh) / 100.0);
+    }
+    if (eqlIgnoreCase(unit, "vmax") || eqlIgnoreCase(unit, "svmax") || eqlIgnoreCase(unit, "lvmax") || eqlIgnoreCase(unit, "dvmax")) {
+        return num_val * (@max(g_anim_vp_vw, g_anim_vp_vh) / 100.0);
+    }
     return null;
 }
 

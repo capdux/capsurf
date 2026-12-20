@@ -981,6 +981,17 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        try { cf(); } catch (_ce) {}\n" ++
     "      }\n" ++
     "    }\n" ++
+    "    var _settled = false;\n" ++
+    "    var pToken = { _done: false };\n" ++
+    "    function _settleFail(e) {\n" ++
+    "      if (_settled) return;\n" ++
+    "      _settled = true;\n" ++
+    "      pToken._done = true;\n" ++
+    "      entry.status = 'FAIL';\n" ++
+    "      entry.message = (e && e.message) ? String(e.message) : String(e);\n" ++
+    "      runCleanups();\n" ++
+    "      _notifyResult(entry);\n" ++
+    "    }\n" ++
     "    var t = {\n" ++
     "      name: name || '',\n" ++
     "      get_signal: function() {\n" ++
@@ -1000,7 +1011,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        var ctxObj = arguments.length > 1 ? this_obj : t;\n" ++
     "        return function() {\n" ++
     "          var a = arguments;\n" ++
-    "          return f.apply(ctxObj, a);\n" ++
+    "          try {\n" ++
+    "            return f.apply(ctxObj, a);\n" ++
+    "          } catch (e) {\n" ++
+    "            _settleFail(e);\n" ++
+    "            throw e;\n" ++
+    "          }\n" ++
     "        };\n" ++
     "      },\n" ++
     "      step_func_done: function(f, this_obj) {\n" ++
@@ -1043,13 +1059,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      },\n" ++
     "      done: function() {}\n" ++
     "    };\n" ++
-    "    var pToken = { _done: false };\n" ++
     "    _activeAsyncTests.push(pToken);\n" ++
     "    _setupPromise = _setupPromise.then(function() {\n" ++
     "      return fn.call(t, t);\n" ++
     "    }).then(\n" ++
-    "      function() { pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
-    "      function(e) { pToken._done = true; entry.status = 'FAIL'; entry.message = (e && e.message) ? String(e.message) : String(e); runCleanups(); _notifyResult(entry); }\n" ++
+    "      function() { if (_settled) return; _settled = true; pToken._done = true; entry.status = 'PASS'; entry.message = ''; runCleanups(); _notifyResult(entry); },\n" ++
+    "      _settleFail\n" ++
     "    );\n" ++
     "  }\n" ++
     "  function on_event(object, event, callback) {\n" ++

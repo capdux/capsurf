@@ -170,9 +170,17 @@ fn ibToOwnedSlice(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): []u8
     return out;
 }
 
+@tls let g_ib_nt_ctx: usize = 0;
+@tls let g_ib_nt_atom: u32 = 0;
+
 fn ibGetNodeType(ctx: *JSContext, obj: JSValue): i32 {
     if (!ibIsObj(obj)) return 0;
-    const nt = JS_GetPropertyStr(ctx, obj, "nodeType");
+    const ctx_key = unsafe { @intFromPtr(ctx) };
+    if (g_ib_nt_ctx != ctx_key || g_ib_nt_atom == 0) {
+        g_ib_nt_ctx = ctx_key;
+        g_ib_nt_atom = JS_NewAtom(ctx, "nodeType");
+    }
+    const nt = JS_GetProperty(ctx, obj, g_ib_nt_atom);
     defer JS_FreeValue(ctx, nt);
     let res: i32 = 0;
     if (JS_ToInt32(ctx, &res, nt) != 0) return 0;

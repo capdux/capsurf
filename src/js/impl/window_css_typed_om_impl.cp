@@ -1163,6 +1163,10 @@ fn wctStripBgSizeSingleAuto(s: []const u8): []const u8 {
                         return wctFormatNumWithSuffix(ctx, num, "%");
                     }
                 }
+
+                if (wctStartsWithCaseInsensitive(raw_trim, "calc-size(")) {
+                    return jsNewString(ctx, raw_trim);
+                }
             }
         }
     }

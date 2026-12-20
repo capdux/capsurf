@@ -1711,3 +1711,14 @@
   - `src/render/painter.cp`: CSS Overflow Level 3 §3.1 — propagate root (`html`) / `body` `overflow` to viewport instead of clipping descendants in `paintNodeCore` -> `grid-as-flex-item-should-not-shrink-to-fit-001..008.html` `0/8 -> 8/8 PASS` (`layout-algorithm/` `24/33 -> 32/33`, zero regression).
   - `src/layout/taffy_driver.cp`: `@round(...)` explicit `TableCell` pixel `size.width` -> `position-sticky-table-pixel-rounding.html` `12px -> 0px PASS` (`/css/css-position/sticky/` `p2055 69/99 -> p2055b 70/99`, zero regression; `stats.db` `99/99=100%`).
   - `src/eval/wpt_native_runner.cp`, `src/js/impl/html_image_iframe_impl.cp`: guard against overwriting parent/global `document.defaultView` with iframe `contentWindow` (partial diagnosis for `eventhandler-cancellation.html`).
+- **Phase 2056 + Audit #32 (`FAIL: 525 -> 521`, `UPSTREAM_BUG: 8 -> 12`, `REAL_ACTIONABLE: 452`, `11,268/11,801 = 95.48%`)**:
+  - `src/js/impl/cssom_cascade_impl.cp`: FNV-1a 64-bit deterministic hash for non-`fixed` `random-item()` keys (`auto` / `--key` / `element-scoped`) -> `random-item-computed.html` `32/37 -> 35/37`.
+  - `src/js/impl/window_css_typed_om_impl.cp`: preserve `calc-size(` in `isTypedPctAutoProp`.
+  - `src/js/impl/window_tail_globals_impl.cp`, `src/js/impl/window_kbd_focus_impl.cp`: Text-node `origin` `Range.getBoundingClientRect()` fallback + `<img>`/hit-text-node caret support.
+  - `src/js/impl/index_boot_impl.cp`, `src/js/impl/element_core_impl.cp`: cache `"nodeType"` `JSAtom` & replace `jsValToAllocSlice` in `isHtmlElementJs` with zero-copy `JS_ToCStringLen2` (`delete-to-make-editing-host-empty.html` `1163 -> 949ms`, `-18.4%`).
+  - `src/js/impl/animations_css_impl.cp`: add viewport units (`vw`/`vh`/`dvb`/`dvh`/etc.) to `lengthToPx`.
+  - `src/eval/wpt_native_runner.cp`: `promise_test` `t.step_func` catches assertion throws and settles `FAIL` (unmasked `wheel-event-related-target.html` real assertion).
+  - `src/layout/taffy_driver.cp`: unconditionally resolve `col_sp`/`row_sp` for single-axis subgrids (`auto-track-sizing-001` `-640px`).
+  - `src/css/cascade.cp`, `src/render/painter.cp`: add `has_marker_color`/`marker_color` plumbing + `<slot>` flat-tree recursion in bidi direct-child helpers.
+  - `src/js/impl/window_css_gcs_impl.cp`: default `outline-width` fallback `"0px" -> "3px"`. (Reverted `cssom_norm_impl.cp:8761` & `html_forms_core_impl.cp:3942` after catching regressions on `outline-valid` & `stringifier_editable_element`; both confirmed restored `20/20` & `7/12`).
+  - `GEMINI.md`: persisted **Audit #32** (per-file `timeout 12` verification rule, disjoint multi-batch editing, `invoke_subagent` turn pairing).

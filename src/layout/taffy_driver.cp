@@ -10199,10 +10199,9 @@ fn td_buildTaffySubtree(
             is_subgrid_rows = td_startsWithSubgrid(rows_raw);
             if (is_subgrid_cols || is_subgrid_rows) {
                 const is_vert_wm = has_gp && gp_val.is_vertical_wm;
-                let col_sp = SubgridSpanResult{};
-                let row_sp = SubgridSpanResult{};
+                const col_sp = td_resolveSubgridSpanInParent(style.grid_column.start, style.grid_column.end, parent_grid_cols, parent_col_names);
+                const row_sp = td_resolveSubgridSpanInParent(style.grid_row.start, style.grid_row.end, parent_grid_rows, parent_row_names);
                 if (is_subgrid_cols) {
-                    col_sp = td_resolveSubgridSpanInParent(style.grid_column.start, style.grid_column.end, parent_grid_cols, parent_col_names);
                     // CSS Grid 2 §2.6: Subgrid is always stretched and ignores sizing / auto margins on subgridded axis.
                     style.size.width = taffy.Dimension.auto();
                     style.min_size.width = taffy.Dimension.auto();
@@ -10246,7 +10245,6 @@ fn td_buildTaffySubtree(
                     child_col_names = merged_c;
                 }
                 if (is_subgrid_rows) {
-                    row_sp = td_resolveSubgridSpanInParent(style.grid_row.start, style.grid_row.end, parent_grid_rows, parent_row_names);
                     style.size.height = taffy.Dimension.auto();
                     style.min_size.height = taffy.Dimension.auto();
                     style.max_size.height = taffy.Dimension.auto();

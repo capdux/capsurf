@@ -1710,7 +1710,80 @@ fn wkfIsUserSelectNone(ctx: *JSContext, global: JSValue, alloc: std.mem.Allocato
     return false;
 }
 
-fn wkfFindClickCaretPos(ctx: *JSContext, alloc: std.mem.Allocator, target: JSValue, x: f64, out_node: *JSValue, out_off: *i32): bool {
+fn wkfGetTextRangeRect(ctx: *JSContext, doc: JSValue, node: JSValue): JSValue {
+    if (!wkfIsObj(doc) || !wkfIsObj(node)) return jsNull();
+    const range = wkfCallMethod0(ctx, doc, "createRange");
+    if (!wkfIsObj(range)) {
+        JS_FreeValue(ctx, range);
+        return jsNull();
+    }
+    const sr = wkfCallMethod1(ctx, range, "selectNodeContents", node);
+    JS_FreeValue(ctx, sr);
+    const rect = wkfCallMethod0(ctx, range, "getBoundingClientRect");
+    JS_FreeValue(ctx, range);
+    if (!wkfIsObj(rect)) {
+        JS_FreeValue(ctx, rect);
+        return jsNull();
+    }
+    return rect;
+}
+
+fn wkfFindHitTextNodeRec(ctx: *JSContext, doc: JSValue, el: JSValue, x: f64, y: f64, best_node: *JSValue, best_dist: *f64, exact: *bool) {
+    if (exact.* || !wkfIsObj(el)) return;
+    const cn = wkfGetStrProp(ctx, el, "childNodes");
+    defer JS_FreeValue(ctx, cn);
+    if (!wkfIsObj(cn)) return;
+    const len_v = wkfGetStrProp(ctx, cn, "length");
+    const len = @as(i32, @intFromFloat(wkfGetPropF64(ctx, cn, "length", 0.0)));
+    JS_FreeValue(ctx, len_v);
+    let i: i32 = 0;
+    while (i < len) : (i += 1) {
+        const child = JS_GetPropertyUint32(ctx, cn, @as(u32, @intCast(i)));
+        if (!wkfIsObj(child)) {
+            JS_FreeValue(ctx, child);
+            continue;
+        }
+        const cnt = wkfGetNodeType(ctx, child);
+        if (cnt == 3) {
+            const rect = wkfGetTextRangeRect(ctx, doc, child);
+            if (wkfIsObj(rect)) {
+                const rl = wkfGetPropF64(ctx, rect, "left", 0.0);
+                const rt = wkfGetPropF64(ctx, rect, "top", 0.0);
+                const rw = wkfGetPropF64(ctx, rect, "width", 0.0);
+                const rh = wkfGetPropF64(ctx, rect, "height", 0.0);
+                JS_FreeValue(ctx, rect);
+                if (rw > 0.0 || rh > 0.0) {
+                    const dx = if (x < rl) (rl - x) else if (x > rl + rw) (x - (rl + rw)) else 0.0;
+                    const dy = if (y < rt) (rt - y) else if (y > rt + rh) (y - (rt + rh)) else 0.0;
+                    if (dx == 0.0 && dy == 0.0) {
+                        JS_FreeValue(ctx, best_node.*);
+                        best_node.* = child;
+                        best_dist.* = 0.0;
+                        exact.* = true;
+                        return;
+                    }
+                    const dist = dy * 10000.0 + dx;
+                    if (dist < best_dist.*) {
+                        JS_FreeValue(ctx, best_node.*);
+                        best_node.* = JS_DupValue(ctx, child);
+                        best_dist.* = dist;
+                    }
+                }
+            } else {
+                JS_FreeValue(ctx, rect);
+            }
+        } else if (cnt == 1) {
+            wkfFindHitTextNodeRec(ctx, doc, child, x, y, best_node, best_dist, exact);
+            if (exact.*) {
+                JS_FreeValue(ctx, child);
+                return;
+            }
+        }
+        JS_FreeValue(ctx, child);
+    }
+}
+
+fn wkfFindClickCaretPos(ctx: *JSContext, alloc: std.mem.Allocator, target: JSValue, x: f64, y: f64, out_node: *JSValue, out_off: *i32): bool {
     if (!wkfIsObj(target)) return false;
     const nt = wkfGetNodeType(ctx, target);
     if (nt == 3) {
@@ -1744,17 +1817,59 @@ fn wkfFindClickCaretPos(ctx: *JSContext, alloc: std.mem.Allocator, target: JSVal
     const tag = wkfGetTagLower(ctx, alloc, target);
     const skip_tag = wkfEql(tag, "button") || wkfEql(tag, "input") || wkfEql(tag, "textarea") || wkfEql(tag, "select") || wkfEql(tag, "option");
     const is_anchor = wkfEql(tag, "a");
+    const is_img = wkfEql(tag, "img");
     alloc.free(tag);
     if (skip_tag) return false;
     if (is_anchor && wkfHasAttribute(ctx, target, "href")) return false;
 
-    const tn = wkfFindFirstTextNode(ctx, target);
+    if (is_img) {
+        const parent = wkfGetStrProp(ctx, target, "parentNode");
+        if (wkfIsObj(parent)) {
+            let idx: i32 = 0;
+            let prev = wkfGetStrProp(ctx, target, "previousSibling");
+            while (wkfIsObj(prev)) {
+                idx += 1;
+                const p2 = wkfGetStrProp(ctx, prev, "previousSibling");
+                JS_FreeValue(ctx, prev);
+                prev = p2;
+            }
+            JS_FreeValue(ctx, prev);
+            const r = wkfCallMethod0(ctx, target, "getBoundingClientRect");
+            if (wkfIsObj(r)) {
+                const rl = wkfGetPropF64(ctx, r, "left", 0.0);
+                const rw = wkfGetPropF64(ctx, r, "width", 0.0);
+                if (x > rl + rw * 0.5) idx += 1;
+            }
+            JS_FreeValue(ctx, r);
+            out_node.* = parent;
+            out_off.* = idx;
+            return true;
+        }
+        JS_FreeValue(ctx, parent);
+        return false;
+    }
+
+    let tn = jsNull();
+    const doc = wkfGetStrProp(ctx, target, "ownerDocument");
+    if (wkfIsObj(doc)) {
+        let best_dist: f64 = 1.0e30;
+        let exact = false;
+        wkfFindHitTextNodeRec(ctx, doc, target, x, y, &tn, &best_dist, &exact);
+    }
+    if (!wkfIsObj(tn)) {
+        JS_FreeValue(ctx, tn);
+        tn = wkfFindFirstTextNode(ctx, target);
+    }
     if (wkfIsObj(tn)) {
         const td = wkfGetTextData(ctx, alloc, tn);
         const u16_len = @as(i32, @intCast(wkfUtf8U16Len(td)));
         alloc.free(td);
         let offset: i32 = 0;
-        const r = wkfCallMethod0(ctx, target, "getBoundingClientRect");
+        let r = if (wkfIsObj(doc)) wkfGetTextRangeRect(ctx, doc, tn) else jsNull();
+        if (!wkfIsObj(r) || wkfGetPropF64(ctx, r, "width", 0.0) <= 0.0) {
+            JS_FreeValue(ctx, r);
+            r = wkfCallMethod0(ctx, target, "getBoundingClientRect");
+        }
         if (wkfIsObj(r)) {
             const rw = wkfGetPropF64(ctx, r, "width", 0.0);
             if (rw > 0.0) {
@@ -1768,10 +1883,12 @@ fn wkfFindClickCaretPos(ctx: *JSContext, alloc: std.mem.Allocator, target: JSVal
             }
         }
         JS_FreeValue(ctx, r);
+        JS_FreeValue(ctx, doc);
         out_node.* = tn;
         out_off.* = offset;
         return true;
     }
+    JS_FreeValue(ctx, doc);
     JS_FreeValue(ctx, tn);
     if (wkfIsTargetContentEditable(ctx, target)) {
         out_node.* = JS_DupValue(ctx, target);
@@ -2393,7 +2510,7 @@ fn wkfFindClickCaretPosXY(
             }
         }
     }
-    return wkfFindClickCaretPos(ctx, alloc, target, x, out_node, out_off);
+    return wkfFindClickCaretPos(ctx, alloc, target, x, y, out_node, out_off);
 }
 
 fn wkfCEUpdateGoalCol(ctx: *JSContext, host: JSValue, col: i32, node: JSValue, off: i32) {
@@ -6484,7 +6601,7 @@ fn wkfMakeHandledObj(ctx: *JSContext, handled: bool): JSValue {
                 if (!wkfIsUserSelectNone(ctx, global, alloc, target)) {
                     let cur_n = jsNull();
                     let cur_o: i32 = 0;
-                    if (wkfFindClickCaretPos(ctx, alloc, target, x, &cur_n, &cur_o)) {
+                    if (wkfFindClickCaretPos(ctx, alloc, target, x, y, &cur_n, &cur_o)) {
                         defer JS_FreeValue(ctx, cur_n);
                         const sel = wkfCallMethod0(ctx, doc, "getSelection");
                         defer JS_FreeValue(ctx, sel);

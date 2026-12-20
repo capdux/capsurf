@@ -738,3 +738,8 @@
     - **先核原生 `wtgTd*` 再改 JS fallback**：`test_driver.send_keys` / `click` / `Actions` 优先命中原生 `window_tail_globals_impl.cp`（`wtgTdInsertTextIntoFormEl` / `wtgTdClick` / `wtgTdActionSequenceRun`），切勿只改 `wpt_native_runner.cp` JS fallback。
     - **上游 WPT 缺陷必直接读原文实锤再标 `UPSTREAM_BUG`**：确认漏逗号（`non-ascii-codepoints.html:73`）、笔误（`cursor-computed.html:52,54`）、漏断言字段（`post-patch.any.js:21-43`）或参考页文案不一致（`subgrid-item-with-margin-left-auto.html:25`），绝不为迎合错误用例破坏规范实现。
     - **先核 `BEFORE` 状态再入账**：批量更新 `test/stats.db` 前先打印原 `status`，并在发现大 diff 反常（如 `position-absolute-in-inline` `visible:false` 或 `table.cp`）时先跑前后基线对比确认零回归再提交。
+  - **定时审计 #32 / 零阻塞验证与并行无冲突拆分固化规则（2026-12-20，Phase 2048–2056d，`11,268 / 11,801 = 95.48%`，`FAIL = 525` [真实非互斥 `456`]，`UPSTREAM_BUG = 8`，单日累计新增 **28 个全新 `100.0%` 满贯目录！**）**：
+    - **严禁裸跑多文件 `WPT_FILES_LIST` 验收**：批量验证修改集合时必须套**逐文件 `timeout 12` 循环**，防止单个挂死/超慢用例（如 `task-3605`）静默卡死整批验收 30 分钟以上。
+    - **零文件冲突双/三路代码批改（不争用构建）**：当 1 路子智能体独占 `bin_wpt_dbg` 执行 `fast_build.sh` 与实测时，其他并行子智能体按**严格 disjoint 文件集**仅做源码修改 + `cpc fix` + `cpc brief -n 8`（禁跑 `fast_build.sh`），待构建锁释放后一次性合批验证 10+ 文件改动（如 2056b/c/d 各在 1~2 分钟内过门禁）。
+    - **汇报必与 `invoke_subagent` 同回合配对**：每次在屏幕输出「已派发子智能体」状态前必须核对本回合确实发出了 `invoke_subagent` 调用；定时审计时同步核查 `manage_task list` 与 `manage_subagents list`，杜绝空等或遗漏。
+    - **高频根因模式沉淀**：① 根/`body` `overflow` 传播至视口（`painter.cp:9803`，连杀 8 个 `grid-as-flex-item-should-not-shrink-to-fit`）；② `promise_test` 的 `t.step_func` 必须 `try/catch` 回写 `FAIL`（`wpt_native_runner.cp:984`，防止断言抛错被吞成 `promise did not settle`）。

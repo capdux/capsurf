@@ -12606,6 +12606,42 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
                             wtgClearExc(ctx);
                         }
                         JS_FreeValue(ctx, rect);
+                    } else if (wtgIsObj(move_doc) && wtgTdGetNumProp(ctx, origin, "nodeType", 0.0) == 3.0) {
+                        const cr = unsafe { JS_GetPropertyStr(ctx, move_doc, "createRange") };
+                        if (JS_IsFunction(ctx, cr)) {
+                            let no_args: [1]JSValue = [jsUndefined()];
+                            const range = unsafe { JS_Call(ctx, cr, move_doc, 0, @ptrCast(&no_args[0])) };
+                            if (!jsIsException(range) && wtgIsObj(range)) {
+                                const snc = unsafe { JS_GetPropertyStr(ctx, range, "selectNodeContents") };
+                                if (JS_IsFunction(ctx, snc)) {
+                                    let snc_args: [1]JSValue = [origin];
+                                    const snc_res = unsafe { JS_Call(ctx, snc, range, 1, @ptrCast(&snc_args[0])) };
+                                    if (jsIsException(snc_res)) wtgClearExc(ctx);
+                                    JS_FreeValue(ctx, snc_res);
+                                }
+                                JS_FreeValue(ctx, snc);
+                                const rgbcr = unsafe { JS_GetPropertyStr(ctx, range, "getBoundingClientRect") };
+                                if (JS_IsFunction(ctx, rgbcr)) {
+                                    const rect = unsafe { JS_Call(ctx, rgbcr, range, 0, @ptrCast(&no_args[0])) };
+                                    if (!jsIsException(rect) && wtgIsObj(rect)) {
+                                        const rl = wtgTdGetNumProp(ctx, rect, "left", 0.0);
+                                        const rt = wtgTdGetNumProp(ctx, rect, "top", 0.0);
+                                        const rw = wtgTdGetNumProp(ctx, rect, "width", 0.0);
+                                        const rh = wtgTdGetNumProp(ctx, rect, "height", 0.0);
+                                        target_x = rl + rw * 0.5 + dx;
+                                        target_y = rt + rh * 0.5 + dy;
+                                    } else {
+                                        wtgClearExc(ctx);
+                                    }
+                                    JS_FreeValue(ctx, rect);
+                                }
+                                JS_FreeValue(ctx, rgbcr);
+                            } else {
+                                wtgClearExc(ctx);
+                            }
+                            JS_FreeValue(ctx, range);
+                        }
+                        JS_FreeValue(ctx, cr);
                     }
                     JS_FreeValue(ctx, gbcr);
                 }

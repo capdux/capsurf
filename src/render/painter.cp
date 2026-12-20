@@ -6596,7 +6596,8 @@ fn drawBidiParagraphLine(
     }
 }
 
-fn hasDirectInlineElementForBidi(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId): bool {
+fn hasDirectInlineElementForBidiDepth(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId, depth: usize): bool {
+    if (depth > 16 || block_id == NULL_NODE || @as(usize, block_id) >= doc.nodes.items.len) return false;
     const slot_host = hasSlotAssignedNodesForBidi(doc, block_id);
     const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, block_id);
     let ch = doc.nodes.items[@as(usize, container_id)].first_child;
@@ -6611,7 +6612,11 @@ fn hasDirectInlineElementForBidi(doc: *const Document, styles: []const ComputedS
         if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
             const cst = &styles[@as(usize, ch)];
             const is_contents_box = cst.display.isContents() || (cn.hasTag("slot") && cst.weights[PROP_DISPLAY] == 0);
-            if (!is_contents_box && !isBlockOrOutOfFlowForBidi(cn, cst)) {
+            if (is_contents_box && cn.hasTag("slot")) {
+                if (hasDirectInlineElementForBidiDepth(doc, styles, ch, depth + 1)) {
+                    return true;
+                }
+            } else if (!is_contents_box && !isBlockOrOutOfFlowForBidi(cn, cst)) {
                 return true;
             }
         }
@@ -6620,16 +6625,31 @@ fn hasDirectInlineElementForBidi(doc: *const Document, styles: []const ComputedS
     return false;
 }
 
-fn hasDirectBlockChildForBidi(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId): bool {
+fn hasDirectInlineElementForBidi(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId): bool {
+    return hasDirectInlineElementForBidiDepth(doc, styles, block_id, 0);
+}
+
+fn hasDirectBlockChildForBidiDepth(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId, depth: usize): bool {
+    if (depth > 16 || block_id == NULL_NODE || @as(usize, block_id) >= doc.nodes.items.len) return false;
     const slot_host = hasSlotAssignedNodesForBidi(doc, block_id);
-    if (slot_host != NULL_NODE) return false;
-    const container_id = firstFlatChildContainerForBidi(doc, block_id);
+    const container_id = if (slot_host != NULL_NODE) slot_host else firstFlatChildContainerForBidi(doc, block_id);
     let ch = doc.nodes.items[@as(usize, container_id)].first_child;
     while (ch != NULL_NODE && @as(usize, ch) < doc.nodes.items.len) {
         const cn = &doc.nodes.items[@as(usize, ch)];
+        if (slot_host != NULL_NODE) {
+            if (!((cn.node_type == NodeType.Element || cn.node_type == NodeType.Text) && doc.resolveFlatTreeParent(ch) == block_id)) {
+                ch = cn.next_sibling;
+                continue;
+            }
+        }
         if (cn.node_type == NodeType.Element && @as(usize, ch) < styles.len) {
             const cst = &styles[@as(usize, ch)];
-            if (isBlockOrOutOfFlowForBidi(cn, cst) && !cst.display.isNone()
+            const is_contents_box = cst.display.isContents() || (cn.hasTag("slot") && cst.weights[PROP_DISPLAY] == 0);
+            if (is_contents_box && cn.hasTag("slot")) {
+                if (hasDirectBlockChildForBidiDepth(doc, styles, ch, depth + 1)) {
+                    return true;
+                }
+            } else if (isBlockOrOutOfFlowForBidi(cn, cst) && !cst.display.isNone()
                 && cst.position != CssPosition.Absolute && cst.position != CssPosition.Fixed
                 && cst.float_mode == FloatMode.None)
             {
@@ -6639,6 +6659,10 @@ fn hasDirectBlockChildForBidi(doc: *const Document, styles: []const ComputedStyl
         ch = cn.next_sibling;
     }
     return false;
+}
+
+fn hasDirectBlockChildForBidi(doc: *const Document, styles: []const ComputedStyle, block_id: NodeId): bool {
+    return hasDirectBlockChildForBidiDepth(doc, styles, block_id, 0);
 }
 
 fn collectSingleChildBidiItems(
@@ -9896,7 +9920,7 @@ fn paintNodeCore(
                 const is_explicit_str = style.has_list_style_string || style.has_marker_content;
                 const is_rtl_m = (style.direction == Direction.Rtl);
                 const is_bullet_m = (style.list_style_type == ListStyleType.Disc || style.list_style_type == ListStyleType.Circle || style.list_style_type == ListStyleType.Square || style.list_style_type == ListStyleType.DisclosureOpen || style.list_style_type == ListStyleType.DisclosureClosed) && !is_explicit_str;
-                const marker_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
+                const marker_color = if (style.has_marker_color) style.marker_color else (if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color);
                 const marker_w_px = @as(f32, @floatFromInt(marker_cols)) * scaled_h_m;
                 let marker_y = r.y;
                 let line_h = if (style.has_line_height) style.line_height_px else (if (style.font_size_px > 0.0) style.font_size_px * 1.2 else 19.2);

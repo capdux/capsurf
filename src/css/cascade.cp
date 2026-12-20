@@ -5710,6 +5710,8 @@ pub struct ComputedStyle {
     marker_quote_close_len: usize = 0,
     has_marker_font_size: bool = false,
     marker_font_size_px: f32 = 0.0,
+    has_marker_color: bool = false,
+    marker_color: CssColor = CssColor.rgba(0, 0, 0, 0),
     has_first_letter_color: bool = false,
     first_letter_color: CssColor = CssColor.rgba(0, 0, 0, 0),
     has_first_line_color: bool = false,
@@ -22163,6 +22165,19 @@ pub struct Cascade {
                 st.marker_has_quotes = false;
                 st.marker_quote_open_len = 0;
                 st.marker_quote_close_len = 0;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(decl.name, "color")) {
+            const trimmed_c = std.mem.trim(u8, decl.value, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(trimmed_c, "inherit") || std.ascii.eqlIgnoreCase(trimmed_c, "unset")) {
+                st.has_marker_color = false;
+                st.marker_color = CssColor.rgba(0, 0, 0, 0);
+                return;
+            }
+            if (c := CssColor.parse(trimmed_c)) {
+                st.has_marker_color = true;
+                st.marker_color = c;
             }
             return;
         }
