@@ -4761,6 +4761,15 @@ fn invertColor(c: CssColor, amount: f32): CssColor {
     return CssColor.rgba(nr, ng, nb, c.a);
 }
 
+fn mirrorIndex(idx: i32, len: i32): usize {
+    if (len <= 1) return 0;
+    const period = len * 2;
+    let m = @mod(idx, period);
+    if (m < 0) m += period;
+    if (m >= len) m = period - 1 - m;
+    return @as(usize, @intCast(m));
+}
+
 fn boxBlurPassH(src: []const f32, dst: []f32, w: usize, h: usize, rad: i32, clamp_edges: bool) {
     const rw = @as(i32, @intCast(w));
     const full_win = @as(f32, @floatFromInt(rad * 2 + 1));
@@ -4771,46 +4780,72 @@ fn boxBlurPassH(src: []const f32, dst: []f32, w: usize, h: usize, rad: i32, clam
         let sg: f32 = 0.0;
         let sb: f32 = 0.0;
         let sa: f32 = 0.0;
-        const init_hi = @min(rw - 1, rad);
-        let kx: i32 = 0;
-        while (kx <= init_hi) : (kx += 1) {
-            const idx = row_off + @as(usize, @intCast(kx)) * 4;
-            sr += src[idx];
-            sg += src[idx + 1];
-            sb += src[idx + 2];
-            sa += src[idx + 3];
-        }
-        let x: i32 = 0;
-        while (x < rw) : (x += 1) {
-            if (x > 0) {
-                const add_x = x + rad;
-                if (add_x < rw) {
-                    const aidx = row_off + @as(usize, @intCast(add_x)) * 4;
+        if (clamp_edges) {
+            let kx: i32 = -rad;
+            while (kx <= rad) : (kx += 1) {
+                const mx = mirrorIndex(kx, rw);
+                const idx = row_off + mx * 4;
+                sr += src[idx];
+                sg += src[idx + 1];
+                sb += src[idx + 2];
+                sa += src[idx + 3];
+            }
+            let x: i32 = 0;
+            while (x < rw) : (x += 1) {
+                if (x > 0) {
+                    const aidx = row_off + mirrorIndex(x + rad, rw) * 4;
                     sr += src[aidx];
                     sg += src[aidx + 1];
                     sb += src[aidx + 2];
                     sa += src[aidx + 3];
-                }
-                const rem_x = x - rad - 1;
-                if (rem_x >= 0) {
-                    const ridx = row_off + @as(usize, @intCast(rem_x)) * 4;
+                    const ridx = row_off + mirrorIndex(x - rad - 1, rw) * 4;
                     sr -= src[ridx];
                     sg -= src[ridx + 1];
                     sb -= src[ridx + 2];
                     sa -= src[ridx + 3];
                 }
+                const didx = row_off + @as(usize, @intCast(x)) * 4;
+                dst[didx] = sr / full_win;
+                dst[didx + 1] = sg / full_win;
+                dst[didx + 2] = sb / full_win;
+                dst[didx + 3] = sa / full_win;
             }
-            let denom: f32 = full_win;
-            if (clamp_edges) {
-                const lo = @max(0, x - rad);
-                const hi = @min(rw - 1, x + rad);
-                denom = @as(f32, @floatFromInt(hi - lo + 1));
+        } else {
+            const init_hi = @min(rw - 1, rad);
+            let kx: i32 = 0;
+            while (kx <= init_hi) : (kx += 1) {
+                const idx = row_off + @as(usize, @intCast(kx)) * 4;
+                sr += src[idx];
+                sg += src[idx + 1];
+                sb += src[idx + 2];
+                sa += src[idx + 3];
             }
-            const didx = row_off + @as(usize, @intCast(x)) * 4;
-            dst[didx] = sr / denom;
-            dst[didx + 1] = sg / denom;
-            dst[didx + 2] = sb / denom;
-            dst[didx + 3] = sa / denom;
+            let x: i32 = 0;
+            while (x < rw) : (x += 1) {
+                if (x > 0) {
+                    const add_x = x + rad;
+                    if (add_x < rw) {
+                        const aidx = row_off + @as(usize, @intCast(add_x)) * 4;
+                        sr += src[aidx];
+                        sg += src[aidx + 1];
+                        sb += src[aidx + 2];
+                        sa += src[aidx + 3];
+                    }
+                    const rem_x = x - rad - 1;
+                    if (rem_x >= 0) {
+                        const ridx = row_off + @as(usize, @intCast(rem_x)) * 4;
+                        sr -= src[ridx];
+                        sg -= src[ridx + 1];
+                        sb -= src[ridx + 2];
+                        sa -= src[ridx + 3];
+                    }
+                }
+                const didx = row_off + @as(usize, @intCast(x)) * 4;
+                dst[didx] = sr / full_win;
+                dst[didx + 1] = sg / full_win;
+                dst[didx + 2] = sb / full_win;
+                dst[didx + 3] = sa / full_win;
+            }
         }
     }
 }
@@ -4824,46 +4859,72 @@ fn boxBlurPassV(src: []const f32, dst: []f32, w: usize, h: usize, rad: i32, clam
         let sg: f32 = 0.0;
         let sb: f32 = 0.0;
         let sa: f32 = 0.0;
-        const init_hi = @min(rh - 1, rad);
-        let ky: i32 = 0;
-        while (ky <= init_hi) : (ky += 1) {
-            const idx = (@as(usize, @intCast(ky)) * w + x) * 4;
-            sr += src[idx];
-            sg += src[idx + 1];
-            sb += src[idx + 2];
-            sa += src[idx + 3];
-        }
-        let y: i32 = 0;
-        while (y < rh) : (y += 1) {
-            if (y > 0) {
-                const add_y = y + rad;
-                if (add_y < rh) {
-                    const aidx = (@as(usize, @intCast(add_y)) * w + x) * 4;
+        if (clamp_edges) {
+            let ky: i32 = -rad;
+            while (ky <= rad) : (ky += 1) {
+                const my = mirrorIndex(ky, rh);
+                const idx = (my * w + x) * 4;
+                sr += src[idx];
+                sg += src[idx + 1];
+                sb += src[idx + 2];
+                sa += src[idx + 3];
+            }
+            let y: i32 = 0;
+            while (y < rh) : (y += 1) {
+                if (y > 0) {
+                    const aidx = (mirrorIndex(y + rad, rh) * w + x) * 4;
                     sr += src[aidx];
                     sg += src[aidx + 1];
                     sb += src[aidx + 2];
                     sa += src[aidx + 3];
-                }
-                const rem_y = y - rad - 1;
-                if (rem_y >= 0) {
-                    const ridx = (@as(usize, @intCast(rem_y)) * w + x) * 4;
+                    const ridx = (mirrorIndex(y - rad - 1, rh) * w + x) * 4;
                     sr -= src[ridx];
                     sg -= src[ridx + 1];
                     sb -= src[ridx + 2];
                     sa -= src[ridx + 3];
                 }
+                const didx = (@as(usize, @intCast(y)) * w + x) * 4;
+                dst[didx] = sr / full_win;
+                dst[didx + 1] = sg / full_win;
+                dst[didx + 2] = sb / full_win;
+                dst[didx + 3] = sa / full_win;
             }
-            let denom: f32 = full_win;
-            if (clamp_edges) {
-                const lo = @max(0, y - rad);
-                const hi = @min(rh - 1, y + rad);
-                denom = @as(f32, @floatFromInt(hi - lo + 1));
+        } else {
+            const init_hi = @min(rh - 1, rad);
+            let ky: i32 = 0;
+            while (ky <= init_hi) : (ky += 1) {
+                const idx = (@as(usize, @intCast(ky)) * w + x) * 4;
+                sr += src[idx];
+                sg += src[idx + 1];
+                sb += src[idx + 2];
+                sa += src[idx + 3];
             }
-            const didx = (@as(usize, @intCast(y)) * w + x) * 4;
-            dst[didx] = sr / denom;
-            dst[didx + 1] = sg / denom;
-            dst[didx + 2] = sb / denom;
-            dst[didx + 3] = sa / denom;
+            let y: i32 = 0;
+            while (y < rh) : (y += 1) {
+                if (y > 0) {
+                    const add_y = y + rad;
+                    if (add_y < rh) {
+                        const aidx = (@as(usize, @intCast(add_y)) * w + x) * 4;
+                        sr += src[aidx];
+                        sg += src[aidx + 1];
+                        sb += src[aidx + 2];
+                        sa += src[aidx + 3];
+                    }
+                    const rem_y = y - rad - 1;
+                    if (rem_y >= 0) {
+                        const ridx = (@as(usize, @intCast(rem_y)) * w + x) * 4;
+                        sr -= src[ridx];
+                        sg -= src[ridx + 1];
+                        sb -= src[ridx + 2];
+                        sa -= src[ridx + 3];
+                    }
+                }
+                const didx = (@as(usize, @intCast(y)) * w + x) * 4;
+                dst[didx] = sr / full_win;
+                dst[didx + 1] = sg / full_win;
+                dst[didx + 2] = sb / full_win;
+                dst[didx + 3] = sa / full_win;
+            }
         }
     }
 }
@@ -5255,17 +5316,23 @@ fn paintBackdropFilterToCanvas(
     let by0 = @as(i32, @intFromFloat(@floor(rect.y)));
     let bx1 = @as(i32, @intFromFloat(@ceil(rect.x + rect.width)));
     let by1 = @as(i32, @intFromFloat(@ceil(rect.y + rect.height)));
-    if (ac := active_clip) {
-        bx0 = @max(bx0, ac.x0);
-        by0 = @max(by0, ac.y0);
-        bx1 = @min(bx1, ac.x1);
-        by1 = @min(by1, ac.y1);
-    }
     bx0 = @max(bx0, 0);
     by0 = @max(by0, 0);
     bx1 = @min(bx1, @as(i32, @intCast(src_canvas.width)));
     by1 = @min(by1, @as(i32, @intCast(src_canvas.height)));
     if (bx1 <= bx0 || by1 <= by0) return;
+
+    let draw_x0 = bx0;
+    let draw_y0 = by0;
+    let draw_x1 = bx1;
+    let draw_y1 = by1;
+    if (ac := active_clip) {
+        draw_x0 = @max(draw_x0, ac.x0);
+        draw_y0 = @max(draw_y0, ac.y0);
+        draw_x1 = @min(draw_x1, ac.x1);
+        draw_y1 = @min(draw_y1, ac.y1);
+    }
+    if (draw_x1 <= draw_x0 || draw_y1 <= draw_y0) return;
 
     const bw = @as(u32, @intCast(bx1 - bx0));
     const bh = @as(u32, @intCast(by1 - by0));
@@ -5293,16 +5360,16 @@ fn paintBackdropFilterToCanvas(
 
     const dw = @as(usize, dst_canvas.width);
     const same_buf = (src_canvas == dst_canvas);
-    ry = 0;
-    while (ry < @as(usize, bh)) : (ry += 1) {
-        const py = by0 + @as(i32, @intCast(ry));
-        let rx: usize = 0;
-        while (rx < @as(usize, bw)) : (rx += 1) {
-            const px = bx0 + @as(i32, @intCast(rx));
+    let py = draw_y0;
+    while (py < draw_y1) : (py += 1) {
+        const ry_out = @as(usize, @intCast(py - by0));
+        let px = draw_x0;
+        while (px < draw_x1) : (px += 1) {
             if (!pointInRoundedBorderBox(@as(f32, @floatFromInt(px)) + 0.5, @as(f32, @floatFromInt(py)) + 0.5, rect, ps)) continue;
             const cov = src_canvas.clipCoverage(px, py) * src_canvas.maskCoverage(px, py) * opacity_scale;
             if (cov <= 0.0) continue;
-            const sidx = (ry * @as(usize, bw) + rx) * 4;
+            const rx_out = @as(usize, @intCast(px - bx0));
+            const sidx = (ry_out * @as(usize, bw) + rx_out) * 4;
             const sa = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(bf_buf[sidx + 3])) * std.math.clamp(cov, 0.0, 1.0))));
             if (sa == 0) continue;
             const col = CssColor.rgba(bf_buf[sidx], bf_buf[sidx + 1], bf_buf[sidx + 2], sa);

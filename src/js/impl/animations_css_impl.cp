@@ -5540,6 +5540,9 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
     const prev_allow_kw = g_anim_allow_size_kw;
     defer g_anim_allow_size_kw = prev_allow_kw;
     if (matching.items.len > 0) {
+        if (underlying_map.tag == JS_TAG_OBJECT) {
+            restoreAutoMinSizingInSnapshot(ctx, alloc, el, want_pseudo, underlying_map);
+        }
         g_anim_allow_size_kw = resolveAllowSizeKeywords(ctx, alloc, el, underlying_map);
     }
 
@@ -6386,14 +6389,164 @@ fn freeKfMap(alloc: std.mem.Allocator, map: *std.ArrayListUnmanaged(KfEntry)) {
     map.deinit(alloc);
 }
 
+fn kfHasCallIgnoreCase(s: []const u8, needle: []const u8): bool {
+    if (s.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= s.len) : (i += 1) {
+        const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(s[i - 1]) && s[i - 1] != '_' && s[i - 1] != '-');
+        if (prev_ok && startsWithIgnoreCase(s[i..], needle)) return true;
+    }
+    return false;
+}
+
+fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): ([]u8)? {
+    if (depth > 8 || !kfHasCallIgnoreCase(raw, "random-item(")) return null;
+    if (kfHasCallIgnoreCase(raw, "var(") || kfHasCallIgnoreCase(raw, "env(")) return null;
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < raw.len) {
+        const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
+        if (prev_ok && i + 12 <= raw.len && startsWithIgnoreCase(raw[i..], "random-item(")) {
+            let j: usize = i + 12;
+            let d: i32 = 1;
+            let in_q: u8 = 0;
+            while (j < raw.len && d > 0) : (j += 1) {
+                const ch = raw[j];
+                if (in_q != 0) {
+                    if (ch == '\\' && j + 1 < raw.len) j += 1
+                    else if (ch == in_q) in_q = 0;
+                    continue;
+                }
+                if (ch == '"' || ch == '\'') in_q = ch
+                else if (ch == '(') d += 1
+                else if (ch == ')') d -= 1;
+            }
+            if (d != 0) {
+                out.deinit(alloc);
+                return null;
+            }
+            const inner = raw[i + 12 .. j - 1];
+            let parts = std.ArrayListUnmanaged([]const u8).empty;
+            defer parts.deinit(alloc);
+            let p_depth: i32 = 0;
+            let b_depth: i32 = 0;
+            let pq: u8 = 0;
+            let ps: usize = 0;
+            let k: usize = 0;
+            while (k < inner.len) : (k += 1) {
+                const c = inner[k];
+                if (pq != 0) {
+                    if (c == '\\' && k + 1 < inner.len) k += 1
+                    else if (c == pq) pq = 0;
+                    continue;
+                }
+                if (c == '"' || c == '\'') pq = c
+                else if (c == '(') p_depth += 1
+                else if (c == ')') { if (p_depth > 0) p_depth -= 1; }
+                else if (c == '{') b_depth += 1
+                else if (c == '}') { if (b_depth > 0) b_depth -= 1; }
+                else if (c == ',' && p_depth == 0 && b_depth == 0) {
+                    * = parts.append(alloc, inner[ps..k]) catch {
+                        out.deinit(alloc);
+                        return null;
+                    };
+                    ps = k + 1;
+                }
+            }
+            * = parts.append(alloc, inner[ps..]) catch {
+                out.deinit(alloc);
+                return null;
+            };
+            if (parts.items.len < 2) {
+                out.deinit(alloc);
+                return null;
+            }
+            const opt_s = trimAscii(parts.items[0]);
+            const n_items = parts.items.len - 1;
+            let pick_idx: usize = 0;
+            if (opt_s.len > 6 && startsWithIgnoreCase(opt_s, "fixed") && isAsciiSpace(opt_s[5])) {
+                const num_s = trimAscii(opt_s[5..]);
+                if (num_s.len == 0) {
+                    out.deinit(alloc);
+                    return null;
+                }
+                const f = std.fmt.parseFloat(f64, num_s) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+                if (std.math.isNan(f) || std.math.isInf(f)) {
+                    out.deinit(alloc);
+                    return null;
+                }
+                if (f <= 0.0) {
+                    pick_idx = 0;
+                } else if (f >= 1.0) {
+                    pick_idx = n_items - 1;
+                } else {
+                    const raw_idx: usize = @intFromFloat(@floor(f * @as(f64, @floatFromInt(n_items))));
+                    pick_idx = if (raw_idx >= n_items) (n_items - 1) else raw_idx;
+                }
+            }
+            let chosen = trimAscii(parts.items[1 + pick_idx]);
+            if (chosen.len >= 2 && chosen[0] == '{' && chosen[chosen.len - 1] == '}') {
+                chosen = trimAscii(chosen[1 .. chosen.len - 1]);
+            }
+            if (chosen.len == 0) {
+                out.deinit(alloc);
+                return null;
+            }
+            if (kfHasCallIgnoreCase(chosen, "random-item(")) {
+                const sub_opt = kfResolveRandomItem(alloc, chosen, depth + 1);
+                if (sub_opt == null) {
+                    out.deinit(alloc);
+                    return null;
+                }
+                const sub = sub_opt.?;
+                defer freeSlice(alloc, sub);
+                * = out.appendSlice(alloc, sub) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+            } else {
+                * = out.appendSlice(alloc, chosen) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+            }
+            i = j;
+            continue;
+        }
+        * = out.append(alloc, raw[i]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+        i += 1;
+    }
+    const trimmed = trimAscii(out.items);
+    const res = dupeStr(alloc, trimmed);
+    out.deinit(alloc);
+    return res;
+}
+
 fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnmanaged(KfDecl), prop: []const u8, val: []const u8) {
     if (prop.len == 0 || val.len == 0) return;
+    let val_eff: []const u8 = val;
+    let resolved_ri: ([]u8)? = null;
+    defer if (rr := resolved_ri) freeSlice(alloc, rr);
+    if (kfHasCallIgnoreCase(val, "random-item(") && !kfHasCallIgnoreCase(val, "var(") && !kfHasCallIgnoreCase(val, "env(")) {
+        if (ri := kfResolveRandomItem(alloc, val, 0)) {
+            resolved_ri = ri;
+            val_eff = ri;
+        } else {
+            return;
+        }
+    }
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const exp_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_expandShorthand") };
     if (JS_IsFunction(ctx, exp_fn)) {
         const k_js = newJsStr(ctx, prop);
-        const v_js = newJsStr(ctx, val);
+        const v_js = newJsStr(ctx, val_eff);
         const exp = callJsTwoArg(ctx, exp_fn, global, k_js, v_js);
         JS_FreeValue(ctx, k_js);
         JS_FreeValue(ctx, v_js);
@@ -6437,7 +6590,7 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
     JS_FreeValue(ctx, exp_fn);
 
     if (std.mem.eql(u8, prop, "clip-path") || std.mem.eql(u8, prop, "position-area")) {
-        const tv = trimAscii(val);
+        const tv = trimAscii(val_eff);
         if (!eqlIgnoreCase(tv, "initial") && !eqlIgnoreCase(tv, "unset") &&
             !eqlIgnoreCase(tv, "inherit") && !eqlIgnoreCase(tv, "revert") &&
             !eqlIgnoreCase(tv, "revert-layer")) {
@@ -6447,7 +6600,7 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
             defer JS_FreeValue(ctx, norm_fn);
             if (JS_IsFunction(ctx, norm_fn)) {
                 const k_js = newJsStr(ctx, prop);
-                const v_js = newJsStr(ctx, val);
+                const v_js = newJsStr(ctx, val_eff);
                 const res = callJsTwoArg(ctx, norm_fn, global_n, k_js, v_js);
                 JS_FreeValue(ctx, k_js);
                 JS_FreeValue(ctx, v_js);
@@ -6468,7 +6621,7 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
     }
 
     const p_copy = dupeStr(alloc, prop) ?? return;
-    const v_copy_opt = dupeStr(alloc, val);
+    const v_copy_opt = dupeStr(alloc, val_eff);
     if (v_copy_opt == null) {
         freeSlice(alloc, p_copy);
         return;
@@ -7049,6 +7202,9 @@ fn evalCssAnimationStyles(
         }
     }
     if (has_sizing_prop) {
+        if (base_styles.tag == JS_TAG_OBJECT) {
+            restoreAutoMinSizingInSnapshot(ctx, alloc, el, "", base_styles);
+        }
         g_anim_allow_size_kw = resolveAllowSizeKeywords(ctx, alloc, el, base_styles);
     }
 

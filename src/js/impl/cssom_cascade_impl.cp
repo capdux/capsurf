@@ -2602,6 +2602,8 @@ fn hasVarOrEnvCall(s: []const u8): bool {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
         } else if (i + 6 <= s.len && (ch == 'i' || ch == 'I') && ccStartsWithIgnoreCase(s[i..], "ident(")) {
             if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
+        } else if (i + 12 <= s.len && (ch == 'r' || ch == 'R') && ccStartsWithIgnoreCase(s[i..], "random-item(")) {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) return true;
         }
     }
     return false;
@@ -3257,6 +3259,7 @@ fn ccEvalRandomItemFn(
 ): ([]const u8)? {
     let parts: std.ArrayListUnmanaged([]const u8) = .empty;
     let p_depth: i32 = 0;
+    let b_depth: i32 = 0;
     let in_q: u8 = 0;
     let part_start: usize = 0;
     let i: usize = 0;
@@ -3276,7 +3279,11 @@ fn ccEvalRandomItemFn(
             p_depth += 1;
         } else if (ch == ')') {
             if (p_depth > 0) p_depth -= 1;
-        } else if (ch == ',' && p_depth == 0) {
+        } else if (ch == '{') {
+            b_depth += 1;
+        } else if (ch == '}') {
+            if (b_depth > 0) b_depth -= 1;
+        } else if (ch == ',' && p_depth == 0 && b_depth == 0) {
             parts.append(cctx.alloc, inside[part_start..i]) catch return null;
             part_start = i + 1;
         }
@@ -3310,7 +3317,11 @@ fn ccEvalRandomItemFn(
         }
     }
 
-    const chosen = ccTrim(parts.items[1 + selected_idx]);
+    let chosen = ccTrim(parts.items[1 + selected_idx]);
+    if (chosen.len >= 2 && chosen[0] == '{' && chosen[chosen.len - 1] == '}') {
+        chosen = ccTrim(chosen[1 .. chosen.len - 1]);
+    }
+    if (chosen.len == 0) return null;
     if (hasVarOrEnvCall(chosen)) {
         return substituteVarsWithCascadeTainted(cctx, el, chosen, cascade, visited, cyclic_set, owner_prop, out_tainted);
     }

@@ -3451,6 +3451,7 @@ fn rwEvalIdentFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]cons
 fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]const u8)? {
     let parts: std.ArrayListUnmanaged([]const u8) = .empty;
     let p_depth: i32 = 0;
+    let b_depth: i32 = 0;
     let in_q: u8 = 0;
     let part_start: usize = 0;
     let i: usize = 0;
@@ -3470,7 +3471,11 @@ fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([
             p_depth += 1;
         } else if (ch == ')') {
             if (p_depth > 0) p_depth -= 1;
-        } else if (ch == ',' && p_depth == 0) {
+        } else if (ch == '{') {
+            b_depth += 1;
+        } else if (ch == '}') {
+            if (b_depth > 0) b_depth -= 1;
+        } else if (ch == ',' && p_depth == 0 && b_depth == 0) {
             parts.append(st.alloc, inside[part_start..i]) catch return null;
             part_start = i + 1;
         }
@@ -3501,7 +3506,11 @@ fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([
         }
     }
 
-    const chosen = rwTrim(parts.items[1 + selected_idx]);
+    let chosen = rwTrim(parts.items[1 + selected_idx]);
+    if (chosen.len >= 2 && chosen[0] == '{' && chosen[chosen.len - 1] == '}') {
+        chosen = rwTrim(chosen[1 .. chosen.len - 1]);
+    }
+    if (chosen.len == 0) return null;
     if (rwHasVarOrEnvCall(chosen)) {
         return rwSubstituteStr(st, chosen, depth + 1);
     }

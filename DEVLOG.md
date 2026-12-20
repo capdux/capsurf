@@ -1055,3 +1055,4 @@
   - Phase 1977（11 文件大合批，`FAIL = 648`）：`recordResourceTiming` 拿下 `case-sensitivity.any.html` (`3/3`)；`html_reflect_impl.cp` 297 处 brand check；6 文件 USVString 代理项修复（`9→13/19`）；`reflection-forms` `8,249/8,271`、`reflection-embedded` `8,890/8,922`。
   - Phase 1978（新 100% 目录 `/wasm/webapi/` `16/16`，累计 **`+50 PASS`**）：`historical.any.html` `1/1 PASS`；`reflection-forms` `8,251/8,271`（-20），`reflection-embedded` `8,902/8,922`（-20）。
   - Phase 1979（三连大捷，累计 **`+53 PASS`**，`FAIL = 644`）：`reflection-forms.html` **`8,271/8,271` 满分全绿**；`/console/` **`13/13 = 100.0%`**；`grid-auto-repeat-positioned-container-001` `1,658→0px`。
+  - Phase 1980（多用例家族三连大捷，累计 **`+56 PASS`**，`FAIL = 641`）：`painter.cp` 采样/输出裁剪分离拿下 `backdrop-filter-edge-behavior` (`4,800→0px`) 并大幅压缩 `edge-mirror`/`edge-pixels-2`；`random-item-in-keyframe` `1/1` & `nested` `3/4`；`viewport-units-scrollbars-root-properties-001` `1/1`；`reflection-embedded` `8,910/8,922`（仅剩 12 条 `area.type`）。

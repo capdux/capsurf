@@ -1308,3 +1308,10 @@
 - `src/js/impl/html_classes_batch2_impl.cp`：`canvas.{width,height}` `"-0"` 修复，`reflection-embedded.html` 推进至 **`8,906 / 8,922`**（仅剩最后 16 条 `>2147483647` 默认 `300/150`）。
 - `GEMINI.md`：持续固化定时审计 #28 极速冲刺规则。
 - 基线升至 **`11,154 / 11,801 = 94.5%`（`FAIL = 644`，`UPSTREAM_BUG = 3`，净增 `+53 PASS`！）**。
+
+## Phase 1980 (2026-12-20)
+- `src/render/painter.cp`：精确半像素 `mirrorIndex` + `paintBackdropFilterToCanvas` 采样/输出裁剪分离，拿下 **`css/filter-effects/backdrop-filter-edge-behavior.html`（`4800px → 0px` PASS！）**，`edge-mirror` `12,609 → 7,100px`（-43.7%），`edge-pixels-2` `18,361 → 11,472px`（-37.5%）。
+- `src/js/impl/cssom_cascade_impl.cp` + `src/js/impl/window_css_rawmap_impl.cp` + `src/js/impl/animations_css_impl.cp`：补齐 `random-item()` `{}` 深度与 `@keyframes` 求值，拿下 **`css/css-values/random-item-in-keyframe.html`（1/1 PASS！）**，`random-item-nested.html` `1/4 → 3/4`。
+- `src/js/impl/window_css_used_geom_impl.cp:509-585`：`ugGetViewportMetrics` 统一扣除根滚动条厚度，拿下 **`css/css-values/viewport-units-scrollbars-root-properties-001.html`（1/1 PASS！）**。
+- `src/js/impl/html_classes_batch2_impl.cp`：`canvas.{width,height}` 修复完毕，`reflection-embedded.html` 推进至 **`8,910 / 8,922`**（已补 `area.type` 1 行，下轮直冲 **`8,922 / 8,922`**！）。
+- 基线升至 **`11,157 / 11,801 = 94.5%`（`FAIL = 641`，`UPSTREAM_BUG = 3`，净增 `+56 PASS`！）**。

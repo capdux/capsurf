@@ -3056,6 +3056,7 @@ fn registerHtmlClassesBatch2Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     defineReflectStr(ctx, area_proto, "coords", 7);
     defineReflectStr(ctx, area_proto, "shape", 8);
     defineReflectStr(ctx, area_proto, "target", 0);
+    defineReflectStr(ctx, area_proto, "type", 5);
     defineReflectStr(ctx, area_proto, "download", 1);
     defineReflectStr(ctx, area_proto, "ping", 2);
     defineReflectStr(ctx, area_proto, "rel", 3);
