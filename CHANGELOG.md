@@ -1366,3 +1366,9 @@
 ## Phase 1991 (2026-12-20)
 - `src/js/impl/history_location_impl.cp`：新增 `hlScrollToFragment`（仅检索 light DOM `#id` 与 `a[name]`，不穿透 shadow root），并在 `qjs_location_set_hash` 调用，拿下 **`shadow-dom/scroll-to-the-fragment-in-shadow-tree.html`（`10 / 10` PASS，2.2s！）**；同时确认 **`shadow-dom/directionality-001.tentative.html`（`1 / 1` PASS，245ms！）**。
 - `/shadow-dom/` 升至 **`94 / 100`**；基线升至 **`11,174 / 11,801 = 94.7%`（`FAIL = 624`，`UPSTREAM_BUG = 3`，净增 `+73 PASS`！）**。
+
+## Phase 1992 (2026-12-20)
+- `src/js/impl/window_hit_pointer_impl.cp`：缓存 `last_iframe_count` 供 iframe 阴影期间 `whpWindowLengthGet` 返回，拿下 **`html/browsers/windows/nested-browsing-contexts/frameElement-siblings.sub.html`（`2 / 2` PASS，294ms！）**，**新达成 100.0% 目录（`6 / 6`）！**
+- `src/eval/wpt_native_runner.cp:2089-2090`：`isAccessKeyK` 路由至 `__capsurf_dispatch_key_event`，拿下 **`shadow-dom/accesskey.tentative.html`（`2 / 2` PASS，883ms！）**，**`/shadow-dom/` 升至 `95 / 100`！**
+- `src/render/painter.cp:12193-12227`：绘制不透明 `#f1f1f1` 根滚动条槽（不动 `moli_adapter.cp`），拿下 **`css/css-values/viewport-units-scrollbars-scroll-vhw-001.html`（`1 / 1` PASS，242ms！）**（`scroll-vw-001` 与 `dynamic-001` 零回退 PASS！）。
+- 基线升至 **`11,177 / 11,801 = 94.7%`（`FAIL = 621`，`UPSTREAM_BUG = 3`，净增 `+76 PASS`！）**。

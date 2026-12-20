@@ -2086,7 +2086,8 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              else if (kval === 'Alt') kMod.altKey = true;\n" ++
     "              else if (kval === 'Meta') kMod.metaKey = true;\n" ++
     "              var isCutK = ((kMod.ctrlKey || kMod.metaKey) && !kMod.altKey && (kval === 'x' || kval === 'X'));\n" ++
-    "              var isNavK = (kval === 'ArrowLeft' || kval === 'ArrowRight' || kval === 'ArrowUp' || kval === 'ArrowDown' || kval === 'Home' || kval === 'End' || kval === 'Backspace' || kval === 'Delete' || isCutK);\n" ++
+    "              var isAccessKeyK = (((kMod.altKey && kMod.shiftKey && !kMod.ctrlKey && !kMod.metaKey) || (kMod.ctrlKey && kMod.altKey && !kMod.shiftKey && !kMod.metaKey)) && kval.length === 1);\n" ++
+    "              var isNavK = (kval === 'ArrowLeft' || kval === 'ArrowRight' || kval === 'ArrowUp' || kval === 'ArrowDown' || kval === 'Home' || kval === 'End' || kval === 'Backspace' || kval === 'Delete' || isCutK || isAccessKeyK);\n" ++
     "              if (isNavK && typeof root.__capsurf_dispatch_key_event === 'function') {\n" ++
     "                var kmods = (kMod.altKey ? 1 : 0) | (kMod.ctrlKey ? 2 : 0) | (kMod.metaKey ? 4 : 0) | (kMod.shiftKey ? 8 : 0);\n" ++
     "                root.__capsurf_dispatch_key_event('keydown', kval, kval, kmods, false);\n" ++

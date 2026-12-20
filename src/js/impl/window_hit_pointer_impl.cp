@@ -927,7 +927,9 @@ fn whpSyncNamedGlobalsImpl(ctx: *JSContext, state: JSValue): i32 {
         JS_FreeAtom(ctx, atom);
     }
 
-    return @as(i32, @intCast(iframes.items.len));
+    const last_cnt = @as(i32, @intCast(iframes.items.len));
+    unsafe { * = JS_SetPropertyStr(ctx, state, "last_iframe_count", jsInt(last_cnt)); }
+    return last_cnt;
 }
 
 @c fn whpSyncNamedGlobalsFn(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -1223,6 +1225,14 @@ fn whpParseStackLoc(ctx: *JSContext, alloc: std.mem.Allocator, stack_val: JSValu
     const doc = unsafe { JS_GetPropertyStr(ctx, win_target, "document") };
     defer JS_FreeValue(ctx, doc);
     if (!whpIsObj(doc)) return jsInt(0);
+    const iframe_el = unsafe { JS_GetPropertyStr(ctx, doc, "_iframeElement") };
+    const is_iframe_doc = whpIsObj(iframe_el);
+    JS_FreeValue(ctx, iframe_el);
+    if (is_iframe_doc) {
+        const lc_v = unsafe { JS_GetPropertyStr(ctx, state, "last_iframe_count") };
+        defer JS_FreeValue(ctx, lc_v);
+        if (lc_v.tag == JS_TAG_INT) return JS_DupValue(ctx, lc_v);
+    }
     const doc_el = unsafe { JS_GetPropertyStr(ctx, doc, "documentElement") };
     defer JS_FreeValue(ctx, doc_el);
     if (!whpIsObj(doc_el)) return jsInt(0);

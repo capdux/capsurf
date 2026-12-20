@@ -12190,6 +12190,41 @@ fn renderDocumentToCanvas(
         }
     }
 
+    if (!direct_clip && root_id < doc.nodes.items.len && @as(usize, root_id) < styles.len) {
+        const root_node = &doc.nodes.items[@as(usize, root_id)];
+        const root_style = &styles[@as(usize, root_id)];
+        if (root_node.node_type == NodeType.Element && root_node.hasTag("html") && !root_style.display.isNone()) {
+            const eff_sb_w: u8 = if (root_style.scrollbar_width == 0 && root_style.webkit_scrollbar_hidden && !root_style.scrollbar_color_non_auto) 2 else root_style.scrollbar_width;
+            const sb_thickness: f32 = if (eff_sb_w == 2) 0.0 else if (eff_sb_w == 1) 8.0 else 15.0;
+            if (sb_thickness > 0.0) {
+                const gutter_color = CssColor.rgba(0xf1, 0xf1, 0xf1, 255);
+                const gutter_paint = ResolvedPaintStyle{ bg_color: gutter_color };
+                const canvas_w_f = @as(f32, @floatFromInt(canvas_w));
+                const canvas_h_f = @as(f32, @floatFromInt(canvas_h));
+                if (root_style.overflow_y == OverflowMode.Scroll) {
+                    const r_rect = Rect{
+                        x: @max(0.0, canvas_w_f - sb_thickness),
+                        y: 0.0,
+                        width: @min(sb_thickness, canvas_w_f),
+                        height: canvas_h_f,
+                        visible: true,
+                    };
+                    canvas.paintBoxClipped(r_rect, gutter_paint, null);
+                }
+                if (root_style.overflow_x == OverflowMode.Scroll) {
+                    const b_rect = Rect{
+                        x: 0.0,
+                        y: @max(0.0, canvas_h_f - sb_thickness),
+                        width: canvas_w_f,
+                        height: @min(sb_thickness, canvas_h_f),
+                        visible: true,
+                    };
+                    canvas.paintBoxClipped(b_rect, gutter_paint, null);
+                }
+            }
+        }
+    }
+
     if (has_clip && !direct_clip) {
         const cropped = cropCanvas(allocator, &canvas, opts)?;
         canvas.deinit();
