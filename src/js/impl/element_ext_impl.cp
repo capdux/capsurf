@@ -5622,7 +5622,12 @@ fn extGetElementTransformScale(ctx: *JSContext, cur: JSValue, gcs: JSValue, win:
         inline_str = extAsciiTrim(inline_buf[0..ilen]);
     }
     JS_FreeValue(ctx, st_obj);
-    const skip_translate = extTransformIsNativeTranslate(inline_str);
+    let skip_translate = extTransformIsNativeTranslate(inline_str);
+    if (!skip_translate && inline_str.len == 0) {
+        const nt_chk = extCallGlobal1(ctx, "__capsurf_has_native_transform_translate", cur);
+        skip_translate = extIsTruthy(ctx, nt_chk);
+        JS_FreeValue(ctx, nt_chk);
+    }
 
     let applied = false;
     // Prefer exact inline perspective() transform over 6-decimal rounded computed matrix3d()

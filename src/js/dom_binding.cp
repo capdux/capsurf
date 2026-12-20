@@ -3120,6 +3120,29 @@ fn isFlexOrGridItem(doc: *const Document, styles: []const ComputedStyle, nid_u: 
     return false;
 }
 
+@c fn js_capsurf_has_native_transform_translate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 1) return jsBool(false);
+    const opaque_ptr = JS_GetContextOpaque(ctx);
+    if (opaque_ptr == null) return jsBool(false);
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+    const el_ptr = JS_GetOpaque(unsafe { argv[0] }, g_element_class_id);
+    if (el_ptr == null) return jsBool(false);
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(el_ptr.?)) };
+    const nid_u = @as(usize, el.node_id);
+    if (el.node_id == NULL_NODE) return jsBool(false);
+    const styles_opt = ensureComputedStylesCached(dom_ctx);
+    if (styles_opt == null) return jsBool(false);
+    const styles = styles_opt.?;
+    if (nid_u >= styles.len) return jsBool(false);
+    const cs = &styles[nid_u];
+    const has_tx = !cs.transform_tx.is_auto && !cs.transform_tx.is_none &&
+        (cs.transform_tx.length.value != 0.0 || cs.transform_tx.is_calc || cs.transform_tx.has_anim_mix);
+    const has_ty = !cs.transform_ty.is_auto && !cs.transform_ty.is_none &&
+        (cs.transform_ty.length.value != 0.0 || cs.transform_ty.is_calc || cs.transform_ty.has_anim_mix);
+    return jsBool(has_tx || has_ty);
+}
+
 @c fn js_get_computed_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = this_val;
     if (argc < 2) return jsNull();
@@ -7553,6 +7576,7 @@ pub fn mountDom(
 
     * = JS_SetPropertyStr(raw_ctx, global_obj, "_nid", jsInt(-1));
     defineMethod(raw_ctx, global_obj, "__capsurf_get_computed_prop", js_get_computed_prop, 2);
+    defineMethod(raw_ctx, global_obj, "__capsurf_has_native_transform_translate", js_capsurf_has_native_transform_translate, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_get_layout_box", js_get_layout_box, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_get_root_scroll_size", js_capsurf_get_root_scroll_size, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_set_adopted_css", js_set_adopted_css, 1);

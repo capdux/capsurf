@@ -4111,7 +4111,9 @@ fn wptExecuteReftestScripts(
         "    }\n" ++
         "  }\n" ++
         "  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof Event === 'function') {\n" ++
+        "    var _hadBodyOnload = !!(globalThis.__capsurf_bodyOnloadPending) || (typeof window.onload === 'function');\n" ++
         "    try { window.dispatchEvent(new Event('load', { bubbles: false, cancelable: false })); } catch (_e) {}\n" ++
+        "    if (_hadBodyOnload) globalThis.__capsurf_body_onload_ran = true;\n" ++
         "  }\n" ++
         "  if (typeof document !== 'undefined' && document.body && typeof document.body.getAttribute === 'function') {\n" ++
         "    var bodyOnload = document.body.getAttribute('onload');\n" ++
