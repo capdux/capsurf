@@ -960,13 +960,44 @@ fn wcrHasRandomCall(s: []const u8): bool {
     return false;
 }
 
+fn wcrHasDashedFuncCall(s: []const u8): bool {
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i + 3 < s.len && ch == '-' && s[i + 1] == '-') {
+            if (i == 0 || !wcrIsIdentChar(s[i - 1])) {
+                let k: usize = i + 2;
+                while (k < s.len && wcrIsIdentChar(s[k])) : (k += 1) {}
+                if (k > i + 2 && k < s.len && s[k] == '(') {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 fn wcrHasVarOrEnvCall(s: []const u8): bool {
     return wcrIndexOfIgnoreCase(s, "var(") != null ||
         wcrIndexOfIgnoreCase(s, "env(") != null ||
         wcrIndexOfIgnoreCase(s, "attr(") != null ||
         wcrHasIfCall(s) ||
         wcrIndexOfIgnoreCase(s, "random-item(") != null ||
-        wcrIndexOfIgnoreCase(s, "ident(") != null;
+        wcrIndexOfIgnoreCase(s, "ident(") != null ||
+        wcrHasDashedFuncCall(s);
 }
 
 fn wcrIsValidCustomPropValue(raw: []const u8): bool {

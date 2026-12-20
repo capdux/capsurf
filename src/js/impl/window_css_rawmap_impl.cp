@@ -5870,6 +5870,38 @@ fn rwExecFunctionBody(st: *VarResolverState, frame: *RwFuncStackFrame, body: []c
     }
 }
 
+fn rwRawCallsActiveFunc(st: *VarResolverState, raw: []const u8): bool {
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    while (i < raw.len) : (i += 1) {
+        const ch = raw[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < raw.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i + 3 < raw.len && ch == '-' && raw[i + 1] == '-') {
+            if (i == 0 || !rwIsIdentChar(raw[i - 1])) {
+                let k: usize = i + 2;
+                while (k < raw.len && rwIsIdentChar(raw[k])) : (k += 1) {}
+                if (k > i + 2 && k < raw.len && raw[k] == '(') {
+                    if (st.active_funcs.contains(raw[i..k])) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return false;
+}
+
 fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []const u8, depth: i32, out_tainted: *bool): ([]const u8)? {
     if (depth > 32) return null;
     rwEnsureFunctionsLoaded(st);
@@ -6002,17 +6034,28 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     while (pi < def.params.len) : (pi += 1) {
         const param = def.params[pi];
         const ia = init_args.items[pi];
-        if (!ia.has_val && param.default_val != null) {
-            const def_res = rwResolveCustomProp(st, param.name, depth + 1);
-            if (ep_def := st.func_frames.items[top_idx].locals.getPtr(param.name)) {
-                ep_def.has_param_initial = true;
-                ep_def.param_initial_invalid = (def_res == null);
-                ep_def.param_initial_val = def_res;
+        if (!ia.has_val) {
+            if (dv := param.default_val) {
+                if (rwRawCallsActiveFunc(st, dv)) return null;
+                const def_res = rwResolveCustomProp(st, param.name, depth + 1);
+                if (ep_def := st.func_frames.items[top_idx].locals.getPtr(param.name)) {
+                    ep_def.has_param_initial = true;
+                    ep_def.param_initial_invalid = (def_res == null);
+                    ep_def.param_initial_val = def_res;
+                }
             }
         }
     }
 
     rwExecFunctionBody(st, &st.func_frames.items[top_idx], def.body_text);
+
+    // A cycle through any local (even unused) calling an active dashed function invalidates this call
+    let loc_it = st.func_frames.items[top_idx].locals.iterator();
+    while (loc_entry := loc_it.next()) {
+        if (rwRawCallsActiveFunc(st, loc_entry.value_ptr.raw)) {
+            return null;
+        }
+    }
 
     const res_raw = st.func_frames.items[top_idx].result_raw orelse return null;
     let res_val: []const u8 = res_raw;
