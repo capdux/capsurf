@@ -8565,7 +8565,6 @@ fn extIsPropInObj(ctx: *JSContext, obj: JSValue, prop_name: [*c]const u8): bool 
     extDefineGetterSetter(ctx, proto, "slot", qjs_element_get_slot, qjs_element_set_slot, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
     extDefineGetterSetter(ctx, proto, "name", qjs_element_get_name, qjs_element_set_name, JS_PROP_CONFIGURABLE);
     extDefineGetterSetter(ctx, proto, "type", qjs_element_get_type, qjs_element_set_type, JS_PROP_CONFIGURABLE);
-    extDefineGetterSetter(ctx, proto, "value", qjs_element_get_value, qjs_element_set_value, JS_PROP_CONFIGURABLE);
     extDefineGetterSetter(ctx, proto, "defaultValue", qjs_element_get_default_value, qjs_element_set_default_value, JS_PROP_CONFIGURABLE);
     extDefineGetterSetter(ctx, proto, "checked", qjs_element_get_checked, qjs_element_set_checked, JS_PROP_CONFIGURABLE);
     extDefineGetterSetter(ctx, proto, "selected", qjs_element_get_selected, qjs_element_set_selected, JS_PROP_CONFIGURABLE);

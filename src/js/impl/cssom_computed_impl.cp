@@ -4546,6 +4546,15 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
                 normalizePropColors(cctx, alloc, kebab, ov0, cur_col)
             else
                 ov0;
+            if (std.mem.eql(u8, kebab, "background-image") || std.mem.eql(u8, kebab, "mask-image") || std.mem.eql(u8, kebab, "list-style-image") || std.mem.eql(u8, kebab, "border-image-source")) {
+                if (std.mem.indexOf(u8, ov1, "url(") != null && std.mem.indexOf(u8, ov1, "http://") == null && std.mem.indexOf(u8, ov1, "https://") == null) {
+                    if (t_abs := cmGetPropertyValueStr(cctx, target, kebab)) {
+                        if (std.mem.indexOf(u8, t_abs, "http://") != null || std.mem.indexOf(u8, t_abs, "https://") != null) {
+                            return jsNewString(ctx, cmPostProcessComputedProp(alloc, kebab, t_abs));
+                        }
+                    }
+                }
+            }
             return jsNewString(ctx, cmPostProcessComputedProp(alloc, kebab, ov1));
         }
     }

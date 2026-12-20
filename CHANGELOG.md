@@ -1576,3 +1576,10 @@
     - `html/semantics/permission-element/usermedia/invalid-css-properties.html` -> **PASS**（`1/2`）
   - `src/js/impl/window_tail_globals_impl.cp`（`:15335-15368`）、`src/js/impl/editing_modelcontext_impl.cp`（`:18949-19022`）、`src/js/impl/cssom_cascade_impl.cp`（`:4499-4502`）：补强 `contenteditable` `insertText` `input` 派发与相对 URL 兜底解析。
 - 回归验证：`bounded-sizes.tentative.html`、`dragenter-related-target.html`、`scrollbar-gutter-001.html` 零回归；WPT 达 **`11,225 / 11,801` (`95.12%`, `FAIL = 571`, `UPSTREAM_BUG = 5`)**！
+
+## Phase 2034 (2026-12-20)
+- **Batch 2034 合批 3 文件**（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 33s）：
+  - `src/js/impl/cssom_computed_impl.cp`（`:4549-4557`）：`qjs_computed_proxy_get` 命中 `ov_map` 且含相对 `url(` 时回退使用 `target` 已解析的绝对 URL。**`css/css-values/urls/resolve-relative-to-stylesheet.html` `2/3 → 3/3 PASS`（`263ms`），`/css/css-values/urls/` 达成 `9 / 9 = 100.0%` 满贯！**
+  - `src/js/impl/element_ext_impl.cp`（`:8568`）：移除误挂在 `Element.prototype` 上的 `value` 访问器。**`uievents/textInput/api.html` `8/9 → 9/9 PASS`（`378ms`），`/uievents/textInput/` 达成 `7 / 7 = 100.0%` 满贯！**（本轮第 **17、18** 个全新 100% 目录！）
+  - `src/css/bidi.cp`（`:164-165`）：补齐 `0x00A0 => CS`、`0x00D7/0x00F7 => ON`，`bidi-breaking-001.xht` 差异 `540px → 432px` (-20%)。
+- 回归验证：`install/invalid-css-properties.tentative.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,231 / 11,801` (`95.17%`, `FAIL = 564`, `UPSTREAM_BUG = 6`)**！

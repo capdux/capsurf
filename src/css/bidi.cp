@@ -161,6 +161,9 @@ pub fn bidiClassOf(cp: u32): BidiClass {
         return BidiClass.ON;
     }
 
+    if (cp == 0x00A0) return BidiClass.CS;
+    if (cp == 0x00D7 || cp == 0x00F7) return BidiClass.ON;
+
     // Hebrew (U+0590..U+05FF)
     if (cp >= 0x0590 && cp <= 0x05FF) {
         if (cp >= 0x0591 && cp <= 0x05BD) return BidiClass.NSM;
