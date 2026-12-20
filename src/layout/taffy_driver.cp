@@ -3729,8 +3729,15 @@ fn td_measureTaffyNode(
         }
     }
 
+    // Collapsible trailing spaces (e.g. `<span>333, </span><span>Col</span>`) must be
+    // preserved during Definite/MaxContent measurement so inter-span word spacing is kept,
+    // but must NOT inflate MinContent width (CSS Text §4.1.2 / CSS Sizing §3).
+    const is_min_content_probe = if (is_vert_text)
+        (known_height == null && avail_height.kind == .MinContent)
+    else
+        (known_width == null && avail_width.kind == .MinContent);
     let measured = TextMeasureResult{};
-    if (entry.has_trailing_collapsible_space) {
+    if (entry.has_trailing_collapsible_space && !is_min_content_probe) {
         let pre_node = node.*;
         pre_node.style.parley_style.white_space = if (node.style.parley_style.white_space == .NoWrap) .Pre else .PreWrap;
         measured = td_measureLeafText(ctx, owner_dom, &pre_node, entry.text, max_w_opt);
