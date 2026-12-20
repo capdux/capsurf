@@ -1389,7 +1389,8 @@ fn isValidTypedArithLength(tok: []const u8): bool {
 fn hasInvalidCalcUnitMix(alloc: std.mem.Allocator, tok: []const u8): bool {
     if (!containsStr(tok, "/") && hasUnitMulOrStar(tok, false)) return true;
     if (containsStr(tok, "/") && hasCalcDivByDimension(tok)) {
-        if (!(containsStr(tok, "*") && isValidTypedArithLength(tok))) return true;
+        const mr = checkMathExprDim(alloc, tok);
+        if (!mr.ok || (!mr.is_opaque && mr.dim == .unknown)) return true;
     }
     if ((startsWithIgnoreCase(tok, "min(") || startsWithIgnoreCase(tok, "max(") || startsWithIgnoreCase(tok, "clamp(")) && endsWith(tok, ")")) {
         const open = std.mem.indexOfScalar(u8, tok, '(') orelse 0;
@@ -1612,7 +1613,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         }
     }
     if (hasInvalidCalcUnitMix(vctx.alloc, tok)) return false;
-    const has_unit_mul_div = containsStr(tok, "/") && hasUnitMulOrStar(tok, true);
+    const has_unit_mul_div = containsStr(tok, "/") && (hasUnitMulOrStar(tok, true) || hasCalcDivByDimension(tok));
     if (!has_unit_mul_div &&
         !hasResXUnit(tok) &&
         !containsWordIgnoreCase(tok, "progress") &&
@@ -2167,7 +2168,7 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
             }
         }
     }
-    const has_unit_mul_div = containsStr(tok, "/") && hasUnitMulOrStar(tok, true);
+    const has_unit_mul_div = containsStr(tok, "/") && (hasUnitMulOrStar(tok, true) || hasCalcDivByDimension(tok));
     if (!has_unit_mul_div &&
         !hasNewViewportUnit(tok) &&
         !containsFuncIgnoreCase(tok, "progress") &&
@@ -2186,6 +2187,10 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
     if (startsWithIgnoreCase(tok, "env(")) return isValidEnvSyntax(vctx.alloc, tok);
     if (is_math_fn) {
         if (!isValidCalcSyntax(vctx, tok)) return false;
+        if (has_unit_mul_div) {
+            const mres = checkMathExprDim(vctx.alloc, tok);
+            return mres.ok && (mres.is_opaque || mres.dim == .length || mres.dim == .pct || mres.dim == .length_pct);
+        }
         // Reject angle/time/freq/res units in length-pct
         let k: usize = 0;
         while (k < tok.len) : (k += 1) {
@@ -4419,6 +4424,45 @@ const MathDim = enum {
 const MathRes = struct {
     ok: bool,
     dim: MathDim,
+    len_e: i32 = 0,
+    pct_e: i32 = 0,
+    ang_e: i32 = 0,
+    time_e: i32 = 0,
+    freq_e: i32 = 0,
+    res_e: i32 = 0,
+    is_opaque: bool = false,
+}
+
+fn mathDimFromExps(len_e: i32, pct_e: i32, ang_e: i32, time_e: i32, freq_e: i32, res_e: i32): MathDim {
+    if (ang_e == 0 && time_e == 0 && freq_e == 0 && res_e == 0) {
+        if (len_e == 0 && pct_e == 0) return .number;
+        if (len_e == 1 && pct_e == 0) return .length;
+        if (len_e == 0 && pct_e == 1) return .pct;
+        if (pct_e != 0 && len_e != 0) {
+            if (len_e + pct_e == 0) return .number;
+            if (len_e + pct_e == 1) return .length_pct;
+        }
+        return .unknown;
+    }
+    if (len_e == 0 && pct_e == 0 && time_e == 0 && freq_e == 0 && res_e == 0 && ang_e == 1) return .angle;
+    if (len_e == 0 && pct_e == 0 && ang_e == 0 && freq_e == 0 && res_e == 0 && time_e == 1) return .time;
+    if (len_e == 0 && pct_e == 0 && ang_e == 0 && time_e == 0 && res_e == 0 && freq_e == 1) return .freq;
+    if (len_e == 0 && pct_e == 0 && ang_e == 0 && time_e == 0 && freq_e == 0 && res_e == 1) return .res;
+    return .unknown;
+}
+
+fn mathMakeDim(d: MathDim): MathRes {
+    return switch (d) {
+        .number => MathRes{ ok: true, dim: .number },
+        .length => MathRes{ ok: true, dim: .length, len_e: 1 },
+        .pct => MathRes{ ok: true, dim: .pct, pct_e: 1 },
+        .length_pct => MathRes{ ok: true, dim: .length_pct, len_e: 1 },
+        .angle => MathRes{ ok: true, dim: .angle, ang_e: 1 },
+        .time => MathRes{ ok: true, dim: .time, time_e: 1 },
+        .freq => MathRes{ ok: true, dim: .freq, freq_e: 1 },
+        .res => MathRes{ ok: true, dim: .res, res_e: 1 },
+        .unknown => MathRes{ ok: true, dim: .unknown, is_opaque: true },
+    };
 }
 
 fn mathUnitToDim(u: []const u8): MathDim {
@@ -4433,11 +4477,15 @@ fn mathUnitToDim(u: []const u8): MathDim {
 
 fn mathCombineAdd(a: MathRes, b: MathRes): MathRes {
     if (!a.ok || !b.ok) return MathRes{ ok: false, dim: .unknown };
-    if (a.dim == .unknown || b.dim == .unknown) return MathRes{ ok: true, dim: .unknown };
-    if (a.dim == b.dim) return MathRes{ ok: true, dim: a.dim };
-    if ((a.dim == .length && b.dim == .pct) || (a.dim == .pct && b.dim == .length)) return MathRes{ ok: true, dim: .length_pct };
+    if (a.is_opaque || b.is_opaque) return MathRes{ ok: true, dim: .unknown, is_opaque: true };
+    if (a.len_e == b.len_e && a.pct_e == b.pct_e && a.ang_e == b.ang_e &&
+        a.time_e == b.time_e && a.freq_e == b.freq_e && a.res_e == b.res_e) {
+        if (a.dim == .length_pct || b.dim == .length_pct) return MathRes{ ok: true, dim: .length_pct, len_e: a.len_e, pct_e: a.pct_e, ang_e: a.ang_e, time_e: a.time_e, freq_e: a.freq_e, res_e: a.res_e };
+        return a;
+    }
+    if ((a.dim == .length && b.dim == .pct) || (a.dim == .pct && b.dim == .length)) return MathRes{ ok: true, dim: .length_pct, len_e: 1 };
     if ((a.dim == .length_pct && (b.dim == .length || b.dim == .pct)) || (b.dim == .length_pct && (a.dim == .length || a.dim == .pct))) {
-        return MathRes{ ok: true, dim: .length_pct };
+        return MathRes{ ok: true, dim: .length_pct, len_e: 1 };
     }
     return MathRes{ ok: false, dim: .unknown };
 }
@@ -4476,17 +4524,26 @@ struct MathParser {
             _.p += 1;
             const r = _.parseF();
             if (!r.ok) return r;
-            if (l.dim == .unknown || r.dim == .unknown) {
-                l = MathRes{ ok: true, dim: .unknown };
+            if (l.is_opaque || r.is_opaque) {
+                l = MathRes{ ok: true, dim: .unknown, is_opaque: true };
                 continue;
             }
             if (op == '*') {
-                if (l.dim == .number) l = MathRes{ ok: true, dim: r.dim }
-                else if (r.dim == .number) l = MathRes{ ok: true, dim: l.dim }
-                else return MathRes{ ok: false, dim: .unknown };
+                const le = l.len_e + r.len_e;
+                const pe = l.pct_e + r.pct_e;
+                const ae = l.ang_e + r.ang_e;
+                const te = l.time_e + r.time_e;
+                const fe = l.freq_e + r.freq_e;
+                const re = l.res_e + r.res_e;
+                l = MathRes{ ok: true, dim: mathDimFromExps(le, pe, ae, te, fe, re), len_e: le, pct_e: pe, ang_e: ae, time_e: te, freq_e: fe, res_e: re };
             } else {
-                if (r.dim == .number) l = MathRes{ ok: true, dim: l.dim }
-                else return MathRes{ ok: false, dim: .unknown };
+                const le = l.len_e - r.len_e;
+                const pe = l.pct_e - r.pct_e;
+                const ae = l.ang_e - r.ang_e;
+                const te = l.time_e - r.time_e;
+                const fe = l.freq_e - r.freq_e;
+                const re = l.res_e - r.res_e;
+                l = MathRes{ ok: true, dim: mathDimFromExps(le, pe, ae, te, fe, re), len_e: le, pct_e: pe, ang_e: ae, time_e: te, freq_e: fe, res_e: re };
             }
         }
         return l;
@@ -4519,7 +4576,7 @@ struct MathParser {
                         if (_.src[_.p] == '(') d += 1
                         else if (_.src[_.p] == ')') d -= 1;
                     }
-                    return if (d == 0) MathRes{ ok: true, dim: .unknown } else MathRes{ ok: false, dim: .unknown };
+                    return if (d == 0) MathRes{ ok: true, dim: .unknown, is_opaque: true } else MathRes{ ok: false, dim: .unknown };
                 }
                 if (std.mem.eql(u8, fn_name, "sibling-index") || std.mem.eql(u8, fn_name, "sibling-count")) {
                     _.skip();
@@ -4651,33 +4708,32 @@ struct MathParser {
                     return mathCombineAdd(c1, args.items[2]);
                 }
                 if (std.mem.eql(u8, fn_name, "asin") || std.mem.eql(u8, fn_name, "acos") || std.mem.eql(u8, fn_name, "atan")) {
-                    if (alen != 1 || (args.items[0].dim != .number && args.items[0].dim != .unknown)) return MathRes{ ok: false, dim: .unknown };
-                    return MathRes{ ok: true, dim: .angle };
+                    if (alen != 1 || (args.items[0].dim != .number && !args.items[0].is_opaque)) return MathRes{ ok: false, dim: .unknown };
+                    return mathMakeDim(.angle);
                 }
                 if (std.mem.eql(u8, fn_name, "atan2")) {
                     if (alen != 2) return MathRes{ ok: false, dim: .unknown };
-                    const a0 = args.items[0].dim;
-                    const a1 = args.items[1].dim;
-                    if (a0 != .unknown && a1 != .unknown && a0 != a1) return MathRes{ ok: false, dim: .unknown };
-                    return MathRes{ ok: true, dim: .angle };
+                    const a_comb = mathCombineAdd(args.items[0], args.items[1]);
+                    if (!a_comb.ok) return MathRes{ ok: false, dim: .unknown };
+                    return mathMakeDim(.angle);
                 }
                 if (std.mem.eql(u8, fn_name, "sin") || std.mem.eql(u8, fn_name, "cos") || std.mem.eql(u8, fn_name, "tan")) {
-                    if (alen != 1 || (args.items[0].dim != .number && args.items[0].dim != .angle && args.items[0].dim != .unknown)) return MathRes{ ok: false, dim: .unknown };
+                    if (alen != 1 || (args.items[0].dim != .number && args.items[0].dim != .angle && !args.items[0].is_opaque)) return MathRes{ ok: false, dim: .unknown };
                     return MathRes{ ok: true, dim: .number };
                 }
                 if (std.mem.eql(u8, fn_name, "pow")) {
                     if (alen != 2) return MathRes{ ok: false, dim: .unknown };
-                    if ((args.items[0].dim != .number && args.items[0].dim != .unknown) || (args.items[1].dim != .number && args.items[1].dim != .unknown)) return MathRes{ ok: false, dim: .unknown };
+                    if ((args.items[0].dim != .number && !args.items[0].is_opaque) || (args.items[1].dim != .number && !args.items[1].is_opaque)) return MathRes{ ok: false, dim: .unknown };
                     return MathRes{ ok: true, dim: .number };
                 }
                 if (std.mem.eql(u8, fn_name, "sqrt") || std.mem.eql(u8, fn_name, "exp")) {
-                    if (alen != 1 || (args.items[0].dim != .number && args.items[0].dim != .unknown)) return MathRes{ ok: false, dim: .unknown };
+                    if (alen != 1 || (args.items[0].dim != .number && !args.items[0].is_opaque)) return MathRes{ ok: false, dim: .unknown };
                     return MathRes{ ok: true, dim: .number };
                 }
                 if (std.mem.eql(u8, fn_name, "log")) {
                     if (alen < 1 || alen > 2) return MathRes{ ok: false, dim: .unknown };
                     for (a of args.items) {
-                        if (a.dim != .number && a.dim != .unknown) return MathRes{ ok: false, dim: .unknown };
+                        if (a.dim != .number && !a.is_opaque) return MathRes{ ok: false, dim: .unknown };
                     }
                     return MathRes{ ok: true, dim: .number };
                 }
@@ -4704,7 +4760,7 @@ struct MathParser {
         const u = _.src[_.p..ue];
         _.p = ue;
         if (u.len > 0 && !isCalcUnit(u)) return MathRes{ ok: false, dim: .unknown };
-        return MathRes{ ok: true, dim: mathUnitToDim(u) };
+        return mathMakeDim(mathUnitToDim(u));
     }
 }
 
@@ -5792,6 +5848,14 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         return isValidFontWeightSimple(vctx, toks[0]);
     }
     if (std.mem.eql(u8, prop, "line-height")) {
+        if (containsStr(v_lower, "/") && hasCalcDivByDimension(v_lower)) {
+            const toks = splitCssTokens(vctx.alloc, v_lower);
+            if (toks.len != 1) return false;
+            const t = toks[0];
+            if (!isValidCalcSyntax(vctx, t)) return false;
+            const mres = checkMathExprDim(vctx.alloc, t);
+            return mres.ok && (mres.is_opaque || mres.dim == .number || mres.dim == .length || mres.dim == .pct || mres.dim == .length_pct);
+        }
         if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_line_height", v_lower)) return r;
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
@@ -5952,7 +6016,9 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
                 return false;
             }
         }
-        if (!containsFuncIgnoreCase(z_src, "sibling-index") &&
+        const z_has_unit_div = containsStr(z_src, "/") && hasCalcDivByDimension(z_src);
+        if (!z_has_unit_div &&
+            !containsFuncIgnoreCase(z_src, "sibling-index") &&
             !containsFuncIgnoreCase(z_src, "sibling-count")) {
             const z_arg = padRoundDefaultStep(vctx.alloc, z_src);
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_z_index", z_arg)) return r;
@@ -5960,9 +6026,10 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         const toks = splitCssTokens(vctx.alloc, z_src);
         if (toks.len != 1) return false;
         if (std.mem.eql(u8, toks[0], "auto")) return true;
-        if (containsFuncIgnoreCase(toks[0], "sibling-index") || containsFuncIgnoreCase(toks[0], "sibling-count")) {
+        if (z_has_unit_div || containsFuncIgnoreCase(toks[0], "sibling-index") || containsFuncIgnoreCase(toks[0], "sibling-count")) {
+            if (!isValidCalcSyntax(vctx, toks[0])) return false;
             const mres = checkMathExprDim(vctx.alloc, toks[0]);
-            return mres.ok && mres.dim == .number;
+            return mres.ok && (mres.is_opaque || mres.dim == .number);
         }
         if (startsWithAnyFuncIgnoreCase(toks[0], SL_102[0..])) return true;
         return isSignedInt(toks[0]);

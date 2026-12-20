@@ -1791,6 +1791,42 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          if (hit) target = hit;\n" ++
     "        }\n" ++
     "        if (target && typeof target.focus === 'function') target.focus();\n" ++
+    "        var _clPreTag = (target && target.tagName) ? String(target.tagName).toUpperCase() : '';\n" ++
+    "        var _clPreIsCtrl = (_clPreTag === 'INPUT' || _clPreTag === 'TEXTAREA' || _clPreTag === 'SELECT' || _clPreTag === 'BUTTON');\n" ++
+    "        if (!_clPreIsCtrl && target && target.nodeType === 1) {\n" ++
+    "          var _clPreLink = false;\n" ++
+    "          var _clPreUserSelectNone = false;\n" ++
+    "          if (typeof root.getComputedStyle === 'function') {\n" ++
+    "            try {\n" ++
+    "              var _clPreCs = root.getComputedStyle(target);\n" ++
+    "              if (_clPreCs && String(_clPreCs.userSelect || '').toLowerCase() === 'none') {\n" ++
+    "                _clPreUserSelectNone = true;\n" ++
+    "              }\n" ++
+    "            } catch (_eClUs) {}\n" ++
+    "          }\n" ++
+    "          var _clPreAnc = target;\n" ++
+    "          var _clPreG = 0;\n" ++
+    "          while (_clPreAnc && _clPreAnc.nodeType === 1 && _clPreG++ < 64) {\n" ++
+    "            var _clAncTag = _clPreAnc.tagName ? String(_clPreAnc.tagName).toUpperCase() : '';\n" ++
+    "            if ((_clAncTag === 'A' || _clAncTag === 'AREA') && typeof _clPreAnc.hasAttribute === 'function' && _clPreAnc.hasAttribute('href')) {\n" ++
+    "              _clPreLink = true;\n" ++
+    "              break;\n" ++
+    "            }\n" ++
+    "            if (_clAncTag === 'BUTTON' || _clAncTag === 'INPUT' || _clAncTag === 'TEXTAREA' || _clAncTag === 'SELECT') {\n" ++
+    "              _clPreIsCtrl = true;\n" ++
+    "              break;\n" ++
+    "            }\n" ++
+    "            _clPreAnc = _clPreAnc.parentElement;\n" ++
+    "          }\n" ++
+    "          if (!_clPreIsCtrl && !_clPreLink && !_clPreUserSelectNone && typeof root.getSelection === 'function') {\n" ++
+    "            try {\n" ++
+    "              var _clPreSel = root.getSelection();\n" ++
+    "              if (_clPreSel && typeof _clPreSel.removeAllRanges === 'function') {\n" ++
+    "                _clPreSel.removeAllRanges();\n" ++
+    "              }\n" ++
+    "            } catch (_eClClr) {}\n" ++
+    "          }\n" ++
+    "        }\n" ++
     "        var ev = new PE('click', { bubbles: true, cancelable: true, composed: true, view: root, detail: 1, clientX: cx, clientY: cy, pointerId: 1, pointerType: 'mouse', isPrimary: true });\n" ++
     "        disp(target, ev);\n" ++
     "        if (!ev.defaultPrevented && target) {\n" ++

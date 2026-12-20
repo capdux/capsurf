@@ -1392,3 +1392,7 @@
 
 ## Phase 1997 (2026-12-20)
 - `src/js/impl/window_css_used_{mid,geom,p1,p2}_impl.cp` + `window_css_rawmap_impl.cp` + `window_css_rules_impl.cp`：接线 `wmEvalProgressCalls` 至 `wmEvalCssLengthExpr`/`Raw` 与 `flex-grow`/`shrink`，`css/css-values/progress-computed.html` 推进至 **`11 / 36`（`+9`）**；对齐 `window_css_*` 全部 6 处 `1.2`/`19.2` `lh`/`rlh` 回退至 `ugNormalLineHeightPx`。
+
+## Phase 1998 (2026-12-20)
+- `src/js/impl/css_values_valid_impl.cp`：完整实现 6 维量纲代数（`len_e`/`pct_e`/`ang_e`/`time_e`/`freq_e`/`res_e` + `is_opaque`），**`css/css-values/typed_arithmetic.html` 飙升至 `27 / 38`（`4/38 → 11/38 → 27/38`，单轮 `+16`！）**。
+- `src/eval/wpt_native_runner.cp:1793-1830`：`__capsurf_test_driver_click` 派发 `click` 前对非控件/非 `a[href]`/`user-select != none` 清选区（`user-select-on-input-and-contenteditable.html` `5/5` 零回退）。
