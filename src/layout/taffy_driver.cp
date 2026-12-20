@@ -7459,15 +7459,18 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             px_style.box_sizing = .BorderBox;
 
             if (rec_subgrid_cols) {
-                const pc0: i16 = @intCast(col_off_total + cell.col_start_0 + 1);
-                const pc1: i16 = @intCast(col_off_total + cell.col_end_0 + 1);
+                const flip_c_px = (s_style.direction != p_style.direction);
+                const c0_local: u32 = if (flip_c_px && cell.col_end_0 <= rec_col_span) (rec_col_span - cell.col_end_0) else cell.col_start_0;
+                const c1_local: u32 = if (flip_c_px && cell.col_end_0 <= rec_col_span) (rec_col_span - cell.col_start_0) else cell.col_end_0;
+                const pc0: i16 = @intCast(col_off_total + c0_local + 1);
+                const pc1: i16 = @intCast(col_off_total + c1_local + 1);
                 px_style.grid_column.start = taffy.GridPlacement.line(pc0);
                 px_style.grid_column.end = taffy.GridPlacement.line(pc1);
                 if (!use_flex_proxy_w) {
                     px_style.size.width = taffy.Dimension.length(proxy_max_w);
                 }
-                const extra_l: f32 = if (cell.col_start_0 == 0) mbp_l_total else proxy_half_diff_col;
-                const extra_r: f32 = if (cell.col_end_0 >= rec_col_span) mbp_r_total else proxy_half_diff_col;
+                const extra_l: f32 = if (c0_local == 0) mbp_l_total else proxy_half_diff_col;
+                const extra_r: f32 = if (c1_local >= rec_col_span) mbp_r_total else proxy_half_diff_col;
                 const ml = cst.margin.left.resolveOrZero(p_aw) + extra_l;
                 const mr = cst.margin.right.resolveOrZero(p_aw) + extra_r;
                 px_style.margin.left = taffy.LengthPercentageAuto.length(ml);

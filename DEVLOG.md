@@ -1028,3 +1028,6 @@
 
 ## Phase 1952–1953 (2026-12-20)
 - **突破 `94.3%`（`FAIL=678`）**：全局 `stats.db` 近满贯扫矿连收 `at-container-anchored-parsing-any.html`（7/7）与 `table-client-props.html`（15/15，`dom_binding.cp` 镜像 `!is_height` 分支 8 行修复）。
+
+## Phase 1955 (2026-12-20)
+- **Subgrid 正交写作模式双杀**：Pass 1 `td_prepareSubgridProxies` 的 `rec_subgrid_cols` 补齐 `flip_c_px = (s_style.direction != p_style.direction)` 镜像后，`orthogonal-writing-mode-003.html` 与 `004.html` 均一次归零全绿，较交接累计净增 **`+25 PASS`**（0 回归）。

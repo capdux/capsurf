@@ -1204,3 +1204,7 @@
 - `src/js/dom_binding.cp:3788-3798`：`computeCollapsedTableClientExtent` 的 `is_height == true` 分支补齐 flex 子项边框去重逻辑，拿下 `css/cssom-view/table-client-props.html`（15/15 PASS）。
 - 落库 `css/css-anchor-position/container-queries/at-container-anchored-parsing-any.html`（7/7 PASS）。
 - 基线：`test/stats.db` **`11,123 / 11,801 = 94.3%`（`FAIL = 678`）**。
+
+## Phase 1955 (2026-12-20)
+- `src/layout/taffy_driver.cp:7461-7477`：`td_prepareSubgridProxies` 的 `rec_subgrid_cols` 对称补齐 `flip_c_px` 镜像（与 `flip_r_px` / Pass 2 `flip_c` 一致）。
+- 双杀 `css/css-grid/subgrid/orthogonal-writing-mode-003.html`（`3720→0px` PASS）与 `004.html`（`12355→0px` PASS），基线 **`11,126 / 11,801 = 94.3%`（`FAIL = 675`）**。
