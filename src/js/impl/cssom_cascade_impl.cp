@@ -4453,7 +4453,7 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
                 const res_has_pct_or_calc = std.mem.indexOfScalar(u8, resolved, '%') != null || hasCalcCall(resolved);
                 if (res_has_pct_or_calc && val_is_str && val_s.len > 0 &&
                     !hasVarOrEnvCall(val_s) && !hasCalcCall(val_s) &&
-                    (std.mem.indexOf(u8, val_s, "px") != null || std.mem.indexOf(u8, val_s, "deg") != null) &&
+                    (std.mem.indexOf(u8, val_s, "px") != null || std.mem.indexOf(u8, val_s, "deg") != null || std.mem.eql(u8, prop, "math-depth")) &&
                     qjsCallGlobalBoolStr2(ctx, g_obj, "__capsurf_isValidCssValue", prop, val_s)) {
                     return JS_DupValue(ctx, val_js);
                 }

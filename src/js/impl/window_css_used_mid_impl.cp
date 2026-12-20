@@ -2388,42 +2388,64 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
     if (wmMapHas(wctx.ctx, wctx.computed_map, "math-depth")) {
         const md_got = wmTrim(wmMapGet(wctx, wctx.computed_map, "math-depth"));
         const md_raw = wmToLowerAlloc(wctx.alloc, if (md_got.len > 0) md_got else "0");
-        if (std.mem.eql(u8, md_raw, "auto-add") || std.mem.startsWith(u8, md_raw, "add(")) {
-            let p_depth: i32 = 0;
-            const p_el = wmGetParentEl(wctx.ctx, wctx.element);
-            defer JS_FreeValue(wctx.ctx, p_el);
-            if (wmIsObj(p_el)) {
-                const pd_str = wmTrim(wmGetComputedStyleProp(wctx, p_el, "math-depth"));
-                const pd_use = if (pd_str.len > 0) pd_str else "0";
-                if (pd_val := std.fmt.parseInt(i32, pd_use, 10) catch null) {
-                    p_depth = pd_val;
-                }
+        let p_depth: i32 = 0;
+        const p_el = wmGetParentEl(wctx.ctx, wctx.element);
+        defer JS_FreeValue(wctx.ctx, p_el);
+        if (wmIsObj(p_el)) {
+            const pd_str = wmTrim(wmGetComputedStyleProp(wctx, p_el, "math-depth"));
+            const pd_use = if (pd_str.len > 0) pd_str else "0";
+            if (pd_val := std.fmt.parseInt(i32, pd_use, 10) catch null) {
+                p_depth = pd_val;
             }
-            if (std.mem.eql(u8, md_raw, "auto-add")) {
-                let is_compact = false;
-                if (wmIsObj(p_el)) {
-                    const ms_raw = wmTrim(wmGetComputedStyleProp(wctx, p_el, "math-style"));
-                    if (ms_raw.len > 0 && wmEqlIgnoreCase(ms_raw, "compact")) is_compact = true;
-                }
-                const delta: i32 = if (is_compact) 0 else 1;
-                const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth + delta}) catch "0";
+        }
+        if (std.mem.eql(u8, md_raw, "auto-add")) {
+            let is_compact = false;
+            if (wmIsObj(p_el)) {
+                const ms_raw = wmTrim(wmGetComputedStyleProp(wctx, p_el, "math-style"));
+                if (ms_raw.len > 0 && wmEqlIgnoreCase(ms_raw, "compact")) is_compact = true;
+            }
+            const delta: i32 = if (is_compact) 1 else 0;
+            const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth + delta}) catch "0";
+            wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
+        } else if (std.mem.startsWith(u8, md_raw, "add(") && std.mem.endsWith(u8, md_raw, ")")) {
+            const inner = wmTrim(md_raw[4 .. md_raw.len - 1]);
+            if (wmIsPlainInt(inner)) {
+                const add_v = std.fmt.parseInt(i32, inner, 10) catch 0;
+                const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth + add_v}) catch "0";
                 wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
-            } else {
-                const inner = wmTrim(md_raw[4 .. md_raw.len - 1]);
-                if (std.mem.endsWith(u8, md_raw, ")") && wmIsPlainInt(inner)) {
-                    const add_v = std.fmt.parseInt(i32, inner, 10) catch 0;
+            } else if (std.mem.startsWith(u8, inner, "calc(") && std.mem.endsWith(u8, inner, ")")) {
+                if (cv := wmEvalSafeArith(wmTrim(inner[5 .. inner.len - 1]))) {
+                    const add_v = @as(i32, @intFromFloat(std.math.floor(cv + 0.5)));
                     const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth + add_v}) catch "0";
                     wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
                 } else {
                     const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
                     wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
                 }
+            } else {
+                const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
+                wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
+            }
+        } else if (std.mem.startsWith(u8, md_raw, "calc(") && std.mem.endsWith(u8, md_raw, ")")) {
+            if (cv := wmEvalSafeArith(wmTrim(md_raw[5 .. md_raw.len - 1]))) {
+                const iv = @as(i32, @intFromFloat(std.math.floor(cv + 0.5)));
+                const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{iv}) catch "0";
+                wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
+            } else {
+                const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
+                wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
             }
         } else if (wmIsPlainInt(md_raw)) {
             if (iv := std.fmt.parseInt(i32, md_raw, 10) catch null) {
                 const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{iv}) catch "0";
                 wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
+            } else {
+                const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
+                wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
             }
+        } else {
+            const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
+            wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
         }
     }
 

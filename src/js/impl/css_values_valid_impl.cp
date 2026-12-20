@@ -7169,8 +7169,12 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     if (std.mem.eql(u8, prop, "math-style")) return std.mem.eql(u8, v_lower, "normal") || std.mem.eql(u8, v_lower, "compact");
     if (std.mem.eql(u8, prop, "math-depth")) {
         if (std.mem.eql(u8, v_lower, "auto-add") || isSignedInt(v_lower)) return true;
+        if (startsWith(v_lower, "calc(") && endsWith(v_lower, ")")) return isValidCalcSyntax(vctx, v_lower);
         if (startsWith(v_lower, "add(") && endsWith(v_lower, ")")) {
-            return isSignedInt(trimCss(v_lower[4 .. v_lower.len - 1]));
+            const inner = trimCss(v_lower[4 .. v_lower.len - 1]);
+            if (isSignedInt(inner)) return true;
+            if (startsWith(inner, "calc(") && endsWith(inner, ")")) return isValidCalcSyntax(vctx, inner);
+            return false;
         }
         return false;
     }

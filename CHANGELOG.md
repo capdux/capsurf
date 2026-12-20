@@ -1647,3 +1647,11 @@
   - `src/cdp/session_hooks.cp`（`:3987-4012`, `:4146-4169`）、`src/js/impl/html_image_iframe_impl.cp`（`:4097-4130`）、`src/eval/wpt_native_runner.cp`（`:4040-4046`, `:11546-11552`）：在主文档、iframe 与 `wpt_native_cli` 模块脚本求值期间统一维护 `__capsurf_in_module_script` 并屏蔽 `document.open/write/writeln/close`。
 - **`/html/webappapis/dynamic-markup-insertion/document-write/` 全目录达成 `3 / 3 (3/3) = 100.0%` 满贯！**（本轮第 **24** 个全新 100% 目录！）
 - 回归验证：`input-change-event-properties.html` (`11/11`)、`parent-repeat-auto-fit-002.html` (`1/1`) 零回归；WPT 达 **`11,246 / 11,801` (`95.30%`, `FAIL = 547`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2046 (2026-12-20)
+- **Batch 2046 合批 3 文件**（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 35s）：
+  - `src/js/impl/window_css_used_mid_impl.cp`（`:2387-2450`）：修正 `math-depth` `auto-add` 正反（`if (is_compact) 1 else 0`），接入 `wmEvalSafeArith` 支持 `calc()`/`add(calc())`，无效值统一回退 `p_depth`。
+  - `src/js/impl/css_values_valid_impl.cp`（`:7170-7180`）：放行 `math-depth` 合法 `calc()`/`add(calc())`。
+  - `src/js/impl/cssom_cascade_impl.cp`（`:4454-4459`）：在 `res_has_pct_or_calc` 保护中追加 `math-depth`，防止纯整数 `"12"` 被回写为 `"calc(3/2 + 10)"`。
+- **`/css/css-fonts/math-script-level-and-math-style/` 全目录达成 `3 / 3 (10/10) = 100.0%` 满贯！**（本轮第 **25** 个全新 100% 目录！）
+- 回归验证：`document-write/` (`3/3`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,247 / 11,801` (`95.31%`, `FAIL = 546`, `UPSTREAM_BUG = 8`)**！
