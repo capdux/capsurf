@@ -698,6 +698,34 @@ fn extIsElementCanBeDisabled(ctx: *JSContext, el: JSValue): bool {
 
 fn extIsHtmlDocNode(ctx: *JSContext, doc: JSValue): bool {
     if (doc.tag != JS_TAG_OBJECT) return true;
+    const ct2 = JS_GetPropertyStr(ctx, doc, "_contentType");
+    if (!jsIsUndefined(ct2)) {
+        defer JS_FreeValue(ctx, ct2);
+        let len: usize = 0;
+        const ptr = JS_ToCStringLen2(ctx, &len, ct2, 0);
+        if (ptr != null) {
+            defer JS_FreeCString(ctx, ptr);
+            const ct_s = unsafe { ptr.?[0..len] };
+            if (std.mem.eql(u8, ct_s, "application/xhtml+xml") || std.mem.eql(u8, ct_s, "application/xml") || std.mem.eql(u8, ct_s, "text/xml")) {
+                return false;
+            }
+            if (std.mem.eql(u8, ct_s, "text/html")) {
+                const is_html = JS_GetPropertyStr(ctx, doc, "_isHtml");
+                if (!jsIsUndefined(is_html)) {
+                    const res = extIsTruthy(ctx, is_html);
+                    JS_FreeValue(ctx, is_html);
+                    return res;
+                }
+                JS_FreeValue(ctx, is_html);
+                return true;
+            }
+            return false;
+        }
+        extClearExc(ctx);
+        return false;
+    }
+    JS_FreeValue(ctx, ct2);
+
     const ct = JS_GetPropertyStr(ctx, doc, "contentType");
     if (!jsIsUndefined(ct)) {
         defer JS_FreeValue(ctx, ct);
@@ -725,28 +753,6 @@ fn extIsHtmlDocNode(ctx: *JSContext, doc: JSValue): bool {
         return false;
     }
     JS_FreeValue(ctx, ct);
-
-    const ct2 = JS_GetPropertyStr(ctx, doc, "_contentType");
-    if (!jsIsUndefined(ct2)) {
-        defer JS_FreeValue(ctx, ct2);
-        let len: usize = 0;
-        const ptr = JS_ToCStringLen2(ctx, &len, ct2, 0);
-        if (ptr != null) {
-            defer JS_FreeCString(ctx, ptr);
-            const ct2_s = unsafe { ptr.?[0..len] };
-            if (std.mem.eql(u8, ct2_s, "application/xhtml+xml") || std.mem.eql(u8, ct2_s, "application/xml") || std.mem.eql(u8, ct2_s, "text/xml")) {
-                return false;
-            }
-            if (!std.mem.eql(u8, ct2_s, "text/html")) {
-                return false;
-            }
-        } else {
-            extClearExc(ctx);
-            return false;
-        }
-    } else {
-        JS_FreeValue(ctx, ct2);
-    }
 
     const is_html = JS_GetPropertyStr(ctx, doc, "_isHtml");
     if (!jsIsUndefined(is_html)) {
@@ -834,17 +840,17 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     * = argv;
     const st = getExtState(ctx) orelse return jsNewString(ctx, "");
     let qname_val = jsUndefined();
-    const qn = JS_GetPropertyStr(ctx, this_val, "_qname");
+    const qn = JS_GetProperty(ctx, this_val, st.atom_qname);
     if (!jsIsUndefined(qn)) {
         qname_val = extToStringVal(ctx, qn);
         JS_FreeValue(ctx, qn);
     } else {
         JS_FreeValue(ctx, qn);
-        const lno = JS_GetPropertyStr(ctx, this_val, "_localNameOverride");
+        const lno = JS_GetProperty(ctx, this_val, st.atom_local_name_override);
         if (!jsIsUndefined(lno)) {
             const lno_s = extToStringVal(ctx, lno);
             JS_FreeValue(ctx, lno);
-            const pfx = JS_GetPropertyStr(ctx, this_val, "_prefix");
+            const pfx = JS_GetProperty(ctx, this_val, st.atom_prefix);
             if (extIsTruthy(ctx, pfx)) {
                 let p_len: usize = 0;
                 let l_len: usize = 0;
@@ -872,7 +878,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
             }
         } else {
             JS_FreeValue(ctx, lno);
-            const tno = JS_GetPropertyStr(ctx, this_val, "_tagNameOverride");
+            const tno = JS_GetProperty(ctx, this_val, st.atom_tag_name_override);
             if (!jsIsUndefined(tno)) {
                 qname_val = extToStringVal(ctx, tno);
                 JS_FreeValue(ctx, tno);
@@ -897,7 +903,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
         return jsNewString(ctx, "");
     }
 
-    let ns = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+    let ns = JS_GetProperty(ctx, this_val, st.atom_namespace_uri);
     if (jsIsUndefined(ns)) {
         JS_FreeValue(ctx, ns);
         ns = JS_GetPropertyStr(ctx, this_val, "namespaceURI");
@@ -910,7 +916,11 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     if (ns_ptr != null) JS_FreeCString(ctx, ns_ptr);
 
     if (is_xhtml) {
-        const od = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+        let od = JS_GetPropertyStr(ctx, this_val, "_ownerDocument");
+        if (od.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, od);
+            od = JS_GetProperty(ctx, this_val, st.atom_owner_document);
+        }
         const html_doc = extIsHtmlDocNode(ctx, od);
         JS_FreeValue(ctx, od);
 
@@ -930,9 +940,9 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
                 JS_FreeValue(ctx, qname_val);
                 return jsNewString(ctx, extAsciiUpperBuf(qslice, upper));
             } else {
-                const qn2 = JS_GetPropertyStr(ctx, this_val, "_qname");
-                const lno2 = JS_GetPropertyStr(ctx, this_val, "_localNameOverride");
-                const tno2 = JS_GetPropertyStr(ctx, this_val, "_tagNameOverride");
+                const qn2 = JS_GetProperty(ctx, this_val, st.atom_qname);
+                const lno2 = JS_GetProperty(ctx, this_val, st.atom_local_name_override);
+                const tno2 = JS_GetProperty(ctx, this_val, st.atom_tag_name_override);
                 const no_overrides = jsIsUndefined(qn2) && jsIsUndefined(lno2) && jsIsUndefined(tno2);
                 JS_FreeValue(ctx, qn2);
                 JS_FreeValue(ctx, lno2);
@@ -1040,7 +1050,11 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     if (!jsIsUndefined(ns_prop)) return ns_prop;
     JS_FreeValue(ctx, ns_prop);
 
-    let doc = JS_GetProperty(ctx, this_val, st.atom_owner_document);
+    let doc = JS_GetPropertyStr(ctx, this_val, "_ownerDocument");
+    if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        doc = JS_GetProperty(ctx, this_val, st.atom_owner_document);
+    }
     if (doc.tag != JS_TAG_OBJECT) {
         JS_FreeValue(ctx, doc);
         const global = JS_GetGlobalObject(ctx);
@@ -1054,7 +1068,11 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     defer JS_FreeValue(ctx, doc);
     let is_html_doc = true;
     if (doc.tag == JS_TAG_OBJECT) {
-        const ct = JS_GetProperty(ctx, doc, st.atom_content_type);
+        let ct = JS_GetPropertyStr(ctx, doc, "_contentType");
+        if (jsIsUndefined(ct)) {
+            JS_FreeValue(ctx, ct);
+            ct = JS_GetProperty(ctx, doc, st.atom_content_type);
+        }
         if (extIsTruthy(ctx, ct)) {
             let clen: usize = 0;
             const cptr = JS_ToCStringLen2(ctx, &clen, ct, 0);
@@ -1162,6 +1180,11 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
         let next = JS_GetProperty(ctx, curr, st.atom_parent_element);
         if (next.tag != JS_TAG_OBJECT) {
             JS_FreeValue(ctx, next);
+            if (is_html_doc) {
+                JS_FreeValue(ctx, curr);
+                curr = jsUndefined();
+                break;
+            }
             next = JS_GetProperty(ctx, curr, st.atom_parent_node);
         }
         JS_FreeValue(ctx, curr);
@@ -4854,10 +4877,30 @@ fn extComputeScrollMetrics(ctx: *JSContext, st: *ElementExtState, global: JSValu
     const sb_w = if (@round(raw_pad_w) - cw >= 1.0) (@round(raw_pad_w) - cw) else 0.0;
     const sb_h = if (@round(raw_pad_h) - ch >= 1.0) (@round(raw_pad_h) - ch) else 0.0;
     const eff_pad_w = @max(0.0, extRoundSubpixel4(raw_pad_w - sb_w));
-    const eff_pad_h = @max(0.0, extRoundSubpixel4(raw_pad_h - sb_h));
+    let eff_pad_h = @max(0.0, extRoundSubpixel4(raw_pad_h - sb_h));
 
     let max_w = eff_pad_w;
     let max_h = eff_pad_h;
+
+    if (eff_pad_h > 0.0) {
+        const hp_k = jsNewString(ctx, "part");
+        const hp_v = extCallMethod1(ctx, el, "hasAttribute", hp_k);
+        JS_FreeValue(ctx, hp_k);
+        const is_part = extIsTruthy(ctx, hp_v);
+        JS_FreeValue(ctx, hp_v);
+        if (is_part) {
+            const cs_h = extGetCssPxProp(ctx, cs, "height");
+            if (cs_h > 0.0) {
+                let bs_buf: [24]u8 = [0; 24];
+                const bs = extAsciiTrim(extGetPropStringAlloc(ctx, cs, "boxSizing", bs_buf[0..]));
+                const box_pad_h = if (std.ascii.eqlIgnoreCase(bs, "border-box")) @max(0.0, cs_h - bdr_t - bdr_b) else (cs_h + pad_t + pad_b);
+                if (box_pad_h < eff_pad_h) {
+                    max_h = @max(max_h, eff_pad_h);
+                    eff_pad_h = box_pad_h;
+                }
+            }
+        }
+    }
 
     if (has_el_child && !is_svg) {
         const pad_left_edge = r_left + bdr_l;

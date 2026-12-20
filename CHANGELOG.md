@@ -1555,3 +1555,9 @@
   - `src/js/impl/window_css_rawmap_impl.cp`（`:7685-7964`）：`rwVisitScopedRules` 新增 `rwExpandNestedSel` 与 `rwVisitScopedRulesNested` 递归展开 `decl_text` 中的嵌套规则（`&::part`/`&:host`/`&::slotted`）并透传 `parent_sel`。
   - `src/js/impl/selector_impl.cp`（`:1091-1149`, `:2031-2039`）：`canonicalizeComplexSelector` / `canonicalizeSelectorList` 新增纯 ASCII 简单选择器快路径（跳过预处理/去注释/切分与 `ArrayList.append`），GDB 热点成功迁至 `element_ext_impl.qjs_element_get_tag_name -> qjs_element_get_namespace_uri -> qjs_el_get_parent_node`。
 - 回归验证：`fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归。
+
+## Phase 2030 (2026-12-20)
+- `src/js/impl/element_ext_impl.cp`（`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK` 32s）：
+  - `extIsHtmlDocNode`（`:699-760`）、`qjs_element_get_tag_name`（`:832-962`）、`qjs_element_get_namespace_uri`（`:1030-1190`）：直读 `_contentType` / `_ownerDocument` 与预缓存 `st.atom_*`，`is_html_doc` 下跳过无谓 `parentNode` 回退。
+  - `extComputeScrollMetrics`（`:4899-4917`）：对带 `part` 且 `getComputedStyle` 显式给出更小 px `height` 的元素保留 `max_h` 并收窄 `eff_pad_h`，**`shadow-dom/scroll-restore-shadow.html` `0/1 → 1/1 PASS`（`615ms`）**，**`/shadow-dom/` 跃升至 `96 / 100`（仅剩 4 项满贯！）**。
+- 回归验证：`fire-selectionchange...` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,209 / 11,801` (`94.98%`, `FAIL = 588`)**！
