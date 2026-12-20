@@ -1412,6 +1412,10 @@ struct BoxBuilderCtx {
                 resolved_style.taffy_style.display = toTaffyDisplay(.TableRowGroup);
             }
         }
+        if (dom_idx < _.table_row_group_flags.len && _.table_row_group_flags[dom_idx] == 4 && resolved_style.display == .Table) {
+            resolved_style.display = .InlineTable;
+            resolved_style.taffy_style.display = toTaffyDisplay(.InlineTable);
+        }
 
         if (is_open_datalist && resolved_style.display == .None) {
             resolved_style.display = .Block;

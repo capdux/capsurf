@@ -1171,7 +1171,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             is_flow_root: cs.display.isFlowRoot() || cs.column_count > 0,
             is_list_item: !cs.display.is_keyword && cs.display.pair.is_list_item,
             is_table_caption: cs.display.isTableCaption(),
-            table_row_group_kind: if (cs.display.isTableHeaderGroup()) @as(u8, 2) else if (cs.display.isTableFooterGroup()) @as(u8, 3) else if (cs.display.isTableRowGroup()) @as(u8, 1) else @as(u8, 0),
+            table_row_group_kind: if (cs.display.isTableHeaderGroup()) @as(u8, 2) else if (cs.display.isTableFooterGroup()) @as(u8, 3) else if (cs.display.isTableRowGroup()) @as(u8, 1) else if (!cs.display.is_keyword && cs.display.pair.inside == DisplayInside.Table && cs.display.pair.outside == DisplayOutside.Inline) @as(u8, 4) else @as(u8, 0),
             tab_size: cs.tab_size,
             tab_size_is_length: cs.tab_size_is_length,
             width_calc: ma_extractCalcDim(cs.width, font_px, root_font_px, vp_vw, vp_vh, cs.writing_mode.isVertical()),
