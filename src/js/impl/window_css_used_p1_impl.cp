@@ -2789,7 +2789,7 @@ fn wpContainsCssMathFn(s: []const u8): bool {
 
 fn wpHasCssMathFnAt(s: []const u8, i: usize): usize {
     if (i > 0 && (wpIsAlpha(s[i - 1]) || wpIsDigit(s[i - 1]) || s[i - 1] == '_' || s[i - 1] == '-')) return 0;
-    const fns: [9][]const u8 = [ "calc(", "min(", "max(", "clamp(", "sign(", "abs(", "round(", "mod(", "rem(" ];
+    const fns: [10][]const u8 = [ "calc(", "min(", "max(", "clamp(", "sign(", "abs(", "round(", "mod(", "rem(", "progress(" ];
     let k: usize = 0;
     while (k < fns.len) : (k += 1) {
         if (wpStartsWithIgnoreCase(s[i..], fns[k])) return fns[k].len;
@@ -2804,18 +2804,17 @@ fn wpStripSignAbsCalls(alloc: std.mem.Allocator, sub: []const u8): []const u8 {
         const prev_ok = (i == 0) || (!wpIsAlpha(sub[i - 1]) && !wpIsDigit(sub[i - 1]) && sub[i - 1] != '_' && sub[i - 1] != '-');
         let skip: usize = 0;
         if (prev_ok && wpStartsWithIgnoreCase(sub[i..], "sign(")) skip = 5
-        else if (prev_ok && wpStartsWithIgnoreCase(sub[i..], "abs(")) skip = 4;
+        else if (prev_ok && wpStartsWithIgnoreCase(sub[i..], "abs(")) skip = 4
+        else if (prev_ok && wpStartsWithIgnoreCase(sub[i..], "progress(")) skip = 9;
         if (skip > 0) {
             let j = i + skip;
-            let has_nested = false;
-            while (j < sub.len && sub[j] != ')') : (j += 1) {
-                if (sub[j] == '(') {
-                    has_nested = true;
-                    break;
-                }
+            let depth: i32 = 1;
+            while (j < sub.len && depth > 0) : (j += 1) {
+                if (sub[j] == '(') depth += 1
+                else if (sub[j] == ')') depth -= 1;
             }
-            if (!has_nested && j < sub.len && sub[j] == ')') {
-                i = j + 1;
+            if (depth == 0) {
+                i = j;
                 continue;
             }
         }
@@ -5390,7 +5389,7 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             wpContainsIgnoreCase(rot_sign_raw, "cos(") ||
             wpContainsIgnoreCase(rot_sign_raw, "tan(")))
         {
-            const inp0 = if (wpContainsIgnoreCase(rot_sign_raw, "sign(")) wpEvalSignCalls(wctx, rot_sign_raw, wctx.element) else rot_sign_raw;
+            const inp0 = if (wpContainsIgnoreCase(rot_sign_raw, "sign(") || wpHasSiblingCall(rot_sign_raw)) wpEvalSignCalls(wctx, rot_sign_raw, wctx.element) else rot_sign_raw;
             const inp = wpSimplifySibCalc(wctx.alloc, inp0);
             if (deg := wpEvalCssAngleDeg(wctx, inp)) {
                 if (!std.math.isNan(deg) && !std.math.isInf(deg)) {
@@ -5444,7 +5443,8 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
             wpContainsIgnoreCase(tf_val, "abs(") ||
             wpContainsIgnoreCase(tf_val, "round(") ||
             wpContainsIgnoreCase(tf_val, "mod(") ||
-            wpContainsIgnoreCase(tf_val, "rem("))
+            wpContainsIgnoreCase(tf_val, "rem(") ||
+            wpContainsIgnoreCase(tf_val, "progress("))
         {
             tf_val = wpEvalCssMathInValue(wctx, font_size, tf_val);
             wpMapSet(wctx.ctx, wctx.computed_map, "transform", tf_val);

@@ -1438,3 +1438,6 @@
 
 ## Phase 2009 (2026-12-20)
 - `src/js/impl/window_css_gcs_impl.cp:1762-1769`：当 `global.__capsurf_loaded_ahem_families` 激活时旁路 `is_box_geom` 原生快路径，`css/css-values/ch-recalc-on-font-load.html` 推进至 **`1 / 3`**（`display:none` 子测试转绿，未加载 Ahem 页面零开销）。
+
+## Phase 2010 (2026-12-20)
+- `src/js/impl/window_css_rawmap_impl.cp` + `src/js/impl/window_css_used_p1_impl.cp`：`RwCssMathVal` 新增 4 维指数（`px_dim`/`pct_dim`/`deg_dim`/`sec_dim`）并扩展 `/-0`/`/(` 捕获，**`css/css-values/typed_arithmetic.html` 飙升至 `37 / 38`（`4/38 → 37/38`，累计 `+33`，仅剩最后 1 条 `calc` 节点上限！）**；`transform` 通道放行 `progress(`。

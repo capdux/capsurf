@@ -1462,6 +1462,10 @@ const RwCssMathVal = struct {
     unit: RwCssMathUnit,
     has_px: bool,
     has_pct: bool,
+    px_dim: i32 = 0,
+    pct_dim: i32 = 0,
+    deg_dim: i32 = 0,
+    sec_dim: i32 = 0,
 };
 
 const RwSiblingStats = struct {
@@ -1495,51 +1499,71 @@ fn rwMathHasRelevantKeyword(s: []const u8): bool {
     if (rwIndexOfIgnoreCase(s, "sibling-index") != null) return true;
     if (rwIndexOfIgnoreCase(s, "sibling-count") != null) return true;
     if (rwIndexOfIgnoreCase(s, "sin(") != null || rwIndexOfIgnoreCase(s, "cos(") != null || rwIndexOfIgnoreCase(s, "tan(") != null) return true;
-    if (rwIndexOf(s, "/0") != null || rwIndexOf(s, "/ 0") != null) return true;
+    if (rwIndexOf(s, "/0") != null || rwIndexOf(s, "/ 0") != null ||
+        rwIndexOf(s, "/-0") != null || rwIndexOf(s, "/ -0") != null ||
+        rwIndexOf(s, "/(") != null || rwIndexOf(s, "/ (") != null) return true;
     return false;
+}
+
+fn rwMathDimUnit(px_d: i32, pct_d: i32, deg_d: i32, sec_d: i32): RwCssMathUnit {
+    if (px_d == 1 && pct_d == 0 && deg_d == 0 && sec_d == 0) return .px;
+    if (px_d == 0 && pct_d == 1 && deg_d == 0 && sec_d == 0) return .pct;
+    if (px_d == 0 && pct_d == 0 && deg_d == 1 && sec_d == 0) return .deg;
+    if (px_d == 0 && pct_d == 0 && deg_d == 0 && sec_d == 1) return .sec;
+    return .none;
 }
 
 fn rwMathCombineAddSub(a: RwCssMathVal, b: RwCssMathVal, is_sub: bool): RwCssMathVal {
     const bv = if (is_sub) -b.val else b.val;
     let out_unit = a.unit;
     if (out_unit == .none) out_unit = b.unit;
+    const has_a_dim = a.px_dim != 0 || a.pct_dim != 0 || a.deg_dim != 0 || a.sec_dim != 0;
     return RwCssMathVal{
         val: a.val + bv,
         unit: out_unit,
         has_px: a.has_px || b.has_px,
         has_pct: a.has_pct || b.has_pct,
+        px_dim: if (has_a_dim) a.px_dim else b.px_dim,
+        pct_dim: if (has_a_dim) a.pct_dim else b.pct_dim,
+        deg_dim: if (has_a_dim) a.deg_dim else b.deg_dim,
+        sec_dim: if (has_a_dim) a.sec_dim else b.sec_dim,
     };
 }
 
 fn rwMathCombineMul(a: RwCssMathVal, b: RwCssMathVal): RwCssMathVal? {
-    if (a.unit != .none && b.unit != .none) return null;
-    const out_unit = if (a.unit != .none) a.unit else b.unit;
+    const px_d = a.px_dim + b.px_dim;
+    const pct_d = a.pct_dim + b.pct_dim;
+    const deg_d = a.deg_dim + b.deg_dim;
+    const sec_d = a.sec_dim + b.sec_dim;
+    const out_unit = rwMathDimUnit(px_d, pct_d, deg_d, sec_d);
     return RwCssMathVal{
         val: a.val * b.val,
         unit: out_unit,
-        has_px: a.has_px || b.has_px,
-        has_pct: a.has_pct || b.has_pct,
+        has_px: a.has_px || b.has_px || px_d != 0,
+        has_pct: a.has_pct || b.has_pct || pct_d != 0,
+        px_dim: px_d,
+        pct_dim: pct_d,
+        deg_dim: deg_d,
+        sec_dim: sec_d,
     };
 }
 
 fn rwMathCombineDiv(a: RwCssMathVal, b: RwCssMathVal): RwCssMathVal? {
-    if (b.unit == .none) {
-        return RwCssMathVal{
-            val: a.val / b.val,
-            unit: a.unit,
-            has_px: a.has_px,
-            has_pct: a.has_pct,
-        };
-    }
-    if (a.unit == b.unit) {
-        return RwCssMathVal{
-            val: a.val / b.val,
-            unit: .none,
-            has_px: false,
-            has_pct: false,
-        };
-    }
-    return null;
+    const px_d = a.px_dim - b.px_dim;
+    const pct_d = a.pct_dim - b.pct_dim;
+    const deg_d = a.deg_dim - b.deg_dim;
+    const sec_d = a.sec_dim - b.sec_dim;
+    const out_unit = rwMathDimUnit(px_d, pct_d, deg_d, sec_d);
+    return RwCssMathVal{
+        val: a.val / b.val,
+        unit: out_unit,
+        has_px: px_d != 0,
+        has_pct: pct_d != 0,
+        px_dim: px_d,
+        pct_dim: pct_d,
+        deg_dim: deg_d,
+        sec_dim: sec_d,
+    };
 }
 
 fn rwMathResolveUnit(unit_s: []const u8, fs_px: f64): (struct { factor: f64, unit: RwCssMathUnit })? {
@@ -1702,6 +1726,10 @@ fn rwMathParseFactor(p: *RwCssMathParser): RwCssMathVal? {
                 unit: v.unit,
                 has_px: v.has_px,
                 has_pct: v.has_pct,
+                px_dim: v.px_dim,
+                pct_dim: v.pct_dim,
+                deg_dim: v.deg_dim,
+                sec_dim: v.sec_dim,
             };
         }
         return null;
@@ -1881,6 +1909,10 @@ fn rwMathParseFactor(p: *RwCssMathParser): RwCssMathVal? {
         unit: resolved.unit,
         has_px: resolved.unit == .px,
         has_pct: resolved.unit == .pct,
+        px_dim: if (resolved.unit == .px) 1 else 0,
+        pct_dim: if (resolved.unit == .pct) 1 else 0,
+        deg_dim: if (resolved.unit == .deg) 1 else 0,
+        sec_dim: if (resolved.unit == .sec) 1 else 0,
     };
 }
 
