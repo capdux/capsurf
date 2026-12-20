@@ -8574,9 +8574,31 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      return false;
         \\    }
         \\    function resolveNamedProp(prop) {
-        \\      if (typeof prop !== "string" || prop === "" || isShadowedOnProto(prop)) return { found: false };
+        \\      if (typeof prop !== "string" || prop === "") return { found: false };
+        \\      if (prop.charCodeAt(0) === 95 && prop.indexOf("__capsurf_") === 0) return { found: false };
+        \\      if (isShadowedOnProto(prop)) return { found: false };
         \\      var doc = win.document;
         \\      if (!doc || typeof doc.querySelectorAll !== "function") return { found: false };
+        \\      var matches = null;
+        \\      try {
+        \\        var esc = prop.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+        \\        if (prop.indexOf("\n") === -1 && prop.indexOf("\r") === -1) {
+        \\          var sel = '[id="' + esc + '"],iframe[name="' + esc + '"],form[name="' + esc + '"],embed[name="' + esc + '"],img[name="' + esc + '"],object[name="' + esc + '"],applet[name="' + esc + '"]';
+        \\          matches = doc.querySelectorAll(sel);
+        \\        }
+        \\      } catch (e) {
+        \\        matches = null;
+        \\      }
+        \\      if (matches !== null) {
+        \\        if (matches.length === 0) return { found: false };
+        \\        var m0 = matches[0];
+        \\        if (!m0) return { found: false };
+        \\        var mtag = m0.tagName;
+        \\        var mNamed = (mtag === "IFRAME" || mtag === "FORM" || mtag === "EMBED" || mtag === "IMG" || mtag === "OBJECT" || mtag === "APPLET") &&
+        \\          typeof m0.getAttribute === "function" && m0.getAttribute("name") === prop;
+        \\        if (mNamed && mtag === "IFRAME" && m0.contentWindow) return { found: true, value: m0.contentWindow };
+        \\        return { found: true, value: m0 };
+        \\      }
         \\      var all = doc.querySelectorAll("*");
         \\      for (var i = 0; i < all.length; i++) {
         \\        var el = all[i];
@@ -8622,8 +8644,6 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\      },
         \\      set: function(t, prop, value, receiver) {
         \\        if (receiver === wpProxy) return false;
-        \\        var res = resolveNamedProp(prop);
-        \\        if (res.found) return Reflect.defineProperty(receiver, prop, { value: value, writable: true, enumerable: true, configurable: true });
         \\        return Reflect.set(eventTargetProto, prop, value, receiver);
         \\      }
         \\    });
@@ -12758,12 +12778,25 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
                                                     if (rcnt == 0) {
                                                         const col_fn = unsafe { JS_GetPropertyStr(ctx, sel, "collapse") };
                                                         if (JS_IsFunction(ctx, col_fn)) {
-                                                            const fc = unsafe { JS_GetPropertyStr(ctx, hit, "firstChild") };
-                                                            const col_target = if (wtgIsObj(fc)) fc else hit;
-                                                            const cargs: [2]JSValue = [col_target, jsInt(0)];
-                                                            const cr = unsafe { JS_Call(ctx, col_fn, sel, 2, @ptrCast(&cargs[0])) };
-                                                            if (jsIsException(cr)) wtgClearExc(ctx) else JS_FreeValue(ctx, cr);
-                                                            JS_FreeValue(ctx, fc);
+                                                            let col_base = JS_DupValue(ctx, hit);
+                                                            if (wtgTdTagIs(ctx, col_base, "HTML")) {
+                                                                const b_el = unsafe { JS_GetPropertyStr(ctx, doc, "body") };
+                                                                if (wtgIsObj(b_el)) {
+                                                                    JS_FreeValue(ctx, col_base);
+                                                                    col_base = b_el;
+                                                                } else {
+                                                                    JS_FreeValue(ctx, b_el);
+                                                                }
+                                                            }
+                                                            if (!wtgTdTagIs(ctx, col_base, "HEAD")) {
+                                                                const fc = unsafe { JS_GetPropertyStr(ctx, col_base, "firstChild") };
+                                                                const col_target = if (wtgIsObj(fc)) fc else col_base;
+                                                                const cargs: [2]JSValue = [col_target, jsInt(0)];
+                                                                const cr = unsafe { JS_Call(ctx, col_fn, sel, 2, @ptrCast(&cargs[0])) };
+                                                                if (jsIsException(cr)) wtgClearExc(ctx) else JS_FreeValue(ctx, cr);
+                                                                JS_FreeValue(ctx, fc);
+                                                            }
+                                                            JS_FreeValue(ctx, col_base);
                                                         }
                                                         JS_FreeValue(ctx, col_fn);
                                                     }

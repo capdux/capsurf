@@ -1350,3 +1350,8 @@
 - `src/js/impl/html_image_iframe_impl.cp:4708-4720`：为 `rawContentWindow` 补齐 `opener`/`closed`/`close()`，拿下 **`html/browsers/history/the-session-history-of-browsing-contexts/navigation-in-onload.html`（`1 / 1` PASS！）**，**新达成 100.0% 目录（`5 / 5`）！**
 - `src/js/impl/editing_modelcontext_impl.cp`：`inserttext` 校验 `has_editable_rng`（`uievents/textInput/api.html` 耗时 `15.8s → 1.7s`）。
 - 基线升至 **`11,167 / 11,801 = 94.6%`（`FAIL = 631`，`UPSTREAM_BUG = 3`，净增 `+66 PASS`！）**。
+
+## Phase 1988 (2026-12-20)
+- `src/js/impl/window_tail_globals_impl.cp:8576-8653`：`wpProxy` `resolveNamedProp` 首行快返回 `__capsurf_*` 内部属性并将 `doc.querySelectorAll("*")` 改为定向选择器查询，彻底消除全引擎每次内部属性访问的全树扫描，一举拿下 **`css/cssom/CSSStyleSheet-constructable.html`（`32 / 32` PASS，21.1s！）**，**新达成 100.0% 目录 `/css/cssom/`（`122 / 122`）！**
+- 确认 `css/css-values/viewport-units-scrollbars-dynamic-001.html`（`1/1`）与 `viewport-units-scrollbars-scroll-vw-001.html`（`1/1`）通过；`moli_adapter.cp` + `painter.cp` 滚动条尝试引发 `1500px` 回退已即时回滚（零回退铁律）。
+- 基线升至 **`11,170 / 11,801 = 94.7%`（`FAIL = 628`，`UPSTREAM_BUG = 3`，净增 `+69 PASS`！）**。
