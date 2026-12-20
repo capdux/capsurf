@@ -4739,6 +4739,34 @@ fn rwEvalStyleFeature(st: *VarResolverState, feat_raw: []const u8, depth: i32, o
             }
             const treat_as_initial = is_initial || (is_unset && !reg_inh);
             if (treat_as_initial) {
+                if (st.func_frames.items.len > 0) {
+                    let skip_f = false;
+                    let max_f: usize = st.func_frames.items.len - 1;
+                    if (lim := st.func_frame_limit) {
+                        if (lim < 0) { skip_f = true; } else {
+                            const ul = @as(usize, @intCast(lim));
+                            if (ul < max_f) max_f = ul;
+                        }
+                    }
+                    let fi: i64 = if (skip_f) -1 else @as(i64, max_f);
+                    while (fi >= 0) : (fi -= 1) {
+                        const f_idx = @as(usize, @intCast(fi));
+                        if (ep := st.func_frames.items[f_idx].locals.get(lhs)) {
+                            let target_init: ([]const u8)? = null;
+                            if (ep.has_param_initial && !ep.param_initial_invalid) {
+                                target_init = ep.param_initial_val;
+                            }
+                            if (tv := target_init) {
+                                if (lv := lhs_val_opt) {
+                                    if (is_reg) return rwCompareRegCustomVals(st, reg, lv, tv, fs_px);
+                                    return std.mem.eql(u8, rwTrim(lv), rwTrim(tv));
+                                }
+                                return false;
+                            }
+                            return lhs_val_opt == null;
+                        }
+                    }
+                }
                 if (is_reg) {
                     const iv_v = rwGetPropStr(st.ctx, reg, "initialValue");
                     defer JS_FreeValue(st.ctx, iv_v);
@@ -4752,6 +4780,34 @@ fn rwEvalStyleFeature(st: *VarResolverState, feat_raw: []const u8, depth: i32, o
                 }
                 return lhs_val_opt == null;
             } else {
+                if (st.func_frames.items.len > 0) {
+                    let skip_f = false;
+                    let max_f: usize = st.func_frames.items.len - 1;
+                    if (lim := st.func_frame_limit) {
+                        if (lim < 0) { skip_f = true; } else {
+                            const ul = @as(usize, @intCast(lim));
+                            if (ul < max_f) max_f = ul;
+                        }
+                    }
+                    let fi: i64 = if (skip_f) -1 else @as(i64, max_f);
+                    while (fi >= 0) : (fi -= 1) {
+                        const f_idx = @as(usize, @intCast(fi));
+                        if (st.func_frames.items[f_idx].locals.get(lhs) != null) {
+                            const prev_lim = st.func_frame_limit;
+                            st.func_frame_limit = @as(i64, @intCast(f_idx)) - 1;
+                            const inh_opt = rwResolveCustomProp(st, lhs, depth + 1);
+                            st.func_frame_limit = prev_lim;
+                            if (tv := inh_opt) {
+                                if (lv := lhs_val_opt) {
+                                    if (is_reg) return rwCompareRegCustomVals(st, reg, lv, tv, fs_px);
+                                    return std.mem.eql(u8, rwTrim(lv), rwTrim(tv));
+                                }
+                                return false;
+                            }
+                            return lhs_val_opt == null;
+                        }
+                    }
+                }
                 const inh_snap = rwGetPropStr(st.ctx, st.computed_map, "_inheritedSnap");
                 defer JS_FreeValue(st.ctx, inh_snap);
                 let target_opt: ([]const u8)? = null;
@@ -5786,7 +5842,7 @@ fn rwExecFunctionBody(st: *VarResolverState, frame: *RwFuncStackFrame, body: []c
             const pname = rwTrim(decl[0..c_pos]);
             const pval = rwTrim(decl[c_pos + 1 ..]);
             if (rwEqlIgnoreCase(pname, "result")) {
-                frame.result_raw = if (pval.len == 0 && decl[c_pos + 1 ..].len > 0) " " else pval;
+                frame.result_raw = if (pval.len == 0) " " else pval;
             } else if (rwStartsWith(pname, "--") && pname.len > 2) {
                 let existing_type: []const u8 = "";
                 let has_pi = false;
@@ -6352,6 +6408,7 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 st.func_frame_limit = prev_limit;
                 if (ep2 := st.func_frames.items[f_idx].locals.getPtr(name)) {
                     ep2.is_visiting = false;
+                    if (ep2.is_invalid) return null;
                 }
                 if (res_opt == null) {
                     if (ep2 := st.func_frames.items[f_idx].locals.getPtr(name)) {

@@ -4427,6 +4427,10 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
             let vset: std.StringHashMapUnmanaged(u8) = .empty;
             let cset: std.StringHashMapUnmanaged(u8) = .empty;
             if (r := resolvePropCascade(cctx, el, prop, &cascade, 2.0e9, 2000000000, &vset, false, &cset, &empty_skip)) {
+                if ((ccHasDashedFnCall(r) || ccHasIfCall(r) || ccHasAttrCall(r)) &&
+                    !(val_is_str && (ccHasDashedFnCall(val_s) || ccHasIfCall(val_s) || ccHasAttrCall(val_s)))) {
+                    return JS_DupValue(ctx, val_js);
+                }
                 return jsNewString(ctx, r);
             }
             if (isWideKw(low) || win_has_var) {

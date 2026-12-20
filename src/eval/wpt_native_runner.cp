@@ -2134,9 +2134,17 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      }\n" ++
     "      function _syncRemovedTarget(x, y) {\n" ++
     "        if (!curTarget || _isConn(curTarget)) return;\n" ++
+    "        var prevTarget = curTarget;\n" ++
+    "        var origChain = enteredChain.slice();\n" ++
     "        _trimEnteredChain();\n" ++
     "        var prevChain = enteredChain;\n" ++
     "        var newHit = _hitTarget(x, y, null);\n" ++
+    "        disp(prevTarget, _mkMouse('mouseout', true, true, x, y, 0, 0, newHit));\n" ++
+    "        for (var ri = origChain.length - 1; ri >= 0; ri--) {\n" ++
+    "          var anc = origChain[ri];\n" ++
+    "          if (_isConn(anc) && _inEnteredChain(anc)) continue;\n" ++
+    "          disp(anc, _mkMouse('mouseleave', false, false, x, y, 0, 0, newHit));\n" ++
+    "        }\n" ++
     "        if (!newHit) {\n" ++
     "          curTarget = prevChain.length > 0 ? prevChain[prevChain.length - 1] : null;\n" ++
     "          return;\n" ++
