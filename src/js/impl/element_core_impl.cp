@@ -866,6 +866,9 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     if (std.mem.eql(u8, key, "class") || std.mem.eql(u8, key, "style")) {
         callGlobal1(ctx, "__capsurf_ensureBeforeChangeSnapshot", this_val);
     }
+    if (std.mem.eql(u8, key, "nonce")) {
+        * = JS_DefinePropertyValueStr(ctx, this_val, "_cryptographicNonce", JS_DupValue(ctx, val_js), JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    }
 
     ensureAttrsSynced(ctx, this_val);
 

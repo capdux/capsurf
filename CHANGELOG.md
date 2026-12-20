@@ -1264,3 +1264,10 @@
 - `src/js/impl/window_tail_globals_impl.cp:6342-6362`：修复跨模块重导出可变全局复用旧模块包装对象的问题（改为绑定当前实例 live global），拿下 **`wasm/jsapi/esm-integration/global-exports-live-bindings.tentative.any.html`（2/2 PASS）**（`namespace-instance` `3/3` 无回归）。
 - `src/layout/layout.cp:4243-4254`（空 `contenteditable` `resolvedLineHeight()`）+ `src/eval/wpt_native_runner.cp:2045-2046`（`Ctrl/Meta+x` 剪切事件透传）：`delete-to-make-editing-host-empty.html` `3/12 → 4/12`。
 - 基线升至 **`11,146 / 11,801 = 94.4%`（`FAIL = 653`，`UPSTREAM_BUG = 2`，净增 `+45 PASS`！）**。
+
+## Phase 1973 (2026-12-20)
+- `src/js/impl/html_element_impl.cp:3721-3742` + `src/js/impl/element_core_impl.cp:869-871`：将 `HTMLOrSVGElement.nonce` 隔离至不可枚举内部槽 `_cryptographicNonce`（`el.nonce = v` 不再修改 content attribute，且 `setAttribute("nonce", v)` 同步内部槽），拿下 **`html/dom/reflection-metadata.html`（3,110 / 3,110 PASS！）**。
+- `src/js/impl/element_ext_impl.cp:3500-3632`：新增 `extAriaReflectEnum` 完整覆盖 20 个 WAI-ARIA 枚举属性的大小写归一化与默认值回退，**`html/dom/aria-attribute-reflection-enumerated.tentative.html` 飙升 `427 → 1,692 / 1,722`（单次净增 `+1,265` 个子测试！）**。
+- `src/eval/wpt_native_runner.cp:7737-7751`：补齐 `/attr-meta-http-equiv-refresh/support/refresh.py` 路由模拟，拿下 **`attr-meta-http-equiv-refresh/parsing.html?131-last`（3/3 PASS）**。
+- 标记 1 条上游 WPT 笔误为 `UPSTREAM_BUG`：`dom/events/Event-dispatch-throwing-multiple-globals.html`（第 49/66 行误写 `event.currentTarget`）。
+- 基线升至 **`11,148 / 11,801 = 94.5%`（`FAIL = 650`，`UPSTREAM_BUG = 3`，净增 `+47 PASS`！）**。

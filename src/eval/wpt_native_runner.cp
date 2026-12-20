@@ -7734,6 +7734,21 @@ fn wptDispatchRawHttpRequest(
         return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, "\"content-type\":\"text/plain\"", "");
     }
 
+    if (std.mem.endsWith(u8, path_no_q, "/attr-meta-http-equiv-refresh/support/refresh.py")) {
+        const inp_opt = wptQueryParamAlloc(alloc, query, "input");
+        defer if (iv := inp_opt) alloc.free(iv);
+        let hdr_json: []const u8 = "\"content-type\":\"text/html\"";
+        let hdr_buf = std.ArrayListUnmanaged(u8).empty;
+        defer hdr_buf.deinit(alloc);
+        if (iv := inp_opt) {
+            hdr_buf.appendSlice(alloc, "\"content-type\":\"text/html\",\"refresh\":\"") catch return jsNull();
+            wptAppendJsonEscaped(alloc, &hdr_buf, iv);
+            hdr_buf.append(alloc, '"') catch return jsNull();
+            hdr_json = hdr_buf.items;
+        }
+        return wptMakeHttpMetaJson(raw_ctx, alloc, 200, "OK", raw_url, hdr_json, "<!doctype html>refresh.py\n");
+    }
+
     if (std.mem.endsWith(u8, path_no_q, "/encoding.py")) {
         const label_opt = wptQueryParamAlloc(alloc, query, "label");
         defer if (lb := label_opt) alloc.free(lb);

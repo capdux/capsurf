@@ -3721,11 +3721,24 @@ fn heSetAttrStringified(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8,
 @c fn qjs_he_get_nonce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
+    if (this_val.tag == JS_TAG_OBJECT) {
+        const stored = JS_GetPropertyStr(ctx, this_val, "_cryptographicNonce");
+        if (stored.tag == JS_TAG_STRING) return stored;
+        JS_FreeValue(ctx, stored);
+    }
     return heGetAttrOrEmpty(ctx, this_val, "nonce");
 }
 
 @c fn qjs_he_set_nonce(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    return heSetAttrStringified(ctx, this_val, "nonce", argc, argv);
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const s = jsToStringValue(ctx, v);
+    if (jsIsException(s)) return s;
+    if (this_val.tag == JS_TAG_OBJECT) {
+        * = JS_DefinePropertyValueStr(ctx, this_val, "_cryptographicNonce", s, JS_PROP_WRITABLE | JS_PROP_CONFIGURABLE);
+    } else {
+        JS_FreeValue(ctx, s);
+    }
+    return jsUndefined();
 }
 
 @c fn qjs_he_get_input_mode(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

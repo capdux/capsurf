@@ -3497,6 +3497,125 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
     return jsUndefined();
 }
 
+fn extAriaReflectEnum(ctx: *JSContext, attr_name: []const u8, raw: JSValue): JSValue {
+    const is_missing = jsIsNull(raw) || jsIsUndefined(raw);
+    let val_len: usize = 0;
+    let val_ptr: ([*]const u8)? = null;
+    if (!is_missing) {
+        val_ptr = JS_ToCStringLen2(ctx, &val_len, raw, 0);
+        if (val_ptr == null) {
+            extClearExc(ctx);
+            JS_FreeValue(ctx, raw);
+            return jsNull();
+        }
+    }
+    defer if (val_ptr != null) unsafe { JS_FreeCString(ctx, @ptrCast(val_ptr)); }
+    const val: []const u8 = if (val_ptr != null) unsafe { val_ptr.?[0..val_len] } else "";
+
+    // 20 WAI-ARIA enumerated attributes (per elements-aria-enumerated.js)
+    if (std.mem.eql(u8, attr_name, "aria-atomic")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNull();
+        if (std.ascii.eqlIgnoreCase(val, "true")) return jsNewString(ctx, "true");
+        if (std.ascii.eqlIgnoreCase(val, "false")) return jsNewString(ctx, "false");
+        return jsNewString(ctx, "false");
+    }
+    if (std.mem.eql(u8, attr_name, "aria-autocomplete")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNewString(ctx, "none");
+        if (std.ascii.eqlIgnoreCase(val, "inline")) return jsNewString(ctx, "inline");
+        if (std.ascii.eqlIgnoreCase(val, "list")) return jsNewString(ctx, "list");
+        if (std.ascii.eqlIgnoreCase(val, "both")) return jsNewString(ctx, "both");
+        return jsNewString(ctx, "none");
+    }
+    if (std.mem.eql(u8, attr_name, "aria-busy") ||
+        std.mem.eql(u8, attr_name, "aria-disabled") ||
+        std.mem.eql(u8, attr_name, "aria-hidden") ||
+        std.mem.eql(u8, attr_name, "aria-modal") ||
+        std.mem.eql(u8, attr_name, "aria-multiline") ||
+        std.mem.eql(u8, attr_name, "aria-multiselectable") ||
+        std.mem.eql(u8, attr_name, "aria-readonly") ||
+        std.mem.eql(u8, attr_name, "aria-required")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNewString(ctx, "false");
+        if (std.ascii.eqlIgnoreCase(val, "true")) return jsNewString(ctx, "true");
+        return jsNewString(ctx, "false");
+    }
+    if (std.mem.eql(u8, attr_name, "aria-checked") ||
+        std.mem.eql(u8, attr_name, "aria-pressed")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNull();
+        if (std.ascii.eqlIgnoreCase(val, "true")) return jsNewString(ctx, "true");
+        if (std.ascii.eqlIgnoreCase(val, "false")) return jsNewString(ctx, "false");
+        if (std.ascii.eqlIgnoreCase(val, "mixed")) return jsNewString(ctx, "mixed");
+        return jsNull();
+    }
+    if (std.mem.eql(u8, attr_name, "aria-expanded") ||
+        std.mem.eql(u8, attr_name, "aria-selected")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNull();
+        if (std.ascii.eqlIgnoreCase(val, "true")) return jsNewString(ctx, "true");
+        if (std.ascii.eqlIgnoreCase(val, "false")) return jsNewString(ctx, "false");
+        return jsNull();
+    }
+    if (std.mem.eql(u8, attr_name, "aria-orientation")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNull();
+        if (std.ascii.eqlIgnoreCase(val, "horizontal")) return jsNewString(ctx, "horizontal");
+        if (std.ascii.eqlIgnoreCase(val, "vertical")) return jsNewString(ctx, "vertical");
+        return jsNull();
+    }
+    if (std.mem.eql(u8, attr_name, "aria-current")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNewString(ctx, "false");
+        if (std.ascii.eqlIgnoreCase(val, "page")) return jsNewString(ctx, "page");
+        if (std.ascii.eqlIgnoreCase(val, "step")) return jsNewString(ctx, "step");
+        if (std.ascii.eqlIgnoreCase(val, "location")) return jsNewString(ctx, "location");
+        if (std.ascii.eqlIgnoreCase(val, "date")) return jsNewString(ctx, "date");
+        if (std.ascii.eqlIgnoreCase(val, "time")) return jsNewString(ctx, "time");
+        if (std.ascii.eqlIgnoreCase(val, "false")) return jsNewString(ctx, "false");
+        if (val.len == 0) return jsNewString(ctx, "false");
+        return jsNewString(ctx, "true");
+    }
+    if (std.mem.eql(u8, attr_name, "aria-haspopup")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNull();
+        if (std.ascii.eqlIgnoreCase(val, "true")) return jsNewString(ctx, "true");
+        if (std.ascii.eqlIgnoreCase(val, "menu")) return jsNewString(ctx, "menu");
+        if (std.ascii.eqlIgnoreCase(val, "dialog")) return jsNewString(ctx, "dialog");
+        if (std.ascii.eqlIgnoreCase(val, "listbox")) return jsNewString(ctx, "listbox");
+        if (std.ascii.eqlIgnoreCase(val, "tree")) return jsNewString(ctx, "tree");
+        if (std.ascii.eqlIgnoreCase(val, "grid")) return jsNewString(ctx, "grid");
+        return jsNewString(ctx, "false");
+    }
+    if (std.mem.eql(u8, attr_name, "aria-invalid")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNewString(ctx, "false");
+        if (std.ascii.eqlIgnoreCase(val, "spelling")) return jsNewString(ctx, "spelling");
+        if (std.ascii.eqlIgnoreCase(val, "grammar")) return jsNewString(ctx, "grammar");
+        if (std.ascii.eqlIgnoreCase(val, "false")) return jsNewString(ctx, "false");
+        if (val.len == 0) return jsNewString(ctx, "false");
+        return jsNewString(ctx, "true");
+    }
+    if (std.mem.eql(u8, attr_name, "aria-live")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNewString(ctx, "off");
+        if (std.ascii.eqlIgnoreCase(val, "polite")) return jsNewString(ctx, "polite");
+        if (std.ascii.eqlIgnoreCase(val, "assertive")) return jsNewString(ctx, "assertive");
+        return jsNewString(ctx, "off");
+    }
+    if (std.mem.eql(u8, attr_name, "aria-sort")) {
+        JS_FreeValue(ctx, raw);
+        if (is_missing) return jsNewString(ctx, "none");
+        if (std.ascii.eqlIgnoreCase(val, "ascending")) return jsNewString(ctx, "ascending");
+        if (std.ascii.eqlIgnoreCase(val, "descending")) return jsNewString(ctx, "descending");
+        if (std.ascii.eqlIgnoreCase(val, "other")) return jsNewString(ctx, "other");
+        return jsNewString(ctx, "none");
+    }
+
+    return raw;
+}
+
 @c fn qjs_aria_str_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -3504,8 +3623,18 @@ fn extIsElementTarget(ctx: *JSContext, el: JSValue): bool {
     const ga = JS_GetPropertyStr(ctx, this_val, "getAttribute");
     defer JS_FreeValue(ctx, ga);
     if (!JS_IsFunction(ctx, ga)) return jsNull();
-    let args: [1]JSValue = [unsafe { func_data[0] }];
-    return unsafe { JS_Call(ctx, ga, this_val, 1, @ptrCast(&args[0])) };
+    const attr_js = unsafe { func_data[0] };
+    let args: [1]JSValue = [attr_js];
+    const raw = unsafe { JS_Call(ctx, ga, this_val, 1, @ptrCast(&args[0])) };
+    if (jsIsException(raw)) return raw;
+    let attr_len: usize = 0;
+    const attr_ptr = JS_ToCStringLen2(ctx, &attr_len, attr_js, 0);
+    if (attr_ptr == null) {
+        extClearExc(ctx);
+        return raw;
+    }
+    defer JS_FreeCString(ctx, attr_ptr);
+    return extAriaReflectEnum(ctx, unsafe { attr_ptr.?[0..attr_len] }, raw);
 }
 
 @c fn qjs_aria_str_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
