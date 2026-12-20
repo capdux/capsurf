@@ -1844,12 +1844,13 @@ fn gcsTryNativeComputedProp(
             const el_float = gcsToLowerAlloc(alloc, gcsTrim(gcsGetNativePropStr(ctx, alloc, get_prop_fn, global_obj, nid, "float") ?? "none"));
             if (!std.mem.eql(u8, el_float, "none") && el_float.len > 0) return null;
         }
-        const ns_uri = gcsGetStrProp(ctx, alloc, element, "namespaceURI");
-        if (std.mem.indexOf(u8, ns_uri, "MathML") == null) {
-            const raw_disp = if (self_inline_disp.len > 0) self_inline_disp else anim_style_attr;
-            const is_block_math = gcsContainsAsciiCI(raw_disp, "block math") || gcsContainsAsciiCI(raw_disp, "math block");
-            if ((std.mem.eql(u8, res, "block") && gcsHasWordCI(raw_disp, "math") && !is_block_math) ||
-                (std.mem.eql(u8, res, "inline") && is_block_math)) {
+        const raw_disp = if (self_inline_disp.len > 0) self_inline_disp else anim_style_attr;
+        const is_block_math = gcsContainsAsciiCI(raw_disp, "block math") || gcsContainsAsciiCI(raw_disp, "math block");
+        const maybe_math_disp = (std.mem.eql(u8, res, "block") && gcsHasWordCI(raw_disp, "math") && !is_block_math) ||
+            (std.mem.eql(u8, res, "inline") && is_block_math);
+        if (maybe_math_disp) {
+            const ns_uri = gcsGetStrProp(ctx, alloc, element, "namespaceURI");
+            if (std.mem.indexOf(u8, ns_uri, "MathML") == null) {
                 return null;
             }
         }

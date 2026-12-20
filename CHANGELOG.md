@@ -1561,3 +1561,9 @@
   - `extIsHtmlDocNode`（`:699-760`）、`qjs_element_get_tag_name`（`:832-962`）、`qjs_element_get_namespace_uri`（`:1030-1190`）：直读 `_contentType` / `_ownerDocument` 与预缓存 `st.atom_*`，`is_html_doc` 下跳过无谓 `parentNode` 回退。
   - `extComputeScrollMetrics`（`:4899-4917`）：对带 `part` 且 `getComputedStyle` 显式给出更小 px `height` 的元素保留 `max_h` 并收窄 `eff_pad_h`，**`shadow-dom/scroll-restore-shadow.html` `0/1 → 1/1 PASS`（`615ms`）**，**`/shadow-dom/` 跃升至 `96 / 100`（仅剩 4 项满贯！）**。
 - 回归验证：`fire-selectionchange...` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,209 / 11,801` (`94.98%`, `FAIL = 588`)**！
+
+## Phase 2032 (2026-12-20)
+- **Batch 2032 合批 2 点**（2 文件全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 34s）：
+  - `src/js/impl/window_tail_globals_impl.cp`（`:10258-10268`, `:10296-10366`, `:10415-10417`）：`wtgTdHasShadowRoot` 补 `_shadowRoot` 检查让 closed shadow host 进入原生 DnD 状态机；新增 `wtgTdRetargetRelatedTarget` 在 `wtgTdDispatchDragEvent` 正确 retarget `relatedTarget`。**`shadow-dom/dragenter-related-target.html` `0/1 → 1/1 PASS`（`1300ms`）**，**`/shadow-dom/` 跃升至 `97 / 100`（仅剩 3 项！）**！
+  - `src/js/impl/window_css_gcs_impl.cp`（`:1847-1856`）：将 `maybe_math_disp` 判定提前到 `namespaceURI` 之前，彻底消除 `gcsTryNativeComputedProp -> namespaceURI` 热点。
+- 回归验证：`scroll-restore-shadow.html` (`1/1`)、`fire-selectionchange...` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,211 / 11,801` (`94.99%`, `FAIL = 585`, `UPSTREAM_BUG = 5`)**（**距 `95.0%` 仅差 1 条！**）

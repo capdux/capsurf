@@ -10257,7 +10257,11 @@ fn wtgTdHitTestDeep(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSValue, x: 
 
 fn wtgTdHasShadowRoot(ctx: *JSContext, el: JSValue): bool {
     if (!wtgIsObj(el)) return false;
-    const sr = unsafe { JS_GetPropertyStr(ctx, el, "shadowRoot") };
+    let sr = unsafe { JS_GetPropertyStr(ctx, el, "shadowRoot") };
+    if (!wtgIsObj(sr)) {
+        JS_FreeValue(ctx, sr);
+        sr = unsafe { JS_GetPropertyStr(ctx, el, "_shadowRoot") };
+    }
     const ok = wtgIsObj(sr);
     JS_FreeValue(ctx, sr);
     return ok;
@@ -10307,6 +10311,69 @@ fn wtgTdCreateDataTransfer(ctx: *JSContext, win: JSValue): JSValue {
     return dt;
 }
 
+fn wtgTdGetRootNode(ctx: *JSContext, node: JSValue): JSValue {
+    if (!wtgIsObj(node)) return jsNull();
+    const grn = unsafe { JS_GetPropertyStr(ctx, node, "getRootNode") };
+    defer JS_FreeValue(ctx, grn);
+    if (!JS_IsFunction(ctx, grn)) return jsNull();
+    let empty: [0]JSValue = [];
+    const r = unsafe { JS_Call(ctx, grn, node, 0, &empty) };
+    if (jsIsException(r)) {
+        wtgClearExc(ctx);
+        return jsNull();
+    }
+    return r;
+}
+
+fn wtgTdIsShadowIncludingInclusiveAncestor(ctx: *JSContext, anc: JSValue, node: JSValue): bool {
+    if (!wtgIsObj(anc) || !wtgIsObj(node)) return false;
+    let cur = JS_DupValue(ctx, node);
+    let depth: usize = 0;
+    while (wtgIsObj(cur) && depth < 128) : (depth += 1) {
+        if (wtgSameObj(cur, anc)) {
+            JS_FreeValue(ctx, cur);
+            return true;
+        }
+        let next = unsafe { JS_GetPropertyStr(ctx, cur, "parentNode") };
+        if (!wtgIsObj(next)) {
+            JS_FreeValue(ctx, next);
+            next = unsafe { JS_GetPropertyStr(ctx, cur, "host") };
+        }
+        JS_FreeValue(ctx, cur);
+        cur = next;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn wtgTdRetargetRelatedTarget(ctx: *JSContext, related: JSValue, target: JSValue): JSValue {
+    if (!wtgIsObj(related)) return jsNull();
+    let cur = JS_DupValue(ctx, related);
+    let depth: usize = 0;
+    while (wtgIsObj(cur) && depth < 64) : (depth += 1) {
+        const root = wtgTdGetRootNode(ctx, cur);
+        if (!wtgIsObj(root)) {
+            JS_FreeValue(ctx, root);
+            return cur;
+        }
+        const host = unsafe { JS_GetPropertyStr(ctx, root, "host") };
+        if (!wtgIsObj(host)) {
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, root);
+            return cur;
+        }
+        if (wtgTdIsShadowIncludingInclusiveAncestor(ctx, root, target)) {
+            JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, root);
+            return cur;
+        }
+        JS_FreeValue(ctx, root);
+        JS_FreeValue(ctx, cur);
+        cur = host;
+    }
+    return cur;
+}
+
 fn wtgTdDispatchDragEvent(
     ctx: *JSContext,
     win: JSValue,
@@ -10353,7 +10420,8 @@ fn wtgTdDispatchDragEvent(
         * = JS_SetPropertyStr(ctx, init_obj, "shiftKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "shiftKey")));
         * = JS_SetPropertyStr(ctx, init_obj, "altKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "altKey")));
         * = JS_SetPropertyStr(ctx, init_obj, "metaKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "metaKey")));
-        * = JS_SetPropertyStr(ctx, init_obj, "relatedTarget", if (wtgIsObj(related)) JS_DupValue(ctx, related) else jsNull());
+        const retargeted_related = if (wtgIsObj(related)) wtgTdRetargetRelatedTarget(ctx, related, target) else jsNull();
+        * = JS_SetPropertyStr(ctx, init_obj, "relatedTarget", retargeted_related);
         if (wtgIsObj(data_transfer)) {
             * = JS_SetPropertyStr(ctx, init_obj, "dataTransfer", JS_DupValue(ctx, data_transfer));
         }
