@@ -1409,3 +1409,9 @@
 - `src/js/impl/window_css_used_geom_impl.cp` + `window_css_used_p2_impl.cp`：`p2MapFontIsAhem` 剥离 `font` 缩写前缀并放行伪元素 `font-size: Nch`，拿下 **`css/css-values/ch-pseudo-recalc-on-font-load.html`（`5 / 5` PASS，287ms！）**（`ch-empty-pseudo` `3/3` 零回退）。
 - `src/js/impl/window_css_rawmap_impl.cp`：新增 `rwEvalMediaRangeLeaf`/`rwEvalMediaConditionForEl` 支持嵌套 `or`/`and`/`not` 与范围比较，`rwGetIframeDimFromEl` 回退计算样式，拿下 **`css/css-values/if-media-invalidation.html`（`1 / 1` PASS，5.1s！）**。
 - 基线升至 **`11,183 / 11,801 = 94.8%`（`FAIL = 615`，`UPSTREAM_BUG = 3`，净增 `+82 PASS`！）**。
+
+## Phase 2002 (2026-12-20)
+- `src/js/impl/cssom_shorthand_tok_impl.cp` + `css_style_decl_impl.cp` + `cssom_style_decl_impl.cp`：丢弃未知 `<url-modifier>` 并解包外层多余引号，拿下 **`css/css-values/urls/url-request-modifiers-serialize.sub.html`（`33 / 33` PASS，261ms！）**。
+- `src/css/cascade.cp` + `src/render/painter.cp` + `src/js/impl/fonts_impl.cp`：完整实现背景图与 `@font-face` 真实 **SHA-256/384/512 SRI 校验**（修复 Zig 0.17 `u11` 与 `stdio` 读取），双杀 **`url-image-integrity-negative.sub.html`（`10,000px → 0px` PASS！）** 与 **`url-font-integrity-negative.sub.html`（`1 / 1` PASS，正向 `url-font-integrity.sub.html` `1/1` 零回退！）**。
+- `src/js/impl/cssom_rules_impl.cp`：`@page`/`@font-face`/`@font-palette-values`/`@counter-style` 过滤 `sibling-index()`/`sibling-count()`，**`sibling-function-descriptors.tentative.html`** 推进至 **`8 / 10`（`+6`）**。
+- 基线升至 **`11,186 / 11,801 = 94.8%`（`FAIL = 612`，`UPSTREAM_BUG = 3`，净增 `+85 PASS`！）**。

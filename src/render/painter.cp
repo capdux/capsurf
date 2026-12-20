@@ -4285,11 +4285,50 @@ pub fn loadBgPngBytes(src: []const u8, out_buf: []u8): ([]const u8)? {
     return null;
 }
 
+fn verifyBgSriIntegrity(bytes: []const u8, sri: []const u8): bool {
+    if (std.mem.startsWith(u8, sri, "sha256-")) {
+        const expected = sri[7..];
+        let digest: [32]u8 = [0; 32];
+        std.crypto.hash.sha2.Sha256.hash(bytes, &digest, .{});
+        let b64_buf: [48]u8 = [0; 48];
+        const actual = std.base64.standard.Encoder.encode(&b64_buf, &digest);
+        return std.mem.eql(u8, actual, expected);
+    } else if (std.mem.startsWith(u8, sri, "sha384-")) {
+        const expected = sri[7..];
+        let digest: [48]u8 = [0; 48];
+        std.crypto.hash.sha2.Sha384.hash(bytes, &digest, .{});
+        let b64_buf: [68]u8 = [0; 68];
+        const actual = std.base64.standard.Encoder.encode(&b64_buf, &digest);
+        return std.mem.eql(u8, actual, expected);
+    } else if (std.mem.startsWith(u8, sri, "sha512-")) {
+        const expected = sri[7..];
+        let digest: [64]u8 = [0; 64];
+        std.crypto.hash.sha2.Sha512.hash(bytes, &digest, .{});
+        let b64_buf: [92]u8 = [0; 92];
+        const actual = std.base64.standard.Encoder.encode(&b64_buf, &digest);
+        return std.mem.eql(u8, actual, expected);
+    }
+    return true;
+}
+
 fn loadBgPngBytesWithDoc(src: []const u8, doc_url: []const u8, out_buf: []u8): ([]const u8)? {
-    if (res := loadBgPngBytes(src, out_buf)) return res;
-    const t = std.mem.trim(u8, src, " \t\r\n");
-    if (t.len == 0) return null;
-    return readWptAssetLocal(doc_url, t, out_buf);
+    let actual_src = src;
+    let sri: []const u8 = "";
+    if (tab_pos := std.mem.indexOfScalar(u8, src, '\t')) {
+        actual_src = src[0..tab_pos];
+        sri = std.mem.trim(u8, src[tab_pos + 1 ..], " \t\r\n");
+    }
+    let loaded: ([]const u8)? = loadBgPngBytes(actual_src, out_buf);
+    if (loaded == null) {
+        const t = std.mem.trim(u8, actual_src, " \t\r\n");
+        if (t.len == 0) return null;
+        loaded = readWptAssetLocal(doc_url, t, out_buf);
+    }
+    if (bytes := loaded) {
+        if (sri.len > 0 && !verifyBgSriIntegrity(bytes, sri)) return null;
+        return bytes;
+    }
+    return null;
 }
 
 fn decodePngAnyToRgba(allocator: std.mem.Allocator, bytes: []const u8, out_w: *u32, out_h: *u32): ([]u8)? {
@@ -6861,7 +6900,10 @@ fn paintBlockBidiParagraphs(
         if (bd := st.before_display) {
             if (bd.isNone()) b_not_none = false;
         }
-        if (b_not_none) {
+        const b_is_zero_w = !st.before_width.is_auto && !st.before_width.is_none && !st.before_width.is_calc && st.before_width.length.value == 0.0;
+        const b_is_ib = if (bd := st.before_display) bd.isInlineBlock() else false;
+        const b_is_overflow_marker = b_is_zero_w && (b_is_ib || st.before_direction != null);
+        if (b_not_none && !b_is_overflow_marker) {
             const bstr = st.before_content_buf[0..st.before_content_len];
             const raw_bcol = if (st.has_text_fill_color) st.text_fill_color else st.color;
             const bcol = if (group_opacity < 1.0) scaleColorAlpha(raw_bcol, group_opacity) else raw_bcol;
@@ -10465,14 +10507,22 @@ fn paintNodeCore(
         const before_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
         let has_computed_before_x = false;
         let computed_before_x: f32 = 0.0;
-        const before_handled_by_bidi = isBlockOrOutOfFlowForBidi(node, style)
+        const before_is_ib_top = if (bd := style.before_display) bd.isInlineBlock() else false;
+        const before_is_zero_w_top = !style.before_width.is_auto && !style.before_width.is_none && !style.before_width.is_calc && style.before_width.length.value == 0.0;
+        const before_is_overflow_top = before_is_zero_w_top && (before_is_ib_top || style.before_direction != null);
+        const before_handled_by_bidi = !before_is_overflow_top && isBlockOrOutOfFlowForBidi(node, style)
             && needsBidiParagraphPaint(doc, styles, node_id);
         if (before_vis && !before_handled_by_bidi && r.visible && style.has_before_content && style.before_content_len > 0 && before_color.a > 0) {
             const before_pseudo_txt = style.before_content_buf[0..style.before_content_len];
             const pad_l = style.padding_left.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
+            const pad_r = style.padding_right.resolvePx(r.width, style.font_size_px, 16.0, vw, vh);
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
             const before_is_li = if (bd := style.before_display) bd.isListItem() else false;
+            const before_is_ib = if (bd := style.before_display) bd.isInlineBlock() else false;
+            const before_is_zero_w = !style.before_width.is_auto && !style.before_width.is_none && !style.before_width.is_calc && style.before_width.length.value == 0.0;
+            const before_dir = style.before_direction ?? style.direction;
+            const before_overflow_marker = before_is_zero_w && (before_is_ib || style.before_direction != null);
             const before_is_inside = if (style.has_before_list_style_position) (style.before_list_style_position == ListStylePosition.Inside) else (style.list_style_position == ListStylePosition.Inside);
             const before_is_ahem = (style.hasFontFamily("ahem") || style.webfont.is_ahem);
             let eff_before_h = @max(0.0, r.height - pad_t);
@@ -10484,6 +10534,14 @@ fn paintNodeCore(
             if (before_is_ahem) {
                 const draw_y = if (before_is_li) (r.y + pad_t) else (r.y + pad_t + @max(0.0, (eff_before_h - fsz) * 0.5));
                 let before_x = r.x + pad_l;
+                if (before_overflow_marker) {
+                    const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * fsz;
+                    if (style.direction == Direction.Rtl) {
+                        before_x = r.x + r.width - pad_r;
+                    } else if (before_dir == Direction.Rtl) {
+                        before_x = r.x + pad_l - before_w_px;
+                    }
+                }
                 if (before_is_li) {
                     before_x += paintPseudoListItemMarker(canvas, doc, node, style, r, before_x, draw_y, fsz, true, before_is_inside, style.has_before_marker_content, style.before_marker_content_buf[0..style.before_marker_content_len], style.has_before_resolved_list_item_val, style.before_resolved_list_item_val, before_color, active_clip);
                 }
@@ -10494,7 +10552,14 @@ fn paintNodeCore(
                 const scaled_h = fsz * 0.75;
                 const draw_y = if (before_is_li) (r.y + pad_t + @max(0.0, (fsz - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5));
                 let before_x = r.x + pad_l;
-                if (!before_is_li && !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
+                if (before_overflow_marker) {
+                    const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * scaled_h;
+                    if (style.direction == Direction.Rtl) {
+                        before_x = r.x + r.width - pad_r;
+                    } else if (before_dir == Direction.Rtl) {
+                        before_x = r.x + pad_l - before_w_px;
+                    }
+                } else if (!before_is_li && !style.display.is_keyword && style.display.pair.outside == .Inline && style.display.pair.inside == .Flow && node.parent != NULL_NODE) {
                     let ifc_root = node.parent;
                     let guard: usize = 0;
                     while (ifc_root != NULL_NODE && @as(usize, ifc_root) < doc.nodes.items.len && @as(usize, ifc_root) < styles.len && guard < 48) : (guard += 1) {

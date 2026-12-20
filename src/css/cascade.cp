@@ -5615,6 +5615,7 @@ pub struct ComputedStyle {
     has_before_content: bool = false,
     before_visibility: Visibility? = null,
     before_display: Display? = null,
+    before_direction: Direction? = null,
     before_font_size_px: f32? = null,
     before_line_height_px: f32? = null,
     before_line_height_is_normal: bool = false,
@@ -6552,6 +6553,15 @@ pub struct ComputedStyle {
             } else if (lpa := LengthPercentageOrAuto.parse(val)) {
                 if (is_before) _.before_width = lpa;
                 if (is_after) _.after_width = lpa;
+            }
+            return;
+        }
+        if (std.ascii.eqlIgnoreCase(name, "direction")) {
+            const tv = std.mem.trim(u8, val, " \t\r\n");
+            if (std.ascii.eqlIgnoreCase(tv, "initial") || std.ascii.eqlIgnoreCase(tv, "unset")) {
+                if (is_before) _.before_direction = null;
+            } else if (dir_v := Direction.parse(tv)) {
+                if (is_before) _.before_direction = dir_v;
             }
             return;
         }
@@ -12380,6 +12390,7 @@ pub struct ComputedStyle {
                 let parsed_bg_layer: usize = 0;
                 let parsed_cg = ConicGradient{};
                 let parsed_url: []const u8 = "";
+                let parsed_sri: []const u8 = "";
                 let parsed_bg_filter = FilterChain{};
 
                 while (idx <= trimmed_bg.len) : (idx += 1) {
@@ -12423,15 +12434,49 @@ pub struct ComputedStyle {
                             }
                             if (!found_url) {
                                 if (u_pos := std.mem.indexOf(u8, img_src, "url(")) {
-                                    if (end_p := std.mem.indexOfScalarPos(u8, img_src, u_pos + 4, ')')) {
-                                        const raw_u = std.mem.trim(u8, img_src[u_pos + 4 .. end_p], " \t\r\n\"'");
-                                        if (raw_u.len > 0) {
-                                            parsed_url = raw_u;
-                                            found_url = true;
-                                            if (has_layer_filter && !found_bg_filter) {
-                                                parsed_bg_filter = layer_filter;
-                                                found_bg_filter = true;
+                                    let up = u_pos + 4;
+                                    while (up < img_src.len && (img_src[up] == ' ' || img_src[up] == '\t' || img_src[up] == '\r' || img_src[up] == '\n')) : (up += 1) {}
+                                    let raw_u: []const u8 = "";
+                                    let after_u = up;
+                                    if (up < img_src.len && (img_src[up] == '"' || img_src[up] == '\'')) {
+                                        const uq = img_src[up];
+                                        up += 1;
+                                        const us = up;
+                                        while (up < img_src.len) : (up += 1) {
+                                            if (img_src[up] == '\\' && up + 1 < img_src.len) {
+                                                up += 1;
+                                                continue;
                                             }
+                                            if (img_src[up] == uq) break;
+                                        }
+                                        raw_u = std.mem.trim(u8, img_src[us..up], " \t\r\n");
+                                        if (up < img_src.len && img_src[up] == uq) up += 1;
+                                        after_u = up;
+                                    } else if (end_p := std.mem.indexOfScalarPos(u8, img_src, up, ')')) {
+                                        raw_u = std.mem.trim(u8, img_src[up..end_p], " \t\r\n\"'");
+                                        after_u = end_p;
+                                    }
+                                    if (raw_u.len > 0) {
+                                        parsed_url = raw_u;
+                                        // Check for integrity("...") modifier inside url(...)
+                                        const mod_tail = img_src[after_u..];
+                                        if (ip_opt := std.mem.indexOf(u8, mod_tail, "integrity(")) {
+                                            let ip = ip_opt + 10;
+                                            while (ip < mod_tail.len && (mod_tail[ip] == ' ' || mod_tail[ip] == '\t' || mod_tail[ip] == '\r' || mod_tail[ip] == '\n')) : (ip += 1) {}
+                                            if (ip < mod_tail.len && (mod_tail[ip] == '"' || mod_tail[ip] == '\'')) {
+                                                const iq = mod_tail[ip];
+                                                ip += 1;
+                                                const hs = ip;
+                                                while (ip < mod_tail.len && mod_tail[ip] != iq) : (ip += 1) {}
+                                                if (ip < mod_tail.len) {
+                                                    parsed_sri = std.mem.trim(u8, mod_tail[hs..ip], " \t\r\n");
+                                                }
+                                            }
+                                        }
+                                        found_url = true;
+                                        if (has_layer_filter && !found_bg_filter) {
+                                            parsed_bg_filter = layer_filter;
+                                            found_bg_filter = true;
                                         }
                                     }
                                 }
@@ -12459,8 +12504,14 @@ pub struct ComputedStyle {
                             _.conic_gradient = ConicGradient{};
                             _.bg_image_url_len = 0;
                         } else if (found_url) {
-                            const clen = @min(parsed_url.len, _.bg_image_url_buf.len);
+                            let clen = @min(parsed_url.len, _.bg_image_url_buf.len);
                             @memcpy(_.bg_image_url_buf[0..clen], parsed_url[0..clen]);
+                            if (parsed_sri.len > 0 && clen + 1 + parsed_sri.len <= _.bg_image_url_buf.len) {
+                                _.bg_image_url_buf[clen] = '\t';
+                                clen += 1;
+                                @memcpy(_.bg_image_url_buf[clen .. clen + parsed_sri.len], parsed_sri);
+                                clen += @as(@TypeOf(clen), @intCast(parsed_sri.len));
+                            }
                             _.bg_image_url_len = clen;
                             _.conic_gradient = ConicGradient{};
                             _.bg_gradient = BgGradient{};

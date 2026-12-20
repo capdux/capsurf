@@ -297,6 +297,17 @@ fn callGlobalBool2(ctx: *JSContext, global_obj: JSValue, fn_name: [*:0]const u8,
     return jsToBool(ctx, res);
 }
 
+fn callGlobalStr1(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, fn_name: [*:0]const u8, a0: []const u8): ([]const u8)? {
+    const f = JS_GetPropertyStr(ctx, global_obj, fn_name);
+    defer JS_FreeValue(ctx, f);
+    if (!JS_IsFunction(ctx, f)) return null;
+    let args: [1]JSValue = [jsNewString(ctx, a0)];
+    defer JS_FreeValue(ctx, args[0]);
+    const res = JS_Call(ctx, f, global_obj, 1, &args);
+    defer JS_FreeValue(ctx, res);
+    return jsValToAllocStr(ctx, alloc, res);
+}
+
 fn callGlobalStr2(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, fn_name: [*:0]const u8, a0: []const u8, a1: []const u8): ([]const u8)? {
     const f = JS_GetPropertyStr(ctx, global_obj, fn_name);
     defer JS_FreeValue(ctx, f);
@@ -618,6 +629,12 @@ fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValu
     }
     const pre = if (containsIgnoreCase(v, "calc-mix(")) cmSimplifyAll(alloc, v) else v;
     if (res := callGlobalStr2(ctx, alloc, global_obj, "__capsurf_normalizeCssValue", key, pre)) {
+        if (containsIgnoreCase(res, "url(\"\"") || containsIgnoreCase(res, "url(\"'")) {
+            if (unwrapped := callGlobalStr1(ctx, alloc, global_obj, "__capsurf_normalizeCssUrlCalls", res)) {
+                out.* = unwrapped;
+                return;
+            }
+        }
         out.* = res;
         return;
     }

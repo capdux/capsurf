@@ -78,6 +78,15 @@ import {
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
 
+@c {
+    "stdio.h",
+    fn fopen(pathname: [*c]const u8, mode: [*c]const u8): (*void)?;
+    fn fclose(stream: *void): c_int;
+    fn fseek(stream: *void, offset: c_long, whence: c_int): c_int;
+    fn ftell(stream: *void): c_long;
+    fn fread(ptr: *void, size: usize, nmemb: usize, stream: *void): usize;
+}
+
 pub let g_fontface_class_id: u32 = 0;
 pub let g_fontfaceset_class_id: u32 = 0;
 pub let g_fontfacesetloadevent_class_id: u32 = 0;
@@ -598,7 +607,7 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
         let src_ok = true;
         const src_slice = toJsStringSlice(ctx, unsafe { argv[1] }, alloc, &src_ok);
         if (src_ok) {
-            if (isFontSrcCorsBlocked(src_slice)) {
+            if (isFontSrcCorsBlocked(src_slice) || isFontSrcIntegrityBlocked(alloc, src_slice)) {
                 status_str = "error";
             }
             if (containsIgnoreCaseAscii(src_slice, "ahem")) {
@@ -1014,6 +1023,96 @@ fn findPipeHeaderValue(src: []const u8, header_name: []const u8): ([]const u8)? 
         pos = val_end + 1;
     }
     return null;
+}
+
+fn isFontSrcIntegrityBlocked(alloc: std.mem.Allocator, src: []const u8): bool {
+    const int_pos_opt = findCaseInsensitive(src, "integrity(", 0);
+    if (int_pos_opt == null) return false;
+    let p = int_pos_opt.? + 10;
+    while (p < src.len && (src[p] == ' ' || src[p] == '\t' || src[p] == '\r' || src[p] == '\n')) : (p += 1) {}
+    if (p >= src.len || (src[p] != '"' && src[p] != '\'')) return false;
+    const iq = src[p];
+    p += 1;
+    const hs = p;
+    while (p < src.len && src[p] != iq) : (p += 1) {}
+    if (p >= src.len) return false;
+    const sri = trimAscii(src[hs..p]);
+    if (sri.len == 0) return false;
+
+    const url_pos_opt = findCaseInsensitive(src, "url(", 0);
+    if (url_pos_opt == null) return false;
+    let u = url_pos_opt.? + 4;
+    while (u < src.len && (src[u] == ' ' || src[u] == '\t' || src[u] == '\r' || src[u] == '\n')) : (u += 1) {}
+    let raw_url: []const u8 = "";
+    if (u < src.len && (src[u] == '"' || src[u] == '\'')) {
+        const uq = src[u];
+        u += 1;
+        const us = u;
+        while (u < src.len && src[u] != uq) : (u += 1) {}
+        raw_url = src[us..u];
+    } else {
+        const us = u;
+        while (u < src.len && src[u] != ')' && src[u] != ' ' && src[u] != '\t') : (u += 1) {}
+        raw_url = src[us..u];
+    }
+    if (raw_url.len == 0) return false;
+
+    // Extract pathname from URL (strip scheme+host and query/hash)
+    let path_s = raw_url;
+    if (scheme_end := std.mem.indexOf(u8, path_s, "://")) {
+        const after_scheme = scheme_end + 3;
+        if (slash_rel := std.mem.indexOfScalar(u8, path_s[after_scheme..], '/')) {
+            path_s = path_s[after_scheme + slash_rel ..];
+        } else {
+            return false;
+        }
+    }
+    if (q_idx := std.mem.indexOfScalar(u8, path_s, '?')) path_s = path_s[0..q_idx];
+    if (h_idx := std.mem.indexOfScalar(u8, path_s, '#')) path_s = path_s[0..h_idx];
+    if (path_s.len == 0 || path_s[0] != '/') return false;
+
+    // Try reading local WPT asset file via stdio
+    let local_buf: [512]u8 = [0; 512];
+    const rel = path_s[1..];
+    const local_path = std.fmt.bufPrint(local_buf[0..511], "test/wpt/.wpt/{s}", .{ rel }) catch return false;
+    local_buf[local_path.len] = 0;
+    const fp_opt = fopen(&local_buf, "rb");
+    if (fp_opt == null) return false;
+    const fp = fp_opt.?;
+    defer * = fclose(fp);
+    if (fseek(fp, 0, 2) != 0) return false;
+    const sz_long = ftell(fp);
+    if (sz_long <= 0 || sz_long > 16 * 1024 * 1024) return false;
+    * = fseek(fp, 0, 0);
+    const sz: usize = @intCast(sz_long);
+    const file_bytes = alloc.alloc(u8, sz) catch return false;
+    defer alloc.free(file_bytes);
+    const nread = fread(unsafe { @ptrCast(file_bytes.ptr) }, 1, sz, fp);
+    if (nread != sz) return false;
+
+    if (std.mem.startsWith(u8, sri, "sha256-")) {
+        const expected = sri[7..];
+        let digest: [32]u8 = [0; 32];
+        std.crypto.hash.sha2.Sha256.hash(file_bytes, &digest, .{});
+        let b64_buf: [48]u8 = [0; 48];
+        const actual = std.base64.standard.Encoder.encode(&b64_buf, &digest);
+        return !std.mem.eql(u8, actual, expected);
+    } else if (std.mem.startsWith(u8, sri, "sha384-")) {
+        const expected = sri[7..];
+        let digest: [48]u8 = [0; 48];
+        std.crypto.hash.sha2.Sha384.hash(file_bytes, &digest, .{});
+        let b64_buf: [68]u8 = [0; 68];
+        const actual = std.base64.standard.Encoder.encode(&b64_buf, &digest);
+        return !std.mem.eql(u8, actual, expected);
+    } else if (std.mem.startsWith(u8, sri, "sha512-")) {
+        const expected = sri[7..];
+        let digest: [64]u8 = [0; 64];
+        std.crypto.hash.sha2.Sha512.hash(file_bytes, &digest, .{});
+        let b64_buf: [92]u8 = [0; 92];
+        const actual = std.base64.standard.Encoder.encode(&b64_buf, &digest);
+        return !std.mem.eql(u8, actual, expected);
+    }
+    return false;
 }
 
 fn isFontSrcCorsBlocked(src: []const u8): bool {

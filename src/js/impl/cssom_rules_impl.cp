@@ -2456,6 +2456,63 @@ fn crFindUnescapedOpenBrace(s: []const u8): (usize)? {
     return null;
 }
 
+fn crHasTreeCountingFunc(s: []const u8): bool {
+    if (s.len < 14) return false;
+    let i: usize = 0;
+    let quote: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (quote != 0) {
+            if (ch == '\\' && i + 1 < s.len) { i += 1; continue; }
+            if (ch == quote) quote = 0;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') { quote = ch; continue; }
+        if (ch == '\\' && i + 1 < s.len) { i += 1; continue; }
+        if (i + 14 <= s.len) {
+            const is_boundary = (i == 0) || !(std.ascii.isAlphanumeric(s[i - 1]) || s[i - 1] == '-' || s[i - 1] == '_');
+            if (is_boundary &&
+                (std.ascii.eqlIgnoreCase(s[i..(i + 14)], "sibling-index(") ||
+                 std.ascii.eqlIgnoreCase(s[i..(i + 14)], "sibling-count("))) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn crStripTreeCountingDeclsAlloc(alloc: std.mem.Allocator, body: []const u8): []u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let pos: usize = 0;
+    let start: usize = 0;
+    let paren_depth: i32 = 0;
+    let quote: u8 = 0;
+    while (pos <= body.len) : (pos += 1) {
+        const at_end = (pos == body.len);
+        if (!at_end && quote != 0) {
+            if (body[pos] == '\\' && pos + 1 < body.len) { pos += 1; continue; }
+            if (body[pos] == quote) quote = 0;
+            continue;
+        }
+        if (!at_end && body[pos] == '\\' && pos + 1 < body.len) { pos += 1; continue; }
+        if (!at_end && (body[pos] == '"' || body[pos] == '\'')) { quote = body[pos]; continue; }
+        if (!at_end && body[pos] == '(') { paren_depth += 1; continue; }
+        if (!at_end && body[pos] == ')') { if (paren_depth > 0) paren_depth -= 1; continue; }
+        if (at_end || (body[pos] == ';' && paren_depth == 0)) {
+            const seg = trimAscii(body[start..pos]);
+            start = pos + 1;
+            if (seg.len == 0 || crHasTreeCountingFunc(seg)) continue;
+            out.appendSlice(alloc, seg) catch {};
+            out.appendSlice(alloc, "; ") catch {};
+        }
+    }
+    let empty_u8: [0]u8 = [];
+    const res = out.toOwnedSlice(alloc) catch {
+        return alloc.dupe(u8, body) catch empty_u8[0..0];
+    };
+    return res;
+}
+
 fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_sheet: JSValue, parent_rule: JSValue, on_mutate: JSValue): JSValue {
     const alloc = std.heap.c_allocator;
     const open_brace = crFindUnescapedOpenBrace(trimmed) orelse {
@@ -2508,7 +2565,7 @@ fn crParseFontPaletteValuesRule(ctx: *JSContext, trimmed: []const u8, parent_she
                 const colon = std.mem.indexOfScalar(u8, decl, ':') orelse continue;
                 const dname = trimAscii(decl[0..colon]);
                 const dval = trimAscii(decl[(colon + 1)..]);
-                if (dval.len == 0) continue;
+                if (dval.len == 0 || crHasTreeCountingFunc(dval)) continue;
                 if (std.ascii.eqlIgnoreCase(dname, "font-family")) {
                     if (ff := crFpvParseFontFamilyAlloc(alloc, dval)) {
                         defer alloc.free(ff);
@@ -2796,7 +2853,15 @@ fn parseAndConstructRule(ctx: *JSContext, rule_text: JSValue, parent_sheet: JSVa
         const close_brace = crFindMatchingBrace(trimmed, open_brace) orelse {
             return webidlThrowDOMException(ctx, "Invalid @font-face rule.", "SyntaxError");
         };
-        const decl_text = trimAscii(trimmed[(open_brace + 1)..close_brace]);
+        const decl_text_raw = trimAscii(trimmed[(open_brace + 1)..close_brace]);
+        let decl_text_buf: ([]u8)? = null;
+        if (crHasTreeCountingFunc(decl_text_raw)) {
+            decl_text_buf = crStripTreeCountingDeclsAlloc(std.heap.c_allocator, decl_text_raw);
+        }
+        defer {
+            if (dtb := decl_text_buf) std.heap.c_allocator.free(dtb);
+        }
+        const decl_text: []const u8 = decl_text_buf ?? decl_text_raw;
         const rule = createCSSRuleInstance(ctx, g_css_font_face_rule_class_id, CSS_FONT_FACE_RULE);
         if (jsIsException(rule)) return rule;
         if (p := JS_GetOpaque(rule, g_css_font_face_rule_class_id)) {
@@ -4395,7 +4460,7 @@ fn crParsePageRule(
                 if (paren_depth > 0) paren_depth -= 1;
             } else if (ch == ';' && paren_depth == 0) {
                 const seg = trimAscii(body[stmt_start..pos]);
-                if (seg.len > 0 && seg[0] != '@') {
+                if (seg.len > 0 && seg[0] != '@' && !crHasTreeCountingFunc(seg)) {
                     decl_buf.appendSlice(alloc, seg) catch {};
                     decl_buf.appendSlice(alloc, "; ") catch {};
                 }
@@ -4416,7 +4481,7 @@ fn crParsePageRule(
             }
         }
         const tail = trimAscii(body[stmt_start..]);
-        if (tail.len > 0 && tail[0] != '@') {
+        if (tail.len > 0 && tail[0] != '@' && !crHasTreeCountingFunc(tail)) {
             decl_buf.appendSlice(alloc, tail) catch {};
         }
 
@@ -4614,6 +4679,7 @@ fn crCanonicalizeAdditiveSymbolsAlloc(alloc: std.mem.Allocator, raw: []const u8)
 fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: []const u8, is_setter: bool) {
     const alloc = std.heap.c_allocator;
     const t = trimAscii(val_raw);
+    if (crHasTreeCountingFunc(t)) return;
     if (std.mem.eql(u8, key_lower, "system")) {
         const new_fam = crCounterSystemFamily(t);
         if (new_fam == 0) return;
@@ -4636,6 +4702,9 @@ fn crApplyCounterDescriptor(data: *CSSRuleData, key_lower: []const u8, val_raw: 
         let toks = crSplitTopWhitespaceTokensAlloc(alloc, t);
         defer toks.deinit(alloc);
         if (toks.items.len < 1 || toks.items.len > 2) return;
+        for (tok of toks.items) {
+            if (std.mem.indexOfScalar(u8, tok, '(') != null) return;
+        }
         setOptSlice(&data.cs_negative, t);
     } else if (std.mem.eql(u8, key_lower, "prefix")) {
         if (canon := crCanonicalizeCounterSymbolSingleAlloc(alloc, t)) {

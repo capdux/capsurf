@@ -2084,6 +2084,11 @@ fn ruleParseInitial(ctx: *JSContext, global_obj: JSValue, data: *RuleStyleDeclDa
             v6 = pre_v5;
             let norm_out: []const u8 = pre_v5;
             if (callGlobalStr2Out(ctx, alloc, global_obj, "__capsurf_normalizeCssValue", key, pre_v5, &norm_out)) {
+                if (containsCallIgnoreCase(norm_out, "url(\"\"") || containsCallIgnoreCase(norm_out, "url(\"'")) {
+                    if (unwrapped := callGlobalStr1(ctx, alloc, global_obj, "__capsurf_normalizeCssUrlCalls", norm_out)) {
+                        norm_out = unwrapped;
+                    }
+                }
                 v6 = norm_out;
             }
         }
@@ -2351,6 +2356,11 @@ fn ruleSetPropertyInternal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj
             v = pre_v0;
             let norm_out: []const u8 = pre_v0;
             if (callGlobalStr2Out(ctx, alloc, global_obj, "__capsurf_normalizeCssValue", key, pre_v0, &norm_out)) {
+                if (containsCallIgnoreCase(norm_out, "url(\"\"") || containsCallIgnoreCase(norm_out, "url(\"'")) {
+                    if (unwrapped := callGlobalStr1(ctx, alloc, global_obj, "__capsurf_normalizeCssUrlCalls", norm_out)) {
+                        norm_out = unwrapped;
+                    }
+                }
                 v = norm_out;
             }
         }

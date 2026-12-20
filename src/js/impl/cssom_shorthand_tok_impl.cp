@@ -735,6 +735,9 @@ fn normalizeUrlModifiersStrCp(alloc: std.mem.Allocator, restRaw: []const u8): []
         } else if (startsWithIgnoreCase(norm_tok, "referrer-policy(")) {
             order = 2;
             final_tok = toLowerAlloc(alloc, norm_tok);
+        } else {
+            // Unknown <url-modifier>s are silently ignored and dropped from serialization.
+            continue;
         }
         mods.append(alloc, UrlMod{ order: order, idx: mods.items.len, tok: final_tok }) catch {};
     }
@@ -800,55 +803,135 @@ fn normalizeCssUrlCallsCp(
             if (valid_prev) {
                 let j = i + 4;
                 while (j < n && isCssWs(str[j])) : (j += 1) {}
+                // Unwrap outer quote wrapper emitted by cssom_norm for url("..." modifiers...):
+                // e.g. url(""http://..." cross-origin(anonymous)")
+                let inner_slice: []const u8 = "";
+                let using_unwrapped = false;
+                let outer_end = j;
+                if (j + 2 < n && str[j] == '"' && (str[j + 1] == '"' || str[j + 1] == '\'') && str[j + 2] != ')' && !isCssWs(str[j + 2])) {
+                    const iq = str[j + 1];
+                    let k = j + 2;
+                    let iq_closed = false;
+                    while (k < n) {
+                        if (str[k] == '\\' && k + 1 < n) {
+                            k += 2;
+                            continue;
+                        }
+                        if (str[k] == iq) {
+                            iq_closed = true;
+                            k += 1;
+                            break;
+                        }
+                        k += 1;
+                    }
+                    if (iq_closed) {
+                        let depth_u: usize = 1;
+                        let rq_u: u8 = 0;
+                        while (k < n && depth_u > 0) {
+                            const rc = str[k];
+                            if (rq_u != 0) {
+                                if (rc == '\\' && k + 1 < n) {
+                                    k += 2;
+                                    continue;
+                                }
+                                if (rc == rq_u) rq_u = 0;
+                                k += 1;
+                                continue;
+                            }
+                            if (rc == '"' || rc == '\'') {
+                                if (rc == '"' && depth_u == 1) {
+                                    let peek = k + 1;
+                                    while (peek < n && isCssWs(str[peek])) : (peek += 1) {}
+                                    if (peek < n && str[peek] == ')') {
+                                        inner_slice = str[j + 1 .. k];
+                                        outer_end = peek + 1;
+                                        using_unwrapped = true;
+                                        break;
+                                    }
+                                }
+                                rq_u = rc;
+                                k += 1;
+                                continue;
+                            }
+                            if (rc == '(') {
+                                depth_u += 1;
+                            } else if (rc == ')') {
+                                depth_u -= 1;
+                                if (depth_u == 0) break;
+                            }
+                            k += 1;
+                        }
+                    }
+                }
                 let rawUrl: []const u8 = "";
-                if (j < n && (str[j] == '"' || str[j] == '\'')) {
-                    const uq = str[j];
-                    j += 1;
-                    const uStart = j;
-                    while (j < n) {
-                        if (str[j] == '\\' && j + 1 < n) {
-                            j += 2;
+                let restRaw: []const u8 = "";
+                if (using_unwrapped) {
+                    let uj: usize = 0;
+                    const uq = inner_slice[0];
+                    uj = 1;
+                    const uStart = uj;
+                    while (uj < inner_slice.len) {
+                        if (inner_slice[uj] == '\\' && uj + 1 < inner_slice.len) {
+                            uj += 2;
                             continue;
                         }
-                        if (str[j] == uq) break;
-                        j += 1;
+                        if (inner_slice[uj] == uq) break;
+                        uj += 1;
                     }
-                    rawUrl = str[uStart..j];
-                    if (j < n && str[j] == uq) j += 1;
+                    rawUrl = inner_slice[uStart..uj];
+                    if (uj < inner_slice.len && inner_slice[uj] == uq) uj += 1;
+                    restRaw = trimAscii(inner_slice[uj..]);
+                    j = outer_end;
                 } else {
-                    const uStart = j;
-                    while (j < n && !isCssWs(str[j]) && str[j] != ')') : (j += 1) {}
-                    rawUrl = str[uStart..j];
-                }
-                const restStart = j;
-                let depth: usize = 1;
-                let rq: u8 = 0;
-                while (j < n && depth > 0) {
-                    const rc = str[j];
-                    if (rq != 0) {
-                        if (rc == '\\' && j + 1 < n) {
-                            j += 2;
+                    if (j < n && (str[j] == '"' || str[j] == '\'')) {
+                        const uq = str[j];
+                        j += 1;
+                        const uStart = j;
+                        while (j < n) {
+                            if (str[j] == '\\' && j + 1 < n) {
+                                j += 2;
+                                continue;
+                            }
+                            if (str[j] == uq) break;
+                            j += 1;
+                        }
+                        rawUrl = str[uStart..j];
+                        if (j < n && str[j] == uq) j += 1;
+                    } else {
+                        const uStart = j;
+                        while (j < n && !isCssWs(str[j]) && str[j] != ')') : (j += 1) {}
+                        rawUrl = str[uStart..j];
+                    }
+                    const restStart = j;
+                    let depth: usize = 1;
+                    let rq: u8 = 0;
+                    while (j < n && depth > 0) {
+                        const rc = str[j];
+                        if (rq != 0) {
+                            if (rc == '\\' && j + 1 < n) {
+                                j += 2;
+                                continue;
+                            }
+                            if (rc == rq) rq = 0;
+                            j += 1;
                             continue;
                         }
-                        if (rc == rq) rq = 0;
+                        if (rc == '"' || rc == '\'') {
+                            rq = rc;
+                            j += 1;
+                            continue;
+                        }
+                        if (rc == '(') {
+                            depth += 1;
+                        } else if (rc == ')') {
+                            depth -= 1;
+                            if (depth == 0) break;
+                        }
                         j += 1;
-                        continue;
                     }
-                    if (rc == '"' || rc == '\'') {
-                        rq = rc;
-                        j += 1;
-                        continue;
-                    }
-                    if (rc == '(') {
-                        depth += 1;
-                    } else if (rc == ')') {
-                        depth -= 1;
-                        if (depth == 0) break;
-                    }
-                    j += 1;
+                    restRaw = trimAscii(str[restStart..j]);
+                    if (j < n && str[j] == ')') j += 1;
                 }
-                const restRaw = trimAscii(str[restStart..j]);
-                if (j < n && str[j] == ')') j += 1;
                 let finalUrl = rawUrl;
                 if (has_transform) {
                     let arg_arr: [1]JSValue = [jsNewString(ctx, rawUrl)];
