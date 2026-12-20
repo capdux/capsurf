@@ -354,6 +354,24 @@ fn walkFormListedDescendants(ctx: *JSContext, node: JSValue, out_arr: JSValue, i
     return jsNewString(ctx, "");
 }
 
+@c fn qjs_legend_get_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const av = faGetAttr(ctx, this_val, "align");
+    if (jsIsNull(av) || jsIsUndefined(av)) {
+        JS_FreeValue(ctx, av);
+        return jsNewString(ctx, "");
+    }
+    return av;
+}
+
+@c fn qjs_legend_set_align(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, "undefined");
+    faSetAttr(ctx, this_val, "align", v);
+    if (argc < 1) JS_FreeValue(ctx, v);
+    return jsUndefined();
+}
+
 @c fn qjs_legend_get_form(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -990,6 +1008,7 @@ fn faCollectLabels(ctx: *JSContext, control: JSValue): JSValue {
     const leg_proto = JS_NewObject(ctx);
     if (faIsObj(html_proto)) * = JS_SetPrototype(ctx, leg_proto, html_proto);
     webidlDefineGetterSetter(ctx, leg_proto, "form", qjs_legend_get_form, null);
+    webidlDefineGetterSetter(ctx, leg_proto, "align", qjs_legend_get_align, qjs_legend_set_align);
     webidlDefineToStringTag(ctx, leg_proto, "HTMLLegendElement");
     const leg_ctor = unsafe { JS_NewCFunction2(ctx, qjs_empty_html_ctor, "HTMLLegendElement", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, leg_ctor, leg_proto);

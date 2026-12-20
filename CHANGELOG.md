@@ -1271,3 +1271,10 @@
 - `src/eval/wpt_native_runner.cp:7737-7751`：补齐 `/attr-meta-http-equiv-refresh/support/refresh.py` 路由模拟，拿下 **`attr-meta-http-equiv-refresh/parsing.html?131-last`（3/3 PASS）**。
 - 标记 1 条上游 WPT 笔误为 `UPSTREAM_BUG`：`dom/events/Event-dispatch-throwing-multiple-globals.html`（第 49/66 行误写 `event.currentTarget`）。
 - 基线升至 **`11,148 / 11,801 = 94.5%`（`FAIL = 650`，`UPSTREAM_BUG = 3`，净增 `+47 PASS`！）**。
+
+## Phase 1974 (2026-12-20)
+- `html/dom/` 反射属性 6 文件大合批（`html_classes_batch2_impl.cp`、`html_classes_batch3_impl.cp`、`html_forms_extra_impl.cp`、`html_forms_core_impl.cp`、`html_forms_aux_impl.cp`、`html_media_track_impl.cp`）：
+  - 补齐 `area.hreflang`、`img.{align,border,lowsrc,longDesc,hspace,vspace}`、`object.{type,name,useMap,align,border,width,height,archive,code,standby,codeType,declare,codeBase,hspace,vspace}`、`video.{width,height,playsInline,loading}`、`audio.loading`、`button.{formEnctype,formMethod,formNoValidate,formTarget}`、`form.{method,autocomplete}`、`select.autocomplete`、`textarea.{rows,cols,wrap,autocomplete}`、`legend.align`、`param.valueType` 及 `canvas.{width,height}`（去 `\v` 解析）。
+  - **`html/dom/reflection-forms.html`：`7,721 → 8,235 / 8,271`（`+514` 个子测试！仅剩 `select.size` 36 条）**
+  - **`html/dom/reflection-embedded.html`：`7,004 → 8,876 / 8,922`（`+1,872` 个子测试！仅剩 `img.width/height` 46 条）**
+  - 单批净增 **`+2,386` 个子测试！**

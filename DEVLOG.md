@@ -1050,3 +1050,4 @@
   - Phase 1971（三连全绿）：`wtgNotifCtor` 经 `new_target.prototype` 创建实例拿下 `serialization-via-notifications-api` (`2/2`)；`wasm_c_api.c` `exports` 清零 + GC 模式 `WASM_EXTERNREF` 放行拿下 `namespace-instance` (`3/3`) 并消除 `global-exports-live-bindings` 崩溃（`1/2`）；`html_element_impl.cp` 三态 `heObjCheckDataLoadable` 拿下 `object-attributes.html` (`4/4`)。
   - Phase 1972（`+2 PASS`，累计 `+45`）：`wasm/core/global.wast.js.html` `226/226` 满分全绿；`window_tail_globals_impl.cp:6342` 重导出可变全局 live binding 拿下 `global-exports-live-bindings` (`2/2`)；`wpt_native_runner.cp` 补齐 `Ctrl/Meta+x`。
   - Phase 1973（`+2 PASS / +1,301 子测试`，`FAIL` 砸穿 **`650`**）：`nonce` 内部槽拿下 `reflection-metadata.html` (`3,110/3,110`)；`extAriaReflectEnum` 推进 `aria-attribute-reflection-enumerated` (`427→1,692/1,722`)；`refresh.py` mock 路由拿下 `parsing.html?131-last` (`3/3`)。
+  - Phase 1974（`+2,386` 子测试）：6 文件反射属性批补使 `reflection-forms` 飙升至 `8,235/8,271`（仅剩 `select.size`）、`reflection-embedded` 飙升至 `8,876/8,922`（仅剩 `img.width/height`）。

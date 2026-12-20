@@ -4,6 +4,8 @@
 // - src/js/shim/element/forms/selection.js
 // - src/js/shim/element/forms/button.js
 
+let g_fe_empty_mut: [0]u8 = [];
+
 import {
     JSRuntime,
     JS_GetRuntime,
@@ -1330,7 +1332,7 @@ fn feComputeValidityFlags(ctx: *JSContext, control: JSValue): FeValidityFlags {
         const t = t_buf[0..t_len];
         const val_v = unsafe { JS_GetPropertyStr(ctx, control, "value") };
         defer JS_FreeValue(ctx, val_v);
-        const val_s: []u8 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) "" else (feJsValToAlloc(ctx, val_v) ?? "");
+        const val_s: []u8 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) g_fe_empty_mut[0..0] else (feJsValToAlloc(ctx, val_v) ?? g_fe_empty_mut[0..0]);
         defer feFreeAlloc(val_s);
         const val_js_len: u32 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) 0 else feGetPropU32(ctx, val_v, "length");
 
@@ -1463,7 +1465,7 @@ fn feComputeValidityFlags(ctx: *JSContext, control: JSValue): FeValidityFlags {
         if (!dis && !ro) {
             const val_v = unsafe { JS_GetPropertyStr(ctx, control, "value") };
             defer JS_FreeValue(ctx, val_v);
-            const val_s: []u8 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) "" else (feJsValToAlloc(ctx, val_v) ?? "");
+            const val_s: []u8 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) g_fe_empty_mut[0..0] else (feJsValToAlloc(ctx, val_v) ?? g_fe_empty_mut[0..0]);
             defer feFreeAlloc(val_s);
             const val_js_len: u32 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) 0 else feGetPropU32(ctx, val_v, "length");
 
@@ -1767,7 +1769,7 @@ fn feMakeValidityState(ctx: *JSContext, control: JSValue): JSValue {
     const t = feJsValToAlloc(ctx, unsafe { argv[0] }) ?? return jsNewString(ctx, "");
     defer feFreeAlloc(t);
     const raw_v = unsafe { argv[1] };
-    const raw: []u8 = if (jsIsNull(raw_v) || jsIsUndefined(raw_v)) "" else (feJsValToAlloc(ctx, raw_v) ?? "");
+    const raw: []u8 = if (jsIsNull(raw_v) || jsIsUndefined(raw_v)) g_fe_empty_mut[0..0] else (feJsValToAlloc(ctx, raw_v) ?? g_fe_empty_mut[0..0]);
     defer feFreeAlloc(raw);
 
     let multiple = false;
@@ -2115,7 +2117,7 @@ fn feSetValueRaw(ctx: *JSContext, el: JSValue, new_val: JSValue) {
 
         const san = feSanitizeInputValueAlloc(t, raw, multiple, min_opt, max_opt, step_opt) ?? raw;
         const san_owned = unsafe { @intFromPtr(san.ptr) != @intFromPtr(raw.ptr) };
-        defer if (san_owned) feFreeAlloc(@constCast(san));
+        defer if (san_owned) feFreeAlloc(unsafe { @constCast(san) });
         unsafe {
             * = JS_SetPropertyStr(ctx, el, "_valueDirty", jsBool(true));
             * = JS_SetPropertyStr(ctx, el, "_value", jsNewString(ctx, san));
@@ -2432,7 +2434,7 @@ fn feCallMethod3Or2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSVa
     const cur_start = feGetPropU32(ctx, this_val, "_selectionStart");
     const cur_end = feGetPropU32(ctx, this_val, "_selectionEnd");
     const dir_s = if (argc >= 1) (feJsValToAlloc(ctx, unsafe { argv[0] }) ?? "none") else "none";
-    defer if (argc >= 1) feFreeAlloc(@constCast(dir_s));
+    defer if (argc >= 1) feFreeAlloc(unsafe { @constCast(dir_s) });
     const dir_js = jsNewString(ctx, dir_s);
     defer JS_FreeValue(ctx, dir_js);
     const res = feCallMethod3Or2(ctx, this_val, "setSelectionRange", jsInt(@as(i32, @intCast(cur_start))), jsInt(@as(i32, @intCast(cur_end))), dir_js);
@@ -2546,7 +2548,7 @@ fn feCallMethod3Or2(ctx: *JSContext, obj: JSValue, name: [*:0]const u8, a0: JSVa
 
     const val_v = unsafe { JS_GetPropertyStr(ctx, this_val, "value") };
     defer JS_FreeValue(ctx, val_v);
-    const val_s: []u8 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) "" else (feJsValToAlloc(ctx, val_v) ?? "");
+    const val_s: []u8 = if (jsIsNull(val_v) || jsIsUndefined(val_v)) g_fe_empty_mut[0..0] else (feJsValToAlloc(ctx, val_v) ?? g_fe_empty_mut[0..0]);
     defer feFreeAlloc(val_s);
     const len: u32 = @as(u32, @intCast(val_s.len));
 
@@ -2655,7 +2657,7 @@ fn feGetButtonTypeCode(ctx: *JSContext, button: JSValue): u8 {
     let raw_alloc: []u8 = "";
     const attr_v = feGetAttr(ctx, button, "type");
     if (!jsIsNull(attr_v) && !jsIsUndefined(attr_v)) {
-        raw_alloc = feJsValToAlloc(ctx, attr_v) ?? "";
+        raw_alloc = feJsValToAlloc(ctx, attr_v) ?? g_fe_empty_mut[0..0];
     }
     JS_FreeValue(ctx, attr_v);
 
@@ -2664,7 +2666,7 @@ fn feGetButtonTypeCode(ctx: *JSContext, button: JSValue): u8 {
         raw_alloc = "";
         const ut = unsafe { JS_GetPropertyStr(ctx, button, "_type") };
         if (!jsIsNull(ut) && !jsIsUndefined(ut)) {
-            raw_alloc = feJsValToAlloc(ctx, ut) ?? "";
+            raw_alloc = feJsValToAlloc(ctx, ut) ?? g_fe_empty_mut[0..0];
         }
         JS_FreeValue(ctx, ut);
     }
@@ -2928,15 +2930,114 @@ fn feButtonCodeToStr(code: u8): []const u8 {
     return jsUndefined();
 }
 
+fn feAsciiEqLower(s: []const u8, lower: []const u8): bool {
+    if (s.len != lower.len) return false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        let c = s[i];
+        if (c >= 'A' && c <= 'Z') c += 32;
+        if (c != lower[i]) return false;
+    }
+    return true;
+}
+
 @c fn qjs_btn_get_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const av = feGetAttr(ctx, this_val, "formmethod");
+    defer JS_FreeValue(ctx, av);
+    if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, av, 0);
+    if (ptr == null) return jsNewString(ctx, "get");
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    if (feAsciiEqLower(s, "post")) return jsNewString(ctx, "post");
+    if (feAsciiEqLower(s, "dialog")) return jsNewString(ctx, "dialog");
+    return jsNewString(ctx, "get");
+}
+
+@c fn qjs_btn_set_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const s_val = jsNewString(ctx, unsafe { ptr.?[0..len] });
+    defer JS_FreeValue(ctx, s_val);
+    feSetAttr(ctx, this_val, "formmethod", s_val);
+    return jsUndefined();
+}
+
+@c fn qjs_btn_get_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const av = feGetAttr(ctx, this_val, "formenctype");
+    defer JS_FreeValue(ctx, av);
+    if (jsIsNull(av) || jsIsUndefined(av)) return jsNewString(ctx, "");
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, av, 0);
+    if (ptr == null) return jsNewString(ctx, "application/x-www-form-urlencoded");
+    defer JS_FreeCString(ctx, ptr);
+    const s = unsafe { ptr.?[0..len] };
+    if (feAsciiEqLower(s, "multipart/form-data")) return jsNewString(ctx, "multipart/form-data");
+    if (feAsciiEqLower(s, "text/plain")) return jsNewString(ctx, "text/plain");
+    return jsNewString(ctx, "application/x-www-form-urlencoded");
+}
+
+@c fn qjs_btn_set_form_enctype(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const s_val = jsNewString(ctx, unsafe { ptr.?[0..len] });
+    defer JS_FreeValue(ctx, s_val);
+    feSetAttr(ctx, this_val, "formenctype", s_val);
+    return jsUndefined();
+}
+
+@c fn qjs_btn_get_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsBool(feHasAttr(ctx, this_val, "formnovalidate"));
+}
+
+@c fn qjs_btn_set_form_novalidate(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    const b = JS_ToBool(ctx, v);
+    if (b < 0) return jsException();
+    if (b != 0) {
+        const empty_s = jsNewString(ctx, "");
+        defer JS_FreeValue(ctx, empty_s);
+        feSetAttr(ctx, this_val, "formnovalidate", empty_s);
+    } else {
+        feRemoveAttr(ctx, this_val, "formnovalidate");
+    }
+    return jsUndefined();
+}
+
+@c fn qjs_btn_get_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const av = feGetAttr(ctx, this_val, "formtarget");
     if (jsIsNull(av) || jsIsUndefined(av)) { JS_FreeValue(ctx, av); return jsNewString(ctx, ""); }
     return av;
 }
 
-@c fn qjs_btn_set_form_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    feSetAttr(ctx, this_val, "formmethod", if (argc >= 1) unsafe { argv[0] } else jsNewString(ctx, ""));
+@c fn qjs_btn_set_form_target(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!feIsObj(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    let len: usize = 0;
+    const ptr = JS_ToCStringLen2(ctx, &len, v, 0);
+    if (ptr == null) return jsException();
+    defer JS_FreeCString(ctx, ptr);
+    const s_val = jsNewString(ctx, unsafe { ptr.?[0..len] });
+    defer JS_FreeValue(ctx, s_val);
+    feSetAttr(ctx, this_val, "formtarget", s_val);
     return jsUndefined();
 }
 
@@ -2987,9 +3088,9 @@ fn feButtonCodeToStr(code: u8): []const u8 {
 
 @c fn qjs_btn_set_custom_validity(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const raw: []u8 = if (argc >= 1 && !jsIsNull(unsafe { argv[0] }) && !jsIsUndefined(unsafe { argv[0] }))
-        (feJsValToAlloc(ctx, unsafe { argv[0] }) ?? "")
+        (feJsValToAlloc(ctx, unsafe { argv[0] }) ?? g_fe_empty_mut[0..0])
     else
-        "";
+        g_fe_empty_mut[0..0];
     defer feFreeAlloc(raw);
 
     let out: std.ArrayListUnmanaged(u8) = .empty;
@@ -3174,7 +3275,10 @@ fn feWeakMapSet(ctx: *JSContext, prop_name: [*c]const u8, el: JSValue, val: JSVa
     webidlDefineGetterSetter(ctx, proto, "disabled", qjs_btn_get_disabled, qjs_btn_set_disabled);
     webidlDefineGetterSetter(ctx, proto, "form", qjs_btn_get_form, null);
     webidlDefineGetterSetter(ctx, proto, "formAction", qjs_btn_get_form_action, qjs_btn_set_form_action);
+    webidlDefineGetterSetter(ctx, proto, "formEnctype", qjs_btn_get_form_enctype, qjs_btn_set_form_enctype);
     webidlDefineGetterSetter(ctx, proto, "formMethod", qjs_btn_get_form_method, qjs_btn_set_form_method);
+    webidlDefineGetterSetter(ctx, proto, "formNoValidate", qjs_btn_get_form_novalidate, qjs_btn_set_form_novalidate);
+    webidlDefineGetterSetter(ctx, proto, "formTarget", qjs_btn_get_form_target, qjs_btn_set_form_target);
     webidlDefineGetterSetter(ctx, proto, "willValidate", qjs_btn_get_will_validate, null);
     webidlDefineGetterSetter(ctx, proto, "validity", qjs_btn_get_validity, null);
     webidlDefineGetterSetter(ctx, proto, "validationMessage", qjs_btn_get_validation_msg, null);

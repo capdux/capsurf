@@ -2665,6 +2665,13 @@ fn registerHtmlMediaAndTrackImpl(ctx: *JSContext, global_obj: JSValue) {
         }
         JS_FreeValue(ctx, p);
     }
+    {
+        const p = hmtGetClassProto(ctx, global_obj, "HTMLParamElement");
+        if (hmtIsObj(p)) {
+            hmtDefineReflectStr(ctx, p, "valueType", "valuetype", false);
+        }
+        JS_FreeValue(ctx, p);
+    }
 
     const targets: [2]JSValue = [body_proto, fs_proto];
     let has_target = false;

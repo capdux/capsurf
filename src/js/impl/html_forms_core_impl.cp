@@ -56,6 +56,7 @@ import {
     jsBool,
     jsNull,
     jsUndefined,
+    jsException,
     jsNewString,
     jsIsNull,
     jsIsUndefined,
@@ -2082,16 +2083,28 @@ fn submitForm(ctx: *JSContext, form: JSValue, submitter: JSValue) {
     if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "get");
     const s = fcJsValToAlloc(ctx, v) ?? return jsNewString(ctx, "get");
     defer std.heap.c_allocator.free(s);
-    if (s.len == 0) return jsNewString(ctx, "get");
-    let buf: [64]u8 = [0; 64];
-    if (s.len <= buf.len) {
-        return jsNewString(ctx, fcAsciiLowerBuf(s, buf[0..]));
-    }
-    return fcCallMethod0(ctx, v, "toLowerCase");
+    if (fcAsciiEqIgnoreCase(s, "post")) return jsNewString(ctx, "post");
+    if (fcAsciiEqIgnoreCase(s, "dialog")) return jsNewString(ctx, "dialog");
+    return jsNewString(ctx, "get");
 }
 
 @c fn qjs_form_set_method(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     return htmlReflectSetStr(ctx, this_val, "method", fcArgAt(argc, argv, 0));
+}
+
+@c fn qjs_form_get_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    const v = fcGetAttrVal(ctx, this_val, "autocomplete");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "on");
+    const s = fcJsValToAlloc(ctx, v) ?? return jsNewString(ctx, "on");
+    defer std.heap.c_allocator.free(s);
+    if (fcAsciiEqIgnoreCase(s, "off")) return jsNewString(ctx, "off");
+    return jsNewString(ctx, "on");
+}
+
+@c fn qjs_form_set_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return htmlReflectSetStr(ctx, this_val, "autocomplete", fcArgAt(argc, argv, 0));
 }
 
 fn resolveFormActionUrlImpl(ctx: *JSContext, el: JSValue, attr_name: [*:0]const u8): JSValue {
@@ -3415,6 +3428,13 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
     return jsUndefined();
 }
 
+@c fn qjs_select_get_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "autocomplete");
+}
+@c fn qjs_select_set_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return htmlReflectSetStr(ctx, this_val, "autocomplete", fcArgAt(argc, argv, 0));
+}
 @c fn qjs_select_get_multiple(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     return htmlReflectGetBool(ctx, this_val, "multiple");
@@ -4034,32 +4054,87 @@ fn getTextAreaDefaultValueJs(ctx: *JSContext, el: JSValue): JSValue {
     return jsInt(@as(i32, @intCast(fcGetPropU32(ctx, v, "length"))));
 }
 
+fn fcParseHtmlNonNegInt(s: []const u8): i64 {
+    let i: usize = 0;
+    // HTML ASCII whitespace only (excludes \v / 0x0B)
+    while (i < s.len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\x0c' || s[i] == '\r')) : (i += 1) {}
+    if (i >= s.len) return -1;
+    let is_neg = false;
+    if (s[i] == '+') {
+        i += 1;
+    } else if (s[i] == '-') {
+        is_neg = true;
+        i += 1;
+    }
+    if (i >= s.len || s[i] < '0' || s[i] > '9') return -1;
+    let val: i64 = 0;
+    let overflow = false;
+    while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+        if (!overflow) {
+            val = val * 10 + @as(i64, s[i] - '0');
+            if (val > 2147483647) overflow = true;
+        }
+    }
+    if (overflow) return -1;
+    if (is_neg) {
+        if (val == 0) return 0;
+        return -1;
+    }
+    return val;
+}
+
+fn fcReflectGetPosU32(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8, default_val: i32): JSValue {
+    const raw = fcGetAttrVal(ctx, this_val, attr);
+    defer JS_FreeValue(ctx, raw);
+    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(default_val);
+    const s = fcJsValToAlloc(ctx, raw) ?? return jsInt(default_val);
+    defer std.heap.c_allocator.free(s);
+    const v = fcParseHtmlNonNegInt(s);
+    if (v <= 0) return jsInt(default_val);
+    return jsInt(@as(i32, @intCast(v)));
+}
+
+fn fcReflectSetPosU32(ctx: *JSContext, this_val: JSValue, attr: [*:0]const u8, val: JSValue, default_val: u32): JSValue {
+    let n: i32 = 0;
+    if (unsafe { JS_ToInt32(ctx, &n, val) } != 0) return jsException();
+    let u: u32 = @bitCast(n);
+    if (u == 0 || u > 2147483647) u = default_val;
+    let buf: [24]u8 = [0; 24];
+    const s = std.fmt.bufPrint(buf[0..], "{d}", .{u}) catch "0";
+    fcSetAttrStr(ctx, this_val, attr, s);
+    return jsUndefined();
+}
+
 @c fn qjs_textarea_get_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const raw = fcGetAttrVal(ctx, this_val, "rows");
-    defer JS_FreeValue(ctx, raw);
-    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(2);
-    let n: f64 = 2.0;
-    if (unsafe { JS_ToFloat64(ctx, &n, raw) } != 0 || std.math.isNan(n)) return jsInt(2);
-    if (n == 0.0) return jsInt(2);
-    return jsFloat(n);
+    return fcReflectGetPosU32(ctx, this_val, "rows", 2);
 }
 @c fn qjs_textarea_set_rows(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    return htmlReflectSetStr(ctx, this_val, "rows", fcArgAt(argc, argv, 0));
+    return fcReflectSetPosU32(ctx, this_val, "rows", fcArgAt(argc, argv, 0), 2);
 }
 
 @c fn qjs_textarea_get_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
-    const raw = fcGetAttrVal(ctx, this_val, "cols");
-    defer JS_FreeValue(ctx, raw);
-    if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(20);
-    let n: f64 = 20.0;
-    if (unsafe { JS_ToFloat64(ctx, &n, raw) } != 0 || std.math.isNan(n)) return jsInt(20);
-    if (n == 0.0) return jsInt(20);
-    return jsFloat(n);
+    return fcReflectGetPosU32(ctx, this_val, "cols", 20);
 }
 @c fn qjs_textarea_set_cols(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    return htmlReflectSetStr(ctx, this_val, "cols", fcArgAt(argc, argv, 0));
+    return fcReflectSetPosU32(ctx, this_val, "cols", fcArgAt(argc, argv, 0), 20);
+}
+
+@c fn qjs_textarea_get_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "wrap");
+}
+@c fn qjs_textarea_set_wrap(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return htmlReflectSetStr(ctx, this_val, "wrap", fcArgAt(argc, argv, 0));
+}
+
+@c fn qjs_textarea_get_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc; * = argv;
+    return htmlReflectGetStr(ctx, this_val, "autocomplete");
+}
+@c fn qjs_textarea_set_autocomplete(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    return htmlReflectSetStr(ctx, this_val, "autocomplete", fcArgAt(argc, argv, 0));
 }
 
 @c fn qjs_textarea_get_name(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -4479,6 +4554,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineMethod(ctx, form_proto, "item", qjs_form_item, 1);
     webidlDefineGetterSetter(ctx, form_proto, "name", qjs_form_get_name, qjs_form_set_name);
     webidlDefineGetterSetter(ctx, form_proto, "method", qjs_form_get_method, qjs_form_set_method);
+    webidlDefineGetterSetter(ctx, form_proto, "autocomplete", qjs_form_get_autocomplete, qjs_form_set_autocomplete);
     webidlDefineGetterSetter(ctx, form_proto, "action", qjs_form_get_action, qjs_form_set_action);
     webidlDefineGetterSetter(ctx, form_proto, "enctype", qjs_form_get_enctype, qjs_form_set_enctype);
     webidlDefineGetterSetter(ctx, form_proto, "encoding", qjs_form_get_encoding, qjs_form_set_encoding);
@@ -4610,6 +4686,7 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineGetterSetter(ctx, sel_proto, "selectedIndex", qjs_select_get_selected_index, qjs_select_set_selected_index);
     webidlDefineGetterSetter(ctx, sel_proto, "selectedOptions", qjs_select_get_selected_options, null);
     webidlDefineGetterSetter(ctx, sel_proto, "value", qjs_select_get_value, qjs_select_set_value);
+    webidlDefineGetterSetter(ctx, sel_proto, "autocomplete", qjs_select_get_autocomplete, qjs_select_set_autocomplete);
     webidlDefineGetterSetter(ctx, sel_proto, "multiple", qjs_select_get_multiple, qjs_select_set_multiple);
     webidlDefineGetterSetter(ctx, sel_proto, "name", qjs_select_get_name, qjs_select_set_name);
     webidlDefineGetterSetter(ctx, sel_proto, "disabled", qjs_select_get_disabled, qjs_select_set_disabled);
@@ -4678,6 +4755,8 @@ fn registerHtmlFormsCoreImpl(ctx: *JSContext, rt: *JSRuntime, global_obj: JSValu
     webidlDefineGetterSetter(ctx, ta_proto, "textLength", qjs_textarea_get_text_length, null);
     webidlDefineGetterSetter(ctx, ta_proto, "rows", qjs_textarea_get_rows, qjs_textarea_set_rows);
     webidlDefineGetterSetter(ctx, ta_proto, "cols", qjs_textarea_get_cols, qjs_textarea_set_cols);
+    webidlDefineGetterSetter(ctx, ta_proto, "wrap", qjs_textarea_get_wrap, qjs_textarea_set_wrap);
+    webidlDefineGetterSetter(ctx, ta_proto, "autocomplete", qjs_textarea_get_autocomplete, qjs_textarea_set_autocomplete);
     webidlDefineGetterSetter(ctx, ta_proto, "name", qjs_textarea_get_name, qjs_textarea_set_name);
     webidlDefineGetterSetter(ctx, ta_proto, "dirName", qjs_textarea_get_dirname, qjs_textarea_set_dirname);
     webidlDefineGetterSetter(ctx, ta_proto, "disabled", qjs_textarea_get_disabled, qjs_textarea_set_disabled);

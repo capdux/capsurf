@@ -561,7 +561,7 @@ fn defineB3ReflectStr(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8,
     * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
 }
 
-const B3_BOOL_ATTRS: [8][]const u8 = [
+const B3_BOOL_ATTRS: [9][]const u8 = [
     "default",
     "autoplay",
     "controls",
@@ -570,6 +570,7 @@ const B3_BOOL_ATTRS: [8][]const u8 = [
     "shadowrootdelegatesfocus",
     "shadowrootclonable",
     "shadowrootserializable",
+    "playsinline",
 ];
 
 @c fn qjs_b3_reflect_bool_get(
@@ -583,7 +584,7 @@ const B3_BOOL_ATTRS: [8][]const u8 = [
     * = argc;
     * = argv;
     * = func_data;
-    if (magic < 0 || magic >= 8) return jsBool(false);
+    if (magic < 0 || magic >= 9) return jsBool(false);
     const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
     return htmlReflectGetBool(ctx, this_val, attr);
 }
@@ -597,10 +598,31 @@ const B3_BOOL_ATTRS: [8][]const u8 = [
     func_data: [*]JSValue!,
 ): JSValue {
     * = func_data;
-    if (magic < 0 || magic >= 8) return jsUndefined();
+    if (magic < 0 || magic >= 9) return jsUndefined();
     const attr = B3_BOOL_ATTRS[@as(usize, @intCast(magic))];
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, attr, v);
+}
+
+@c fn qjs_b3_media_loading_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    const v = callGetAttribute(ctx, this_val, "loading");
+    defer JS_FreeValue(ctx, v);
+    if (jsIsNull(v) || jsIsUndefined(v)) return jsNewString(ctx, "eager");
+    let l: usize = 0;
+    const p = JS_ToCStringLen2(ctx, &l, v, 0);
+    if (p == null) return jsNewString(ctx, "eager");
+    defer JS_FreeCString(ctx, p);
+    const s = unsafe { p.?[0..l] };
+    if (asciiLowerEq(s, "lazy")) return jsNewString(ctx, "lazy");
+    return jsNewString(ctx, "eager");
+}
+
+@c fn qjs_b3_media_loading_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
+    return htmlReflectSetStr(ctx, this_val, "loading", v);
 }
 
 fn defineB3ReflectBool(ctx: *JSContext, proto: JSValue, prop_name: [*:0]const u8, magic: i32) {
@@ -1247,10 +1269,13 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
     let f: f64 = 0.0;
     if (JS_ToFloat64(ctx, &f, v) != 0) return jsException();
     let u: u32 = 0;
-    if (!std.math.isNan(f) && !std.math.isInf(f) && f >= 0.0) {
-        const iv = @as(i64, @intFromFloat(f));
-        u = @as(u32, @truncate(@as(u64, @bitCast(iv))));
+    if (!std.math.isNan(f) && !std.math.isInf(f) && f != 0.0) {
+        let t = if (f < 0.0) -@floor(-f) else @floor(f);
+        t = @mod(t, 4294967296.0);
+        if (t < 0.0) t += 4294967296.0;
+        u = @as(u32, @intFromFloat(t));
     }
+    if (u > 2147483647) u = 0;
     let buf: [24]u8 = undefined;
     const s = std.fmt.bufPrint(&buf, "{d}", .{u}) catch "0";
     const jstr = jsNewString(ctx, s);
@@ -3576,10 +3601,27 @@ fn registerHtmlClassesBatch3Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, video_proto, "poster", qjs_video_poster_get, qjs_video_poster_set);
     webidlDefineGetterSetter(ctx, video_proto, "videoWidth", qjs_zero_get, null);
     webidlDefineGetterSetter(ctx, video_proto, "videoHeight", qjs_zero_get, null);
+    defineB3ReflectBool(ctx, video_proto, "playsInline", 8);
+    webidlDefineGetterSetter(ctx, video_proto, "loading", qjs_b3_media_loading_get, qjs_b3_media_loading_set);
+    {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const w_atom = unsafe { JS_NewAtom(ctx, "width") };
+        const wg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "width", 0, 0, 0, @ptrCast(&dummy[0])) };
+        const ws = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "width", 1, 0, 0, @ptrCast(&dummy[0])) };
+        * = JS_DefinePropertyGetSet(ctx, video_proto, w_atom, wg, ws, JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, w_atom);
+
+        const h_atom = unsafe { JS_NewAtom(ctx, "height") };
+        const hg = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_get, "height", 0, 1, 0, @ptrCast(&dummy[0])) };
+        const hs = unsafe { JS_NewCFunctionData2(ctx, qjs_source_uint_set, "height", 1, 1, 0, @ptrCast(&dummy[0])) };
+        * = JS_DefinePropertyGetSet(ctx, video_proto, h_atom, hg, hs, JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, h_atom);
+    }
 
     // 9. HTMLAudioElement (inherits HTMLMediaElement) & Audio constructor
     const audio_proto = initBatch3Class(ctx, rt, global_obj, &g_html_audio_element_class_id, "HTMLAudioElement", "HTMLAudioElement", media_ctor, media_proto, qjs_html_batch3_illegal_ctor);
     defer JS_FreeValue(ctx, audio_proto);
+    webidlDefineGetterSetter(ctx, audio_proto, "loading", qjs_b3_media_loading_get, qjs_b3_media_loading_set);
 
     const audio_ctor = unsafe { JS_NewCFunction2(ctx, qjs_audio_ctor, "Audio", 0, JS_CFUNC_constructor, 0) };
     unsafe { * = JS_DefinePropertyValueStr(ctx, audio_ctor, "prototype", JS_DupValue(ctx, audio_proto), 0); }
