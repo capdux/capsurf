@@ -1212,3 +1212,7 @@
 ## Phase 1958 (2026-12-20)
 - `src/eval/wpt_native_runner.cp:1399`：`docProto.baseURI` getter wrapper 跳过存在显式 `<base href="...">` 的文档（不将 `<base href="about:blank">` 覆写为 `root.__capsurfWptBaseUrl`）。
 - 满分双杀 `url/a-element-origin.html`（412/412 PASS）与 `url/a-element-origin-xhtml.xhtml`（412/412 PASS），基线 **`11,128 / 11,801 = 94.3%`（`FAIL = 673`）**。
+
+## Phase 1961 (2026-12-20)
+- `src/js/impl/xhr_sse_impl.cp:931-933`：`qjs_xhr_open` 在 `resolveUrlPartsWithOwner` 失败时抛出 `SyntaxError` DOMException（与 L902 一致），不再静默回退原始 URL。
+- 横扫 190 个失败子测试，拿下 `url/failure.html`（**1175/1175 PASS**），`/url/` 升至 `32/34`，基线 **`11,131 / 11,801 = 94.3%`（`FAIL = 670`）**。

@@ -929,10 +929,7 @@ fn xhrEmit(ctx: *JSContext, xhr_obj: JSValue, data: *XhrData, evt_type: []const 
         freeSlice(d.url);
         d.url = resolved.href;
     } else {
-        const raw_u = jsValToOwnedSlice(ctx, unsafe { argv[1] });
-        if (raw_u == null) return jsException();
-        freeSlice(d.url);
-        d.url = raw_u.?;
+        return throwDOMException(ctx, "Failed to execute 'open' on 'XMLHttpRequest': Invalid URL.", "SyntaxError");
     }
 
     d.async_flag = if (argc >= 3 && !jsIsUndefined(unsafe { argv[2] })) jsToBool(ctx, unsafe { argv[2] }) else true;

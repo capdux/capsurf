@@ -1034,3 +1034,9 @@
 
 ## Phase 1958 (2026-12-20)
 - **`url/a-element-origin*.html` 双杀（+2 PASS, `412/412`）**：极简临时复现 1 秒抓出 `wpt_native_runner.cp:1399` 覆写显式 `<base href="about:blank">` 的真凶；1 行修复后零回归全绿（`resolve-relative-to-base.sub.html` 2/2 PASS）。
+
+## Phase 1961 (2026-12-20)
+- **里程碑 `+30 PASS`（`11,101 → 11,131 / 11,801 = 94.3%`, `FAIL = 670`）**：
+  - `url/failure.html`（`985/1175 → 1175/1175`）根因在 `xhr_sse_impl.cp:931-933` 静默吞掉了 URL 解析错误；1 行改为抛 `SyntaxError` 后一次满分全绿。
+  - 上游 WPT 笔误记录：`css/css-syntax/non-ascii-codepoints.html:73-74` 缺少逗号导致 `[0x203f, 0x2040][0x218f] === undefined`（不硬改引擎）。
+  - Release 待收割记录：`url/a-element.html` Debug 下 `152/152` 全过，仅触发 `variant-timeout`。
