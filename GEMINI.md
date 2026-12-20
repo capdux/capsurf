@@ -726,3 +726,9 @@
     - **超时家族即时熔断 → 4 秒 Debug GDB 采样**：对连续出现 `RC=124` 的重型家族（如 `calc-size/*-interpolation`、`editing/run/` 17 分片），**立即中止批跑（严禁继续空耗 `timeout 60`）**，改用带符号的 `bin_wpt_dbg` 做 4 秒 GDB `bt` 采样直抓热点（本轮 1 次命中 `ensureChildren → qjs_ib_upgrade_element → qjs_element_get_namespace_uri → __JS_FindAtom`，落地 `JSAtom` 缓存 + `WeakSet` 快路径后 `insert-list-items-in-table-cell` Debug `2.5s` 反超优化前 `ReleaseFast` `6.3s`，同口径提速约 **10×**）。
     - **单目录快扫暴露隐蔽大族**：在修单点 reftest 前先用 `15–20s` 扫全目录（如 `/css/CSS2/tables/` 40 FAIL 一扫即确认 **35/40 = 87.5%** 为 `table-anonymous-objects-*.xht` 单族），把算力集中投向最高 ROI 靶点。
     - **`git add` 忽略文件避坑**：`test/stats.db` 已在 `.gitignore` 中，原子提交时只 `git add` 源码与 `CHANGELOG.md`/`DEVLOG.md`（排除 `test/stats.db`、`SESSION.md`）。
+  - **定时审计 #30 / 隔离快照双路零竞态与全局热路径固化规则（2026-12-20，Phase 1986–2024，`11,204 / 11,801 = 94.94%`，`FAIL = 593` [含 69 WAMR 互斥]，`UPSTREAM_BUG = 4`，连收 7 个 100% 目录 + `line-names-` 15/15 + `self-baseline-changes-grid-area-size-` 12/12 + `names.wast` `14→496/496`！）**：
+    - **隔离快照零竞态双路并行（`temp/wpt_dbg_pXXXX`）**：每完成一次 Debug 构建即 `cp -f bin_wpt_dbg/... temp/wpt_dbg_pXXXX`，让只读诊断/批量取证子智能体使用快照、让修改/构建子智能体独占 `bin_wpt_dbg`，彻底消除并行构建/运行竞态，双路满负荷零空转。
+    - **永久 `WPT_DEBUG_DIFF=1` `DIFF_BBOX` 像素定位**：`wpt_native_runner.cp` 已内置 `WPT_DEBUG_DIFF=1` 输出 `DIFF_BBOX x0..x1 y0..y1`（零影响默认输出），reftest 排查直接一次命令拿精确偏移包围盒，告别盲猜与临时改 runner 重编。
+    - **逐层 GDB 剥洋葱式性能优化**：在 `editing/run/undo-redo.html` 等卡死用例上连续执行「修 1 层热点 → 重编 → 3s GDB `bt` 复采样」，已先后彻底消灭 `mmap64`（`jsToSlice` + 75 处配对 `free` 迁至 `c_allocator`）、`ownerDocument` JS 上溯、`gcsIsSvgElement` 线性扫描与 `nodeIsConnected` wrapper 分配。
+    - **先核规范与互斥边界再动手**：① `WAMR_BUILD_MULTI_MEMORY`/`MEMORY64`/`EXCE_HANDLING` 与 `FAST_INTERP=1`+`SIMD=1` 硬性互斥（69 条），严禁盲切开关打挂 `simd`（58/59）；② `wasm/core/imports.wast` 的 `TypeError` 符合 WebAssembly JS API 规范，绝不为迎合级联报错破坏契约。
+    - **Wasm NUL 导出名标准解法**：`sid == 7` 导出段若含合法 UTF-8 的 `0x00` 字节，清洗为无碰撞占位名供 WAMR 加载，同时在 JS 端按索引从原始字节以 `JS_NewAtomLen` 还原真实键名（一发 `names.wast` `14/496 → 496/496`）。
