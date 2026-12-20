@@ -9135,8 +9135,8 @@ fn paintNodeRecursive(
             || style.has_mix_blend_mode);
     const has_scale = (node.node_type == NodeType.Element)
         && style.has_transform_scale
-        && style.transform_sx > 0.0
-        && style.transform_sy > 0.0
+        && style.transform_sx != 0.0
+        && style.transform_sy != 0.0
         && @as(usize, node_id) < rects.len;
     const needs_offscreen = (node.node_type == NodeType.Element)
         && (has_scale
@@ -9172,7 +9172,9 @@ fn paintNodeRecursive(
         off_canvas.mask_layers = canvas.mask_layers;
         off_canvas.mask_layer_depth = canvas.mask_layer_depth;
 
-        paintNodeCore(&off_canvas, doc, styles, rects, node_id, vw, vh, opts, clip, abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, 1.0, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, canvas);
+        const inner_clip: ClipRect? = if (filter_pad > 0) null else clip;
+        const inner_abs_clip: ClipRect? = if (filter_pad > 0) null else abs_clip;
+        paintNodeCore(&off_canvas, doc, styles, rects, node_id, vw, vh, opts, inner_clip, inner_abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, 1.0, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, canvas);
 
         if (style.has_filter_effect && style.filter_chain.count > 0) {
             const cw = off_canvas.width;

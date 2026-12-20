@@ -105,6 +105,7 @@ import {
     JSContext,
     JSValue,
     JSClassDef,
+    JSPropertyDescriptor,
     JsRuntime,
     JsContext,
     TaskQueueKind,
@@ -167,6 +168,7 @@ import {
 
 @c {
     fn JS_DeleteProperty(ctx: *JSContext, obj: JSValue, prop: u32, flags: i32): i32;
+    fn JS_GetOwnProperty(ctx: *JSContext, desc: *JSPropertyDescriptor, obj: JSValue, prop: u32): i32;
 }
 
 import { Document, NodeId, NULL_NODE, NodeType, containsDisplayNone } from "../dom/dom.cp";
@@ -667,10 +669,31 @@ fn jsIsObject(v: JSValue): bool {
     return v.tag == -1;
 }
 
+fn getOwnDataPropStr(ctx: *JSContext, obj: JSValue, name: [*:0]const u8): JSValue {
+    const atom = JS_NewAtom(ctx, name);
+    let desc: JSPropertyDescriptor = undefined;
+    const rc = JS_GetOwnProperty(ctx, &desc, obj, atom);
+    JS_FreeAtom(ctx, atom);
+    if (rc < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return jsUndefined();
+    }
+    if (rc == 0) {
+        return jsUndefined();
+    }
+    JS_FreeValue(ctx, desc.getter);
+    JS_FreeValue(ctx, desc.setter);
+    if ((desc.flags & (1 << 4)) != 0) {
+        JS_FreeValue(ctx, desc.value);
+        return jsUndefined();
+    }
+    return desc.value;
+}
+
 fn incrementWrappersRevivedPending(ctx: *JSContext, global_obj: JSValue, delta: i32) {
     if (delta <= 0) return;
     let cur: i32 = 0;
-    const prev_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers_revived_pending");
+    const prev_val = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers_revived_pending");
     * = JS_ToInt32(ctx, &cur, prev_val);
     JS_FreeValue(ctx, prev_val);
     * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_wrappers_revived_pending", jsInt(cur + delta));
@@ -680,13 +703,13 @@ fn reviveSubtreeFromWeakCache(ctx: *JSContext, dom_ctx: *JsDomContext, root_nid:
     if (root_nid == NULL_NODE || @as(usize, root_nid) >= dom_ctx.doc.nodes.items.len) return;
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
-    const weak_cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_weak_wrappers");
+    const weak_cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_weak_wrappers");
     if (!jsIsObject(weak_cache)) {
         JS_FreeValue(ctx, weak_cache);
         return;
     }
     defer JS_FreeValue(ctx, weak_cache);
-    let cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
+    let cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
     if (!jsIsObject(cache)) {
         JS_FreeValue(ctx, cache);
         cache = JS_NewObject(ctx);
@@ -759,7 +782,7 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
     }
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
-    let cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
+    let cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
     if (!jsIsObject(cache)) {
         JS_FreeValue(ctx, cache);
         cache = JS_NewObject(ctx);
@@ -772,7 +795,7 @@ pub fn createJsElement(ctx: *JSContext, dom_ctx: *JsDomContext, node_id: NodeId)
             return hit;
         }
         JS_FreeValue(ctx, hit);
-        const weak_cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_weak_wrappers");
+        const weak_cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_weak_wrappers");
         if (jsIsObject(weak_cache)) {
             const wref = JS_GetPropertyStr(ctx, weak_cache, unsafe { @ptrCast(&key_z) });
             if (jsIsObject(wref)) {
@@ -1182,9 +1205,9 @@ fn adoptCrossDocChild(ctx: *JSContext, dst_dom_ctx: *JsDomContext, child_val: JS
     src_dom_ctx.layout_dirty = true;
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
-    const cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
+    const cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
     defer JS_FreeValue(ctx, cache);
-    const weak_cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_weak_wrappers");
+    const weak_cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_weak_wrappers");
     defer JS_FreeValue(ctx, weak_cache);
 
     const new_id = cloneCrossDocSubtree(ctx, src_dom_ctx, dst_dom_ctx, src_nid, cache);
@@ -1323,7 +1346,7 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
             key_z[key.len] = 0;
             const global_obj = JS_GetGlobalObject(ctx);
             defer JS_FreeValue(ctx, global_obj);
-            let cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
+            let cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
             if (!jsIsObject(cache)) {
                 JS_FreeValue(ctx, cache);
                 cache = JS_NewObject(ctx);
@@ -4284,7 +4307,7 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
     if (win_y < 0.0) win_y = 0.0;
     if (win_y > max_scroll_y) win_y = max_scroll_y;
 
-    const cache = JS_GetPropertyStr(ctx, global_obj, "__capsurf_wrappers");
+    const cache = getOwnDataPropStr(ctx, global_obj, "__capsurf_wrappers");
     defer JS_FreeValue(ctx, cache);
 
     // Collect ancestor chain from root element down to node_id
@@ -4610,7 +4633,7 @@ fn computeViewportRect(ctx: *JSContext, dom_ctx: *JsDomContext, lt: *LayoutTree,
     let rect = Rect.zero();
     if (lt := el.dom_ctx.layout) {
         const global_obj = JS_GetGlobalObject(ctx);
-        const ignore_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_ignore_sticky");
+        const ignore_val = getOwnDataPropStr(ctx, global_obj, "__capsurf_ignore_sticky");
         const ignore_sticky = jsToBool(ctx, ignore_val);
         JS_FreeValue(ctx, ignore_val);
         JS_FreeValue(ctx, global_obj);
@@ -5482,7 +5505,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
 fn bumpDomMutationEpoch(ctx: *JSContext) {
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
-    const ep_val = JS_GetPropertyStr(ctx, global_obj, "__capsurf_domMutationEpoch");
+    const ep_val = getOwnDataPropStr(ctx, global_obj, "__capsurf_domMutationEpoch");
     defer JS_FreeValue(ctx, ep_val);
     let ep: i32 = 0;
     * = JS_ToInt32(ctx, &ep, ep_val);

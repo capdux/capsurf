@@ -1326,3 +1326,8 @@
 - `src/js/impl/css_style_decl_impl.cp`：`hasRandomItemCall` 纳入 `normalizeCssVal` / `setEntryWithShorthand` / `parseStyleMap` 延迟展开路径，拿下 **`css/css-values/random-item-nested.html`（`4 / 4` PASS！）**。
 - 新建独立 `ReleaseFast` 二进制 `bin_wpt_rel/wpt_native_cli`（与 `bin_wpt_dbg` 隔离）首波验证：拿下 **`url/a-element.html`（`903 / 903` PASS，10.8s！）**，`/url/` 仅剩最后 **1** 项达到 100.0%（`33 / 34`）；`html/dom/idlharness.any.html` 升至 **`1,463 / 2,831`（`+119`）**。
 - 基线升至 **`11,162 / 11,801 = 94.6%`（`FAIL = 636`，`UPSTREAM_BUG = 3`，净增 `+61 PASS`！）**。
+
+## Phase 1983 (2026-12-20)
+- `src/render/painter.cp`：离屏 `filter_pad > 0` 时屏蔽祖先裁剪 + `has_scale` 放行负 `scale()`，`backdrop-filter-edge-mirror.html` 骤降至 **`4,093px`**（`7,100 → 4,093`）、`backdrop-filter-edge-pixels-2.html` 骤降至 **`5,107px / max_delta=40`**（`11,472 → 5,107`，`max_delta 125 → 40`）。
+- `src/js/dom_binding.cp`：新增 `getOwnDataPropStr` 替换 9 处 `global_obj` 内部属性读取，根治 `WindowProperties` Proxy 无限递归，**`css/css-grid/alignment/grid-item-aspect-ratio-stretch-4.html`** 消除 `rc=124` 死循环（`1.05s` 退出，`800px`）。
+- `editing/run/insert-list-items-in-table-cell.html` 在 `ReleaseFast` 下升至 **`79 / 112`（`+21`）**。
