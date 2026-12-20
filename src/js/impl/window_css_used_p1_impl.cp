@@ -3793,7 +3793,8 @@ fn wpCsParseAdd(s_raw: []const u8, font_size: f64): WpCsLin {
             while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t')) : (p -= 1) {}
             if (p > 0) {
                 const prev = s[p - 1];
-                if (prev != '(' && prev != '+' && prev != '-' && prev != '*' && prev != '/' && prev != 'e' && prev != 'E') {
+                const is_sci_exp = (p == i) && (prev == 'e' || prev == 'E') && p >= 2 && ((s[p - 2] >= '0' && s[p - 2] <= '9') || s[p - 2] == '.');
+                if (prev != '(' && prev != '+' && prev != '-' && prev != '*' && prev != '/' && !is_sci_exp) {
                     last_op_idx = i;
                     last_op_ch = c;
                 }
@@ -4901,7 +4902,21 @@ fn wpApplyUsedValuesPart1(wctx: WpCtx): bool {
         const is_arw = JS_ToBool(wctx.ctx, arw_v) > 0;
         JS_FreeValue(wctx.ctx, arw_v);
         if (w_raw.len >= 12 && wpStartsWithIgnoreCase(w_raw, "calc-size(")) {
-            if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, w_raw, true, font_size)) {
+            let defer_row_flex = false;
+            if (wpIsObj(parent_el) && wpGetIntProp(wctx.ctx, parent_el, "nodeType", 0) == 1) {
+                const p_rmap = wpCollectRawComputedMapReadonly(wctx, parent_el, "");
+                defer JS_FreeValue(wctx.ctx, p_rmap);
+                const pd_l = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, p_rmap, "display")));
+                if (std.mem.eql(u8, pd_l, "flex") || std.mem.eql(u8, pd_l, "inline-flex")) {
+                    const pfd_l = wpToLowerAlloc(wctx.alloc, wpTrim(wpMapGet(wctx, p_rmap, "flex-direction")));
+                    if (pfd_l.len == 0 || std.mem.eql(u8, pfd_l, "row") || std.mem.eql(u8, pfd_l, "row-reverse")) {
+                        defer_row_flex = true;
+                    }
+                }
+            }
+            if (defer_row_flex) {
+                wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(true));
+            } else if (cs_px := wpEvalCalcSizeUsedPx(wctx, &st, parent_el, w_raw, true, font_size)) {
                 wpMapSet(wctx.ctx, wctx.computed_map, "width", wpFormatCssPx(wctx, cs_px));
                 wpSetPropStr(wctx.ctx, wctx.computed_map, "_lazyWidth", jsBool(false));
             } else {

@@ -1830,6 +1830,320 @@ fn ugSetDelete(ctx: *JSContext, set_obj: JSValue, item: JSValue) {
     if (jsIsException(res)) ugClearEx(ctx) else JS_FreeValue(ctx, res);
 }
 
+struct UgCsLin {
+    ok: bool,
+    has_pct: bool,
+    pct: f64,
+    has_px: bool,
+    px: f64,
+    has_size: bool,
+    size_coeff: f64,
+    is_num: bool,
+    num: f64,
+}
+
+struct UgIntrinsicW {
+    min_w: f64,
+    max_w: f64,
+}
+
+fn ugCsFail(): UgCsLin {
+    return UgCsLin{ ok: false, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+}
+
+fn ugCsParseAdd(s_raw: []const u8, font_size: f64): UgCsLin {
+    const s = ugTrim(s_raw);
+    if (s.len == 0) return ugCsFail();
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '+';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '+' || c == '-') && i > 0) {
+            let p = i;
+            while (p > 0 && (s[p - 1] == ' ' || s[p - 1] == '\t')) : (p -= 1) {}
+            if (p > 0) {
+                const prev = s[p - 1];
+                const is_sci_exp = (p == i) && (prev == 'e' || prev == 'E') && p >= 2 && ((s[p - 2] >= '0' && s[p - 2] <= '9') || s[p - 2] == '.');
+                if (prev != '(' && prev != '+' && prev != '-' && prev != '*' && prev != '/' && !is_sci_exp) {
+                    last_op_idx = i;
+                    last_op_ch = c;
+                }
+            }
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = ugCsParseAdd(s[0..oi], font_size);
+        const rhs = ugCsParseMul(s[(oi + 1)..], font_size);
+        if (!lhs.ok || !rhs.ok || lhs.is_num != rhs.is_num) return ugCsFail();
+        const sign: f64 = if (last_op_ch == '-') -1.0 else 1.0;
+        if (lhs.is_num) {
+            return UgCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num + sign * rhs.num };
+        }
+        return UgCsLin{
+            ok: true,
+            has_pct: lhs.has_pct || rhs.has_pct, pct: lhs.pct + sign * rhs.pct,
+            has_px: lhs.has_px || rhs.has_px, px: lhs.px + sign * rhs.px,
+            has_size: lhs.has_size || rhs.has_size, size_coeff: lhs.size_coeff + sign * rhs.size_coeff,
+            is_num: false, num: 0.0,
+        };
+    }
+    return ugCsParseMul(s, font_size);
+}
+
+fn ugCsParseMul(s_raw: []const u8, font_size: f64): UgCsLin {
+    const s = ugTrim(s_raw);
+    if (s.len == 0) return ugCsFail();
+    let depth: i32 = 0;
+    let last_op_idx: usize? = null;
+    let last_op_ch: u8 = '*';
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') depth += 1
+        else if (c == ')' && depth > 0) depth -= 1
+        else if (depth == 0 && (c == '*' || c == '/')) {
+            last_op_idx = i;
+            last_op_ch = c;
+        }
+    }
+    if (oi := last_op_idx) {
+        const lhs = ugCsParseMul(s[0..oi], font_size);
+        const rhs = ugCsParseAtom(s[(oi + 1)..], font_size);
+        if (!lhs.ok || !rhs.ok) return ugCsFail();
+        if (last_op_ch == '/') {
+            if (!rhs.is_num || rhs.num == 0.0) return ugCsFail();
+            if (lhs.is_num) {
+                return UgCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num / rhs.num };
+            }
+            return UgCsLin{
+                ok: true,
+                has_pct: lhs.has_pct, pct: lhs.pct / rhs.num,
+                has_px: lhs.has_px, px: lhs.px / rhs.num,
+                has_size: lhs.has_size, size_coeff: lhs.size_coeff / rhs.num,
+                is_num: false, num: 0.0,
+            };
+        } else {
+            if (lhs.is_num && rhs.is_num) {
+                return UgCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: lhs.num * rhs.num };
+            }
+            if (lhs.is_num && !rhs.is_num) {
+                return UgCsLin{
+                    ok: true,
+                    has_pct: rhs.has_pct, pct: rhs.pct * lhs.num,
+                    has_px: rhs.has_px, px: rhs.px * lhs.num,
+                    has_size: rhs.has_size, size_coeff: rhs.size_coeff * lhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            if (!lhs.is_num && rhs.is_num) {
+                return UgCsLin{
+                    ok: true,
+                    has_pct: lhs.has_pct, pct: lhs.pct * rhs.num,
+                    has_px: lhs.has_px, px: lhs.px * rhs.num,
+                    has_size: lhs.has_size, size_coeff: lhs.size_coeff * rhs.num,
+                    is_num: false, num: 0.0,
+                };
+            }
+            return ugCsFail();
+        }
+    }
+    return ugCsParseAtom(s, font_size);
+}
+
+fn ugCsParseAtom(s_raw: []const u8, font_size: f64): UgCsLin {
+    const s = ugTrim(s_raw);
+    if (s.len == 0) return ugCsFail();
+    if (s.len >= 6 && ugStartsWithIgnoreCase(s, "calc(") && s[s.len - 1] == ')') {
+        return ugCsParseAdd(s[5 .. s.len - 1], font_size);
+    }
+    if (s[0] == '(' && s[s.len - 1] == ')') {
+        let d: i32 = 0;
+        let wraps = true;
+        let k: usize = 0;
+        while (k < s.len) : (k += 1) {
+            if (s[k] == '(') d += 1
+            else if (s[k] == ')') {
+                d -= 1;
+                if (d == 0 && k + 1 < s.len) { wraps = false; break; }
+            }
+        }
+        if (wraps && d == 0) return ugCsParseAdd(s[1 .. s.len - 1], font_size);
+    }
+    if (ugEqlIgnoreCase(s, "size")) {
+        return UgCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: 1.0, is_num: false, num: 0.0 };
+    }
+    if (s.len > 1 && s[0] == '-' && ugEqlIgnoreCase(s[1..], "size")) {
+        return UgCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: true, size_coeff: -1.0, is_num: false, num: 0.0 };
+    }
+    let end: usize = 0;
+    if (end < s.len && (s[end] == '+' || s[end] == '-')) end += 1;
+    let has_dig = false;
+    while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    if (end < s.len && s[end] == '.') {
+        end += 1;
+        while (end < s.len && s[end] >= '0' && s[end] <= '9') : (end += 1) has_dig = true;
+    }
+    if (!has_dig) return ugCsFail();
+    if (end < s.len && (s[end] == 'e' || s[end] == 'E')) {
+        let e_end = end + 1;
+        if (e_end < s.len && (s[e_end] == '+' || s[e_end] == '-')) e_end += 1;
+        let ed = false;
+        while (e_end < s.len && s[e_end] >= '0' && s[e_end] <= '9') : (e_end += 1) ed = true;
+        if (ed) end = e_end;
+    }
+    const num = std.fmt.parseFloat(f64, s[0..end]) catch return ugCsFail();
+    const unit = s[end..];
+    if (unit.len == 0) {
+        return UgCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: true, num: num };
+    }
+    if (std.mem.eql(u8, unit, "%")) {
+        return UgCsLin{ ok: true, has_pct: true, pct: num, has_px: false, px: 0.0, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    let px_mult: f64? = null;
+    if (ugEqlIgnoreCase(unit, "px")) px_mult = 1.0
+    else if (ugEqlIgnoreCase(unit, "em") || ugEqlIgnoreCase(unit, "rem")) px_mult = font_size
+    else if (ugEqlIgnoreCase(unit, "in")) px_mult = 96.0
+    else if (ugEqlIgnoreCase(unit, "cm")) px_mult = 96.0 / 2.54
+    else if (ugEqlIgnoreCase(unit, "mm")) px_mult = 96.0 / 25.4
+    else if (ugEqlIgnoreCase(unit, "q")) px_mult = 96.0 / 101.6
+    else if (ugEqlIgnoreCase(unit, "pt")) px_mult = 96.0 / 72.0
+    else if (ugEqlIgnoreCase(unit, "pc")) px_mult = 16.0;
+    if (m := px_mult) {
+        return UgCsLin{ ok: true, has_pct: false, pct: 0.0, has_px: true, px: num * m, has_size: false, size_coeff: 0.0, is_num: false, num: 0.0 };
+    }
+    return ugCsFail();
+}
+
+fn ugMeasureElementIntrinsicW(uctx: UgCtx, element: JSValue, raw_map: JSValue, font_size: f64, depth: i32, visited: JSValue): UgIntrinsicW {
+    const pseudo_w = ugMeasurePseudoAxisPx(uctx, element, true, font_size);
+    let min_w: f64 = pseudo_w;
+    let max_w: f64 = pseudo_w;
+
+    const ff_low = ugToLowerAlloc(uctx.alloc, ugMapGetStr(uctx, raw_map, "font-family"));
+    const is_ahem = std.mem.indexOf(u8, ff_low, "ahem") != null;
+    const char_w: f64 = if (is_ahem) font_size else font_size * 0.5;
+
+    let ch = ugGetPropStr(uctx.ctx, element, "firstChild");
+    let text_max_chars: usize = 0;
+    let cur_word_chars: usize = 0;
+    let max_word_chars: usize = 0;
+    let prev_ws = true;
+    while (ugIsValidObj(ch)) {
+        const nt = ugGetIntProp(uctx.ctx, ch, "nodeType", 0);
+        if (nt == 3) {
+            const tv = ugGetStrProp(uctx, ch, "nodeValue");
+            let i: usize = 0;
+            while (i < tv.len) : (i += 1) {
+                const c = tv[i];
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0c) {
+                    if (!prev_ws) {
+                        if (cur_word_chars > max_word_chars) max_word_chars = cur_word_chars;
+                        cur_word_chars = 0;
+                        prev_ws = true;
+                        text_max_chars += 1;
+                    }
+                } else {
+                    // Advance one UTF-8 character as 1 glyph
+                    if ((c & 0xc0) != 0x80) {
+                        prev_ws = false;
+                        cur_word_chars += 1;
+                        text_max_chars += 1;
+                    }
+                }
+            }
+        } else if (nt == 1) {
+            const cw = ugComputeElementUsedWidthPx(uctx, ch, depth + 1, visited);
+            if (cw > min_w) min_w = cw;
+            if (cw > max_w) max_w = cw;
+        }
+        const nxt = ugGetPropStr(uctx.ctx, ch, "nextSibling");
+        JS_FreeValue(uctx.ctx, ch);
+        ch = nxt;
+    }
+    JS_FreeValue(uctx.ctx, ch);
+    if (cur_word_chars > max_word_chars) max_word_chars = cur_word_chars;
+    if (prev_ws && text_max_chars > 0) text_max_chars -= 1;
+
+    const tw_min = @as(f64, @floatFromInt(max_word_chars)) * char_w;
+    const tw_max = @as(f64, @floatFromInt(text_max_chars)) * char_w;
+    if (tw_min > min_w) min_w = tw_min;
+    if (tw_max > max_w) max_w = tw_max;
+    return UgIntrinsicW{ min_w: min_w, max_w: max_w };
+}
+
+fn ugEvalCalcSizeWidthPx(
+    uctx: UgCtx,
+    element: JSValue,
+    raw_map: JSValue,
+    raw: []const u8,
+    cb_w: f64,
+    font_size: f64,
+    lh_px: f64,
+    auto_basis_px: f64,
+    visited: JSValue,
+    depth: i32,
+): f64? {
+    const s = ugTrim(raw);
+    if (!ugStartsWithIgnoreCase(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') return null;
+    const inner = ugTrim(s[10 .. s.len - 1]);
+    let pd: i32 = 0;
+    let comma_idx: usize? = null;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '(') pd += 1
+        else if (inner[i] == ')' && pd > 0) pd -= 1
+        else if (inner[i] == ',' && pd == 0) {
+            comma_idx = i;
+            break;
+        }
+    }
+    const ci = comma_idx orelse return null;
+    const basis = ugTrim(inner[0..ci]);
+    const expr = ugTrim(inner[(ci + 1)..]);
+    const ev = ugCsParseAdd(expr, font_size);
+    if (!ev.ok || ev.is_num) return null;
+
+    let basis_px: f64 = 0.0;
+    if (ev.has_size && @abs(ev.size_coeff) >= 1e-9) {
+        if (ugEqlIgnoreCase(basis, "any")) {
+            basis_px = 0.0;
+        } else if (ugStartsWithIgnoreCase(basis, "calc-size(")) {
+            basis_px = ugEvalCalcSizeWidthPx(uctx, element, raw_map, basis, cb_w, font_size, lh_px, auto_basis_px, visited, depth) ?? 0.0;
+        } else if (ugEqlIgnoreCase(basis, "stretch")) {
+            basis_px = cb_w;
+        } else if (ugEqlIgnoreCase(basis, "auto")) {
+            basis_px = auto_basis_px;
+        } else if (ugEqlIgnoreCase(basis, "min-content")) {
+            basis_px = ugMeasureElementIntrinsicW(uctx, element, raw_map, font_size, depth, visited).min_w;
+        } else if (ugEqlIgnoreCase(basis, "max-content") || ugEqlIgnoreCase(basis, "content")) {
+            basis_px = ugMeasureElementIntrinsicW(uctx, element, raw_map, font_size, depth, visited).max_w;
+        } else if (ugEqlIgnoreCase(basis, "fit-content")) {
+            const intr = ugMeasureElementIntrinsicW(uctx, element, raw_map, font_size, depth, visited);
+            basis_px = @min(intr.max_w, @max(intr.min_w, cb_w));
+        } else {
+            basis_px = ugEvalCssLengthExpr(uctx, basis, cb_w, font_size, lh_px) ?? 0.0;
+        }
+    }
+    let res = ev.px + ev.size_coeff * basis_px;
+    if (ev.has_pct) res += (ev.pct / 100.0) * cb_w;
+    if (res < 0.0) res = 0.0;
+    return res;
+}
+
+fn ugIsRowFlexContainer(uctx: UgCtx, el: JSValue): bool {
+    if (!ugIsValidObj(el) || ugGetIntProp(uctx.ctx, el, "nodeType", 0) != 1) return false;
+    const pmap = ugCollectRawComputedMapReadonly(uctx, el, "");
+    defer JS_FreeValue(uctx.ctx, pmap);
+    const pd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "display")));
+    if (!std.mem.eql(u8, pd_low, "flex") && !std.mem.eql(u8, pd_low, "inline-flex")) return false;
+    const fd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "flex-direction")));
+    return fd_low.len == 0 || std.mem.eql(u8, fd_low, "row") || std.mem.eql(u8, fd_low, "row-reverse");
+}
+
 fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visited_in: JSValue): f64 {
     const vp_w = ugGetViewportMetrics(uctx, element).vw;
     if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vp_w;
@@ -1919,8 +2233,67 @@ fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visite
     const is_abs_auto = (std.mem.eql(u8, pos_raw, "absolute") || std.mem.eql(u8, pos_raw, "fixed")) &&
         (!ugMapHas(uctx.ctx, raw_map, "left") || !ugMapHas(uctx.ctx, raw_map, "right"));
 
+    const is_row_flex_item = ugIsRowFlexContainer(uctx, parent_el) &&
+        !std.mem.eql(u8, pos_raw, "absolute") && !std.mem.eql(u8, pos_raw, "fixed");
+
     let w: f64 = cb_w;
-    if (std.mem.eql(u8, el_tag, "img") && (std.mem.eql(u8, w_raw, "auto") || w_raw.len == 0)) {
+    if (is_row_flex_item) {
+        let fb_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "flex-basis")));
+        if (fb_raw.len == 0 ||
+            std.mem.eql(u8, fb_raw, "initial") ||
+            std.mem.eql(u8, fb_raw, "unset") ||
+            std.mem.eql(u8, fb_raw, "revert") ||
+            std.mem.eql(u8, fb_raw, "revert-layer")) {
+            fb_raw = "auto";
+        }
+        const fg_raw = ugTrim(ugMapGetStr(uctx, raw_map, "flex-grow"));
+        const fsh_raw = ugTrim(ugMapGetStr(uctx, raw_map, "flex-shrink"));
+        const fg_val = if (fg_raw.len > 0) (std.fmt.parseFloat(f64, fg_raw) catch 0.0) else 0.0;
+        const fsh_val = if (fsh_raw.len > 0) (std.fmt.parseFloat(f64, fsh_raw) catch 1.0) else 1.0;
+        const flex_fixed = (@abs(fg_val) < 1e-9) && (@abs(fsh_val) < 1e-9);
+
+        const intr = ugMeasureElementIntrinsicW(uctx, element, raw_map, font_size, depth, visited);
+        const fit_w = @min(intr.max_w, @max(intr.min_w, cb_w));
+
+        let width_resolved: f64 = cb_w;
+        if (std.mem.eql(u8, el_tag, "img") && (std.mem.eql(u8, w_raw, "auto") || w_raw.len == 0)) {
+            width_resolved = ugGetF64Prop(uctx.ctx, element, "naturalWidth") ?? 0.0;
+            if (std.math.isNan(width_resolved)) width_resolved = 0.0;
+        } else if (std.mem.eql(u8, w_raw, "auto")) {
+            width_resolved = if (flex_fixed && intr.max_w > 0.0) intr.max_w else cb_w;
+        } else if (std.mem.eql(u8, w_raw, "min-content")) {
+            width_resolved = intr.min_w;
+        } else if (std.mem.eql(u8, w_raw, "max-content")) {
+            width_resolved = intr.max_w;
+        } else if (std.mem.eql(u8, w_raw, "fit-content")) {
+            width_resolved = fit_w;
+        } else if (std.mem.eql(u8, w_raw, "stretch")) {
+            width_resolved = cb_w;
+        } else if (w_raw.len >= 12 && ugStartsWithIgnoreCase(w_raw, "calc-size(")) {
+            const auto_b = if (intr.max_w > 0.0) intr.max_w else cb_w;
+            width_resolved = ugEvalCalcSizeWidthPx(uctx, element, raw_map, w_raw, cb_w, font_size, lh_px, auto_b, visited, depth) ?? cb_w;
+        } else {
+            width_resolved = ugEvalCssLengthExpr(uctx, w_raw, cb_w, font_size, lh_px) ?? cb_w;
+        }
+
+        if (flex_fixed && !std.mem.eql(u8, fb_raw, "auto")) {
+            if (fb_raw.len >= 12 && ugStartsWithIgnoreCase(fb_raw, "calc-size(")) {
+                w = ugEvalCalcSizeWidthPx(uctx, element, raw_map, fb_raw, cb_w, font_size, lh_px, width_resolved, visited, depth) ?? width_resolved;
+            } else if (std.mem.eql(u8, fb_raw, "min-content")) {
+                w = intr.min_w;
+            } else if (std.mem.eql(u8, fb_raw, "max-content") || std.mem.eql(u8, fb_raw, "content")) {
+                w = intr.max_w;
+            } else if (std.mem.eql(u8, fb_raw, "fit-content")) {
+                w = fit_w;
+            } else if (std.mem.eql(u8, fb_raw, "stretch")) {
+                w = cb_w;
+            } else {
+                w = ugEvalCssLengthExpr(uctx, fb_raw, cb_w, font_size, lh_px) ?? width_resolved;
+            }
+        } else {
+            w = width_resolved;
+        }
+    } else if (std.mem.eql(u8, el_tag, "img") && (std.mem.eql(u8, w_raw, "auto") || w_raw.len == 0)) {
         w = ugGetF64Prop(uctx.ctx, element, "naturalWidth") ?? 0.0;
         if (std.math.isNan(w)) w = 0.0;
     } else if (std.mem.eql(u8, w_raw, "auto") && !is_abs_auto) {
