@@ -983,7 +983,7 @@ struct MediaQueryListData {
     return jsUndefined();
 }
 
-fn parseLengthPx(val: []const u8): f64? {
+fn parseLengthPxWithVp(val: []const u8, w: f64, h: f64): f64? {
     const t = trimAscii(val);
     if (t.len == 0) return null;
     let num_end: usize = 0;
@@ -992,14 +992,35 @@ fn parseLengthPx(val: []const u8): f64? {
     const num_opt = parseFloatSimple(t[0..num_end]);
     if (num_opt == null) return null;
     const num = num_opt.?;
-    const rest = trimAscii(t[num_end..]);
+    let rest = trimAscii(t[num_end..]);
     if (rest.len == 0 || eqlLowerAscii(rest, "px")) {
         return num;
     }
     if (eqlLowerAscii(rest, "em") || eqlLowerAscii(rest, "rem")) {
         return num * 16.0;
     }
+    if (rest.len >= 3 && (rest[0] == 's' || rest[0] == 'S' || rest[0] == 'l' || rest[0] == 'L' || rest[0] == 'd' || rest[0] == 'D')) {
+        if (rest[1] == 'v' || rest[1] == 'V') rest = rest[1..];
+    }
+    if (eqlLowerAscii(rest, "vw") || eqlLowerAscii(rest, "vi")) {
+        return num * w / 100.0;
+    }
+    if (eqlLowerAscii(rest, "vh") || eqlLowerAscii(rest, "vb")) {
+        return num * h / 100.0;
+    }
+    if (eqlLowerAscii(rest, "vmin")) {
+        const m = if (w < h) w else h;
+        return num * m / 100.0;
+    }
+    if (eqlLowerAscii(rest, "vmax")) {
+        const m = if (w > h) w else h;
+        return num * m / 100.0;
+    }
     return null;
+}
+
+fn parseLengthPx(val: []const u8): f64? {
+    return parseLengthPxWithVp(val, 0.0, 0.0);
 }
 
 fn parseResolutionDpr(val: []const u8): f64? {
@@ -1339,6 +1360,69 @@ fn evaluateMediaFeature(
     if (ci := colon_idx) {
         feat_raw = trimAscii(inner[0..ci]);
         val_raw = trimAscii(inner[(ci + 1)..]);
+    } else {
+        // Check range comparison syntax: e.g. (width = 100vw), (100vw = width), (width >= 800px)
+        let op_idx: usize? = null;
+        let op_len: usize = 0;
+        let op_kind: u8 = 0; // 1:'=', 2:'<', 3:'<=', 4:'>', 5:'>='
+        let ri: usize = 0;
+        while (ri < inner.len) : (ri += 1) {
+            const c = inner[ri];
+            if (c == '<' || c == '>' || c == '=') {
+                op_idx = ri;
+                if (c == '<') {
+                    if (ri + 1 < inner.len && inner[ri + 1] == '=') {
+                        op_len = 2;
+                        op_kind = 3;
+                    } else {
+                        op_len = 1;
+                        op_kind = 2;
+                    }
+                } else if (c == '>') {
+                    if (ri + 1 < inner.len && inner[ri + 1] == '=') {
+                        op_len = 2;
+                        op_kind = 5;
+                    } else {
+                        op_len = 1;
+                        op_kind = 4;
+                    }
+                } else {
+                    op_len = 1;
+                    op_kind = 1;
+                }
+                break;
+            }
+        }
+        if (oi := op_idx) {
+            const lhs_raw = trimAscii(inner[0..oi]);
+            const rhs_raw = trimAscii(inner[(oi + op_len)..]);
+            const lhs_is_feat = eqlLowerAscii(lhs_raw, "width") || eqlLowerAscii(lhs_raw, "height");
+            const rhs_is_feat = eqlLowerAscii(rhs_raw, "width") || eqlLowerAscii(rhs_raw, "height");
+            if (lhs_is_feat && !rhs_is_feat) {
+                const px_opt = parseLengthPxWithVp(rhs_raw, w, h);
+                if (px_opt == null) return null;
+                const actual = if (eqlLowerAscii(lhs_raw, "width")) w else h;
+                const expected = px_opt.?;
+                const eps: f64 = 0.0001;
+                if (op_kind == 1) return (if (actual > expected) (actual - expected) else (expected - actual)) <= eps;
+                if (op_kind == 2) return actual + eps < expected;
+                if (op_kind == 3) return actual <= expected + eps;
+                if (op_kind == 4) return actual > expected + eps;
+                if (op_kind == 5) return actual + eps >= expected;
+            } else if (rhs_is_feat && !lhs_is_feat) {
+                const px_opt = parseLengthPxWithVp(lhs_raw, w, h);
+                if (px_opt == null) return null;
+                const actual = if (eqlLowerAscii(rhs_raw, "width")) w else h;
+                const expected = px_opt.?;
+                const eps: f64 = 0.0001;
+                if (op_kind == 1) return (if (actual > expected) (actual - expected) else (expected - actual)) <= eps;
+                if (op_kind == 2) return expected + eps < actual;
+                if (op_kind == 3) return expected <= actual + eps;
+                if (op_kind == 4) return expected > actual + eps;
+                if (op_kind == 5) return expected + eps >= actual;
+            }
+            return null;
+        }
     }
 
     // Validate feat_raw is [a-z-]+
@@ -1350,20 +1434,22 @@ fn evaluateMediaFeature(
     }
 
     if (eqlLowerAscii(feat_raw, "min-width") || eqlLowerAscii(feat_raw, "max-width") || eqlLowerAscii(feat_raw, "width")) {
-        const px_opt = parseLengthPx(val_raw);
+        const px_opt = parseLengthPxWithVp(val_raw, w, h);
         if (px_opt == null) return null;
         const px = px_opt.?;
-        if (eqlLowerAscii(feat_raw, "min-width")) return w >= px;
-        if (eqlLowerAscii(feat_raw, "max-width")) return w <= px;
-        return w == px;
+        const eps: f64 = 0.0001;
+        if (eqlLowerAscii(feat_raw, "min-width")) return w + eps >= px;
+        if (eqlLowerAscii(feat_raw, "max-width")) return w <= px + eps;
+        return (if (w > px) (w - px) else (px - w)) <= eps;
     }
     if (eqlLowerAscii(feat_raw, "min-height") || eqlLowerAscii(feat_raw, "max-height") || eqlLowerAscii(feat_raw, "height")) {
-        const px_opt = parseLengthPx(val_raw);
+        const px_opt = parseLengthPxWithVp(val_raw, w, h);
         if (px_opt == null) return null;
         const px = px_opt.?;
-        if (eqlLowerAscii(feat_raw, "min-height")) return h >= px;
-        if (eqlLowerAscii(feat_raw, "max-height")) return h <= px;
-        return h == px;
+        const eps: f64 = 0.0001;
+        if (eqlLowerAscii(feat_raw, "min-height")) return h + eps >= px;
+        if (eqlLowerAscii(feat_raw, "max-height")) return h <= px + eps;
+        return (if (h > px) (h - px) else (px - h)) <= eps;
     }
     if (eqlLowerAscii(feat_raw, "min-device-width") || eqlLowerAscii(feat_raw, "max-device-width") || eqlLowerAscii(feat_raw, "device-width")) {
         const px_opt = parseLengthPx(val_raw);
@@ -1617,8 +1703,16 @@ fn serializeMediaQueryList(alloc: std.mem.Allocator, query: []const u8): ([]u8)?
     let start: usize = 0;
     let first = true;
     let i: usize = 0;
+    let p_depth: usize = 0;
     while (i <= trimmed.len) : (i += 1) {
-        if (i == trimmed.len || trimmed[i] == ',') {
+        if (i < trimmed.len) {
+            if (trimmed[i] == '(') {
+                p_depth += 1;
+            } else if (trimmed[i] == ')' && p_depth > 0) {
+                p_depth -= 1;
+            }
+        }
+        if (i == trimmed.len || (trimmed[i] == ',' && p_depth == 0)) {
             const branch = trimmed[start..i];
             const sb_opt = serializeMediaQueryBranch(alloc, branch);
             if (sb_opt == null) {
@@ -1698,6 +1792,7 @@ fn evaluateMediaQuery(ctx: *JSContext, global: JSValue, query: []const u8, alloc
         !containsLowerSubstr(raw, "dynamic-range") &&
         !containsLowerSubstr(raw, "forced-colors") &&
         !containsLowerSubstr(raw, "inverted-colors") &&
+        !containsLowerSubstr(raw, "random(") &&
         !hasDigitDotDigit(raw))
     {
         const q_val = newJsStr(ctx, raw);
@@ -1723,8 +1818,16 @@ fn evaluateMediaQuery(ctx: *JSContext, global: JSValue, query: []const u8, alloc
     // Split by ','
     let b_start: usize = 0;
     let bi: usize = 0;
+    let b_depth: usize = 0;
     while (bi <= raw.len) : (bi += 1) {
-        if (bi == raw.len || raw[bi] == ',') {
+        if (bi < raw.len) {
+            if (raw[bi] == '(') {
+                b_depth += 1;
+            } else if (raw[bi] == ')' && b_depth > 0) {
+                b_depth -= 1;
+            }
+        }
+        if (bi == raw.len || (raw[bi] == ',' && b_depth == 0)) {
             let branch = trimAscii(raw[b_start..bi]);
             b_start = bi + 1;
             if (branch.len == 0) continue;

@@ -290,11 +290,23 @@ fn mediaListSetTextInternal(data: *MediaListData, text: []const u8) {
     }
     data.items.clearRetainingCapacity();
 
-    let it = std.mem.splitScalar(u8, text, ',');
-    while (part := it.next()) {
-        const trimmed = trimAscii(part);
-        if (trimmed.len > 0) {
-            data.items.append(alloc, dupSliceAlloc(trimmed)) catch {};
+    let start: usize = 0;
+    let i: usize = 0;
+    let p_depth: usize = 0;
+    while (i <= text.len) : (i += 1) {
+        if (i < text.len) {
+            if (text[i] == '(') {
+                p_depth += 1;
+            } else if (text[i] == ')' && p_depth > 0) {
+                p_depth -= 1;
+            }
+        }
+        if (i == text.len || (text[i] == ',' && p_depth == 0)) {
+            const trimmed = trimAscii(text[start..i]);
+            if (trimmed.len > 0) {
+                data.items.append(alloc, dupSliceAlloc(trimmed)) catch {};
+            }
+            start = i + 1;
         }
     }
 }
@@ -6328,7 +6340,13 @@ fn sheetLoadLinkIfNeeded(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleShe
     let ctor_doc = jsUndefined();
     if (is_constructed) {
         const g_ctor = JS_GetGlobalObject(ctx);
-        ctor_doc = JS_GetPropertyStr(ctx, g_ctor, "document");
+        const override_doc = JS_GetPropertyStr(ctx, g_ctor, "__capsurf_css_sheet_ctor_doc");
+        if (override_doc.tag == JS_TAG_OBJECT && !jsIsNull(override_doc)) {
+            ctor_doc = override_doc;
+        } else {
+            JS_FreeValue(ctx, override_doc);
+            ctor_doc = JS_GetPropertyStr(ctx, g_ctor, "document");
+        }
         JS_FreeValue(ctx, g_ctor);
     }
     data.* = CSSStyleSheetData {

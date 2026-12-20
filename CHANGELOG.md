@@ -1396,3 +1396,7 @@
 ## Phase 1998 (2026-12-20)
 - `src/js/impl/css_values_valid_impl.cp`：完整实现 6 维量纲代数（`len_e`/`pct_e`/`ang_e`/`time_e`/`freq_e`/`res_e` + `is_opaque`），**`css/css-values/typed_arithmetic.html` 飙升至 `27 / 38`（`4/38 → 11/38 → 27/38`，单轮 `+16`！）**。
 - `src/eval/wpt_native_runner.cp:1793-1830`：`__capsurf_test_driver_click` 派发 `click` 前对非控件/非 `a[href]`/`user-select != none` 清选区（`user-select-on-input-and-contenteditable.html` `5/5` 零回退）。
+
+## Phase 1999 (2026-12-20)
+- `src/js/impl/navigator_impl.cp` + `src/js/impl/cssom_rules_impl.cp`：`serializeMediaQueryList`/`evaluateMediaQuery`/`mediaListSetTextInternal` 括号深度感知逗号切分，含 `random(` 跳过原生快路径，拿下 **`css/css-values/random-in-media.tentative.html`（`4 / 4` PASS，184ms！）**。
+- **本段累计净增 `+80 PASS`**（`11,101 → 11,181`），基线升至 **`11,181 / 11,801 = 94.7%`（`FAIL = 617`，`UPSTREAM_BUG = 3`）**！

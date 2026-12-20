@@ -1073,3 +1073,4 @@
   - Phase 1996（**`PASS` 突破 `11,180`**，累计 **`+79 PASS`**，`FAIL = 618`）：`fonts_impl.cp` + `window_css_used_p2_impl.cp` 追踪已加载 Ahem 字体并补解析 `background-size` `ch`，拿下 `ch-empty-pseudo-recalc-on-font-load.html` (`3/3`，254ms)。
   - Phase 1997（`progress-computed.html` `2/36 → 11/36`）：6 文件合批接线 `wmEvalProgressCalls` 并对齐 `window_css_*` 全部 `1.2`/`19.2` `lh`/`rlh` 回退。
   - Phase 1998（`typed_arithmetic.html` **`11/38 → 27/38`，`+16`**）：`css_values_valid_impl.cp` 实现 6 维量纲代数；`wpt_native_runner.cp` 点击前清选区（`user-select-on-input-and-contenteditable.html` `5/5` 零回退）。
+  - Phase 1999（**本段累计 `+80 PASS`**，`FAIL = 617`）：`navigator_impl.cp` + `cssom_rules_impl.cp` 括号深度感知 `,` 切分，拿下 `css/css-values/random-in-media.tentative.html` (`4/4`，184ms)。
