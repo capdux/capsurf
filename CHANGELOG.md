@@ -1666,3 +1666,9 @@
 ## Phase 2048 (2026-12-20)
 - `src/layout/taffy_driver.cp`（`:7397-7435`，`+19/-6`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）：`td_prepareSubgridProxies` 向上穿越方向翻转祖先 subgrid 时对 `col_start_0`/`row_start_0` 执行翻转映射。
 - **`orthogonal-writing-mode-001.html` `13,415px → 10,173px`（-3,242px / -24.2%）**，Case 1 零差异，精准锁定 Case 2 位于 `:8351`；4 条回归用例全绿。
+
+## Phase 2049 (2026-12-20)
+- `src/layout/taffy_driver.cp`（`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）— **6-Kill 横扫！**：
+  - `:14192-14198`（`td_maxClearedFloatBottom`）：放宽 `if (!node.style.out_of_flow || node.style.taffy_style.float != .None)` 让 `<br clear=both>` 正确计入 `float: left/right` 底部（排除 `abspos/fixed`）。**一举 5 连杀 `grid-abspos-staticpos-{align-self-rtl-003,align-self-rtl-004,justify-self-vertWM-003,justify-self-vertWM-004,align-self-img-002}.html`！** **`grid-abspos-staticpos-*` `65/65 = 100.0%`！** `/css/css-grid/abspos/` 跃升至 **`147 / 149`（`98.7%`）！**
+  - `:8009-8031`（`td_resolveSubgridTracks`）：探针期间对 `lock_cols && size.width.isAuto()` 父网格临时 pin `size.width = p_lay.size.width`（结束后立即还原），拿下 **`css/css-grid/subgrid/sticky-subgrid-item.html`（`19,620px → 0px`）！** `/css/css-grid/subgrid/` 跃升至 **`91 / 98`（仅剩 7 项！）**
+- 回归验证：`/css/css-grid/abspos/` 全目录 `147/149`（`266/268` 子测）与 `scrollbar-gutter-001.html` 零回归；WPT 达 **`11,255 / 11,801` (`95.37%`, `FAIL = 538`, `UPSTREAM_BUG = 8`)**！

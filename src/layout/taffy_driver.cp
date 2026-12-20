@@ -8006,11 +8006,29 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             row_probes[ri] = ptid;
         }
 
+        const orig_p_st = ctx.taffy_tree.style(pt.parent_tid) catch continue;
+        let pinned_probe = false;
+        if (pt.lock_cols && orig_p_st.size.width.isAuto() && p_lay.size.width > 0.0) {
+            let probe_p_st = orig_p_st;
+            const p_pb_w = if (orig_p_st.box_sizing == .ContentBox)
+                (orig_p_st.border.left.resolveOrZero(p_lay.size.width)
+                    + orig_p_st.border.right.resolveOrZero(p_lay.size.width)
+                    + orig_p_st.padding.left.resolveOrZero(p_lay.size.width)
+                    + orig_p_st.padding.right.resolveOrZero(p_lay.size.width))
+            else
+                0.0;
+            probe_p_st.size.width = taffy.Dimension.length(@max(0.0, p_lay.size.width - p_pb_w));
+            td_setStylePreservingTracks(ctx, pt.parent_tid, probe_p_st) catch {};
+            pinned_probe = true;
+        }
         const probe_avail = TSize<TAvail>{
             width: TAvail.definite(p_lay.size.width),
             height: TAvail.definite(p_lay.size.height),
         };
         ctx.taffy_tree.computeLayoutWithMeasure(pt.parent_tid, probe_avail, td_measureTaffyNode, null) catch {};
+        if (pinned_probe) {
+            td_setStylePreservingTracks(ctx, pt.parent_tid, orig_p_st) catch {};
+        }
 
         ci = 0;
         while (ci < pt.col_n) : (ci += 1) {
@@ -14171,13 +14189,13 @@ fn td_maxClearedFloatBottom(
     let guard: u32 = 0;
     while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 4096) : (guard += 1) {
         const cnode = &ctx.box_tree.nodes.items[@as(usize, cid)];
-        if (!cnode.style.out_of_flow) {
+        if (!cnode.style.out_of_flow || cnode.style.taffy_style.float != .None) {
             if (cnode.kind == .AnonymousBlock) {
                 let gcid = cnode.first_child;
                 let gguard: u32 = 0;
                 while (gcid != NULL_BOX_ID && @as(usize, gcid) < ctx.box_tree.nodes.items.len && gguard < 4096) : (gguard += 1) {
                     const gnode = &ctx.box_tree.nodes.items[@as(usize, gcid)];
-                    if (!gnode.style.out_of_flow) {
+                    if (!gnode.style.out_of_flow || gnode.style.taffy_style.float != .None) {
                         if (gnode.kind == .Replaced && td_eqlIgnoreCaseAscii(gnode.tag_name, "br")) {
                             td_applyClearToMax(gnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
                         } else if (gnode.style.taffy_style.float != .None) {
