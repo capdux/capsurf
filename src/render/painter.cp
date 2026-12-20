@@ -7278,6 +7278,9 @@ fn formatPseudoMarkerText(
     if (has_explicit_marker) {
         return explicit_marker;
     }
+    if (style.has_list_style_string) {
+        return style.list_style_string_buf[0..style.list_style_string_len];
+    }
     let owner_is_ul = false;
     let cur = node.parent;
     let steps: usize = 0;
@@ -7327,11 +7330,12 @@ fn paintPseudoListItemMarker(
     const cols = countUtf8Cols(mstr);
     const mw_px = @as(f32, @floatFromInt(cols)) * scaled_h;
     const is_rtl = (style.direction == Direction.Rtl);
+    const has_lit_m = has_explicit_marker || style.has_list_style_string || mstr[mstr.len - 1] == ' ';
     const mx = if (is_inside)
         text_x
     else if (is_rtl)
-        (if (has_explicit_marker || mstr[mstr.len - 1] == ' ') (r.x + r.width) else (r.x + r.width + scaled_h))
-    else if (has_explicit_marker || mstr[mstr.len - 1] == ' ')
+        (if (has_lit_m) (r.x + r.width) else (r.x + r.width + scaled_h))
+    else if (has_lit_m)
         (r.x - mw_px)
     else
         (r.x - @as(f32, @floatFromInt(cols + 1)) * scaled_h);
@@ -11258,7 +11262,20 @@ fn paintNodeCore(
                                     canvas.drawScaledTextSteppedClipped(text_x + advance_step_x, draw_y, draw_slice[split_idx..], scaled_h, text_step_x, txt_color, active_clip);
                                 }
                             } else {
-                                canvas.drawScaledTextSteppedClipped(text_x, draw_y, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
+                                let eff_draw_x = text_x;
+                                if (ps := p_style_opt) {
+                                    if (ps.display.isTableCell() && ps.text_align == CssTextAlign.Center) {
+                                        const pn_c = &doc.nodes.items[@as(usize, parent_id)];
+                                        if (pn_c.first_child == node_id && node.next_sibling == NULL_NODE) {
+                                            const step_w = if (text_step_x > 0.0) text_step_x else (8.0 * @max(1.0, scaled_h / 8.0));
+                                            const drawn_w = @as(f32, @floatFromInt(countUtf8Cols(draw_slice))) * step_w;
+                                            if (drawn_w > 0.0 && drawn_w < r.width) {
+                                                eff_draw_x = r.x + (r.width - drawn_w) * 0.5;
+                                            }
+                                        }
+                                    }
+                                }
+                                canvas.drawScaledTextSteppedClipped(eff_draw_x, draw_y, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
                             }
                         } else {
                             if (has_fl_letter && trimmed.len > 0) {

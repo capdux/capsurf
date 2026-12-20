@@ -1749,6 +1749,11 @@ fn installNavigator(ctx: *JSContext, global: JSValue) {
         JS_FreeValue(ctx, geo_val);
         geo_val = jsNull();
     }
+    let sw_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_service_worker_instance") };
+    if (!jsToBool(ctx, sw_val)) {
+        JS_FreeValue(ctx, sw_val);
+        sw_val = jsUndefined();
+    }
 
     const langs = JS_NewArray(ctx);
     * = JS_SetPropertyUint32(ctx, langs, 0, jsNewString(ctx, "en-US"));
@@ -1782,6 +1787,7 @@ fn installNavigator(ctx: *JSContext, global: JSValue) {
         * = JS_SetPropertyStr(ctx, nav_obj, "webdriver", jsBool(true));
         * = JS_SetPropertyStr(ctx, nav_obj, "pdfViewerEnabled", jsBool(true));
         * = JS_SetPropertyStr(ctx, nav_obj, "geolocation", geo_val);
+        * = JS_SetPropertyStr(ctx, nav_obj, "serviceWorker", sw_val);
         * = JS_SetPropertyStr(ctx, nav_obj, "sendBeacon", send_beacon_fn);
         * = JS_SetPropertyStr(ctx, nav_obj, "registerProtocolHandler", reg_proto_fn);
         * = JS_SetPropertyStr(ctx, nav_obj, "unregisterProtocolHandler", unreg_proto_fn);

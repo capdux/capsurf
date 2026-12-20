@@ -79,6 +79,7 @@ let g_timeranges_class_id: u32 = 0;
 let g_mediaerror_class_id: u32 = 0;
 let g_sw_container_class_id: u32 = 0;
 let g_sw_reg_class_id: u32 = 0;
+let g_sw_class_id: u32 = 0;
 let g_visual_viewport_class_id: u32 = 0;
 let g_vtt_region_class_id: u32 = 0;
 let g_navigate_event_class_id: u32 = 0;
@@ -183,6 +184,64 @@ fn wmInstallGlobalAlias(ctx: *JSContext, global_obj: JSValue, name: [*:0]const u
 @c fn qjs_sw_reg_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = new_target; * = argc; * = argv;
     return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_sw_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = new_target; * = argc; * = argv;
+    return webidlThrowTypeError(ctx, "Illegal constructor");
+}
+
+@c fn qjs_sw_reg_unregister(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    return csResolveValue(ctx, jsBool(true));
+}
+
+@c fn qjs_sw_container_get_registration(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val; * = argc; * = argv;
+    return csResolveValue(ctx, jsUndefined());
+}
+
+@c fn qjs_sw_container_register(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    const reg = JS_NewObjectClass(ctx, g_sw_reg_class_id);
+    if (jsIsException(reg)) return reg;
+    const sw = JS_NewObjectClass(ctx, g_sw_class_id);
+    if (jsIsException(sw)) {
+        JS_FreeValue(ctx, reg);
+        return sw;
+    }
+    const g = JS_GetGlobalObject(ctx);
+    const et_ctor = unsafe { JS_GetPropertyStr(ctx, g, "EventTarget") };
+    if (JS_IsFunction(ctx, et_ctor)) {
+        let dummy: [1]JSValue = [jsUndefined()];
+        const r1 = unsafe { JS_Call(ctx, et_ctor, reg, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r1)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r1);
+        const r2 = unsafe { JS_Call(ctx, et_ctor, sw, 0, @ptrCast(&dummy[0])) };
+        if (jsIsException(r2)) JS_FreeValue(ctx, JS_GetException(ctx));
+        JS_FreeValue(ctx, r2);
+    }
+    JS_FreeValue(ctx, et_ctor);
+    JS_FreeValue(ctx, g);
+    unsafe {
+        * = JS_SetPropertyStr(ctx, sw, "state", jsNewString(ctx, "activated"));
+        * = JS_SetPropertyStr(ctx, reg, "installing", JS_DupValue(ctx, sw));
+        * = JS_SetPropertyStr(ctx, reg, "active", sw);
+    }
+    let scope_val = jsUndefined();
+    if (argc >= 2 && unsafe { argv[1] }.tag == JS_TAG_OBJECT) {
+        scope_val = unsafe { JS_GetPropertyStr(ctx, argv[1], "scope") };
+    }
+    if (jsIsUndefined(scope_val) || jsIsNull(scope_val)) {
+        JS_FreeValue(ctx, scope_val);
+        if (argc >= 1) {
+            scope_val = JS_DupValue(ctx, unsafe { argv[0] });
+        } else {
+            scope_val = jsNewString(ctx, "/");
+        }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, reg, "scope", scope_val); }
+    return csResolveValue(ctx, reg);
 }
 
 // ============================================================================
@@ -729,18 +788,46 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     JS_FreeValue(ctx, me_ctor);
     JS_FreeValue(ctx, me_proto);
 
-    // 3. ServiceWorkerContainer & ServiceWorkerRegistration
+    // 3. ServiceWorker, ServiceWorkerContainer & ServiceWorkerRegistration
+    if (g_sw_class_id == 0) * = JS_NewClassID(rt, &g_sw_class_id);
+    let sw_def = JSClassDef{ class_name: "ServiceWorker", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
+    * = JS_NewClass(rt, g_sw_class_id, &sw_def);
+    webidlRegisterDescriptor(g_sw_class_id, 0, "ServiceWorker");
+    const sw_proto = JS_NewObject(ctx);
+    if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, sw_proto, et_proto);
+    webidlDefineToStringTag(ctx, sw_proto, "ServiceWorker");
+    JS_SetClassProto(ctx, g_sw_class_id, JS_DupValue(ctx, sw_proto));
+    const sw_ctor = unsafe { JS_NewCFunction2(ctx, qjs_sw_ctor, "ServiceWorker", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, sw_ctor, sw_proto);
+    wmInstallGlobalAlias(ctx, global_obj, "ServiceWorker", sw_ctor);
+    JS_FreeValue(ctx, sw_ctor);
+    JS_FreeValue(ctx, sw_proto);
+
     if (g_sw_container_class_id == 0) * = JS_NewClassID(rt, &g_sw_container_class_id);
     let swc_def = JSClassDef{ class_name: "ServiceWorkerContainer", finalizer: null, gc_mark: null, call_fn: null, exotic: null };
     * = JS_NewClass(rt, g_sw_container_class_id, &swc_def);
     webidlRegisterDescriptor(g_sw_container_class_id, 0, "ServiceWorkerContainer");
     const swc_proto = JS_NewObject(ctx);
     if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, swc_proto, et_proto);
+    webidlDefineMethod(ctx, swc_proto, "getRegistration", qjs_sw_container_get_registration, 0);
+    webidlDefineMethod(ctx, swc_proto, "register", qjs_sw_container_register, 1);
     webidlDefineToStringTag(ctx, swc_proto, "ServiceWorkerContainer");
     JS_SetClassProto(ctx, g_sw_container_class_id, JS_DupValue(ctx, swc_proto));
     const swc_ctor = unsafe { JS_NewCFunction2(ctx, qjs_sw_container_ctor, "ServiceWorkerContainer", 0, JS_CFUNC_constructor, 0) };
     * = JS_SetConstructor(ctx, swc_ctor, swc_proto);
     wmInstallGlobalAlias(ctx, global_obj, "ServiceWorkerContainer", swc_ctor);
+    const swc_inst = JS_NewObjectClass(ctx, g_sw_container_class_id);
+    if (!jsIsException(swc_inst)) {
+        const et_ctor_sw = unsafe { JS_GetPropertyStr(ctx, global_obj, "EventTarget") };
+        if (JS_IsFunction(ctx, et_ctor_sw)) {
+            let dummy_sw: [1]JSValue = [jsUndefined()];
+            const r_sw = unsafe { JS_Call(ctx, et_ctor_sw, swc_inst, 0, @ptrCast(&dummy_sw[0])) };
+            if (jsIsException(r_sw)) JS_FreeValue(ctx, JS_GetException(ctx));
+            JS_FreeValue(ctx, r_sw);
+        }
+        JS_FreeValue(ctx, et_ctor_sw);
+        unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "__capsurf_service_worker_instance", swc_inst, JS_PROP_C_W_E); }
+    }
     JS_FreeValue(ctx, swc_ctor);
     JS_FreeValue(ctx, swc_proto);
 
@@ -750,6 +837,7 @@ pub fn registerWebApisMiscClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     webidlRegisterDescriptor(g_sw_reg_class_id, 0, "ServiceWorkerRegistration");
     const swr_proto = JS_NewObject(ctx);
     if (et_proto.tag == JS_TAG_OBJECT) * = JS_SetPrototype(ctx, swr_proto, et_proto);
+    webidlDefineMethod(ctx, swr_proto, "unregister", qjs_sw_reg_unregister, 0);
     webidlDefineToStringTag(ctx, swr_proto, "ServiceWorkerRegistration");
     JS_SetClassProto(ctx, g_sw_reg_class_id, JS_DupValue(ctx, swr_proto));
     const swr_ctor = unsafe { JS_NewCFunction2(ctx, qjs_sw_reg_ctor, "ServiceWorkerRegistration", 0, JS_CFUNC_constructor, 0) };
