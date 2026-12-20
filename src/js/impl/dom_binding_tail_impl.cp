@@ -4739,7 +4739,7 @@ fn dtlRegisterCssGcsPatches(ctx: *JSContext, global: JSValue) {
     const orig_fetch = JS_GetPropertyStr(ctx, global, "fetch");
     if (JS_IsFunction(ctx, orig_fetch)) {
         let f_data: [1]JSValue = [orig_fetch];
-        const wrapped_fetch = JS_NewCFunctionData2(ctx, dtlWrappedFetch, "fetch", 2, 0, 1, unsafe { @ptrCast(&f_data[0]) });
+        const wrapped_fetch = JS_NewCFunctionData2(ctx, dtlWrappedFetch, "fetch", 1, 0, 1, unsafe { @ptrCast(&f_data[0]) });
         * = JS_SetPropertyStr(ctx, global, "fetch", JS_DupValue(ctx, wrapped_fetch));
         if (dtlIsObj(win)) {
             * = JS_SetPropertyStr(ctx, win, "fetch", JS_DupValue(ctx, wrapped_fetch));

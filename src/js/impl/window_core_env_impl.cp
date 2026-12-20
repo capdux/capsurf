@@ -2617,7 +2617,7 @@ fn wceWrapFetchForHeaders(ctx: *JSContext, fn_val: JSValue): JSValue {
     if (is_hw) return JS_DupValue(ctx, fn_val);
 
     let data: [1]JSValue = [fn_val];
-    const wrapped = unsafe { JS_NewCFunctionData2(ctx, wceFetchHeadersWrappedFn, "fetch", 2, 0, 1, @ptrCast(&data[0])) };
+    const wrapped = unsafe { JS_NewCFunctionData2(ctx, wceFetchHeadersWrappedFn, "fetch", 1, 0, 1, @ptrCast(&data[0])) };
     unsafe { * = JS_SetPropertyStr(ctx, wrapped, "__capsurf_headers_wrapped", jsBool(true)); }
     return wrapped;
 }

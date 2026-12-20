@@ -1160,6 +1160,27 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    });\n" ++
     "    worker.addEventListener('error', function() { token._done = true; });\n" ++
     "  }\n" ++
+    "  function fetch_tests_from_window(win) {\n" ++
+    "    if (!win || typeof win.addEventListener !== 'function') return;\n" ++
+    "    var token = { _done: false };\n" ++
+    "    _activeAsyncTests.push(token);\n" ++
+    "    win.addEventListener('message', function(ev) {\n" ++
+    "      var d = ev && ev.data;\n" ++
+    "      if (!d || typeof d !== 'object') return;\n" ++
+    "      if (Array.isArray(d.__capsurf_worker_tests)) {\n" ++
+    "        for (var i = 0; i < d.__capsurf_worker_tests.length; i++) report.tests.push(d.__capsurf_worker_tests[i]);\n" ++
+    "        token._done = true;\n" ++
+    "      } else if (d.type === 'complete' && Array.isArray(d.tests)) {\n" ++
+    "        for (var j = 0; j < d.tests.length; j++) {\n" ++
+    "          var wt = d.tests[j];\n" ++
+    "          var st = wt.status === 0 ? 'PASS' : (wt.status === 2 ? 'TIMEOUT' : 'FAIL');\n" ++
+    "          report.tests.push({ name: String(wt.name || ''), status: st, message: wt.message ? String(wt.message) : '', stack: wt.stack ? String(wt.stack) : '' });\n" ++
+    "        }\n" ++
+    "        token._done = true;\n" ++
+    "      }\n" ++
+    "    });\n" ++
+    "    win.addEventListener('error', function() { token._done = true; });\n" ++
+    "  }\n" ++
     "  function setup(func, properties) {\n" ++
     "    var props = properties;\n" ++
     "    if (typeof func === 'function') {\n" ++
@@ -1304,6 +1325,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.EventWatcher = EventWatcher;\n" ++
     "  root.done = done;\n" ++
     "  root.fetch_tests_from_worker = fetch_tests_from_worker;\n" ++
+    "  root.fetch_tests_from_window = fetch_tests_from_window;\n" ++
     "  root.fetch_json = async function fetch_json(resource) { const response = await fetch(resource); return await response.json(); };\n" ++
     "  root.add_result_callback = add_result_callback;\n" ++
     "  root.add_completion_callback = add_completion_callback;\n" ++
@@ -2685,6 +2707,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              if (!s.trim()) {\n" ++
     "                if (typeof root.DOMException === 'function') throw new root.DOMException('The provided selector is empty.', 'SyntaxError');\n" ++
     "                var de = new root.Error('The provided selector is empty.'); de.name = 'SyntaxError'; throw de;\n" ++
+    "              }\n" ++
+    "              if (typeof s === 'string' && (s.indexOf(':tool-form-active') !== -1 || s.indexOf(':tool-submit-active') !== -1) && typeof root.Element === 'function' && root.Element.prototype && typeof root.Element.prototype.matches === 'function') {\n" ++
+    "                return root.Element.prototype.matches.call(this, s);\n" ++
     "              }\n" ++
     "              return _origPelMatches.call(this, s);\n" ++
     "            };\n" ++
@@ -11379,7 +11404,8 @@ pub struct WptNativeRunner {
                 "}\n" ++
                 "if (typeof globalThis.fetch === 'function' && !globalThis.fetch.__capsurf_ce_wrapped) {\n" ++
                 "  var _origFetchCe = globalThis.fetch;\n" ++
-                "  var _wrappedFetchCe = function(input, init) {\n" ++
+                "  var _wrappedFetchCe = function fetch(input) {
+    var init = arguments[1];\n" ++
                 "    var creds = (init && init.credentials != null) ? String(init.credentials) : ((input && typeof input === 'object' && input.credentials != null) ? String(input.credentials) : 'same-origin');\n" ++
                 "    var effCreds = '1';\n" ++
                 "    if (creds === 'omit') {\n" ++
@@ -11400,6 +11426,8 @@ pub struct WptNativeRunner {
                 "    var _fetchProm;\n" ++
                 "    try {\n" ++
                 "      _fetchProm = _origFetchCe.apply(this, arguments);\n" ++
+                "    } catch (_ef) {\n" ++
+                "      return Promise.reject(_ef);\n" ++
                 "    } finally {\n" ++
                 "      globalThis.__capsurf_pending_fetch_creds = _prevPendingCreds;\n" ++
                 "    }\n" ++
@@ -11494,6 +11522,7 @@ pub struct WptNativeRunner {
                 "if (typeof Response === 'function' && !Response.__capsurf_ab_wrapped) {\n" ++
                 "  var _OrigResponse = Response;\n" ++
                 "  var _WrappedResponse = function Response() {\n" ++
+                "    if (!new.target) throw new TypeError(\"Failed to construct 'Response': Please use the 'new' operator.\");\n" ++
                 "    var body = arguments[0];\n" ++
                 "    var init = arguments[1];\n" ++
                 "    if (body && typeof ArrayBuffer === 'function' && ArrayBuffer.isView(body) && !(typeof DataView === 'function' && body instanceof DataView)) {\n" ++

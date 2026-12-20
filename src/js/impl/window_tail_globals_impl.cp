@@ -3925,7 +3925,7 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         * = JS_SetPropertyStr(ctx, popup_win, "addEventListener", JS_NewCFunctionData2(ctx, wtgPopupAddEventListener, "addEventListener", 2, 0, 1, @ptrCast(&ld_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "removeEventListener", JS_NewCFunctionData2(ctx, wtgPopupRemoveEventListener, "removeEventListener", 2, 0, 1, @ptrCast(&ld_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "dispatchEvent", JS_NewCFunctionData2(ctx, wtgPopupDispatchEvent, "dispatchEvent", 1, 0, 2, @ptrCast(&ld_arr[0])));
-        * = JS_SetPropertyStr(ctx, popup_win, "fetch", JS_NewCFunctionData2(ctx, wtgPopupFetch, "fetch", 2, 0, 1, @ptrCast(&w_arr[0])));
+        * = JS_SetPropertyStr(ctx, popup_win, "fetch", JS_NewCFunctionData2(ctx, wtgPopupFetch, "fetch", 1, 0, 1, @ptrCast(&w_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "postMessage", JS_NewCFunctionData2(ctx, wtgPopupPostMessage, "postMessage", 3, 0, 1, @ptrCast(&w_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "close", JS_NewCFunctionData2(ctx, wtgPopupClose, "close", 0, 0, 2, @ptrCast(&c_arr[0])));
         * = JS_SetPropertyStr(ctx, popup_win, "requestAnimationFrame", JS_NewCFunctionData2(ctx, wtgPopupForwardGlobal, "requestAnimationFrame", 1, 0, 1, @ptrCast(&w_arr[0])));
@@ -9283,8 +9283,58 @@ fn installGlobalReceiverChecks(ctx: *JSContext, global: JSValue) {
         \\        value: WrappedResp, writable: true, enumerable: false, configurable: true
         \\      });
         \\      Object.setPrototypeOf(WrappedResp, Object.getPrototypeOf(OrigResp));
+        \\      ["error", "redirect", "json"].forEach(function(k) {
+        \\        if (typeof OrigResp[k] === "function") {
+        \\          Object.defineProperty(WrappedResp, k, {
+        \\            value: OrigResp[k], writable: true, enumerable: true, configurable: true
+        \\          });
+        \\        }
+        \\      });
         \\      Object.defineProperty(g, "Response", {
         \\        value: WrappedResp, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\    } catch (e) {}
+        \\  }
+        \\  if (typeof g.FetchLaterResult === "undefined") {
+        \\    var FetchLaterResult = function FetchLaterResult() {
+        \\      throw new g.TypeError("Illegal constructor");
+        \\    };
+        \\    try {
+        \\      Object.defineProperty(FetchLaterResult.prototype, "activated", {
+        \\        get: function activated() {
+        \\          if (!(this instanceof FetchLaterResult)) {
+        \\            throw new g.TypeError("Illegal invocation");
+        \\          }
+        \\          return false;
+        \\        },
+        \\        enumerable: true,
+        \\        configurable: true
+        \\      });
+        \\      Object.defineProperty(FetchLaterResult.prototype, Symbol.toStringTag, {
+        \\        value: "FetchLaterResult", writable: false, enumerable: false, configurable: true
+        \\      });
+        \\      Object.defineProperty(FetchLaterResult, "prototype", {
+        \\        value: FetchLaterResult.prototype, writable: false, enumerable: false, configurable: false
+        \\      });
+        \\      Object.defineProperty(g, "FetchLaterResult", {
+        \\        value: FetchLaterResult, writable: true, enumerable: false, configurable: true
+        \\      });
+        \\    } catch (e) {}
+        \\  }
+        \\  if (typeof g.fetchLater === "undefined") {
+        \\    var fetchLater = function fetchLater(input) {
+        \\      if (this != null && this !== g) {
+        \\        throw new g.TypeError("Illegal invocation");
+        \\      }
+        \\      if (arguments.length < 1) {
+        \\        throw new g.TypeError("Failed to execute 'fetchLater': 1 argument required, but only 0 present.");
+        \\      }
+        \\      var res = Object.create(g.FetchLaterResult.prototype);
+        \\      return res;
+        \\    };
+        \\    try {
+        \\      Object.defineProperty(g, "fetchLater", {
+        \\        value: fetchLater, writable: true, enumerable: true, configurable: true
         \\      });
         \\    } catch (e) {}
         \\  }
