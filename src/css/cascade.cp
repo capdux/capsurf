@@ -16568,6 +16568,7 @@ pub struct KeyframeStop {
 pub struct KeyframesRuleEntry {
     name: []const u8 = "";
     layer_order: u16 = UNLAYERED_ORDER;
+    scope_shadow_root: NodeId = NULL_NODE;
     stops: [12]KeyframeStop = [KeyframeStop{}; 12];
     stop_count: usize = 0;
 }
@@ -17439,6 +17440,13 @@ pub struct StyleSheet {
             sheet.rules[sheet.rule_count] = entry;
             sheet.rule_count += 1;
         }
+        let ki: usize = 0;
+        while (ki < sub_sheet.keyframe_count && sheet.keyframe_count < 16) : (ki += 1) {
+            let kf_entry = sub_sheet.keyframes[ki];
+            kf_entry.scope_shadow_root = scope_shadow_root;
+            sheet.keyframes[sheet.keyframe_count] = kf_entry;
+            sheet.keyframe_count += 1;
+        }
     }
 
     static fn fillStyleRuleEntry(entry: *StyleRuleEntry, r: *const CssRule) {
@@ -17616,19 +17624,29 @@ pub struct StyleSheet {
         }
     }
 
-    static fn findKeyframes(sheet: *const StyleSheet, name: []const u8): (*const KeyframesRuleEntry)? {
-        let best: (*const KeyframesRuleEntry)? = null;
-        let best_order: u16 = 0;
+    static fn findKeyframes(sheet: *const StyleSheet, name: []const u8, scope_shadow_root: NodeId): (*const KeyframesRuleEntry)? {
+        let best_scoped: (*const KeyframesRuleEntry)? = null;
+        let best_scoped_order: u16 = 0;
+        let best_doc: (*const KeyframesRuleEntry)? = null;
+        let best_doc_order: u16 = 0;
         let i: usize = 0;
         while (i < sheet.keyframe_count && i < 16) : (i += 1) {
             if (std.mem.eql(u8, sheet.keyframes[i].name, name)) {
-                if (best == null || sheet.keyframes[i].layer_order >= best_order) {
-                    best = &sheet.keyframes[i];
-                    best_order = sheet.keyframes[i].layer_order;
+                const kf_sr = sheet.keyframes[i].scope_shadow_root;
+                if (scope_shadow_root != NULL_NODE && kf_sr == scope_shadow_root) {
+                    if (best_scoped == null || sheet.keyframes[i].layer_order >= best_scoped_order) {
+                        best_scoped = &sheet.keyframes[i];
+                        best_scoped_order = sheet.keyframes[i].layer_order;
+                    }
+                } else if (kf_sr == NULL_NODE) {
+                    if (best_doc == null || sheet.keyframes[i].layer_order >= best_doc_order) {
+                        best_doc = &sheet.keyframes[i];
+                        best_doc_order = sheet.keyframes[i].layer_order;
+                    }
                 }
             }
         }
-        return best;
+        return best_scoped ?? best_doc;
     }
 }
 
@@ -20377,7 +20395,8 @@ pub struct Cascade {
         if (style.animation_name_len == 0 || style.animation_duration_s <= 0.0 || sheet.keyframe_count == 0) return;
         if (style.animation_delay_s > 0.0) return;
         const anim_name = style.animation_name_buf[0..style.animation_name_len];
-        const kf = StyleSheet.findKeyframes(sheet, anim_name) ?? return;
+        const node_shadow_root = Cascade.getNodeShadowRoot(doc, node_id);
+        const kf = StyleSheet.findKeyframes(sheet, anim_name, node_shadow_root) ?? return;
         if (kf.stop_count == 0) return;
 
         const elapsed: f32 = 0.0 - style.animation_delay_s;

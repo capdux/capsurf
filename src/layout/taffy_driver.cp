@@ -11642,12 +11642,16 @@ fn td_buildTaffySubtree(
                 if (eff_stretch) {
                     if (cur_is_flex && cur_flex_is_row) {
                         if (style.flex_wrap == .NoWrap) {
-                            child_is_stretched = true;
+                            if (cur_avail_h != null) {
+                                child_is_stretched = true;
+                            }
                         } else if (cur_avail_h == null) {
                             child_is_def_col = true;
                         }
                     } else if (node.style.display.isGridContainer()) {
-                        child_is_stretched = true;
+                        if (cur_avail_h != null) {
+                            child_is_stretched = true;
+                        }
                     }
                 }
                 if (cur_is_flex && !cur_flex_is_row && cur_avail_h != null) {

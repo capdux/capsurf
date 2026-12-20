@@ -1870,3 +1870,6 @@
 - **Phase 2104 (WPT `css/css-ruby/` 3-kill `11/12`, `11,366/11,801 = 96.31%`)**:
   - `src/layout/taffy_driver.cp`: add `td_effectiveBrClear` for `<br clear="all|both|left|right">`, extend `td_maxClearedFloatBottom` to preceding sibling floats, fix `<rt>` double-counting and `padding_box` overflow in `td_layoutRubyBoxes`, and add `td_rubyAnnotationHeight` -> **`css/css-ruby/br-clear-all-{000,001,002}.html` 3/3 PASS** (`150/150/170`; `select-combobox-print`, `out-of-flow-svg-root` green).
   - `src/js/impl/animations_css_impl.cp`: add recursive Shadow DOM `<style>` / element collection and `extractShadowKeyframesMap` for shadow-root `@keyframes`.
+- **Phase 2105 (WPT 2-kill, `11,368/11,801 = 96.33%`)**:
+  - `src/layout/taffy_driver.cp`: guard `child_is_stretched = true` with `if (cur_avail_h != null)` for `row-flex nowrap` and `grid` containers (`L11642-11656`) -> **`quirks/percentage-height-quirk-excludes-flex-grid-003.html` `2,800px -> 0px PASS`** (`128ms`; `001`/`002` green).
+  - `src/css/cascade.cp`: add `scope_shadow_root` to `KeyframesRuleEntry`, copy `sub_sheet.keyframes` in `StyleSheet.appendScopedCss`, and prefer shadow-scoped `@keyframes` in `StyleSheet.findKeyframes` -> **`css/printing/animations-shadow-print.html` `2,099px -> 0px PASS`** (`298ms`; `br-clear-all-000`, `grid-item-overflow-auto-max-height-percentage` green).
