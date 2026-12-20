@@ -16744,8 +16744,16 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                     while (layout_tree.isValidBox(sib) && sguard < 512) : (sguard += 1) {
                         const sbox = layout_tree.boxes.items[@as(usize, sib)];
                         const next_s = sbox.next_sibling;
-                        if (!sbox.is_out_of_flow && sbox.border_box.y >= b_lbox.border_box.bottom() - 0.5) {
-                            td_shiftSubtreeXY(layout_tree, sib, 0.0, dh, 0);
+                        if (!sbox.is_fixed && sbox.border_box.y >= b_lbox.border_box.bottom() - 0.5) {
+                            let should_shift = !sbox.is_out_of_flow;
+                            if (!should_shift && sbox.dom_node != NULL_DOM_NODE) {
+                                if (scv := td_getComputedValues(ctx.styles, sbox.dom_node)) {
+                                    should_shift = (scv.position.top.kind == .Auto && scv.position.bottom.kind == .Auto);
+                                }
+                            }
+                            if (should_shift) {
+                                td_shiftSubtreeXY(layout_tree, sib, 0.0, dh, 0);
+                            }
                         }
                         sib = next_s;
                     }

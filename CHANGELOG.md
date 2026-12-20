@@ -1469,3 +1469,6 @@
 ## Phase 2016 (2026-12-20)
 - `src/js/impl/html_classes_batch3_impl.cp` + `navigator_impl.cp` + `window_core_env_impl.cp`：`source.srcset` USVString 清洗 + `navigator.{register,unregister}ProtocolHandler`，**`html/dom/usvstring-reflection.https.html`** 推进至 **`18 / 19`（`+3`，228ms，仅剩 WebRTC `RTCDataChannel.send`！）**。
 - `src/eval/wpt_native_runner.cp`：新增 `_imgSelPt(el, px)` 拖拽选区辅助。
+
+## Phase 2017 (2026-12-20)
+- `src/layout/taffy_driver.cp:16747`：`td_layoutHorizontalMultiLineIfc` 增长 `<p>` 高度 `dh` 后同步移位静态定位 `position: absolute; top: auto; bottom: auto;` 兄弟框，**一举恢复 `grid-self-baseline-changes-grid-area-size-001..006.html`（6/6 全绿 `0px PASS`！）并将 `007..012.html` 从 `1,245..1,330px` 狂压至 `130..240px`（-81%~-90%！）**。
