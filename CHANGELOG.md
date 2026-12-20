@@ -1335,3 +1335,6 @@
 ## Phase 1984 (2026-12-20)
 - `src/layout/taffy_driver.cp`：新增 `td_recordFloatBottom`（`AnonymousBlock` 浮动底部记录）与 `td_applyTableCellContentAlignment`（单单元格 `td`/`th` `text-align`/`vertical-align: middle` 居中），`border-collapse-offset-002.xht` 差异降至 **`108px`**（`664 → 200 → 108px`，`border-collapse-offset-001.xht` 保持 PASS）。
 - 盘点 `/css/CSS2/tables/` 40 个 FAIL，确认 **`table-anonymous-objects-*.xht` 占 35/40（87.5%）**，列为下一最高杠杆单族靶点；同时 4 秒 GDB 采样抓到 `editing/run/` 17+ 分片共享热点 `ensureChildren → qjs_ib_upgrade_element → qjs_element_get_namespace_uri`。
+
+## Phase 1985 (2026-12-20)
+- `src/js/impl/element_ext_impl.cp`、`src/js/impl/index_boot_impl.cp`、`src/js/impl/node_core_impl.cp`：缓存 10 个 `JSAtom` 字段（`JS_FreeAtomRT` 释放）、缓存 `WeakSet.prototype.{has,add}` 并首行快路径跳过已升级元素、将 `upgradeElement` 查找提出 `ensureChildren` 循环；`editing/run/insert-list-items-in-table-cell.html` 在 **Debug** 模式下降至 **`2,509ms`**（优于此前 `ReleaseFast` 的 `6,329ms`，同口径提速约 **10×**，`79 / 112` 零回归）。

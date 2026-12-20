@@ -807,6 +807,12 @@ fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
         child = JS_GetPropertyStr(ctx, node, "firstChild");
     }
 
+    const g_up = JS_GetGlobalObject(ctx);
+    const up_fn = JS_GetPropertyStr(ctx, g_up, "upgradeElement");
+    const has_up_fn = JS_IsFunction(ctx, up_fn);
+    defer JS_FreeValue(ctx, g_up);
+    defer JS_FreeValue(ctx, up_fn);
+
     let guard: i32 = 0;
     while (child.tag == JS_TAG_OBJECT && guard < 100000) : (guard += 1) {
         if (arrayIndexOf(ctx, kids, child) != -1) {
@@ -824,8 +830,11 @@ fn ensureChildren(ctx: *JSContext, node: JSValue): JSValue {
         } else {
             next_child = JS_GetPropertyStr(ctx, child, "nextSibling");
         }
-        if (getNodeType(ctx, child) == ELEMENT_NODE) {
-            callGlobal1(ctx, "upgradeElement", child);
+        if (has_up_fn && getNodeType(ctx, child) == ELEMENT_NODE) {
+            let up_args: [1]JSValue = [child];
+            const up_res = unsafe { JS_Call(ctx, up_fn, g_up, 1, @ptrCast(&up_args[0])) };
+            if (jsIsException(up_res)) clearPendingException(ctx);
+            JS_FreeValue(ctx, up_res);
         }
         arrayPush(ctx, kids, child);
         JS_FreeValue(ctx, child);

@@ -2487,6 +2487,14 @@ fn ibWeakSetHas(ctx: *JSContext, ws: JSValue, el: JSValue): bool {
     return jsToBool(ctx, r);
 }
 
+fn ibWeakSetHasFast(ctx: *JSContext, ws_has: JSValue, ws: JSValue, el: JSValue): bool {
+    if (!JS_IsFunction(ctx, ws_has)) return ibWeakSetHas(ctx, ws, el);
+    let args: [1]JSValue = [el];
+    const r = JS_Call(ctx, ws_has, ws, 1, &args);
+    defer JS_FreeValue(ctx, r);
+    return jsToBool(ctx, r);
+}
+
 fn ibWeakSetAdd(ctx: *JSContext, ws: JSValue, el: JSValue) {
     const f = JS_GetPropertyStr(ctx, ws, "add");
     defer JS_FreeValue(ctx, f);
@@ -2496,14 +2504,87 @@ fn ibWeakSetAdd(ctx: *JSContext, ws: JSValue, el: JSValue) {
     JS_FreeValue(ctx, r);
 }
 
+fn ibWeakSetAddFast(ctx: *JSContext, ws_add: JSValue, ws: JSValue, el: JSValue) {
+    if (!JS_IsFunction(ctx, ws_add)) {
+        ibWeakSetAdd(ctx, ws, el);
+        return;
+    }
+    let args: [1]JSValue = [el];
+    const r = JS_Call(ctx, ws_add, ws, 1, &args);
+    JS_FreeValue(ctx, r);
+}
+
+fn ibAsciiLowerBuf(src: []const u8, dst: []u8): []const u8 {
+    let i: usize = 0;
+    while (i < src.len) : (i += 1) {
+        const c = src[i];
+        dst[i] = if (c >= 'A' && c <= 'Z') c + 32 else c;
+    }
+    return dst[0..src.len];
+}
+
 @c fn qjs_ib_upgrade_element(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
     const el = ibGetArg(argc, argv, 0);
     if (!ibIsObj(el)) return JS_DupValue(ctx, el);
 
+    const up_set = unsafe { func_data[0] };
+    const nid_map = unsafe { func_data[1] };
+    const ws_has = unsafe { func_data[2] };
+    const ws_add = unsafe { func_data[3] };
+
     const gt = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, gt);
+
+    // Fast path: already-upgraded elements only need custom-element check when custom elements exist.
+    if (ibWeakSetHasFast(ctx, ws_has, up_set, el)) {
+        const uce_map = JS_GetPropertyStr(ctx, gt, "__capsurf_upgradedCustomNodeIds");
+        if (ibIsObj(uce_map)) {
+            const sz_v = JS_GetPropertyStr(ctx, uce_map, "size");
+            let uce_sz: i32 = 0;
+            if (ibIsNum(sz_v)) {
+                * = JS_ToInt32(ctx, &uce_sz, sz_v);
+            }
+            JS_FreeValue(ctx, sz_v);
+            if (uce_sz > 0) {
+                const nid_v0 = JS_GetPropertyStr(ctx, el, "_nid");
+                const id_v0 = JS_GetPropertyStr(ctx, el, "_id");
+                let nid_ce0: i32 = -1;
+                if (ibIsNum(nid_v0)) {
+                    * = JS_ToInt32(ctx, &nid_ce0, nid_v0);
+                } else if (ibIsNum(id_v0)) {
+                    * = JS_ToInt32(ctx, &nid_ce0, id_v0);
+                }
+                JS_FreeValue(ctx, nid_v0);
+                JS_FreeValue(ctx, id_v0);
+                if (nid_ce0 > 0) {
+                    const has_fn = JS_GetPropertyStr(ctx, uce_map, "has");
+                    let h_args: [1]JSValue = [jsInt(nid_ce0)];
+                    const hr = JS_Call(ctx, has_fn, uce_map, 1, &h_args);
+                    const has_ce = jsToBool(ctx, hr);
+                    JS_FreeValue(ctx, hr);
+                    JS_FreeValue(ctx, has_fn);
+                    if (has_ce) {
+                        const get_fn = JS_GetPropertyStr(ctx, uce_map, "get");
+                        let g_args: [1]JSValue = [jsInt(nid_ce0)];
+                        const ce_ctor = JS_Call(ctx, get_fn, uce_map, 1, &g_args);
+                        JS_FreeValue(ctx, get_fn);
+                        if (ibIsObj(ce_ctor) || JS_IsFunction(ctx, ce_ctor)) {
+                            const ce_proto = JS_GetPropertyStr(ctx, ce_ctor, "prototype");
+                            if (ibIsObj(ce_proto) && !ibIsInstanceOf(ctx, ce_proto, el)) {
+                                unsafe { * = JS_SetPrototype(ctx, el, ce_proto); }
+                            }
+                            JS_FreeValue(ctx, ce_proto);
+                        }
+                        JS_FreeValue(ctx, ce_ctor);
+                    }
+                }
+            }
+        }
+        JS_FreeValue(ctx, uce_map);
+        return JS_DupValue(ctx, el);
+    }
 
     const ipn = JS_GetPropertyStr(ctx, gt, "isParsedNode");
     if (JS_IsFunction(ctx, ipn)) {
@@ -2518,8 +2599,6 @@ fn ibWeakSetAdd(ctx: *JSContext, ws: JSValue, el: JSValue) {
     }
     JS_FreeValue(ctx, ipn);
 
-    const up_set = unsafe { func_data[0] };
-    const nid_map = unsafe { func_data[1] };
     ibHideInternalNid(ctx, gt, nid_map, el);
 
     const nt_v = JS_GetPropertyStr(ctx, el, "nodeType");
@@ -2628,7 +2707,7 @@ fn ibWeakSetAdd(ctx: *JSContext, ws: JSValue, el: JSValue) {
         JS_FreeValue(ctx, id_v);
         return JS_DupValue(ctx, el);
     }
-    ibWeakSetAdd(ctx, up_set, el);
+    ibWeakSetAddFast(ctx, ws_add, up_set, el);
 
     if (ibIsNum(nid_v) && jsIsUndefined(id_v)) {
         unsafe { * = JS_SetPropertyStr(ctx, el, "_id", JS_DupValue(ctx, nid_v)); }
@@ -2658,24 +2737,63 @@ fn ibWeakSetAdd(ctx: *JSContext, ws: JSValue, el: JSValue) {
         }
     }
     defer JS_FreeValue(ctx, raw_tag_val);
-    let exact_tag: []u8 = ib_empty_u8[0..0];
+    let exact_tag_buf: [64]u8 = [0; 64];
+    let lower_tag_buf: [64]u8 = [0; 64];
+    let exact_tag_heap: []u8 = ib_empty_u8[0..0];
+    let lower_tag_heap: []u8 = ib_empty_u8[0..0];
+    defer if (exact_tag_heap.len > 0) alloc.free(exact_tag_heap);
+    defer if (lower_tag_heap.len > 0) alloc.free(lower_tag_heap);
+    let exact_tag: []const u8 = "";
+    let tag: []const u8 = "";
     if (jsToBool(ctx, raw_tag_val)) {
-        exact_tag = ibToOwnedSlice(ctx, alloc, raw_tag_val) catch return JS_DupValue(ctx, el);
-    } else {
-        exact_tag = alloc.alloc(u8, 0) catch return JS_DupValue(ctx, el);
+        let t_len: usize = 0;
+        const t_ptr = JS_ToCStringLen2(ctx, &t_len, raw_tag_val, 0);
+        if (t_ptr != null) {
+            const t_slice = unsafe { t_ptr.?[0..t_len] };
+            if (t_len <= exact_tag_buf.len) {
+                std.mem.copyForwards(u8, exact_tag_buf[0..t_len], t_slice);
+                exact_tag = exact_tag_buf[0..t_len];
+                tag = ibAsciiLowerBuf(exact_tag, lower_tag_buf[0..t_len]);
+            } else {
+                exact_tag_heap = alloc.dupe(u8, t_slice) catch {
+                    JS_FreeCString(ctx, t_ptr);
+                    return JS_DupValue(ctx, el);
+                };
+                exact_tag = exact_tag_heap;
+                lower_tag_heap = ibAsciiLowerAlloc(alloc, exact_tag) catch {
+                    JS_FreeCString(ctx, t_ptr);
+                    return JS_DupValue(ctx, el);
+                };
+                tag = lower_tag_heap;
+            }
+            JS_FreeCString(ctx, t_ptr);
+        }
     }
-    defer alloc.free(exact_tag);
-
-    const tag = ibAsciiLowerAlloc(alloc, exact_tag) catch return JS_DupValue(ctx, el);
-    defer alloc.free(tag);
 
     const ns_val = JS_GetPropertyStr(ctx, el, "namespaceURI");
     defer JS_FreeValue(ctx, ns_val);
-    let ns_s: []u8 = ib_empty_u8[0..0];
+    let ns_buf: [64]u8 = [0; 64];
+    let ns_heap: []u8 = ib_empty_u8[0..0];
+    defer if (ns_heap.len > 0) alloc.free(ns_heap);
+    let ns_s: []const u8 = "";
     if (ibIsStr(ns_val)) {
-        ns_s = ibToOwnedSlice(ctx, alloc, ns_val) catch return JS_DupValue(ctx, el);
+        let n_len: usize = 0;
+        const n_ptr = JS_ToCStringLen2(ctx, &n_len, ns_val, 0);
+        if (n_ptr != null) {
+            const n_slice = unsafe { n_ptr.?[0..n_len] };
+            if (n_len <= ns_buf.len) {
+                std.mem.copyForwards(u8, ns_buf[0..n_len], n_slice);
+                ns_s = ns_buf[0..n_len];
+            } else {
+                ns_heap = alloc.dupe(u8, n_slice) catch {
+                    JS_FreeCString(ctx, n_ptr);
+                    return JS_DupValue(ctx, el);
+                };
+                ns_s = ns_heap;
+            }
+            JS_FreeCString(ctx, n_ptr);
+        }
     }
-    defer if (ns_s.len > 0) alloc.free(ns_s);
 
     if (std.mem.eql(u8, ns_s, IB_SVG_NS)) {
         const allow_ci = jsIsUndefined(JS_GetPropertyStr(ctx, el, "_localNameOverride"));
@@ -2778,8 +2896,12 @@ fn ibInstallUpgradeElement(ctx: *JSContext, global: JSValue, gt: JSValue): JSVal
     }
     JS_FreeValue(ctx, node_ctor);
 
-    let ue_data: [2]JSValue = [up_set, nid_map];
-    const ue_fn = JS_NewCFunctionData2(ctx, qjs_ib_upgrade_element, "upgradeElement", 1, 0, 2, &ue_data);
+    const ws_has_fn = JS_GetPropertyStr(ctx, up_set, "has");
+    const ws_add_fn = JS_GetPropertyStr(ctx, up_set, "add");
+    let ue_data: [4]JSValue = [up_set, nid_map, ws_has_fn, ws_add_fn];
+    const ue_fn = JS_NewCFunctionData2(ctx, qjs_ib_upgrade_element, "upgradeElement", 1, 0, 4, &ue_data);
+    JS_FreeValue(ctx, ws_has_fn);
+    JS_FreeValue(ctx, ws_add_fn);
     unsafe {
         * = JS_SetPropertyStr(ctx, global, "upgradeElement", JS_DupValue(ctx, ue_fn));
         * = JS_SetPropertyStr(ctx, global, "__capsurf_upgradeElement", JS_DupValue(ctx, ue_fn));

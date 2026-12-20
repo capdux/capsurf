@@ -32,6 +32,7 @@ import {
     JS_DefinePropertyGetSet,
     JS_NewAtom,
     JS_FreeAtom,
+    JS_ValueToAtom,
     JS_NewCFunction2,
     JS_NewCFunctionData2,
     JS_NewStringLen,
@@ -69,6 +70,11 @@ import {
 } from "../qjs_engine.cp";
 import { replaceChildrenOnParent } from "./fragment_shadow_impl.cp";
 import { webidlDefineMethod, webidlThrowTypeError, webidlThrowDOMException } from "../webidl_runtime.cp";
+
+@c {
+    fn JS_IsInstanceOf(ctx: *JSContext, val: JSValue, obj: JSValue): i32;
+    fn JS_FreeAtomRT(rt: *JSRuntime, v: u32);
+}
 
 let g_ext_state_class_id: u32 = 0;
 
@@ -123,8 +129,22 @@ struct ElementExtState {
     obj_set_proto_of: JSValue;
     obj_create: JSValue;
     obj_has_own: JSValue;
+    obj_freeze: JSValue;
+    sym_iterator: JSValue;
+    aria_elem_cache_wm: JSValue;
     array_from: JSValue;
     array_splice: JSValue;
+
+    atom_namespace_uri: u32;
+    atom_owner_document: u32;
+    atom_content_type: u32;
+    atom_parent_element: u32;
+    atom_parent_node: u32;
+    atom_qname: u32;
+    atom_local_name_override: u32;
+    atom_tag_name_override: u32;
+    atom_prefix: u32;
+    atom_tag_name: u32;
 }
 
 @c fn qjs_ext_state_finalizer(rt: *JSRuntime, val: JSValue) {
@@ -177,8 +197,21 @@ struct ElementExtState {
         JS_FreeValueRT(rt, s.obj_set_proto_of);
         JS_FreeValueRT(rt, s.obj_create);
         JS_FreeValueRT(rt, s.obj_has_own);
+        JS_FreeValueRT(rt, s.obj_freeze);
+        JS_FreeValueRT(rt, s.sym_iterator);
+        JS_FreeValueRT(rt, s.aria_elem_cache_wm);
         JS_FreeValueRT(rt, s.array_from);
         JS_FreeValueRT(rt, s.array_splice);
+        JS_FreeAtomRT(rt, s.atom_namespace_uri);
+        JS_FreeAtomRT(rt, s.atom_owner_document);
+        JS_FreeAtomRT(rt, s.atom_content_type);
+        JS_FreeAtomRT(rt, s.atom_parent_element);
+        JS_FreeAtomRT(rt, s.atom_parent_node);
+        JS_FreeAtomRT(rt, s.atom_qname);
+        JS_FreeAtomRT(rt, s.atom_local_name_override);
+        JS_FreeAtomRT(rt, s.atom_tag_name_override);
+        JS_FreeAtomRT(rt, s.atom_prefix);
+        JS_FreeAtomRT(rt, s.atom_tag_name);
         std.heap.c_allocator.destroy(s);
     }
 }
@@ -233,6 +266,9 @@ struct ElementExtState {
         JS_MarkValue(rt, s.obj_set_proto_of, mark_func);
         JS_MarkValue(rt, s.obj_create, mark_func);
         JS_MarkValue(rt, s.obj_has_own, mark_func);
+        JS_MarkValue(rt, s.obj_freeze, mark_func);
+        JS_MarkValue(rt, s.sym_iterator, mark_func);
+        JS_MarkValue(rt, s.aria_elem_cache_wm, mark_func);
         JS_MarkValue(rt, s.array_from, mark_func);
         JS_MarkValue(rt, s.array_splice, mark_func);
     }
@@ -727,7 +763,7 @@ fn extIsHtmlDocNode(ctx: *JSContext, doc: JSValue): bool {
 // ============================================================================
 
 fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_get: JSValue): JSValue {
-    const qn = JS_GetPropertyStr(ctx, obj, "_qname");
+    const qn = JS_GetProperty(ctx, obj, st.atom_qname);
     if (!jsIsUndefined(qn)) {
         const s = extToStringVal(ctx, qn);
         JS_FreeValue(ctx, qn);
@@ -735,11 +771,11 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     }
     JS_FreeValue(ctx, qn);
 
-    const lno = JS_GetPropertyStr(ctx, obj, "_localNameOverride");
+    const lno = JS_GetProperty(ctx, obj, st.atom_local_name_override);
     if (!jsIsUndefined(lno)) {
         const lno_s = extToStringVal(ctx, lno);
         JS_FreeValue(ctx, lno);
-        const pfx = JS_GetPropertyStr(ctx, obj, "_prefix");
+        const pfx = JS_GetProperty(ctx, obj, st.atom_prefix);
         if (extIsTruthy(ctx, pfx)) {
             let p_len: usize = 0;
             let l_len: usize = 0;
@@ -766,7 +802,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     }
     JS_FreeValue(ctx, lno);
 
-    const tno = JS_GetPropertyStr(ctx, obj, "_tagNameOverride");
+    const tno = JS_GetProperty(ctx, obj, st.atom_tag_name_override);
     if (!jsIsUndefined(tno)) {
         const s = extToStringVal(ctx, tno);
         JS_FreeValue(ctx, tno);
@@ -775,7 +811,7 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
     JS_FreeValue(ctx, tno);
 
     if (extHasOwnProp(ctx, st, obj, "tagName")) {
-        const own_tn = JS_GetPropertyStr(ctx, obj, "tagName");
+        const own_tn = JS_GetProperty(ctx, obj, st.atom_tag_name);
         const s = extToStringVal(ctx, own_tn);
         JS_FreeValue(ctx, own_tn);
         return s;
@@ -994,16 +1030,31 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
 @c fn qjs_element_get_namespace_uri(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
-    const ns_prop = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+    const st = getExtState(ctx) orelse {
+        const ns_fb = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+        if (!jsIsUndefined(ns_fb)) return ns_fb;
+        JS_FreeValue(ctx, ns_fb);
+        return jsNewString(ctx, "http://www.w3.org/1999/xhtml");
+    };
+    const ns_prop = JS_GetProperty(ctx, this_val, st.atom_namespace_uri);
     if (!jsIsUndefined(ns_prop)) return ns_prop;
     JS_FreeValue(ctx, ns_prop);
 
-    const st = getExtState(ctx) orelse return jsNewString(ctx, "http://www.w3.org/1999/xhtml");
-    const doc = extGetDoc(ctx, this_val);
+    let doc = JS_GetProperty(ctx, this_val, st.atom_owner_document);
+    if (doc.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, doc);
+        const global = JS_GetGlobalObject(ctx);
+        doc = JS_GetPropertyStr(ctx, global, "document");
+        JS_FreeValue(ctx, global);
+        if (doc.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, doc);
+            doc = jsNull();
+        }
+    }
     defer JS_FreeValue(ctx, doc);
     let is_html_doc = true;
     if (doc.tag == JS_TAG_OBJECT) {
-        const ct = JS_GetPropertyStr(ctx, doc, "contentType");
+        const ct = JS_GetProperty(ctx, doc, st.atom_content_type);
         if (extIsTruthy(ctx, ct)) {
             let clen: usize = 0;
             const cptr = JS_ToCStringLen2(ctx, &clen, ct, 0);
@@ -1108,10 +1159,10 @@ fn extGetRawTagQname(ctx: *JSContext, st: *ElementExtState, obj: JSValue, orig_g
             return jsNewString(ctx, "http://www.w3.org/1998/Math/MathML");
         }
 
-        let next = JS_GetPropertyStr(ctx, curr, "parentElement");
+        let next = JS_GetProperty(ctx, curr, st.atom_parent_element);
         if (next.tag != JS_TAG_OBJECT) {
             JS_FreeValue(ctx, next);
-            next = JS_GetPropertyStr(ctx, curr, "parentNode");
+            next = JS_GetProperty(ctx, curr, st.atom_parent_node);
         }
         JS_FreeValue(ctx, curr);
         curr = next;
@@ -3784,7 +3835,7 @@ fn extFindElementByIdInRoot(ctx: *JSContext, root: JSValue, target_id: []const u
             if (jsIsNull(exp)) return exp;
             const r1 = extCallMethod0(ctx, this_val, "getRootNode");
             const r2 = extCallMethod0(ctx, exp, "getRootNode");
-            const same = (r1.tag == JS_TAG_OBJECT && r2.tag == JS_TAG_OBJECT && extIsSameObj(r1, r2));
+            const same = extIsShadowIncludingAncestorRoot(ctx, r1, r2);
             JS_FreeValue(ctx, r1);
             JS_FreeValue(ctx, r2);
             if (same) return exp;
@@ -3902,8 +3953,123 @@ fn extFindElementByIdInRoot(ctx: *JSContext, root: JSValue, target_id: []const u
     return jsUndefined();
 }
 
+fn extIsShadowIncludingAncestorRoot(ctx: *JSContext, self_root: JSValue, target_root: JSValue): bool {
+    if (self_root.tag != JS_TAG_OBJECT || target_root.tag != JS_TAG_OBJECT) return false;
+    if (extIsSameObj(self_root, target_root)) return true;
+    let cur = JS_DupValue(ctx, self_root);
+    let depth: usize = 0;
+    while (cur.tag == JS_TAG_OBJECT && depth < 64) : (depth += 1) {
+        const host = JS_GetPropertyStr(ctx, cur, "host");
+        JS_FreeValue(ctx, cur);
+        if (host.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, host);
+            return false;
+        }
+        const next_root = extCallMethod0(ctx, host, "getRootNode");
+        JS_FreeValue(ctx, host);
+        if (next_root.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, next_root);
+            return false;
+        }
+        if (extIsSameObj(next_root, target_root)) {
+            JS_FreeValue(ctx, next_root);
+            return true;
+        }
+        cur = next_root;
+    }
+    JS_FreeValue(ctx, cur);
+    return false;
+}
+
+fn extFreezeAndCacheAriaElements(ctx: *JSContext, st: *ElementExtState, this_val: JSValue, attr_js: JSValue, out: JSValue): JSValue {
+    if (this_val.tag != JS_TAG_OBJECT || st.aria_elem_cache_wm.tag != JS_TAG_OBJECT) {
+        if (JS_IsFunction(ctx, st.obj_freeze)) {
+            let fargs: [1]JSValue = [out];
+            const fr = unsafe { JS_Call(ctx, st.obj_freeze, jsUndefined(), 1, @ptrCast(&fargs[0])) };
+            if (!jsIsException(fr)) {
+                JS_FreeValue(ctx, out);
+                return fr;
+            }
+            extClearExc(ctx);
+            JS_FreeValue(ctx, fr);
+        }
+        return out;
+    }
+
+    let gargs1: [1]JSValue = [this_val];
+    let cmap = unsafe { JS_Call(ctx, st.wm_get, st.aria_elem_cache_wm, 1, @ptrCast(&gargs1[0])) };
+    if (cmap.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, cmap);
+        let dummy: [1]JSValue = [jsUndefined()];
+        cmap = unsafe { JS_CallConstructor(ctx, st.map_ctor, 0, @ptrCast(&dummy[0])) };
+        if (cmap.tag == JS_TAG_OBJECT) {
+            let sargs1: [2]JSValue = [this_val, cmap];
+            const sr1 = unsafe { JS_Call(ctx, st.wm_set, st.aria_elem_cache_wm, 2, @ptrCast(&sargs1[0])) };
+            JS_FreeValue(ctx, sr1);
+        }
+    }
+    defer JS_FreeValue(ctx, cmap);
+
+    if (cmap.tag == JS_TAG_OBJECT) {
+        let gargs2: [1]JSValue = [attr_js];
+        const cached = unsafe { JS_Call(ctx, st.map_get, cmap, 1, @ptrCast(&gargs2[0])) };
+        if (JS_IsArray(cached)) {
+            const c_len_v = JS_GetPropertyStr(ctx, cached, "length");
+            const c_len = extGetInt32(ctx, c_len_v);
+            JS_FreeValue(ctx, c_len_v);
+            const o_len_v = JS_GetPropertyStr(ctx, out, "length");
+            const o_len = extGetInt32(ctx, o_len_v);
+            JS_FreeValue(ctx, o_len_v);
+            if (c_len == o_len) {
+                let all_same = true;
+                let k: i32 = 0;
+                while (k < c_len) : (k += 1) {
+                    const uk = @as(u32, @intCast(k));
+                    const ce = JS_GetPropertyUint32(ctx, cached, uk);
+                    const oe = JS_GetPropertyUint32(ctx, out, uk);
+                    const same = extIsSameObj(ce, oe);
+                    JS_FreeValue(ctx, ce);
+                    JS_FreeValue(ctx, oe);
+                    if (!same) {
+                        all_same = false;
+                        break;
+                    }
+                }
+                if (all_same) {
+                    JS_FreeValue(ctx, out);
+                    return cached;
+                }
+            }
+        }
+        JS_FreeValue(ctx, cached);
+    }
+
+    let result = out;
+    if (JS_IsFunction(ctx, st.obj_freeze)) {
+        let fargs: [1]JSValue = [out];
+        const fr = unsafe { JS_Call(ctx, st.obj_freeze, jsUndefined(), 1, @ptrCast(&fargs[0])) };
+        if (!jsIsException(fr)) {
+            JS_FreeValue(ctx, out);
+            result = fr;
+        } else {
+            extClearExc(ctx);
+            JS_FreeValue(ctx, fr);
+        }
+    }
+
+    if (cmap.tag == JS_TAG_OBJECT) {
+        let sargs2: [2]JSValue = [attr_js, result];
+        const sr2 = unsafe { JS_Call(ctx, st.map_set, cmap, 2, @ptrCast(&sargs2[0])) };
+        JS_FreeValue(ctx, sr2);
+    }
+    return result;
+}
+
 fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
     if (val.tag != JS_TAG_OBJECT || !JS_IsFunction(ctx, ctor)) return false;
+    const native_inst = unsafe { JS_IsInstanceOf(ctx, val, ctor) };
+    if (native_inst > 0) return true;
+    if (native_inst < 0) extClearExc(ctx);
     const st = getExtState(ctx) orelse return false;
     const ctor_proto = JS_GetPropertyStr(ctx, ctor, "prototype");
     defer JS_FreeValue(ctx, ctor_proto);
@@ -3961,7 +4127,7 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
                     let ok = true;
                     if (self_root.tag == JS_TAG_OBJECT) {
                         const er = extCallMethod0(ctx, el, "getRootNode");
-                        ok = er.tag == JS_TAG_OBJECT && extIsSameObj(er, self_root);
+                        ok = extIsShadowIncludingAncestorRoot(ctx, self_root, er);
                         JS_FreeValue(ctx, er);
                     }
                     if (ok) {
@@ -3974,7 +4140,7 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
                     JS_FreeValue(ctx, el);
                 }
             }
-            return out;
+            return extFreezeAndCacheAriaElements(ctx, st, this_val, attr_js, out);
         }
         JS_FreeValue(ctx, exp);
     }
@@ -4024,7 +4190,7 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
         }
     }
     if (rptr != null) JS_FreeCString(ctx, rptr);
-    return out;
+    return extFreezeAndCacheAriaElements(ctx, st, this_val, attr_js, out);
 }
 
 @c fn qjs_aria_elements_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
@@ -4042,6 +4208,16 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
             JS_FreeValue(ctx, r);
         }
         JS_FreeValue(ctx, emap);
+        if (this_val.tag == JS_TAG_OBJECT && st.aria_elem_cache_wm.tag == JS_TAG_OBJECT) {
+            let gargs: [1]JSValue = [this_val];
+            const cmap = unsafe { JS_Call(ctx, st.wm_get, st.aria_elem_cache_wm, 1, @ptrCast(&gargs[0])) };
+            if (cmap.tag == JS_TAG_OBJECT) {
+                let dargs2: [1]JSValue = [attr_js];
+                const r2 = unsafe { JS_Call(ctx, st.map_delete, cmap, 1, @ptrCast(&dargs2[0])) };
+                JS_FreeValue(ctx, r2);
+            }
+            JS_FreeValue(ctx, cmap);
+        }
         const ra = JS_GetPropertyStr(ctx, this_val, "removeAttribute");
         if (JS_IsFunction(ctx, ra)) {
             * = JS_SetPropertyStr(ctx, this_val, "_settingAriaRef", jsBool(true));
@@ -4055,6 +4231,22 @@ fn extIsInstanceOf(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
             JS_FreeValue(ctx, ra);
         }
         return jsUndefined();
+    }
+
+    if (v.tag != JS_TAG_OBJECT) {
+        return webidlThrowTypeError(ctx, "Failed to set ARIA elements property: value is not iterable.");
+    }
+    if (jsIsUndefined(st.sym_iterator) || jsIsException(st.sym_iterator)) {
+        return webidlThrowTypeError(ctx, "Failed to set ARIA elements property: value is not iterable.");
+    }
+    const iter_atom = JS_ValueToAtom(ctx, st.sym_iterator);
+    const iter_fn = JS_GetProperty(ctx, v, iter_atom);
+    JS_FreeAtom(ctx, iter_atom);
+    if (jsIsException(iter_fn)) return iter_fn;
+    const is_iter = JS_IsFunction(ctx, iter_fn);
+    JS_FreeValue(ctx, iter_fn);
+    if (!is_iter) {
+        return webidlThrowTypeError(ctx, "Failed to set ARIA elements property: value is not iterable.");
     }
 
     let fargs: [1]JSValue = [v];
@@ -8403,6 +8595,7 @@ pub fn registerElementExt(ctx: *JSContext, global: JSValue) {
     const set_ctor = JS_GetPropertyStr(ctx, global, "Set");
     const set_proto = JS_GetPropertyStr(ctx, set_ctor, "prototype");
     const obj_ctor = JS_GetPropertyStr(ctx, global, "Object");
+    const sym_ctor = JS_GetPropertyStr(ctx, global, "Symbol");
     const arr_ctor = JS_GetPropertyStr(ctx, global, "Array");
     const arr_proto = JS_GetPropertyStr(ctx, arr_ctor, "prototype");
 
@@ -8460,8 +8653,22 @@ pub fn registerElementExt(ctx: *JSContext, global: JSValue) {
             obj_set_proto_of: JS_GetPropertyStr(ctx, obj_ctor, "setPrototypeOf"),
             obj_create: JS_GetPropertyStr(ctx, obj_ctor, "create"),
             obj_has_own: JS_GetPropertyStr(ctx, obj_ctor, "hasOwn"),
+            obj_freeze: JS_GetPropertyStr(ctx, obj_ctor, "freeze"),
+            sym_iterator: JS_GetPropertyStr(ctx, sym_ctor, "iterator"),
+            aria_elem_cache_wm: if (JS_IsFunction(ctx, wm_ctor)) unsafe { JS_CallConstructor(ctx, wm_ctor, 0, @ptrCast(&dummy[0])) } else jsNull(),
             array_from: JS_GetPropertyStr(ctx, arr_ctor, "from"),
             array_splice: JS_GetPropertyStr(ctx, arr_proto, "splice"),
+
+            atom_namespace_uri: JS_NewAtom(ctx, "_namespaceURI"),
+            atom_owner_document: JS_NewAtom(ctx, "ownerDocument"),
+            atom_content_type: JS_NewAtom(ctx, "contentType"),
+            atom_parent_element: JS_NewAtom(ctx, "parentElement"),
+            atom_parent_node: JS_NewAtom(ctx, "parentNode"),
+            atom_qname: JS_NewAtom(ctx, "_qname"),
+            atom_local_name_override: JS_NewAtom(ctx, "_localNameOverride"),
+            atom_tag_name_override: JS_NewAtom(ctx, "_tagNameOverride"),
+            atom_prefix: JS_NewAtom(ctx, "_prefix"),
+            atom_tag_name: JS_NewAtom(ctx, "tagName"),
         };
         const holder = JS_NewObjectClass(ctx, g_ext_state_class_id);
         * = unsafe { JS_SetOpaque(holder, @ptrCast(st)) };
@@ -8470,6 +8677,7 @@ pub fn registerElementExt(ctx: *JSContext, global: JSValue) {
 
     JS_FreeValue(ctx, arr_proto);
     JS_FreeValue(ctx, arr_ctor);
+    JS_FreeValue(ctx, sym_ctor);
     JS_FreeValue(ctx, obj_ctor);
     JS_FreeValue(ctx, set_proto);
     JS_FreeValue(ctx, set_ctor);
