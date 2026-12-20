@@ -6344,8 +6344,17 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 if (mod_data.handle.orig_bytecode.len > 0) {
                     if (gidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 3)) {
                         if (@as(usize, gidx) < imp_globals.items.len && wtgIsObj(imp_globals.items[gidx])) {
-                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_globals.items[gidx]), JS_PROP_ENUMERABLE); }
-                            reused_g = true;
+                            const ig_val = imp_globals.items[gidx];
+                            let is_mut_reexport: bool = false;
+                            if (JS_GetOpaque(ig_val, g_wasm_global_class_id) == null) {
+                                const gm_prop = unsafe { JS_GetPropertyStr(ctx, ig_val, "__cap_wasm_global_mut") };
+                                is_mut_reexport = jsToBool(ctx, gm_prop);
+                                JS_FreeValue(ctx, gm_prop);
+                            }
+                            if (!is_mut_reexport) {
+                                unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, ig_val), JS_PROP_ENUMERABLE); }
+                                reused_g = true;
+                            }
                         }
                     }
                 }

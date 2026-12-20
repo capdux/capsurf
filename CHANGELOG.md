@@ -1258,3 +1258,9 @@
 - `src/js/impl/html_element_impl.cp:5086-5278`：将 `heObjCheckDataLoadable` 改为三态返回并引入 `_capsurf_obj_verified_data` 防止解析期提前缓存无效 `_contentWindow`，拿下 **`html/semantics/embedded-content/the-object-element/object-attributes.html`（4/4 PASS）**。
 - `GEMINI.md`：固化定时审计 #27 高杠杆批量提效规则。
 - 基线升至 **`11,144 / 11,801 = 94.4%`（`FAIL = 655`，`UPSTREAM_BUG = 2`，净增 `+43 PASS`！）**。
+
+## Phase 1972 (2026-12-20)
+- `vendor/wasm-micro-runtime/core/iwasm/common/wasm_c_api.c` + `EXTENDED_CONST_EXPR=1` 协同生效：拿下 **`wasm/core/global.wast.js.html`（226/226 PASS！）**。
+- `src/js/impl/window_tail_globals_impl.cp:6342-6362`：修复跨模块重导出可变全局复用旧模块包装对象的问题（改为绑定当前实例 live global），拿下 **`wasm/jsapi/esm-integration/global-exports-live-bindings.tentative.any.html`（2/2 PASS）**（`namespace-instance` `3/3` 无回归）。
+- `src/layout/layout.cp:4243-4254`（空 `contenteditable` `resolvedLineHeight()`）+ `src/eval/wpt_native_runner.cp:2045-2046`（`Ctrl/Meta+x` 剪切事件透传）：`delete-to-make-editing-host-empty.html` `3/12 → 4/12`。
+- 基线升至 **`11,146 / 11,801 = 94.4%`（`FAIL = 653`，`UPSTREAM_BUG = 2`，净增 `+45 PASS`！）**。

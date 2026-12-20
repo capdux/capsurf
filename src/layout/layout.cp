@@ -4243,6 +4243,15 @@ pub struct LayoutTree {
                 if (eff_auto_h == 0.0 && pstyle_blk.display.isListItem() && pstyle_blk.list_style_type != ListStyleType.None) {
                     const default_lh = if (pstyle_blk.hasFontFamily("ahem") || pstyle_blk.webfont.is_ahem) pstyle_blk.font_size_px else (pstyle_blk.font_size_px * 1.2);
                     eff_auto_h = if (pstyle_blk.has_line_height && pstyle_blk.line_height_px > 0.0) pstyle_blk.line_height_px else default_lh;
+                } else if (eff_auto_h == 0.0 && parent_id != NULL_NODE && @as(usize, parent_id) < doc.nodes.items.len) {
+                    const ce_node = &doc.nodes.items[@as(usize, parent_id)];
+                    if (ce_node.isElement()) {
+                        if (ce := ce_node.getAttribute("contenteditable")) {
+                            if (!std.ascii.eqlIgnoreCase(ce, "false") && !std.ascii.eqlIgnoreCase(ce, "inherit")) {
+                                eff_auto_h = pstyle_blk.resolvedLineHeight();
+                            }
+                        }
+                    }
                 }
                 _.boxes.items[@as(usize, parent_id)].content_height = if (pstyle_blk.contain_size) 0.0 else eff_auto_h;
             }

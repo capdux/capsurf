@@ -3721,7 +3721,6 @@ fn isHtmlAlignAttrTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "h4") ||
         std.mem.eql(u8, tag, "h5") ||
         std.mem.eql(u8, tag, "h6") ||
-        std.mem.eql(u8, tag, "table") ||
         std.mem.eql(u8, tag, "tbody") ||
         std.mem.eql(u8, tag, "thead") ||
         std.mem.eql(u8, tag, "tfoot") ||
@@ -4069,6 +4068,75 @@ fn getNodeMaxOffsetForJustify(ctx: *JSContext, node: JSValue): i32 {
     return len;
 }
 
+fn isTableWrapperOrSectionTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "table") ||
+        std.mem.eql(u8, tag, "tbody") ||
+        std.mem.eql(u8, tag, "thead") ||
+        std.mem.eql(u8, tag, "tfoot");
+}
+
+fn isTableCellTag(tag: []const u8): bool {
+    return std.mem.eql(u8, tag, "td") || std.mem.eql(u8, tag, "th");
+}
+
+fn wrapCellChildrenForJustify(ctx: *JSContext, doc: JSValue, cell: JSValue, alignment: []const u8, style_str: []const u8): bool {
+    let ckids = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &ckids);
+    collectNodeChildren(ctx, cell, &ckids);
+    if (ckids.items.len == 0) return false;
+
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    const ins_fn = getPropCStr(ctx, cell, "insertBefore");
+    defer JS_FreeValue(ctx, ce_fn);
+    defer JS_FreeValue(ctx, ins_fn);
+    if (!JS_IsFunction(ctx, ce_fn) || !JS_IsFunction(ctx, ins_fn)) return false;
+
+    let mutated = false;
+    let ci: usize = 0;
+    while (ci < ckids.items.len) {
+        const cch = ckids.items[ci];
+        if (!isNodeEditable(ctx, cch) || !isAllowedChildOfDiv(ctx, cch) || std.mem.eql(u8, getNodeAlignmentValue(ctx, cch), alignment)) {
+            ci += 1;
+            continue;
+        }
+        let run_end = ci + 1;
+        while (run_end < ckids.items.len) {
+            const nxt = ckids.items[run_end];
+            if (!isNodeEditable(ctx, nxt) || !isAllowedChildOfDiv(ctx, nxt) || std.mem.eql(u8, getNodeAlignmentValue(ctx, nxt), alignment)) {
+                break;
+            }
+            run_end += 1;
+        }
+        const div_tag = jsNewString(ctx, "div");
+        let ce_args: [1]JSValue = [div_tag];
+        const wrapper = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&ce_args[0])) };
+        JS_FreeValue(ctx, div_tag);
+        if (jsIsException(wrapper)) {
+            * = JS_GetException(ctx);
+            break;
+        }
+        callSetAttribute(ctx, wrapper, "style", style_str);
+        let ins_args: [2]JSValue = [wrapper, cch];
+        const ir = unsafe { JS_Call(ctx, ins_fn, cell, 2, @ptrCast(&ins_args[0])) };
+        if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+
+        const app_fn = getPropCStr(ctx, wrapper, "appendChild");
+        if (JS_IsFunction(ctx, app_fn)) {
+            let ri = ci;
+            while (ri < run_end) : (ri += 1) {
+                let aa: [1]JSValue = [ckids.items[ri]];
+                const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                mutated = true;
+            }
+        }
+        JS_FreeValue(ctx, app_fn);
+        JS_FreeValue(ctx, wrapper);
+        ci = run_end;
+    }
+    return mutated;
+}
+
 fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []const u8) {
     const alloc = std.heap.c_allocator;
     const sc = getPropCStr(ctx, range, "startContainer");
@@ -4198,7 +4266,7 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
         }
     }
 
-    const klen = @as(i32, @intCast(kids.items.len));
+    let klen = @as(i32, @intCast(kids.items.len));
     if (start_idx < 0) start_idx = 0;
     if (start_idx >= klen) start_idx = klen - 1;
     if (end_idx <= start_idx) end_idx = start_idx + 1;
@@ -4219,6 +4287,62 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
             const next_n = kids.items[@as(usize, @intCast(end_idx))];
             if (isBlockNodeForEditing(ctx, next_n)) break;
             end_idx += 1;
+        }
+    }
+
+    // If all children of a <table>/<tbody>/<thead>/<tfoot> are selected, lift operation
+    // to target the enclosing <table> in its editable parent (so <table> gets wrapped).
+    if (start_idx == 0 && end_idx == klen && isNodeEditable(ctx, parent) && (!jsIsObj(host) || !jsStrictEq(parent, host))) {
+        const p_tag = getNodeTagLower(ctx, parent, alloc);
+        const p_is_tbl = isTableWrapperOrSectionTag(p_tag);
+        const p_is_table_el = std.mem.eql(u8, p_tag, "table");
+        if (p_tag.len > 0) alloc.free(p_tag);
+        if (p_is_tbl) {
+            let target_tbl = JS_DupValue(ctx, parent);
+            let reached_table = p_is_table_el;
+            while (!reached_table && jsIsObj(target_tbl)) {
+                const tp = getPropCStr(ctx, target_tbl, "parentNode");
+                if (!jsIsObj(tp) || getPropInt(ctx, tp, "nodeType", 0) != 1 || !isNodeEditable(ctx, tp) || (jsIsObj(host) && jsStrictEq(tp, host))) {
+                    JS_FreeValue(ctx, tp);
+                    break;
+                }
+                const tp_tag = getNodeTagLower(ctx, tp, alloc);
+                const tp_is_table = std.mem.eql(u8, tp_tag, "table");
+                const tp_is_sec = isTableWrapperOrSectionTag(tp_tag);
+                if (tp_tag.len > 0) alloc.free(tp_tag);
+                if (!tp_is_sec) {
+                    JS_FreeValue(ctx, tp);
+                    break;
+                }
+                JS_FreeValue(ctx, target_tbl);
+                target_tbl = tp;
+                if (tp_is_table) reached_table = true;
+            }
+            if (reached_table && (!jsIsObj(host) || !jsStrictEq(target_tbl, host))) {
+                const tbl_gp = getPropCStr(ctx, target_tbl, "parentNode");
+                if (jsIsObj(tbl_gp) && getPropInt(ctx, tbl_gp, "nodeType", 0) == 1 && isNodeEditable(ctx, tbl_gp)) {
+                    const tbl_idx = delGetIndexInParent(ctx, target_tbl, tbl_gp);
+                    if (tbl_idx >= 0) {
+                        JS_FreeValue(ctx, parent);
+                        parent = tbl_gp;
+                        freeJSValueList(ctx, &kids);
+                        kids = std.ArrayListUnmanaged(JSValue).empty;
+                        collectNodeChildren(ctx, parent, &kids);
+                        if (kids.items.len == 0) {
+                            JS_FreeValue(ctx, target_tbl);
+                            return;
+                        }
+                        start_idx = tbl_idx;
+                        end_idx = tbl_idx + 1;
+                        klen = @as(i32, @intCast(kids.items.len));
+                    } else {
+                        JS_FreeValue(ctx, tbl_gp);
+                    }
+                } else {
+                    JS_FreeValue(ctx, tbl_gp);
+                }
+            }
+            JS_FreeValue(ctx, target_tbl);
         }
     }
 
@@ -4302,6 +4426,18 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
     let idx: i32 = start_idx;
     while (idx < end_idx) {
         const ch = kids.items[@as(usize, @intCast(idx))];
+        if (isNodeEditable(ctx, ch) && getPropInt(ctx, ch, "nodeType", 0) == 1) {
+            const ctag = getNodeTagLower(ctx, ch, alloc);
+            const is_cell = isTableCellTag(ctag);
+            if (ctag.len > 0) alloc.free(ctag);
+            if (is_cell) {
+                if (wrapCellChildrenForJustify(ctx, doc, ch, alignment, style_str)) {
+                    dom_mutated = true;
+                }
+                idx += 1;
+                continue;
+            }
+        }
         if (!isNodeEditable(ctx, ch) || !isAllowedChildOfDiv(ctx, ch) || std.mem.eql(u8, getNodeAlignmentValue(ctx, ch), alignment)) {
             idx += 1;
             continue;
