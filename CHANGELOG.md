@@ -1617,3 +1617,10 @@
 - `cap_modules/taffy/src/{style,style_parse,grid}.cp` + `src/layout/style_gradient.cp`（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK`）：
   - 新增真实 `FitContentPx`/`FitContentPercent` 轨道类型，初始化 `GridTrack.fit_content_limit`，补齐 `distributePlannedToGrowthLimit` 迭代钳制与跨轨 `flushPlannedBaseIncreases`/`LimitIncreases`。
 - **`grid-template-columns-fit-content-001.html` `31,393px → 2,865px`（-90.9%！）**（仅差批末清零 `infinitely_growable`），`grid-definition/` 其余 39 条与 `scrollbar-gutter-001.html` 零回归。
+
+## Phase 2041 (2026-12-20)
+- **Batch 2041 合批 3 文件**（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 34s）：
+  - `src/js/impl/css_style_decl_impl.cp`（`:982`, `:1057`）：`convertSingleLegacyNoneColor` 跳过 `hsl`/`hwb`，**`color-valid-hsl.html` & `color-valid-hwb.html` 双 PASS！**（Batch 2042 将移除 `:1057` `color-mix`/`from` 跳过以恢复旧 2 条）
+  - `src/eval/wpt_native_runner.cp`（`:1693`, `:1725-1741`, `:1814-1819`）：补 `<select>` `ArrowDown`/`ArrowUp` 与 `_capsurfPendingChange`，`input-change-event-properties.html` `2/11 → 4/11`。
+  - `cap_modules/taffy/src/grid.cp`（`:4183-4187`, `:4553-4557`）：批末清零 `infinitely_growable = false`，`grid-template-columns-fit-content-001.html` `2,865px → 2,325px`（累计 **-92.6%**！）。
+- 回归验证：`fr-unit.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归。

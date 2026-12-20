@@ -1705,6 +1705,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                  element._selectionEnd = nextPos;\n" ++
     "                }\n" ++
     "                disp(element, new IE('input', { bubbles: true, cancelable: false, composed: true, data: inputEvData, inputType: inputEvType }));\n" ++
+    "                element._capsurfPendingChange = true;\n" ++
     "              } else if (moveCaretOnly) {\n" ++
     "                try {\n" ++
     "                  if (typeof element.setSelectionRange === 'function') element.setSelectionRange(nextPos, nextPos);\n" ++
@@ -1731,6 +1732,22 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                    }\n" ++
     "                  }\n" ++
     "                } catch (_eInpSc) {}\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "          if (element && element.tagName === 'SELECT' && !element.disabled && !kd.defaultPrevented && (ch === 'ArrowDown' || ch === 'ArrowUp')) {\n" ++
+    "            var _opts = element.options;\n" ++
+    "            if (_opts && _opts.length > 0) {\n" ++
+    "              var _curIdx = (typeof element.selectedIndex === 'number') ? element.selectedIndex : -1;\n" ++
+    "              var _dir = (ch === 'ArrowDown') ? 1 : -1;\n" ++
+    "              var _nextIdx = _curIdx + _dir;\n" ++
+    "              while (_nextIdx >= 0 && _nextIdx < _opts.length && _opts[_nextIdx] && _opts[_nextIdx].disabled) {\n" ++
+    "                _nextIdx += _dir;\n" ++
+    "              }\n" ++
+    "              if (_nextIdx >= 0 && _nextIdx < _opts.length && _nextIdx !== _curIdx) {\n" ++
+    "                element.selectedIndex = _nextIdx;\n" ++
+    "                disp(element, new IE('input', { bubbles: true, cancelable: false, composed: true }));\n" ++
+    "                disp(element, new root.Event('change', { bubbles: true, cancelable: false, composed: false }));\n" ++
     "              }\n" ++
     "            }\n" ++
     "          }\n" ++
@@ -1790,7 +1807,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var hit = doc.elementFromPoint(cx, cy);\n" ++
     "          if (hit) target = hit;\n" ++
     "        }\n" ++
+    "        var _prevActive = doc ? doc.activeElement : null;\n" ++
     "        if (target && typeof target.focus === 'function') target.focus();\n" ++
+    "        if (_prevActive && _prevActive !== target && _prevActive._capsurfPendingChange) {\n" ++
+    "          _prevActive._capsurfPendingChange = false;\n" ++
+    "          disp(_prevActive, new root.Event('change', { bubbles: true, cancelable: false, composed: false }));\n" ++
+    "        }\n" ++
     "        var _clPreTag = (target && target.tagName) ? String(target.tagName).toUpperCase() : '';\n" ++
     "        var _clPreIsCtrl = (_clPreTag === 'INPUT' || _clPreTag === 'TEXTAREA' || _clPreTag === 'SELECT' || _clPreTag === 'BUTTON');\n" ++
     "        if (!_clPreIsCtrl && target && target.nodeType === 1) {\n" ++
