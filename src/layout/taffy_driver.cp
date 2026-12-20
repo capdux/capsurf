@@ -6715,6 +6715,17 @@ fn td_resolveStandaloneAxisTrackSize(
     start_0: u32,
     end_0: u32,
 ): f32? {
+    return td_resolveStandaloneAxisTrackSizeEx(tracks, container_inner, gap_px, start_0, end_0, false);
+}
+
+fn td_resolveStandaloneAxisTrackSizeEx(
+    tracks: []const taffy.TrackSizingFunction,
+    container_inner: f32?,
+    gap_px: f32,
+    start_0: u32,
+    end_0: u32,
+    allow_outside_auto: bool,
+): f32? {
     if (tracks.len == 0) return container_inner;
     let flat_buf: [64]taffy.TrackSizingFunction = undefined;
     let flat_len: usize = 0;
@@ -6771,21 +6782,38 @@ fn td_resolveStandaloneAxisTrackSize(
     const ci = container_inner ?? return null;
     if (!std.math.isFinite(ci) || ci < 0.0) return null;
     let fixed_sum: f32 = 0.0;
+    let fixed_outside_sum: f32 = 0.0;
     let total_fr: f32 = 0.0;
+    let auto_in_span: usize = 0;
+    let auto_outside_span: usize = 0;
     let ti: usize = 0;
     while (ti < flat.len) : (ti += 1) {
         const tf = flat[ti];
+        const in_span = (ti >= s && ti < e);
         if (tf.kind == .Fr) {
             total_fr += tf.value;
         } else if (tf.kind == .MinMax && tf.max_kind == .Fr) {
             total_fr += tf.max_value;
         } else if (sz := td_resolveDefiniteSingleTrack(tf, container_inner)) {
             fixed_sum += sz;
+            if (!in_span) fixed_outside_sum += sz;
+        } else if (tf.kind == .Auto) {
+            if (in_span) {
+                auto_in_span += 1;
+            } else {
+                auto_outside_span += 1;
+            }
         } else {
             return null;
         }
     }
     const total_gaps = if (flat.len > 1) gap_px * @as(f32, @floatFromInt(flat.len - 1)) else 0.0;
+    if (auto_in_span > 0 || auto_outside_span > 0) {
+        if (total_fr == 0.0 && auto_in_span > 0 && (auto_outside_span == 0 || allow_outside_auto)) {
+            return @max(0.0, ci - fixed_outside_sum - total_gaps);
+        }
+        return null;
+    }
     const free_space = @max(0.0, ci - fixed_sum - total_gaps);
     const fr_unit: f32 = if (total_fr > 0.0) (free_space / @max(1.0, total_fr)) else 0.0;
 
@@ -7134,12 +7162,14 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             } else if (sw := s_style.size.width.resolve(p_aw)) {
                 sub_inner_w = @max(0.0, if (s_style.box_sizing == .BorderBox) (sw - bp_w) else sw);
             } else if (p_style.grid_template_columns.len > 0 || p_inner_w_opt != null) {
-                if (dw := td_resolveStandaloneAxisTrackSize(
+                const parent_sole_child = (ctx.taffy_tree.childCount(rec_parent_tid) == 1);
+                if (dw := td_resolveStandaloneAxisTrackSizeEx(
                     p_style.grid_template_columns,
                     p_inner_w_opt,
                     p_col_gap,
                     rec_col_start_0,
                     rec_col_start_0 + @max(@as(u32, 1), rec_col_span),
+                    parent_sole_child,
                 )) {
                     sub_inner_w = @max(0.0, dw - mbp_l - mbp_r);
                 }

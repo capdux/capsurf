@@ -1457,3 +1457,7 @@
 - `src/js/impl/window_css_used_p1_impl.cp:3086-3091`：`wpHasMathFnPrefix` 补 `"progress"`，拿下 **`css/css-values/progress-serialize.html`（`68 / 68` 满分 PASS，1.3s！）**。
 - `src/js/impl/window_lifecycle_doc_impl.cp:2650-2767`：`wldDocBaseDomainSlice` 对 `about:blank`/`about:srcdoc` 继承来源域名（保留无上下文文档与 `data:` 不透明域），拿下 **`html/semantics/embedded-content/the-iframe-element/cross-origin-to-whom-part-2.window.html`（`1 / 1` PASS，277ms！）**。
 - **本段累计净增 `+94 PASS`**（`11,101 → 11,195`），通过率跃升至 **`94.9%`（`11,195 / 11,801`，`FAIL = 602`，`UPSTREAM_BUG = 4`）**！
+
+## Phase 2014 (2026-12-20)
+- `src/layout/taffy_driver.cp`：新增 `td_resolveStandaloneAxisTrackSizeEx` 支持含 `auto` 轨道的独立轴 `subgrid` 尺寸解析，`auto-track-sizing-001.html` `38,032 → 36,202px`（`-1,830px`，`grid-gap-007`/`008` 与 `item-percentage-height-001` 保持 PASS）。
+- 叠加 `5b6a60c4` 实测收割 +3 subgrid PASS，**`FAIL` 正式砸穿 600 大关：`11,198 / 11,801 = 94.9%`（`FAIL = 599`，`UPSTREAM_BUG = 4`，净增 `+97 PASS`！）**。
