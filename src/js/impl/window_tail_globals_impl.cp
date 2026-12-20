@@ -4065,6 +4065,7 @@ struct WasmModObjData {
     handle: WasmModuleHandle;
     ref_count: u32;
     builtin_js_string: bool;
+    has_imported_string_constants: bool;
     imported_string_constants: []u8;
 }
 
@@ -4830,6 +4831,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
     }
 
     let builtin_js_string: bool = false;
+    let has_imported_string_constants: bool = false;
     let imported_string_constants: []u8 = [];
     if (argc >= 2) {
         const opts = wtgGetArg(argc, argv, 1);
@@ -4859,11 +4861,27 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
 
             const isc_val = unsafe { JS_GetPropertyStr(ctx, opts, "importedStringConstants") };
             if (!jsIsException(isc_val) && !jsIsUndefined(isc_val) && !jsIsNull(isc_val)) {
+                has_imported_string_constants = true;
                 imported_string_constants = wtgToSlice(ctx, alloc, isc_val);
             } else if (jsIsException(isc_val)) {
                 wtgClearExc(ctx);
             }
             if (!jsIsException(isc_val)) JS_FreeValue(ctx, isc_val);
+        }
+    }
+
+    if (has_imported_string_constants) {
+        const bin_imports_v = wasmParseBinaryImports(alloc, u8_bytes);
+        defer if (bin_imports_v.len > 0) alloc.free(bin_imports_v);
+        for (bi_v of bin_imports_v) {
+            if (bi_v.kind == 3 && std.mem.eql(u8, bi_v.module_name, imported_string_constants)) {
+                const is_extern_type = (bi_v.val_type == 0x6f) || ((bi_v.val_type == 0x63 || bi_v.val_type == 0x64) && bi_v.heap_type == -17);
+                if (!is_extern_type || bi_v.mutability != 0) {
+                    if (imported_string_constants.len > 0) alloc.free(imported_string_constants);
+                    handle.unload(alloc);
+                    return wtgWasmThrowCompileError(ctx, "type mismatch");
+                }
+            }
         }
     }
 
@@ -4876,6 +4894,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8): JSValue {
         handle: handle,
         ref_count: 1,
         builtin_js_string: builtin_js_string,
+        has_imported_string_constants: has_imported_string_constants,
         imported_string_constants: imported_string_constants,
     };
 
@@ -4961,7 +4980,7 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
             if (mod_data.builtin_js_string && std.mem.eql(u8, bi.module_name, "wasm:js-string")) {
                 continue;
             }
-            if (mod_data.imported_string_constants.len > 0 && bi.kind == 3 && std.mem.eql(u8, bi.module_name, mod_data.imported_string_constants)) {
+            if (mod_data.has_imported_string_constants && bi.kind == 3 && std.mem.eql(u8, bi.module_name, mod_data.imported_string_constants)) {
                 continue;
             }
             const entry = JS_NewObject(ctx);
@@ -4983,7 +5002,7 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
         const mod_s: []const u8 = if (imp_t.module_name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.module_name))) } else "";
         const name_s: []const u8 = if (imp_t.name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.name))) } else "";
         if (mod_data.builtin_js_string && std.mem.eql(u8, mod_s, "wasm:js-string")) continue;
-        if (mod_data.imported_string_constants.len > 0 && imp_t.kind == WASM_KIND_GLOBAL && std.mem.eql(u8, mod_s, mod_data.imported_string_constants)) continue;
+        if (mod_data.has_imported_string_constants && imp_t.kind == WASM_KIND_GLOBAL && std.mem.eql(u8, mod_s, mod_data.imported_string_constants)) continue;
         const entry = JS_NewObject(ctx);
         unsafe {
             * = JS_SetPropertyStr(ctx, entry, "module", jsNewString(ctx, mod_s));
@@ -5113,6 +5132,11 @@ fn wtgWasmJsStringBuiltinMagic(name: []const u8): i32 {
     if (std.mem.eql(u8, name, "test")) return 3;
     if (std.mem.eql(u8, name, "cast")) return 4;
     if (std.mem.eql(u8, name, "compare")) return 5;
+    if (std.mem.eql(u8, name, "fromCharCode")) return 6;
+    if (std.mem.eql(u8, name, "fromCodePoint")) return 7;
+    if (std.mem.eql(u8, name, "charCodeAt")) return 8;
+    if (std.mem.eql(u8, name, "codePointAt")) return 9;
+    if (std.mem.eql(u8, name, "substring")) return 10;
     return -1;
 }
 
@@ -5164,16 +5188,118 @@ fn wtgWasmJsStringBuiltinMagic(name: []const u8): i32 {
         return JS_DupValue(ctx, a);
     }
     if (magic == 5) {
-        // wasm:js-string.compare
+        // wasm:js-string.compare (UTF-16 code unit order)
         if (a.tag != JS_TAG_STRING || b.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.compare: arguments must be strings");
-        const sa = wtgToSlice(ctx, alloc, a);
-        defer alloc.free(sa);
-        const sb = wtgToSlice(ctx, alloc, b);
-        defer alloc.free(sb);
-        const ord = std.mem.order(u8, sa, sb);
-        if (ord == .lt) return jsInt(-1);
-        if (ord == .gt) return jsInt(1);
+        const la_v = unsafe { JS_GetPropertyStr(ctx, a, "length") };
+        const lb_v = unsafe { JS_GetPropertyStr(ctx, b, "length") };
+        let la: i32 = 0;
+        let lb: i32 = 0;
+        * = JS_ToInt32(ctx, &la, la_v);
+        * = JS_ToInt32(ctx, &lb, lb_v);
+        JS_FreeValue(ctx, la_v);
+        JS_FreeValue(ctx, lb_v);
+        const min_l = if (la < lb) la else lb;
+        const cca_fn = unsafe { JS_GetPropertyStr(ctx, a, "charCodeAt") };
+        defer JS_FreeValue(ctx, cca_fn);
+        const ccb_fn = unsafe { JS_GetPropertyStr(ctx, b, "charCodeAt") };
+        defer JS_FreeValue(ctx, ccb_fn);
+        let i: i32 = 0;
+        while (i < min_l) : (i += 1) {
+            let idx_arg: [1]JSValue = [ jsInt(i) ];
+            const ca_v = unsafe { JS_Call(ctx, cca_fn, a, 1, @ptrCast(&idx_arg[0])) };
+            const cb_v = unsafe { JS_Call(ctx, ccb_fn, b, 1, @ptrCast(&idx_arg[0])) };
+            let ca: i32 = 0;
+            let cb: i32 = 0;
+            * = JS_ToInt32(ctx, &ca, ca_v);
+            * = JS_ToInt32(ctx, &cb, cb_v);
+            JS_FreeValue(ctx, ca_v);
+            JS_FreeValue(ctx, cb_v);
+            if (ca < cb) return jsInt(-1);
+            if (ca > cb) return jsInt(1);
+        }
+        if (la < lb) return jsInt(-1);
+        if (la > lb) return jsInt(1);
         return jsInt(0);
+    }
+    if (magic == 6) {
+        // wasm:js-string.fromCharCode
+        let code: i32 = 0;
+        * = JS_ToInt32(ctx, &code, a);
+        const glob = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, glob);
+        const str_ctor = unsafe { JS_GetPropertyStr(ctx, glob, "String") };
+        defer JS_FreeValue(ctx, str_ctor);
+        const fcc_fn = unsafe { JS_GetPropertyStr(ctx, str_ctor, "fromCharCode") };
+        defer JS_FreeValue(ctx, fcc_fn);
+        let fargs: [1]JSValue = [ jsInt(code & 0xFFFF) ];
+        return unsafe { JS_Call(ctx, fcc_fn, str_ctor, 1, @ptrCast(&fargs[0])) };
+    }
+    if (magic == 7) {
+        // wasm:js-string.fromCodePoint
+        let cp_i: i32 = 0;
+        * = JS_ToInt32(ctx, &cp_i, a);
+        const cp_u: u32 = @as(u32, @bitCast(cp_i));
+        if (cp_u > 0x10FFFF) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.fromCodePoint: invalid code point");
+        const glob = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, glob);
+        const str_ctor = unsafe { JS_GetPropertyStr(ctx, glob, "String") };
+        defer JS_FreeValue(ctx, str_ctor);
+        const fcp_fn = unsafe { JS_GetPropertyStr(ctx, str_ctor, "fromCodePoint") };
+        defer JS_FreeValue(ctx, fcp_fn);
+        let fargs: [1]JSValue = [ jsInt(cp_i) ];
+        return unsafe { JS_Call(ctx, fcp_fn, str_ctor, 1, @ptrCast(&fargs[0])) };
+    }
+    if (magic == 8) {
+        // wasm:js-string.charCodeAt
+        if (a.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.charCodeAt: argument is not a string");
+        let idx: i32 = 0;
+        * = JS_ToInt32(ctx, &idx, b);
+        const lv = unsafe { JS_GetPropertyStr(ctx, a, "length") };
+        let len_i: i32 = 0;
+        * = JS_ToInt32(ctx, &len_i, lv);
+        JS_FreeValue(ctx, lv);
+        if (idx < 0 || idx >= len_i) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.charCodeAt: index out of bounds");
+        const cca_fn = unsafe { JS_GetPropertyStr(ctx, a, "charCodeAt") };
+        defer JS_FreeValue(ctx, cca_fn);
+        let cargs: [1]JSValue = [ jsInt(idx) ];
+        return unsafe { JS_Call(ctx, cca_fn, a, 1, @ptrCast(&cargs[0])) };
+    }
+    if (magic == 9) {
+        // wasm:js-string.codePointAt
+        if (a.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.codePointAt: argument is not a string");
+        let idx: i32 = 0;
+        * = JS_ToInt32(ctx, &idx, b);
+        const lv = unsafe { JS_GetPropertyStr(ctx, a, "length") };
+        let len_i: i32 = 0;
+        * = JS_ToInt32(ctx, &len_i, lv);
+        JS_FreeValue(ctx, lv);
+        if (idx < 0 || idx >= len_i) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.codePointAt: index out of bounds");
+        const cpa_fn = unsafe { JS_GetPropertyStr(ctx, a, "codePointAt") };
+        defer JS_FreeValue(ctx, cpa_fn);
+        let cargs: [1]JSValue = [ jsInt(idx) ];
+        return unsafe { JS_Call(ctx, cpa_fn, a, 1, @ptrCast(&cargs[0])) };
+    }
+    if (magic == 10) {
+        // wasm:js-string.substring
+        if (a.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.substring: argument is not a string");
+        const c = wtgGetArg(argc, argv, 2);
+        let start_i: i32 = 0;
+        let end_i: i32 = 0;
+        * = JS_ToInt32(ctx, &start_i, b);
+        * = JS_ToInt32(ctx, &end_i, c);
+        const start_u: u32 = @as(u32, @bitCast(start_i));
+        const end_u: u32 = @as(u32, @bitCast(end_i));
+        const lv = unsafe { JS_GetPropertyStr(ctx, a, "length") };
+        let len_i: i32 = 0;
+        * = JS_ToInt32(ctx, &len_i, lv);
+        JS_FreeValue(ctx, lv);
+        const len_u: u32 = @as(u32, @intCast(if (len_i > 0) len_i else 0));
+        if (start_u >= len_u || end_u <= start_u) return jsNewString(ctx, "");
+        const eff_end_u: u32 = if (end_u > len_u) len_u else end_u;
+        const sub_fn = unsafe { JS_GetPropertyStr(ctx, a, "substring") };
+        defer JS_FreeValue(ctx, sub_fn);
+        let sargs: [2]JSValue = [ jsInt(@as(i32, @intCast(start_u))), jsInt(@as(i32, @intCast(eff_end_u))) ];
+        return unsafe { JS_Call(ctx, sub_fn, a, 2, @ptrCast(&sargs[0])) };
     }
     return jsUndefined();
 }
@@ -5986,7 +6112,7 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                     break;
                 }
             } else if (imp_t.kind == WASM_KIND_GLOBAL && imp_t.type_ptr != null) {
-                if (mod_data.imported_string_constants.len > 0 && use_bin_order) {
+                if (mod_data.has_imported_string_constants && use_bin_order) {
                     const bi_g = bin_imports[@as(usize, @intCast(ii))];
                     if (std.mem.eql(u8, bi_g.module_name, mod_data.imported_string_constants)) {
                         const orig_gidx: u32 = @as(u32, @intCast(imp_globals.items.len));

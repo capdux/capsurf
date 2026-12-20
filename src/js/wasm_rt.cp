@@ -1298,20 +1298,25 @@ fn wasmRewriteForInstantiate(
             } else if (kind == 3) {
                 if (ip >= sec_import.len) return null;
                 const vt = sec_import[ip];
+                let eff_vt: u8 = vt;
                 ip += 1;
                 if (vt == 0x63 || vt == 0x64) {
-                    const nxt = wasmSkipSleb(sec_import, ip);
+                    let gvt = WasmVt{ kind: 0, idx: 0 };
+                    const nxt = wasmReadVt(sec_import, ip - 1, &gvt);
                     if (nxt == null) return null;
                     ip = nxt.?;
+                    if (gvt.idx == -17 || gvt.idx == -14) {
+                        eff_vt = 0x6f;
+                    }
                 }
                 if (ip >= sec_import.len) return null;
                 const mut_b = sec_import[ip];
                 ip += 1;
-                if (vt == 0x6f || vt == 0x70 || vt == 0x7b) {
+                if (eff_vt == 0x6f || eff_vt == 0x70 || eff_vt == 0x7b) {
                     moved_globals.append(alloc, WasmMovedImpGlobal{
                         orig_imp_idx: ii,
                         orig_gidx: imp_global_count,
-                        vt: vt,
+                        vt: eff_vt,
                         mutability: mut_b,
                     }) catch return null;
                 }
@@ -2922,6 +2927,9 @@ pub struct WasmBinaryImport {
     shared: bool;
     min: u32;
     max: u32;
+    val_type: u8;
+    heap_type: i32;
+    mutability: u8;
 }
 
 pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []WasmBinaryImport {
@@ -2973,6 +2981,9 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
             let shared: bool = false;
             let lim_min: u32 = 0;
             let lim_max: u32 = 0;
+            let imp_vt: u8 = 0;
+            let imp_ht: i32 = 0;
+            let imp_mut: u8 = 0;
 
             if (kind == 0) {
                 // func: type_idx
@@ -3027,13 +3038,17 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
                 // global: val_type, mutability
                 if (ip >= payload.len) { alloc.free(list); return []; }
                 const vt = payload[ip];
+                imp_vt = vt;
                 ip += 1;
                 if (vt == 0x63 || vt == 0x64) {
-                    const nxt = wasmSkipSleb(payload, ip);
+                    let gvt = WasmVt{ kind: 0, idx: 0 };
+                    const nxt = wasmReadVt(payload, ip - 1, &gvt);
                     if (nxt == null) { alloc.free(list); return []; }
+                    imp_ht = gvt.idx;
                     ip = nxt.?;
                 }
                 if (ip >= payload.len) { alloc.free(list); return []; }
+                imp_mut = payload[ip];
                 ip += 1; // mutability
             } else if (kind == 4) {
                 // tag: attr, type_idx
@@ -3057,6 +3072,9 @@ pub fn wasmParseBinaryImports(alloc: std.mem.Allocator, bytes: []const u8): []Wa
                 shared: shared,
                 min: lim_min,
                 max: lim_max,
+                val_type: imp_vt,
+                heap_type: imp_ht,
+                mutability: imp_mut,
             };
         }
 
