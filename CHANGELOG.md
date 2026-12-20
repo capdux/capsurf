@@ -1195,3 +1195,7 @@
 - `src/js/impl/window_css_gcs_impl.cp`、`src/js/impl/window_css_rules_impl.cp`、`src/js/impl/cssom_props_impl.cp`：绕过 `color` 快速路径对 `clamp/min/max/calc` 的提前拦截，补齐 `wcrRewriteClampInColorForValidation` 回退并修复 `isValidColorStr` 误判括号内逗号（`clamp-color-computed.html`: `5/15 → 11/15`）。
 - 顺手补齐 `cssom_props_impl.cp` L2731..2789 4 处 `@intFromPtr` `unsafe {}` 块通过 `cpc` `E0209`。
 - 基线：`test/stats.db` **`11,121 / 11,801 = 94.2%`（`FAIL = 680`）**。
+
+## Phase 1951 (2026-12-20)
+- `src/layout/taffy_driver.cp`：`SubgridRecord` 新增 `is_rtl`，`td_resolveSubgridTracks` 与 `td_prepareSubgridProxies` 补齐竖排 RTL 行轴对称 `flip_r` 反向索引与 `mbp_t/b` 交换。`orthogonal-writing-mode-004.html` 由 `12355px` 暴降至 `300px`（-97.6%），`003` `3720→3024px`，`002` `21722→21542px`，10/10 冒烟 PASS。
+- `GEMINI.md`：固化定时审计 #26（5 条提效/避坑规则）。

@@ -1022,3 +1022,6 @@
 ## Phase 1948–1949 (2026-12-20)
 - **竖排 RTL Grid Y 轴镜像必须基于 `margin_box`**：初版按 `border_box` 镜像使带不对称上下 margin（`4px/12px`）的 `grid-item-margins-and-writing-modes-001.html` 回归至 `1430px`，改为 `orig_m_bottom = child_y + child_h + mb; new_m_top = 2*cb_y + cb_h - orig_m_bottom; mirrored_y = new_m_top + mt` 后双双 0px 全绿。
 - **`clamp-color-computed.html`**：打通 `gcs` 快速路径 + `wcrIsValidStandardColor` + `hasTopLevelComma` 后由 `5/15` 升至 `11/15`，仅剩 `p2 == "none"` 的 `clamp(3, r, none)` / `clamp(r, 30, none)`。
+
+## Phase 1951 (2026-12-20)
+- **`subgrid` `flip_r` 暴降 97.6%**：补齐行轴对称反向索引与 `mbp_t/b` 交换后，`orthogonal-writing-mode-004.html` 骤降至 `300px`（`max_delta=211`），成为下一个一击清零目标；`subgrid-baseline-001..004` 与 6/6 核心冒烟全绿。

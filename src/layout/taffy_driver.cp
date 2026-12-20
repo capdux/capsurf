@@ -440,6 +440,7 @@ struct SubgridRecord {
     parent_avail_w: f32 = 0.0,
     parent_avail_h: f32? = null,
     is_vertical_wm: bool = false,
+    is_rtl: bool = false,
     parent_inline_grid_auto_w: bool = false,
     parent_width_intrinsic: MoliIntrinsicKind = .None,
     self_width_intrinsic: MoliIntrinsicKind = .None,
@@ -7477,13 +7478,16 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             }
 
             if (rec_subgrid_rows) {
-                const pr0: i16 = @intCast(row_off_total + cell.row_start_0 + 1);
-                const pr1: i16 = @intCast(row_off_total + cell.row_end_0 + 1);
+                const flip_r_px = ctx.subgrids.items[sg_i].is_vertical_wm && ctx.subgrids.items[sg_i].is_rtl;
+                const r0_local: u32 = if (flip_r_px && cell.row_end_0 <= rec_row_span) (rec_row_span - cell.row_end_0) else cell.row_start_0;
+                const r1_local: u32 = if (flip_r_px && cell.row_end_0 <= rec_row_span) (rec_row_span - cell.row_start_0) else cell.row_end_0;
+                const pr0: i16 = @intCast(row_off_total + r0_local + 1);
+                const pr1: i16 = @intCast(row_off_total + r1_local + 1);
                 px_style.grid_row.start = taffy.GridPlacement.line(pr0);
                 px_style.grid_row.end = taffy.GridPlacement.line(pr1);
                 px_style.size.height = taffy.Dimension.length(row_proxy_h);
-                const extra_t: f32 = if (cell.row_start_0 == 0) mbp_t_total else proxy_half_diff_row;
-                const extra_b: f32 = if (cell.row_end_0 >= rec_row_span) mbp_b_total else proxy_half_diff_row;
+                const extra_t: f32 = if (r0_local == 0) mbp_t_total else proxy_half_diff_row;
+                const extra_b: f32 = if (r1_local >= rec_row_span) mbp_b_total else proxy_half_diff_row;
                 const mt = cst.margin.top.resolveOrZero(p_aw) + extra_t;
                 const mb = cst.margin.bottom.resolveOrZero(p_aw) + extra_b;
                 px_style.margin.top = taffy.LengthPercentageAuto.length(mt);
@@ -8091,14 +8095,21 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             s_st.min_size.height = taffy.Dimension.length(0.0);
             let sub_rows = std.ArrayListUnmanaged(taffy.TrackSizingFunction).empty;
             defer sub_rows.deinit(ctx.allocator);
+            const s_is_rtl_r = rec.is_vertical_wm && rec.is_rtl;
+            const flip_r = s_is_rtl_r;
+            const start_mbp_r: f32 = if (s_is_rtl_r) mbp_b else mbp_t;
+            const end_mbp_r: f32 = if (s_is_rtl_r) mbp_t else mbp_b;
             let can_fold_row_gap = (half_diff_row != 0.0 && rec.row_span > 1);
             if (can_fold_row_gap) {
                 let k: u32 = 0;
                 while (k < rec.row_span) : (k += 1) {
-                    const p_idx: usize = @as(usize, rec.row_start_0 + k);
+                    const p_idx: usize = if (flip_r)
+                        @as(usize, rec.row_start_0 + (rec.row_span - 1 - k))
+                    else
+                        @as(usize, rec.row_start_0 + k);
                     let th: f32 = if (p_idx < pt.row_n) pt.row_h[p_idx] else 0.0;
-                    if (k == 0) th -= mbp_t else th -= half_diff_row;
-                    if (k + 1 == rec.row_span) th -= mbp_b else th -= half_diff_row;
+                    if (k == 0) th -= start_mbp_r else th -= half_diff_row;
+                    if (k + 1 == rec.row_span) th -= end_mbp_r else th -= half_diff_row;
                     if (th < 0.0) {
                         can_fold_row_gap = false;
                         break;
@@ -8108,10 +8119,13 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             let sub_row_arr: [64]f32 = [0.0; 64];
             let k: u32 = 0;
             while (k < rec.row_span && k < 64) : (k += 1) {
-                const p_idx: usize = @as(usize, rec.row_start_0 + k);
+                const p_idx: usize = if (flip_r)
+                    @as(usize, rec.row_start_0 + (rec.row_span - 1 - k))
+                else
+                    @as(usize, rec.row_start_0 + k);
                 let th: f32 = if (p_idx < pt.row_n) pt.row_h[p_idx] else 0.0;
-                if (k == 0) th -= mbp_t else if (can_fold_row_gap) th -= half_diff_row;
-                if (k + 1 == rec.row_span) th -= mbp_b else if (can_fold_row_gap) th -= half_diff_row;
+                if (k == 0) th -= start_mbp_r else if (can_fold_row_gap) th -= half_diff_row;
+                if (k + 1 == rec.row_span) th -= end_mbp_r else if (can_fold_row_gap) th -= half_diff_row;
                 sub_row_arr[k] = th;
             }
             const sr_n: usize = @min(@as(usize, rec.row_span), 64);
@@ -10033,6 +10047,7 @@ fn td_buildTaffySubtree(
                     parent_avail_w: parent_avail_w,
                     parent_avail_h: parent_avail_h,
                     is_vertical_wm: is_vert_wm,
+                    is_rtl: if (has_gp) gp_val.is_rtl else false,
                     self_width_intrinsic: if (has_gp) gp_val.width_intrinsic else .None,
                     self_height_intrinsic: if (has_gp) gp_val.height_intrinsic else .None,
                 })?;
