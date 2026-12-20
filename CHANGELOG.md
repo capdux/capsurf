@@ -1321,3 +1321,8 @@
 - `src/js/impl/html_element_impl.cp`、`src/js/impl/window_tail_globals_impl.cp`、`src/js/impl/window_kbd_focus_impl.cp`、`src/cdp/input.cp`：补齐合成 `click` `PointerEvent`、`dragenter`/`dragleave`/`dragover`/`drop`/`dragend` + `DataTransfer` + `relatedTarget` + 闭影根命中与单/双/三击选区，拿下 **`uievents/interface/click-event.htm`（`1 / 1` PASS！）** 与 **`shadow-dom/dragleave-related-target.html`（`1 / 1` PASS！）**。
 - `src/js/impl/observer_impl.cp`、`src/js/impl/index_boot_impl.cp`、`src/js/impl/editing_modelcontext_impl.cp`：`parseAnimatedClipPathInset` 缩写回退、修复 `doc.firstChild/lastChild` 复活已脱离节点、`delMergeBlocks` 跨块合并与 `li`/`dt`/`dd` 解包。
 - 基线升至 **`11,160 / 11,801 = 94.6%`（`FAIL = 638`，`UPSTREAM_BUG = 3`，净增 `+59 PASS`！）**。
+
+## Phase 1982 (2026-12-20)
+- `src/js/impl/css_style_decl_impl.cp`：`hasRandomItemCall` 纳入 `normalizeCssVal` / `setEntryWithShorthand` / `parseStyleMap` 延迟展开路径，拿下 **`css/css-values/random-item-nested.html`（`4 / 4` PASS！）**。
+- 新建独立 `ReleaseFast` 二进制 `bin_wpt_rel/wpt_native_cli`（与 `bin_wpt_dbg` 隔离）首波验证：拿下 **`url/a-element.html`（`903 / 903` PASS，10.8s！）**，`/url/` 仅剩最后 **1** 项达到 100.0%（`33 / 34`）；`html/dom/idlharness.any.html` 升至 **`1,463 / 2,831`（`+119`）**。
+- 基线升至 **`11,162 / 11,801 = 94.6%`（`FAIL = 636`，`UPSTREAM_BUG = 3`，净增 `+61 PASS`！）**。
