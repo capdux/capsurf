@@ -15,6 +15,9 @@ import {
     JS_NewClass,
     JS_NewObject,
     JS_NewObjectClass,
+    JS_NewAtom,
+    JS_FreeAtom,
+    JS_DefinePropertyGetSet,
     JS_SetClassProto,
     JS_SetPrototype,
     JS_SetConstructor,
@@ -76,6 +79,8 @@ pub let g_textdecoderstream_class_id: u32 = 0;
 @c {
     fn JS_IsDataView(val: JSValue): bool;
     fn JS_IsArrayBuffer(obj: JSValue): bool;
+    fn JS_NewObjectProtoClass(ctx: *JSContext, proto: JSValue, class_id: u32): JSValue;
+    fn JS_GetClassProto(ctx: *JSContext, class_id: u32): JSValue;
 }
 
 struct CodePair {
@@ -2097,18 +2102,29 @@ fn qsCtorImpl(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JS
         return webidlThrowTypeError(ctx, "QueuingStrategy requires an options object with highWaterMark");
     }
     const hwm_v = unsafe { JS_GetPropertyStr(ctx, init_val, "highWaterMark") };
+    if (jsIsException(hwm_v)) return hwm_v;
     defer JS_FreeValue(ctx, hwm_v);
     if (jsIsUndefined(hwm_v)) {
         return webidlThrowTypeError(ctx, "QueuingStrategy requires an options object with highWaterMark");
     }
     let hwm: f64 = 0.0;
-    * = JS_ToFloat64(ctx, &hwm, hwm_v);
+    if (JS_ToFloat64(ctx, &hwm, hwm_v) < 0) return jsException();
     * = name;
 
     const alloc = std.heap.c_allocator;
     let data = alloc.create(QueuingStrategyData) catch return jsException();
     data.* = QueuingStrategyData { hwm: hwm };
-    const obj = JS_NewObjectClass(ctx, cid);
+    let proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (jsIsException(proto)) {
+        alloc.destroy(data);
+        return proto;
+    }
+    if (proto.tag != JS_TAG_OBJECT) {
+        JS_FreeValue(ctx, proto);
+        proto = JS_GetClassProto(ctx, cid);
+    }
+    const obj = JS_NewObjectProtoClass(ctx, proto, cid);
+    JS_FreeValue(ctx, proto);
     if (jsIsException(obj)) {
         alloc.destroy(data);
         return obj;
@@ -2141,16 +2157,16 @@ fn qsCtorImpl(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JS
     return jsFloat(data.hwm);
 }
 
-@c fn qjs_count_qs_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc; * = argv;
+@c fn qjs_count_qs_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc; * = argv; * = magic;
     if (webidlCheckBrand(ctx, this_val, g_count_qs_class_id) == null) return jsException();
-    return unsafe { JS_NewCFunction2(ctx, qjs_count_qs_size, "size", 0, 0, 0) };
+    return JS_DupValue(ctx, unsafe { func_data[0] });
 }
 
-@c fn qjs_bytelength_qs_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
-    * = argc; * = argv;
+@c fn qjs_bytelength_qs_get_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = argc; * = argv; * = magic;
     if (webidlCheckBrand(ctx, this_val, g_bytelength_qs_class_id) == null) return jsException();
-    return unsafe { JS_NewCFunction2(ctx, qjs_bytelength_qs_size, "size", 1, 0, 0) };
+    return JS_DupValue(ctx, unsafe { func_data[0] });
 }
 
 // ==================== TextEncoderStream & TextDecoderStream ====================
@@ -2677,7 +2693,15 @@ pub fn registerEncodingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlRegisterDescriptor(g_count_qs_class_id, 0, "CountQueuingStrategy");
     const cqs_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, cqs_proto, "highWaterMark", qjs_count_qs_get_hwm, null);
-    webidlDefineGetterSetter(ctx, cqs_proto, "size", qjs_count_qs_get_size, null);
+    {
+        const cqs_size_fn = unsafe { JS_NewCFunction2(ctx, qjs_count_qs_size, "size", 0, 0, 0) };
+        let cqs_size_data: [1]JSValue = [cqs_size_fn];
+        const cqs_size_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_count_qs_get_size, "size", 0, 0, 1, @ptrCast(&cqs_size_data[0])) };
+        JS_FreeValue(ctx, cqs_size_fn);
+        const cqs_size_atom = unsafe { JS_NewAtom(ctx, "size") };
+        * = JS_DefinePropertyGetSet(ctx, cqs_proto, cqs_size_atom, cqs_size_getter, jsUndefined(), JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, cqs_size_atom);
+    }
     webidlDefineToStringTag(ctx, cqs_proto, "CountQueuingStrategy");
     JS_SetClassProto(ctx, g_count_qs_class_id, JS_DupValue(ctx, cqs_proto));
     const cqs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_count_qs_ctor, "CountQueuingStrategy", 1, JS_CFUNC_constructor, 0) };
@@ -2691,7 +2715,15 @@ pub fn registerEncodingClasses(ctx: *JSContext, rt: *JSRuntime, global_obj: JSVa
     webidlRegisterDescriptor(g_bytelength_qs_class_id, 0, "ByteLengthQueuingStrategy");
     const bqs_proto = JS_NewObject(ctx);
     webidlDefineGetterSetter(ctx, bqs_proto, "highWaterMark", qjs_bytelength_qs_get_hwm, null);
-    webidlDefineGetterSetter(ctx, bqs_proto, "size", qjs_bytelength_qs_get_size, null);
+    {
+        const bqs_size_fn = unsafe { JS_NewCFunction2(ctx, qjs_bytelength_qs_size, "size", 1, 0, 0) };
+        let bqs_size_data: [1]JSValue = [bqs_size_fn];
+        const bqs_size_getter = unsafe { JS_NewCFunctionData2(ctx, qjs_bytelength_qs_get_size, "size", 0, 0, 1, @ptrCast(&bqs_size_data[0])) };
+        JS_FreeValue(ctx, bqs_size_fn);
+        const bqs_size_atom = unsafe { JS_NewAtom(ctx, "size") };
+        * = JS_DefinePropertyGetSet(ctx, bqs_proto, bqs_size_atom, bqs_size_getter, jsUndefined(), JS_PROP_C_W_E);
+        JS_FreeAtom(ctx, bqs_size_atom);
+    }
     webidlDefineToStringTag(ctx, bqs_proto, "ByteLengthQueuingStrategy");
     JS_SetClassProto(ctx, g_bytelength_qs_class_id, JS_DupValue(ctx, bqs_proto));
     const bqs_ctor = unsafe { JS_NewCFunction2(ctx, qjs_bytelength_qs_ctor, "ByteLengthQueuingStrategy", 1, JS_CFUNC_constructor, 0) };

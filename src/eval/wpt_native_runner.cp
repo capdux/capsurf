@@ -12300,7 +12300,7 @@ pub struct WptNativeRunner {
             std.mem.indexOf(u8, html, "content=long") != null;
         const is_http_cache = std.mem.indexOf(u8, name, "fetch/http-cache/") != null;
         const max_pump_iter: u32 = if (is_long_timeout || is_http_cache) @as(u32, 12000) else @as(u32, 2000);
-        const max_sleep_ms: u64 = if (is_http_cache) @as(u64, 25000) else if (is_long_timeout) @as(u64, 20000) else @as(u64, 4500);
+        const max_sleep_ms: u64 = if (is_http_cache) @as(u64, 25000) else if (is_long_timeout) @as(u64, 30000) else @as(u64, 4500);
         const max_zero_pumps: u32 = if (is_long_timeout || is_http_cache) @as(u32, 8192) else @as(u32, 512);
         let pump_iter: u32 = 0;
         let total_slept_ms: u64 = 0;

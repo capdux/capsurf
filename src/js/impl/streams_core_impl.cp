@@ -1892,6 +1892,9 @@ fn copyBytesIntoViewAtOffset(
 @c fn qjs_rs_byob_req_respond(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_rs_byob_req_class_id);
     if (ptr == null) return jsException();
+    if (argc < 1) {
+        return webidlThrowTypeError(ctx, "Failed to execute 'respond' on 'ReadableStreamBYOBRequest': 1 argument required, but only 0 present.");
+    }
     const br = unsafe { @as(*RSBYOBRequestData, @ptrCast(ptr.?)) };
     if (jsIsNull(br.controller_obj) || jsIsUndefined(br.controller_obj)) {
         return webidlThrowTypeError(ctx, "This BYOB request has been invalidated");
@@ -2483,7 +2486,12 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
 @c fn qjs_rs_reader_get_closed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_rs_reader_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const rd = unsafe { @as(*RSDefaultReaderData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, rd.closed_promise);
 }
@@ -2491,7 +2499,12 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
 @c fn qjs_rs_reader_read(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_rs_reader_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const rd = unsafe { @as(*RSDefaultReaderData, @ptrCast(ptr.?)) };
     if (jsIsNull(rd.stream_obj) || jsIsUndefined(rd.stream_obj)) {
         return promiseRejectTypeError(ctx, "Reader is released");
@@ -2636,7 +2649,12 @@ fn createDefaultReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamD
 
 @c fn qjs_rs_reader_cancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_rs_reader_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const rd = unsafe { @as(*RSDefaultReaderData, @ptrCast(ptr.?)) };
     if (jsIsNull(rd.stream_obj) || jsIsUndefined(rd.stream_obj)) {
         return promiseRejectTypeError(ctx, "Reader is released");
@@ -2727,14 +2745,24 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
 @c fn qjs_rs_byob_reader_get_closed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_rs_byob_reader_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const brd = unsafe { @as(*RSBYOBReaderData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, brd.closed_promise);
 }
 
 @c fn qjs_rs_byob_reader_read(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_rs_byob_reader_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const brd = unsafe { @as(*RSBYOBReaderData, @ptrCast(ptr.?)) };
     if (jsIsNull(brd.stream_obj) || jsIsUndefined(brd.stream_obj)) {
         return promiseRejectTypeError(ctx, "Reader is released.");
@@ -2991,7 +3019,12 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
 
 @c fn qjs_rs_byob_reader_cancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_rs_byob_reader_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const brd = unsafe { @as(*RSBYOBReaderData, @ptrCast(ptr.?)) };
     if (jsIsNull(brd.stream_obj) || jsIsUndefined(brd.stream_obj)) {
         return promiseRejectTypeError(ctx, "Reader is released.");
@@ -3195,7 +3228,12 @@ fn createBYOBReader(ctx: *JSContext, stream_obj: JSValue, s: *ReadableStreamData
 
 @c fn qjs_rs_cancel(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const sdata_opt = rsGetData(ctx, this_val);
-    if (sdata_opt == null) return jsException();
+    if (sdata_opt == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const s = sdata_opt.?;
     if (!jsIsNull(s.reader_obj) && !jsIsUndefined(s.reader_obj)) {
         return promiseRejectTypeError(ctx, "Cannot cancel a locked ReadableStream");
@@ -5732,7 +5770,12 @@ fn createDefaultWriter(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamD
 @c fn qjs_ws_writer_get_ready(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_ws_writer_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const wd = unsafe { @as(*WSDefaultWriterData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, wd.ready_promise);
 }
@@ -5740,7 +5783,12 @@ fn createDefaultWriter(ctx: *JSContext, stream_obj: JSValue, w: *WritableStreamD
 @c fn qjs_ws_writer_get_closed(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc; * = argv;
     const ptr = webidlCheckBrand(ctx, this_val, g_ws_writer_class_id);
-    if (ptr == null) return jsException();
+    if (ptr == null) {
+        const exc = JS_GetException(ctx);
+        const rej = promiseRejectVal(ctx, exc);
+        JS_FreeValue(ctx, exc);
+        return rej;
+    }
     const wd = unsafe { @as(*WSDefaultWriterData, @ptrCast(ptr.?)) };
     return JS_DupValue(ctx, wd.closed_promise);
 }
