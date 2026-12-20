@@ -1510,3 +1510,11 @@
   - `src/js/impl/window_kbd_focus_impl.cp`（`:6622`）：`wkfDispatchWheelEventFn` 为 `WheelEvent` 补齐 `relatedTarget`。
   - `src/css/cascade.cp`（`:20620-20641`）：`styleGetCounterInc` / `styleGetCounterSet` 改为反向遍历返回最后一个匹配项。
 - 回归验证：`counter-set-002.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；新 GDB 热点收敛至 `nodeIsConnected -> createJsElement -> fmt.bufPrint`。
+
+## Phase 2024 (2026-12-20)
+- **Batch 2024 合批 4 点**（6 文件全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 34s）：
+  - `src/js/wasm_rt.cp`（`:638-779`）+ `src/js/impl/window_tail_globals_impl.cp`（`:154-155`, `:4840-4865`, `:6280-6455`）：清洗 export section (`sid == 7`) 中合法 UTF-8 的 `0x00` 导出名并在 JS 端按索引还原原始字节（`JS_NewAtomLen`），**`wasm/core/names.wast.js.html` 从 `14/496` 一举达成 `496 / 496 = 100.0%` PASS（`239ms`，+482 子测！）**！
+  - `src/js/impl/node_core_impl.cp`（`:1625-1693`）+ `src/js/dom_binding.cp`（`:61`, `:5742-5756`, `:7667`）：新增 `nativeElIsConnected` 纯 Arena `u32` 快路径，`editing/run/undo-redo.html` 热点成功越过 `nodeIsConnected`（迁移至 `selector_impl.stripSelectorComments`）。
+  - `src/js/impl/window_css_used_p1_impl.cp`（`:3599-3612`）：`wpResolveRandomItemInStr` 接入 `wpEvalArith` 处理 `fixed calc(...)`。
+  - `src/eval/wpt_native_runner.cp`（`:3278-3323`, `:10540-10550`, `:10635-10720`）：新增永久 `WPT_DEBUG_DIFF=1` `DIFF_BBOX x0..x1 y0..y1` 诊断输出，已抓取 `table-anonymous-objects-{017,087,079}.xht` 精确 bbox。
+- 回归验证：`Node-isConnected.html` (`2/2`, `314ms`)、`scrollbar-gutter-001.html` (`1/1`, `121ms`) 零回归；WPT 达 **`11,204 / 11,801` (`FAIL = 593`)**！

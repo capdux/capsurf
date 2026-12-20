@@ -635,14 +635,16 @@ fn wasmIsValidUtf8(s: []const u8): bool {
     return true;
 }
 
-// WAMR rejects embedded NUL bytes (0x00) in custom section names even though U+0000 is valid UTF-8.
-// Validate every custom section strictly per Wasm UTF-8 rules, and if any custom section name
-// contains 0x00, return a copy with only those NUL-named custom sections stripped for WAMR loading.
+// WAMR rejects embedded NUL bytes (0x00) in custom section names and export names even though U+0000 is valid UTF-8.
+// Validate every custom section and export name strictly per Wasm UTF-8 rules. If any custom section name
+// contains 0x00, strip those custom sections for WAMR; if any export name contains 0x00, replace it with a
+// collision-free placeholder name while callers restore the original name from orig_bytecode.
 fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u8)? {
     if (bytes.len < 8) return null;
     if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return null;
 
     let has_nul_custom: bool = false;
+    let has_nul_export: bool = false;
     let pos: usize = 8;
     while (pos < bytes.len) {
         const sid = bytes[pos];
@@ -652,8 +654,8 @@ fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u
         pos = slen_res.next;
         const slen: usize = @as(usize, slen_res.val);
         if (pos + slen > bytes.len) return null;
+        const sec_end = pos + slen;
         if (sid == 0) {
-            const sec_end = pos + slen;
             const nlen_res = wasmReadUleb32(bytes, pos);
             if (!nlen_res.ok) return null;
             const n_start = nlen_res.next;
@@ -667,11 +669,34 @@ fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u
                     break;
                 }
             }
+        } else if (sid == 7) {
+            const ec_res = wasmReadUleb32(bytes, pos);
+            if (!ec_res.ok) return null;
+            let ep: usize = ec_res.next;
+            let ei: u32 = 0;
+            while (ei < ec_res.val) : (ei += 1) {
+                const nl_res = wasmReadUleb32(bytes, ep);
+                if (!nl_res.ok) return null;
+                const n_start = nl_res.next;
+                const n_end = n_start + @as(usize, nl_res.val);
+                if (n_end >= sec_end) return null;
+                const name_s = bytes[n_start..n_end];
+                if (!wasmIsValidUtf8(name_s)) return null;
+                for (ch of name_s) {
+                    if (ch == 0) {
+                        has_nul_export = true;
+                        break;
+                    }
+                }
+                const idx_res = wasmReadUleb32(bytes, n_end + 1);
+                if (!idx_res.ok || idx_res.next > sec_end) return null;
+                ep = idx_res.next;
+            }
         }
         pos += slen;
     }
 
-    if (!has_nul_custom) return null;
+    if (!has_nul_custom && !has_nul_export) return null;
 
     let out: std.ArrayList(u8) = .empty;
     let out_owned: bool = false;
@@ -703,6 +728,46 @@ fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u
                     }
                 }
             }
+        } else if (sid == 7 && has_nul_export) {
+            const ec_res = wasmReadUleb32(bytes, pos);
+            if (!ec_res.ok) return null;
+            let exp_out: std.ArrayList(u8) = .empty;
+            defer exp_out.deinit(alloc);
+            if (!wasmWriteUleb32(alloc, &exp_out, ec_res.val)) return null;
+            let ep: usize = ec_res.next;
+            let ei: u32 = 0;
+            while (ei < ec_res.val) : (ei += 1) {
+                const nl_res = wasmReadUleb32(bytes, ep);
+                if (!nl_res.ok) return null;
+                const n_start = nl_res.next;
+                const n_end = n_start + @as(usize, nl_res.val);
+                if (n_end >= sec_end) return null;
+                const name_s = bytes[n_start..n_end];
+                let name_has_nul: bool = false;
+                for (ch of name_s) {
+                    if (ch == 0) {
+                        name_has_nul = true;
+                        break;
+                    }
+                }
+                const idx_res = wasmReadUleb32(bytes, n_end + 1);
+                if (!idx_res.ok || idx_res.next > sec_end) return null;
+                if (name_has_nul) {
+                    let pbuf: [48]u8 = @splat(0);
+                    const ph = std.fmt.bufPrint(pbuf[0..], "__cap_wasm_nul_exp_{d}", .{ ei }) catch return null;
+                    if (!wasmWriteUleb32(alloc, &exp_out, @as(u32, @intCast(ph.len)))) return null;
+                    exp_out.appendSlice(alloc, ph) catch return null;
+                } else {
+                    exp_out.appendSlice(alloc, bytes[ep..n_end]) catch return null;
+                }
+                exp_out.appendSlice(alloc, bytes[n_end..idx_res.next]) catch return null;
+                ep = idx_res.next;
+            }
+            out.append(alloc, 7) catch return null;
+            if (!wasmWriteUleb32(alloc, &out, @as(u32, @intCast(exp_out.items.len)))) return null;
+            out.appendSlice(alloc, exp_out.items) catch return null;
+            pos = sec_end;
+            continue;
         }
         if (!skip_sec) {
             out.appendSlice(alloc, bytes[sec_start..sec_end]) catch return null;

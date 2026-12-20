@@ -1092,3 +1092,4 @@
   - **Phase 2021（一修双杀！`11,203 / 11,801`，`FAIL = 594`）**：`taffy_driver.cp` 为 subgrid 补齐 `resolveScrollbarGutter` 预留尺寸并修正 `vertical-rl` 垂直滚动条预留边（物理右侧），拿下 `scrollbar-gutter-001/002.html`（`4,830px → 0px`），零回归。
   - **Phase 2022（全局性能修复：`mmap64` 彻底消失）**：`qjs_engine.cp`（`jsToSlice` 等）与全仓 75 处配对 `free` 从 `page_allocator` 切换为 `c_allocator`；`node_core_impl.cp`、`window_css_gcs_impl.cp`、`selector_impl.cp` 补 O(1) 快路径；新 GDB 热点收敛至 `gcsIsSvgElement`。
   - **Phase 2023（Batch 2023 5 点合批）**：`gcsIsSvgElement` O(1) 快路径、`kfResolveRandomItem` `calc()`、`sibling-index` shadow 回退、`WheelEvent.relatedTarget`、`styleGetCounterInc/Set` 末项匹配全量合入；新 GDB 热点收敛至 `nodeIsConnected`。
+  - **Phase 2024（`names.wast` `14/496 → 496/496`！`11,204 / 11,801`，`FAIL = 593`）**：`wasm_rt.cp` + `window_tail_globals_impl.cp` 清洗 `sid == 7` 导出段 `\x00` 并用 `JS_NewAtomLen` 还原真实字节；`node_core_impl.cp` + `dom_binding.cp` 补齐 `nativeElIsConnected` 零分配快路径；`wpt_native_runner.cp` 永久接入 `WPT_DEBUG_DIFF=1` `DIFF_BBOX`。

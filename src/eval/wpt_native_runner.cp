@@ -3275,6 +3275,52 @@ pub fn compareRgbaBuffers(a: []const u8, b: []const u8): WptPixelDiff {
     return res;
 }
 
+struct WptDiffBbox {
+    found: bool = false;
+    x0: u32 = 0;
+    y0: u32 = 0;
+    x1: u32 = 0;
+    y1: u32 = 0;
+}
+
+fn wptDebugDiffEnabled(): bool {
+    if (ev := std.c.getenv("WPT_DEBUG_DIFF")) {
+        return std.mem.span(ev).len > 0;
+    }
+    return false;
+}
+
+fn wptComputeDiffBbox(a: []const u8, b: []const u8, width: u32): WptDiffBbox {
+    let bb = WptDiffBbox{};
+    if (width == 0) return bb;
+    const min_len = @min(a.len, b.len);
+    const num_pixels = min_len / 4;
+    let p: usize = 0;
+    while (p < num_pixels) : (p += 1) {
+        const off = p * 4;
+        if (a[off] != b[off] || a[off + 1] != b[off + 1] || a[off + 2] != b[off + 2] || a[off + 3] != b[off + 3]) {
+            const pu: u32 = @as(u32, @intCast(p));
+            const px = pu % width;
+            const py = pu / width;
+            if (!bb.found) {
+                bb.x0 = px; bb.x1 = px; bb.y0 = py; bb.y1 = py;
+                bb.found = true;
+            } else {
+                if (px < bb.x0) bb.x0 = px;
+                if (px > bb.x1) bb.x1 = px;
+                if (py < bb.y0) bb.y0 = py;
+                if (py > bb.y1) bb.y1 = py;
+            }
+        }
+    }
+    return bb;
+}
+
+fn wptFormatDiffBbox(allocator: std.mem.Allocator, bb: WptDiffBbox): []const u8 {
+    if (!bb.found) return "";
+    return std.fmt.allocPrint(allocator, " DIFF_BBOX x={d}..{d} y={d}..{d}", .{ bb.x0, bb.x1, bb.y0, bb.y1 }) catch "";
+}
+
 enum WptCssEncoding {
     utf8,
     utf16le,
@@ -10498,10 +10544,13 @@ pub struct WptNativeRunner {
 
         let msg: []const u8 = "";
         if (!passed) {
+            const bb = if (wptDebugDiffEnabled()) wptComputeDiffBbox(test_rgba, ref_rgba, if (_.viewport_width > 0) @as(u32, @intFromFloat(_.viewport_width)) else @as(u32, 0)) else WptDiffBbox{};
+            const bbox_s = if (bb.found) wptFormatDiffBbox(allocator, bb) else "";
+            defer if (bbox_s.len > 0) allocator.free(bbox_s);
             if (kind == .mismatch) {
-                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0)", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0){s}", .{ diff.diff_pixels, diff.max_channel_delta, bbox_s }) catch "";
             } else {
-                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ diff.diff_pixels, diff.max_channel_delta }) catch "";
+                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}{s}", .{ diff.diff_pixels, diff.max_channel_delta, bbox_s }) catch "";
             }
         }
         report.subtests.append(allocator, WptSubtestResult{
@@ -10558,6 +10607,8 @@ pub struct WptNativeRunner {
         let match_passed = false;
         let mismatch_passed = true;
         let best_diff = WptPixelDiff{ diff_pixels: std.math.maxInt(u64), max_channel_delta: 0 };
+        let best_bb = WptDiffBbox{};
+        const debug_diff = wptDebugDiffEnabled();
         let fail_kind = meta.kind;
 
         // Per WPT reftest spec: multiple <link rel="match"> are logical OR (pass if ANY matches).
@@ -10593,6 +10644,9 @@ pub struct WptNativeRunner {
                 const diff = compareRgbaBuffers(test_rgba, ref_rgba);
                 if (diff.diff_pixels < best_diff.diff_pixels) {
                     best_diff = diff;
+                    if (debug_diff) {
+                        best_bb = wptComputeDiffBbox(test_rgba, ref_rgba, if (_.viewport_width > 0) @as(u32, @intFromFloat(_.viewport_width)) else @as(u32, 0));
+                    }
                 }
                 if (diff.diff_pixels <= meta.fuzzy_total_pixels && diff.max_channel_delta <= meta.fuzzy_max_diff) {
                     match_passed = true;
@@ -10658,12 +10712,14 @@ pub struct WptNativeRunner {
 
         let msg: []const u8 = "";
         if (!passed) {
+            const best_bbox = if (best_bb.found) wptFormatDiffBbox(allocator, best_bb) else "";
+            defer if (best_bbox.len > 0) allocator.free(best_bbox);
             if (!any_ref_loaded) {
                 msg = wptDupeString(allocator, "reference file not found")?;
             } else if (fail_kind == .mismatch) {
-                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0)", .{ best_diff.diff_pixels, best_diff.max_channel_delta }) catch "";
+                msg = std.fmt.allocPrint(allocator, "reftest mismatch diff_pixels={d} max_delta={d} (expected > 0){s}", .{ best_diff.diff_pixels, best_diff.max_channel_delta, best_bbox }) catch "";
             } else {
-                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}", .{ best_diff.diff_pixels, best_diff.max_channel_delta }) catch "";
+                msg = std.fmt.allocPrint(allocator, "reftest diff_pixels={d} max_delta={d}{s}", .{ best_diff.diff_pixels, best_diff.max_channel_delta, best_bbox }) catch "";
             }
         }
         report.subtests.append(allocator, WptSubtestResult{

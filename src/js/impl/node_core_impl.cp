@@ -1622,6 +1622,13 @@ fn notifyMutation(ctx: *JSContext, record: JSValue) {
 // Tree Lifecycle & Adoption Helpers
 // ============================================================================
 
+pub type NativeElIsConnectedFn = *const fn (obj: JSValue): i32;
+let g_native_el_is_connected: NativeElIsConnectedFn? = null;
+
+pub fn setNativeElIsConnectedFn(f: NativeElIsConnectedFn) {
+    g_native_el_is_connected = f;
+}
+
 fn nodeIsConnected(ctx: *JSContext, node: JSValue): bool {
     let curr = JS_DupValue(ctx, node);
     let guard: i32 = 0;
@@ -1639,6 +1646,38 @@ fn nodeIsConnected(ctx: *JSContext, node: JSValue): bool {
                 continue;
             }
             JS_FreeValue(ctx, host);
+            JS_FreeValue(ctx, curr);
+            return false;
+        }
+        const cp = JS_GetPropertyStr(ctx, curr, "_parentNode");
+        if (!jsIsUndefined(cp)) {
+            if (cp.tag == JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, curr);
+                curr = cp;
+                continue;
+            }
+            JS_FreeValue(ctx, cp);
+            const frag = JS_GetPropertyStr(ctx, curr, "_ownerFragment");
+            if (frag.tag == JS_TAG_OBJECT) {
+                JS_FreeValue(ctx, curr);
+                curr = frag;
+                continue;
+            }
+            JS_FreeValue(ctx, frag);
+            JS_FreeValue(ctx, curr);
+            return false;
+        }
+        JS_FreeValue(ctx, cp);
+        if (nc_fn := g_native_el_is_connected) {
+            const rc = nc_fn(curr);
+            if (rc == 1) {
+                JS_FreeValue(ctx, curr);
+                return true;
+            }
+            if (rc == 0) {
+                JS_FreeValue(ctx, curr);
+                return false;
+            }
         }
         let next = JS_GetPropertyStr(ctx, curr, "parentNode");
         if (next.tag != JS_TAG_OBJECT) {

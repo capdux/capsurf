@@ -152,6 +152,7 @@ import {
     wasmGetFuncSigKindsByIndex,
     WasmBinaryImport,
     wasmParseBinaryImports,
+    wasmParseBinaryExports,
     wasmRewriteV128ImportModule,
     wasmInstantiateModule,
     wasmInstantiateModuleWithImports,
@@ -4834,12 +4835,20 @@ fn wtgWasmKindToStr(kind: i32): []const u8 {
     const mod_raw = mod_data.handle.raw;
     if (mod_raw == null) return arr;
     const exp_count = unsafe { wasm_runtime_get_export_count(mod_raw.?) };
+    const alloc = std.heap.c_allocator;
+    const bin_exports = if (mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryExports(alloc, mod_data.handle.orig_bytecode) else [];
+    defer if (bin_exports.len > 0) alloc.free(bin_exports);
     let ei: i32 = 0;
     let out_idx: u32 = 0;
     while (ei < exp_count) : (ei += 1) {
         let exp_t = WasmExportT{ name: null, kind: 0, type_ptr: null };
         unsafe { wasm_runtime_get_export_type(mod_raw.?, ei, &exp_t); }
-        const name_s: []const u8 = if (exp_t.name != null) unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(exp_t.name))) } else "";
+        const name_s: []const u8 = if (bin_exports.len == @as(usize, @intCast(exp_count)))
+            bin_exports[@as(usize, @intCast(ei))].name
+        else if (exp_t.name != null)
+            unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(exp_t.name))) }
+        else
+            "";
         const entry = JS_NewObject(ctx);
         unsafe {
             * = JS_SetPropertyStr(ctx, entry, "name", jsNewString(ctx, name_s));
@@ -6269,21 +6278,29 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
     const inst_raw = inst_data.handle.raw;
     if (mod_raw != null && inst_raw != null) {
         const exp_count = unsafe { wasm_runtime_get_export_count(mod_raw.?) };
+        const bin_exports = if (mod_data.handle.orig_bytecode.len > 0) wasmParseBinaryExports(alloc, mod_data.handle.orig_bytecode) else [];
+        defer if (bin_exports.len > 0) alloc.free(bin_exports);
         let ei: i32 = 0;
         while (ei < exp_count) : (ei += 1) {
             let exp_t = WasmExportT{ name: null, kind: 0, type_ptr: null };
             unsafe { wasm_runtime_get_export_type(mod_raw.?, ei, &exp_t); }
             if (exp_t.name == null) continue;
             const exp_name = unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(exp_t.name))) };
+            const real_exp_name: []const u8 = if (bin_exports.len == @as(usize, @intCast(exp_count)))
+                bin_exports[@as(usize, @intCast(ei))].name
+            else
+                exp_name;
+            const exp_atom = unsafe { JS_NewAtomLen(ctx, real_exp_name.ptr, real_exp_name.len) };
+            defer JS_FreeAtom(ctx, exp_atom);
             const name_js = jsNewString(ctx, exp_name);
             defer JS_FreeValue(ctx, name_js);
 
             if (exp_t.kind == WASM_KIND_FUNC && exp_t.type_ptr != null) {
                 let reused_fn: bool = false;
                 if (mod_data.handle.orig_bytecode.len > 0) {
-                    if (fidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 0)) {
+                    if (fidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, real_exp_name, 0)) {
                         if (@as(usize, fidx) < imp_funcs.items.len && wtgWasmIsExportedFunc(ctx, imp_funcs.items[fidx])) {
-                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, imp_funcs.items[fidx]), JS_PROP_ENUMERABLE); }
+                            * = JS_DefinePropertyValue(ctx, exports, exp_atom, JS_DupValue(ctx, imp_funcs.items[fidx]), JS_PROP_ENUMERABLE);
                             reused_fn = true;
                         }
                     }
@@ -6312,7 +6329,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 let fn_name_buf: [32]u8 = @splat(0);
                 let fn_name_c: [*:0]const u8 = unsafe { @ptrCast(exp_t.name) };
                 if (mod_data.handle.orig_bytecode.len > 0) {
-                    if (fidx := wasmFindExportFuncIndex(mod_data.handle.orig_bytecode, exp_name)) {
+                    if (fidx := wasmFindExportFuncIndex(mod_data.handle.orig_bytecode, real_exp_name)) {
                         if (has_unknown_vk) {
                             const p_raw_opt: ([]u8)? = alloc.alloc(u8, p_count) catch null;
                             if (p_raw := p_raw_opt) {
@@ -6354,12 +6371,12 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                     * = JS_DefinePropertyValueStr(ctx, fn_obj, "__cap_wasm_name", JS_DupValue(ctx, name_js), 0);
                     * = JS_DefinePropertyValueStr(ctx, fn_obj, "__cap_wasm_pk", JS_DupValue(ctx, pk_js), 0);
                     * = JS_DefinePropertyValueStr(ctx, fn_obj, "__cap_wasm_rk", JS_DupValue(ctx, rk_js), 0);
-                    * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, fn_obj, JS_PROP_ENUMERABLE);
                 }
+                * = JS_DefinePropertyValue(ctx, exports, exp_atom, fn_obj, JS_PROP_ENUMERABLE);
             } else if (exp_t.kind == WASM_KIND_MEMORY) {
                 let reused_mem: bool = false;
                 if (mod_data.handle.orig_bytecode.len > 0) {
-                    if (midx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 2)) {
+                    if (midx := wasmFindExportIndex(mod_data.handle.orig_bytecode, real_exp_name, 2)) {
                         if (@as(usize, midx) < imp_mems.items.len) {
                             const reused_mem_val = imp_mems.items[midx];
                             if (mem_op := JS_GetOpaque(reused_mem_val, g_wasm_mem_class_id)) {
@@ -6369,7 +6386,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                                     md.pages = wtgWasmMemCurPages(wm);
                                 }
                             }
-                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, reused_mem_val), JS_PROP_ENUMERABLE); }
+                            * = JS_DefinePropertyValue(ctx, exports, exp_atom, JS_DupValue(ctx, reused_mem_val), JS_PROP_ENUMERABLE);
                             reused_mem = true;
                         }
                     }
@@ -6379,7 +6396,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 if (wm := wm_opt) {
                     const mem_obj = wtgWasmWrapMemory(ctx, inst_obj, wm);
                     if (!jsIsException(mem_obj)) {
-                        unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, mem_obj, JS_PROP_ENUMERABLE); }
+                        * = JS_DefinePropertyValue(ctx, exports, exp_atom, mem_obj, JS_PROP_ENUMERABLE);
                     } else {
                         wtgClearExc(ctx);
                     }
@@ -6387,7 +6404,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
             } else if (exp_t.kind == WASM_KIND_GLOBAL) {
                 let reused_g: bool = false;
                 if (mod_data.handle.orig_bytecode.len > 0) {
-                    if (gidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 3)) {
+                    if (gidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, real_exp_name, 3)) {
                         if (@as(usize, gidx) < imp_globals.items.len && wtgIsObj(imp_globals.items[gidx])) {
                             const ig_val = imp_globals.items[gidx];
                             let is_mut_reexport: bool = false;
@@ -6397,7 +6414,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                                 JS_FreeValue(ctx, gm_prop);
                             }
                             if (!is_mut_reexport) {
-                                unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, ig_val), JS_PROP_ENUMERABLE); }
+                                * = JS_DefinePropertyValue(ctx, exports, exp_atom, JS_DupValue(ctx, ig_val), JS_PROP_ENUMERABLE);
                                 reused_g = true;
                             }
                         }
@@ -6426,11 +6443,11 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                         * = JS_DefinePropertyValueStr(ctx, g_obj, "__cap_wasm_global_mut", jsBool(egi.is_mutable), 0);
                     }
                 }
-                unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, g_obj, JS_PROP_ENUMERABLE); }
+                * = JS_DefinePropertyValue(ctx, exports, exp_atom, g_obj, JS_PROP_ENUMERABLE);
             } else if (exp_t.kind == WASM_KIND_TABLE) {
                 let reused_t: bool = false;
                 if (mod_data.handle.orig_bytecode.len > 0) {
-                    if (tidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, exp_name, 1)) {
+                    if (tidx := wasmFindExportIndex(mod_data.handle.orig_bytecode, real_exp_name, 1)) {
                         if (@as(usize, tidx) < imp_tables.items.len) {
                             const reused_tbl_val = imp_tables.items[tidx];
                             let eti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
@@ -6440,7 +6457,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                                     * = JS_DefinePropertyValueStr(ctx, reused_tbl_val, "__cap_wasm_live_name", JS_DupValue(ctx, name_js), 0);
                                 }
                             }
-                            unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, JS_DupValue(ctx, reused_tbl_val), JS_PROP_ENUMERABLE); }
+                            * = JS_DefinePropertyValue(ctx, exports, exp_atom, JS_DupValue(ctx, reused_tbl_val), JS_PROP_ENUMERABLE);
                             reused_t = true;
                         }
                     }
@@ -6464,7 +6481,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 if (unsafe { wasm_runtime_get_export_table_inst(inst_raw.?, @as([*:0]const u8, @ptrCast(exp_t.name)), &eti) }) {
                     unsafe { * = JS_DefinePropertyValueStr(ctx, t_obj, "__cap_wasm_table_len", jsInt(@as(i32, @intCast(eti.cur_size))), 0); }
                 }
-                unsafe { * = JS_DefinePropertyValueStr(ctx, exports, exp_t.name, t_obj, JS_PROP_ENUMERABLE); }
+                * = JS_DefinePropertyValue(ctx, exports, exp_atom, t_obj, JS_PROP_ENUMERABLE);
             }
         }
     }

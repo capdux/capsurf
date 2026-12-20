@@ -3598,7 +3598,12 @@ fn wpResolveRandomItemInStr(wctx: WpCtx, raw: []const u8, depth: i32): ([]const 
                     let pick_idx: usize = 0;
                     if (wpStartsWithIgnoreCase(opt_s, "fixed ")) {
                         const num_s = wpTrim(opt_s[6..]);
-                        if (pv := std.fmt.parseFloat(f64, num_s) catch null) {
+                        let pv_opt: f64? = std.fmt.parseFloat(f64, num_s) catch null;
+                        if (pv_opt == null && num_s.len > 6 && wpStartsWithIgnoreCase(num_s, "calc(") && num_s[num_s.len - 1] == ')') {
+                            const calc_inner = wpTrim(num_s[5 .. num_s.len - 1]);
+                            pv_opt = wpEvalArith(calc_inner);
+                        }
+                        if (pv := pv_opt) {
                             const clamped = @max(0.0, @min(1.0, pv));
                             const nf: f64 = @floatFromInt(n_items);
                             const raw_idx: usize = @intFromFloat(@floor(clamped * nf));

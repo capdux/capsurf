@@ -58,7 +58,7 @@ import { registerAnimationsCssClasses } from "./impl/animations_css_impl.cp";
 import { registerCssStyleDeclClass } from "./impl/cssom_style_decl_impl.cp";
 import { registerDomParserAndSerializer } from "./impl/dom_parser_impl.cp";
 import { registerElementCoreHelpers } from "./impl/element_core_impl.cp";
-import { registerNodeCoreClasses } from "./impl/node_core_impl.cp";
+import { registerNodeCoreClasses, setNativeElIsConnectedFn } from "./impl/node_core_impl.cp";
 import { registerNodeDomCore } from "./impl/node_dom_core_impl.cp";
 import { registerCssomRuleClasses } from "./impl/cssom_rules_impl.cp";
 import { registerHtmlClassesBatch1 } from "./impl/html_classes_batch1_impl.cp";
@@ -5739,6 +5739,23 @@ fn findAttrIndexByAncestorXmlns(doc: *Document, node_id: NodeId, ns: []const u8,
     return createJsElement(ctx, el.dom_ctx, parent_id);
 }
 
+fn nativeElIsConnected(obj: JSValue): i32 {
+    const ptr = JS_GetOpaque(obj, g_element_class_id);
+    if (ptr == null) return -1;
+    const el: *JsElement = unsafe { @ptrCast(@alignCast(ptr.?)) };
+    const doc = el.dom_ctx.doc;
+    if (el.node_id == NULL_NODE || @as(usize, el.node_id) >= doc.nodes.items.len) return 0;
+    let cur_id: NodeId = el.node_id;
+    if (cur_id == doc.root_element && doc.root_element != NULL_NODE) return 1;
+    if (doc.nodes.items[@as(usize, cur_id)].parent == NULL_NODE) return -1;
+    let guard: i32 = 0;
+    while (cur_id != NULL_NODE && @as(usize, cur_id) < doc.nodes.items.len && guard < 100000) : (guard += 1) {
+        if (cur_id == doc.root_element && doc.root_element != NULL_NODE) return 1;
+        cur_id = doc.nodes.items[@as(usize, cur_id)].parent;
+    }
+    return 0;
+}
+
 @c fn js_element_get_parent_node(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
@@ -7647,6 +7664,7 @@ pub fn mountDom(
     registerElementCoreHelpers(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerElementStyleDirHelpers(raw_ctx, global_obj);
     registerElementScrollGeomHelpers(raw_ctx, global_obj);
+    setNativeElIsConnectedFn(nativeElIsConnected);
     registerNodeCoreClasses(raw_ctx, ctx.runtime.raw_rt, global_obj);
     registerConstantsAndMasquerade(raw_ctx, global_obj);
     registerFormsInputGlue(raw_ctx, global_obj);
