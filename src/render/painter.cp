@@ -10135,6 +10135,40 @@ fn paintNodeCore(
                     box_paint_style.border_left_color = CssColor.rgba(0, 0, 0, 0);
                 }
                 if (cc := collapsed_cell_corners) {
+                    if (box_paint_style.bg_color.a > 0) {
+                        const table_id_bg = pt_findEnclosingTable(doc, styles, node_id);
+                        if (table_id_bg != NULL_NODE && @as(usize, table_id_bg) < styles.len) {
+                            let all_min_x: f32 = 0.0;
+                            let all_min_y: f32 = 0.0;
+                            let all_max_x: f32 = 0.0;
+                            let all_max_y: f32 = 0.0;
+                            let all_any = false;
+                            pt_unionCellsInSubtree(doc, styles, rects, table_id_bg, eff_scroll_dx, eff_scroll_dy, &all_min_x, &all_min_y, &all_max_x, &all_max_y, &all_any, 0);
+                            if (all_any) {
+                                const tbl_st_bg = &styles[@as(usize, table_id_bg)];
+                                let max_bt: f32 = if (tbl_st_bg.border_top_style == 1) tbl_st_bg.border_top_width else 0.0;
+                                let max_br: f32 = if (tbl_st_bg.border_right_style == 1) tbl_st_bg.border_right_width else 0.0;
+                                let max_bb: f32 = if (tbl_st_bg.border_bottom_style == 1) tbl_st_bg.border_bottom_width else 0.0;
+                                let max_bl: f32 = if (tbl_st_bg.border_left_style == 1) tbl_st_bg.border_left_width else 0.0;
+                                pt_maxEdgeCellCollapsedBorders(doc, styles, rects, table_id_bg, eff_scroll_dx, eff_scroll_dy, all_min_x, all_min_y, all_max_x, all_max_y, &max_bt, &max_br, &max_bb, &max_bl, 0);
+                                const bg_grid_x0 = all_min_x + max_bl * 0.5;
+                                const bg_grid_y0 = all_min_y + max_bt * 0.5;
+                                const bg_grid_x1 = all_max_x - max_br * 0.5;
+                                const bg_grid_y1 = all_max_y - max_bb * 0.5;
+                                if (bg_grid_x1 > bg_grid_x0 && bg_grid_y1 > bg_grid_y0) {
+                                    const bg_r = pt_clampRectToGrid(paint_box_r, bg_grid_x0, bg_grid_y0, bg_grid_x1, bg_grid_y1);
+                                    let bg_only = box_paint_style;
+                                    bg_only.border_width = 0.0;
+                                    bg_only.border_top_width = 0.0;
+                                    bg_only.border_right_width = 0.0;
+                                    bg_only.border_bottom_width = 0.0;
+                                    bg_only.border_left_width = 0.0;
+                                    canvas.paintBoxClipped(bg_r, bg_only, active_clip);
+                                    box_paint_style.bg_color = CssColor.rgba(0, 0, 0, 0);
+                                }
+                            }
+                        }
+                    }
                     canvas.paintBoxClippedWithCorners(paint_box_r, box_paint_style, active_clip, cc);
                 } else {
                     canvas.paintBoxClipped(paint_box_r, box_paint_style, active_clip);

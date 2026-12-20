@@ -9299,13 +9299,28 @@ fn td_applyCollapsedTableBorders(
 
     let max_outer_top: f32 = 0.0;
     let max_outer_bot: f32 = 0.0;
+    let max_outer_left: f32 = 0.0;
+    let max_outer_right: f32 = 0.0;
+    let ml_i: usize = 0;
+    while (ml_i < slots.items.len) : (ml_i += 1) {
+        const ms = slots.items[ml_i];
+        if (ms.tid == NULL_TAFFY_NODE) continue;
+        if (ms.col == 0) {
+            const bl_w = @max(ms.raw_bl, tbl_bl);
+            if (bl_w > max_outer_left) max_outer_left = bl_w;
+        }
+        if (ms.col + ms.colspan >= num_cols) {
+            const br_w = @max(ms.raw_br, tbl_br);
+            if (br_w > max_outer_right) max_outer_right = br_w;
+        }
+    }
     let si: usize = 0;
     while (si < slots.items.len) : (si += 1) {
         const s = slots.items[si];
         if (s.tid == NULL_TAFFY_NODE) continue;
         let eff_bl: f32 = 0.0;
         if (s.col == 0) {
-            eff_bl = @max(s.raw_bl, tbl_bl);
+            eff_bl = (max_outer_left + @max(s.raw_bl, tbl_bl)) * 0.5;
         } else {
             let max_w: f32 = s.raw_bl;
             let dr: usize = 0;
@@ -9320,7 +9335,7 @@ fn td_applyCollapsedTableBorders(
 
         let eff_br: f32 = 0.0;
         if (s.col + s.colspan >= num_cols) {
-            eff_br = @max(s.raw_br, tbl_br);
+            eff_br = (max_outer_right + @max(s.raw_br, tbl_br)) * 0.5;
         } else {
             let max_w: f32 = s.raw_br;
             let dr: usize = 0;
