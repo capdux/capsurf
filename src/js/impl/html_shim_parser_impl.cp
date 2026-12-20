@@ -1502,6 +1502,15 @@ fn syncParsedDocSpecialRefs(ctx: *JSContext, doc: JSValue) {
         const loc = toLowerAlloc(alloc, raw_name) catch return jsException();
         defer alloc.free(loc);
         * = JS_SetPropertyStr(ctx, obj, "localName", jsNewString(ctx, loc));
+        if (std.mem.eql(u8, loc, "input") || std.mem.eql(u8, loc, "textarea") ||
+            std.mem.eql(u8, loc, "select") || std.mem.eql(u8, loc, "option") ||
+            std.mem.eql(u8, loc, "button") || std.mem.eql(u8, loc, "output") ||
+            std.mem.eql(u8, loc, "progress") || std.mem.eql(u8, loc, "meter") ||
+            std.mem.eql(u8, loc, "li") || std.mem.eql(u8, loc, "data") ||
+            std.mem.eql(u8, loc, "param"))
+        {
+            webidlDefineGetterSetter(ctx, obj, "value", qjs_parsed_element_get_value, qjs_parsed_element_set_value);
+        }
         * = JS_SetPropertyStr(ctx, obj, "prefix", jsNull());
         * = JS_SetPropertyStr(ctx, obj, "_qname", jsNewString(ctx, loc));
         const ns_js = if (has_ns_arg) JS_DupValue(ctx, unsafe { argv[2] }) else jsNewString(ctx, "http://www.w3.org/1999/xhtml");
@@ -5557,7 +5566,6 @@ pub fn registerHtmlShimParser(ctx: *JSContext, global: JSValue) {
     defineMagicGetterSetter(ctx, pe_proto, "disabled", 0, qjs_parsed_element_get_bool_attr, qjs_parsed_element_set_bool_attr);
     defineMagicGetterSetter(ctx, pe_proto, "multiple", 1, qjs_parsed_element_get_bool_attr, qjs_parsed_element_set_bool_attr);
     webidlDefineGetterSetter(ctx, pe_proto, "checked", qjs_parsed_element_get_checked, qjs_parsed_element_set_checked);
-    webidlDefineGetterSetter(ctx, pe_proto, "value", qjs_parsed_element_get_value, qjs_parsed_element_set_value);
     webidlDefineGetterSetter(ctx, pe_proto, "files", qjs_parsed_element_get_files, qjs_parsed_element_set_files);
     defineDynamicToStringTag(ctx, pe_proto, qjs_parsed_element_get_to_string_tag);
 

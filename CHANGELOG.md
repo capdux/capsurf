@@ -1372,3 +1372,7 @@
 - `src/eval/wpt_native_runner.cp:2089-2090`：`isAccessKeyK` 路由至 `__capsurf_dispatch_key_event`，拿下 **`shadow-dom/accesskey.tentative.html`（`2 / 2` PASS，883ms！）**，**`/shadow-dom/` 升至 `95 / 100`！**
 - `src/render/painter.cp:12193-12227`：绘制不透明 `#f1f1f1` 根滚动条槽（不动 `moli_adapter.cp`），拿下 **`css/css-values/viewport-units-scrollbars-scroll-vhw-001.html`（`1 / 1` PASS，242ms！）**（`scroll-vw-001` 与 `dynamic-001` 零回退 PASS！）。
 - 基线升至 **`11,177 / 11,801 = 94.7%`（`FAIL = 621`，`UPSTREAM_BUG = 3`，净增 `+76 PASS`！）**。
+
+## Phase 1993 (2026-12-20)
+- `src/eval/wpt_native_runner.cp` + `src/js/impl/html_shim_parser_impl.cp`：`test_driver.click` 在 `contenteditable` 内折叠选区并触发 `selectionchange`，移除 `ParsedElement.prototype` 上错误的通用 `value` 属性；拿下 **`selection/fire-selectionchange-event-on-pressing-backspace.html`（`2 / 2` PASS，2.5s！）**，`/selection/` 升至 `74 / 84`；`uievents/textInput/api.html` 降至 `385ms`（仍 `8/9`）。
+- 基线升至 **`11,178 / 11,801 = 94.7%`（`FAIL = 620`，`UPSTREAM_BUG = 3`，净增 `+77 PASS`！）**。

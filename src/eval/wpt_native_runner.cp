@@ -1692,6 +1692,9 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                moveCaretOnly = true;\n" ++
     "              }\n" ++
     "              if (didMutate) {\n" ++
+    "                if (nextPos < cur.length && (nextPos !== selS || nextPos !== selE)) {\n" ++
+    "                  try { if (typeof element.setSelectionRange === 'function') element.setSelectionRange(nextPos, nextPos); } catch (_eSelPre) {}\n" ++
+    "                }\n" ++
     "                element.value = nextVal;\n" ++
     "                if (inpType === 'email') element._capsurfRawEditingValue = nextVal;\n" ++
     "                try {\n" ++
@@ -1781,6 +1784,28 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        if (target && typeof target.focus === 'function') target.focus();\n" ++
     "        var ev = new PE('click', { bubbles: true, cancelable: true, composed: true, view: root, detail: 1, clientX: cx, clientY: cy, pointerId: 1, pointerType: 'mouse', isPrimary: true });\n" ++
     "        disp(target, ev);\n" ++
+    "        if (!ev.defaultPrevented && target && typeof root.getSelection === 'function') {\n" ++
+    "          var _clEl = target;\n" ++
+    "          var _clCe = false;\n" ++
+    "          var _clGuard = 0;\n" ++
+    "          while (_clEl && _clEl.nodeType === 1 && _clGuard++ < 64) {\n" ++
+    "            if (_clEl.isContentEditable) { _clCe = true; break; }\n" ++
+    "            var _clAttr = (_clEl.getAttribute ? _clEl.getAttribute('contenteditable') : null);\n" ++
+    "            if (_clAttr !== null) {\n" ++
+    "              if (String(_clAttr).toLowerCase() !== 'false') _clCe = true;\n" ++
+    "              break;\n" ++
+    "            }\n" ++
+    "            _clEl = _clEl.parentElement;\n" ++
+    "          }\n" ++
+    "          if (_clCe) {\n" ++
+    "            var _clSelTarget = element || target;\n" ++
+    "            var _clSel = root.getSelection();\n" ++
+    "            var _clNode = _clSelTarget.firstChild || _clSelTarget;\n" ++
+    "            if (_clSel && typeof _clSel.collapse === 'function') {\n" ++
+    "              try { _clSel.collapse(_clNode, 0); } catch (_eClSel) {}\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        }\n" ++
     "        return Promise.resolve();\n" ++
     "      } catch (errClick) {\n" ++
     "        return Promise.reject(errClick);\n" ++
