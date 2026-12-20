@@ -4411,7 +4411,8 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
                     qjsCallGlobalBoolStr2(ctx, g_obj, "__capsurf_isValidCssValue", prop, val_s)) {
                     return JS_DupValue(ctx, val_js);
                 }
-                if (val_is_str && val_s.len > 0 && !hasVarOrEnvCall(val_s) && ccHasAbsHttpUrlCall(val_s) && ccHasRelativeUrlCall(resolved)) {
+                const has_sheet_href = win.sheet_href.len > 0 && !std.ascii.eqlIgnoreCase(win.sheet_href, "about:blank");
+                if (!has_sheet_href && val_is_str && val_s.len > 0 && !hasVarOrEnvCall(val_s) && ccHasAbsHttpUrlCall(val_s) && ccHasRelativeUrlCall(resolved)) {
                     return JS_DupValue(ctx, val_js);
                 }
                 const resolved_urls = ccResolveCssUrlsIfNeeded(cctx, el, resolved, win.sheet_href);

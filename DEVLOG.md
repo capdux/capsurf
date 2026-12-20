@@ -985,3 +985,7 @@
 ## Phase 1923 (2026-12-20)
 - **击穿 `FAIL < 700`**：修复 `qjs_range_compare_point`（collapsed + shadow-including root 返回 `-1`，并使用 `defer JS_FreeValue` 防泄漏）与 `test_driver` `pointerMove`/`pointerDown` 默认目标回退。
 - **调试效率记录**：Debug 模式下 QuickJS `testharness` 单用例耗时约 13–15s（CSS reftest 仅 ~100ms），探测 JS 用例需设 `timeout 30–60`；且 `bin_wpt_dbg` 多线程（`WPT_THREADS=3`）跑 `selection/` 触发段错误，须保持 `WPT_THREADS=1`。
+
+## Phase 1924–1926 (2026-12-20)
+- **`selection/extend-selection-in-shadow-tree.html`**：真实根因在 `window_tail_globals_impl.cp:11015` 含 `shadowRoot` 时绕过 JS shim 走原生 `wtgTdActionSequenceRun`，而 `wkfPlaceCaretAtPointFn` 对非 `contenteditable` 早退。在原生 `pointerDown` 补初始折叠选区后 1/1 PASS，且 `details-ancestor.html` 回归全绿。
+- **`css/css-grid/alignment/`**：已完成 `MoliContentAlignKind.Baseline`/`LastBaseline` 与 `is_grid_content_baseline_item` 桥接（随 `taffy_driver.cp` 下一批原子提交）。

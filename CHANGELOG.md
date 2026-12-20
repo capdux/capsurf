@@ -1140,3 +1140,8 @@
 - `src/js/impl/range_impl.cp`：`qjs_range_compare_point` 支持 collapsed range 跨 shadow tree 同一 shadow-including root 返回 `-1`（保留 non-collapsed 与独立文档抛 `WrongDocumentError`），拿下 `selection/shadow-dom/tentative/Range-isPointInRange.html`（2/2 PASS）。
 - `src/eval/wpt_native_runner.cp`：`__capsurf_test_driver_action_sequence` 修复 `pointerMove` 无 `origin` 默认回退为 `curTarget || doc.body, 0`，`pointerDown` 无 `ptrOrigin` 时沿 shadowRoot 穿透命中 `selOrigin`，拿下 `selection/anonymous/details-ancestor.html`（1/1 PASS）。
 - 基线：`test/stats.db` **`11,103 / 11,801 = 94.1%`（`FAIL = 698`）**，正式击穿 `FAIL < 700`！
+
+## Phase 1924–1926 (2026-12-20)
+- `src/js/impl/window_tail_globals_impl.cp`：`wtgTdActionSequenceRun` 左键 `pointerDown` 调用 `__capsurf_place_caret_at_point` 后若无选区且非表单控件/非 `user-select: none`，补建立折叠选区，拿下 `selection/extend-selection-in-shadow-tree.html`（1/1 PASS）。
+- `src/js/impl/cssom_cascade_impl.cp`：`qjs_resolveWithCascadeIfNeeded` L4414 增加 `!has_sheet_href` 防外链样式表提前早退（`resolve-relative-to-base.sub.html` 回归 PASS）。
+- 基线：`test/stats.db` **`11,104 / 11,801 = 94.1%`（`FAIL = 697`）**。

@@ -12470,6 +12470,48 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
                                         if (jsIsException(pr)) wtgClearExc(ctx) else JS_FreeValue(ctx, pr);
                                     }
                                     JS_FreeValue(ctx, pcp_fn);
+                                    if (!wtgTdTagIs(ctx, hit, "INPUT") && !wtgTdTagIs(ctx, hit, "TEXTAREA") && !wtgTdTagIs(ctx, hit, "SELECT")) {
+                                        let user_select_none = false;
+                                        const cs = wtgTdGetComputedStyle(ctx, win, global, hit);
+                                        if (wtgIsObj(cs)) {
+                                            const us_s = wtgTdGetStyleProp(ctx, alloc, cs, "userSelect");
+                                            if (std.ascii.eqlIgnoreCase(wtgCvTrimAscii(us_s), "none")) {
+                                                user_select_none = true;
+                                            }
+                                            alloc.free(us_s);
+                                        }
+                                        JS_FreeValue(ctx, cs);
+                                        if (!user_select_none) {
+                                            let gs_fn = unsafe { JS_GetPropertyStr(ctx, doc, "getSelection") };
+                                            let gs_owner = doc;
+                                            if (!JS_IsFunction(ctx, gs_fn)) {
+                                                JS_FreeValue(ctx, gs_fn);
+                                                gs_fn = unsafe { JS_GetPropertyStr(ctx, win, "getSelection") };
+                                                gs_owner = win;
+                                            }
+                                            if (JS_IsFunction(ctx, gs_fn)) {
+                                                let empty_gs: [0]JSValue = [];
+                                                const sel = unsafe { JS_Call(ctx, gs_fn, gs_owner, 0, &empty_gs) };
+                                                if (!jsIsException(sel) && wtgIsObj(sel)) {
+                                                    const rcnt = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, sel, "rangeCount", 0.0)));
+                                                    if (rcnt == 0) {
+                                                        const col_fn = unsafe { JS_GetPropertyStr(ctx, sel, "collapse") };
+                                                        if (JS_IsFunction(ctx, col_fn)) {
+                                                            const fc = unsafe { JS_GetPropertyStr(ctx, hit, "firstChild") };
+                                                            const col_target = if (wtgIsObj(fc)) fc else hit;
+                                                            const cargs: [2]JSValue = [col_target, jsInt(0)];
+                                                            const cr = unsafe { JS_Call(ctx, col_fn, sel, 2, @ptrCast(&cargs[0])) };
+                                                            if (jsIsException(cr)) wtgClearExc(ctx) else JS_FreeValue(ctx, cr);
+                                                            JS_FreeValue(ctx, fc);
+                                                        }
+                                                        JS_FreeValue(ctx, col_fn);
+                                                    }
+                                                }
+                                                if (jsIsException(sel)) wtgClearExc(ctx) else JS_FreeValue(ctx, sel);
+                                            }
+                                            JS_FreeValue(ctx, gs_fn);
+                                        }
+                                    }
                                 }
                             }
                             unsafe {
