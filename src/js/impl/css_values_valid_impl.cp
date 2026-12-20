@@ -6857,7 +6857,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
     }
     if (std.mem.eql(u8, prop, "outline-color")) {
         const toks = splitCssTokens(vctx.alloc, trimmed);
-        return toks.len == 1 && (eqlIgnoreCase(toks[0], "auto") || isValidColor(vctx, toks[0]));
+        return toks.len == 1 && (eqlIgnoreCase(toks[0], "auto") || eqlIgnoreCase(toks[0], "invert") || isValidColor(vctx, toks[0]));
     }
     if (std.mem.eql(u8, prop, "caret-color")) {
         const toks = splitCssTokens(vctx.alloc, trimmed);
@@ -7945,7 +7945,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             else if (std.mem.eql(u8, tl, "thin") || std.mem.eql(u8, tl, "medium") || std.mem.eql(u8, tl, "thick") || std.mem.eql(u8, tl, "hairline") ||
                 (!containsStr(tl, "%") && isValidLenPct(vctx, tl, false))) {
                 if (seen_w) return false; seen_w = true;
-            } else if (isValidColor(vctx, t)) {
+            } else if (isValidColor(vctx, t) || (std.mem.eql(u8, prop, "outline") && std.mem.eql(u8, tl, "invert"))) {
                 if (seen_c) return false; seen_c = true;
             } else return false;
         }

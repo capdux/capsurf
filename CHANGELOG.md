@@ -1831,3 +1831,6 @@
 - **Phase 2092 (WPT `border-collapse-006.html` `11,250px -> 0px PASS`, `11,339/11,801 = 96.09%`)**:
   - `src/layout/taffy_driver.cp`: track `max_outer_left` / `max_outer_right` across edge cells in `td_applyCollapsedTableBorders` (`L9300-L9345`) and halve outer horizontal borders symmetrically.
   - `src/render/painter.cp`: clip collapsed table-cell background painting to the table's collapsed border grid (`L10137-L10171`) -> **`css/CSS2/tables/border-collapse-006.html` `11,250px -> 0px PASS`** (8/8 table regressions green; `css/CSS2/tables/` down to `21` left).
+- **Phase 2093 (WPT `table-anonymous-objects-118.xht` PASS + `outline` `invert` `11 -> 22/26`, `11,340/11,801 = 96.09%`)**:
+  - `src/layout/taffy_driver.cp`: guard horizontal multi-line IFC wrapping against mis-estimating non-Ahem inline width as `1.0 * fsz` when actual `border_box.width <= col_inline` (`L17056-L17076`) -> **`css/CSS2/tables/table-anonymous-objects-118.xht` `981px -> 0px PASS`** (`117–120` **4/4 PASS**; 6/6 table regressions green; `css/CSS2/tables/` down to `20` left).
+  - `src/js/impl/css_values_valid_impl.cp`, `src/js/impl/window_css_rules_impl.cp`: accept `"invert"` for `outline-color` and `outline` shorthand -> `canonical-order-outline-sub-properties-001.html` `11/26 -> 22/26` (`outline-valid.html` `20/20 PASS`).

@@ -1872,9 +1872,11 @@ fn wcrParseDeclarationsBlockInto(
             if (c_norm == null) continue;
             val = c_norm.?;
         } else if (wcrEql(key, "outline-color")) {
-            const c_norm = wcrValidateAndNormQuirkColorValue(wctx, key, val, val_low, false);
-            if (c_norm == null) continue;
-            val = c_norm.?;
+            if (!wcrEql(val_low, "invert")) {
+                const c_norm = wcrValidateAndNormQuirkColorValue(wctx, key, val, val_low, false);
+                if (c_norm == null) continue;
+                val = c_norm.?;
+            }
         }
 
         if (wcrEql(key, "all")) {

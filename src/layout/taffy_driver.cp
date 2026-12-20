@@ -17054,6 +17054,26 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             }
         }
         if (!has_inline_el || leaf_count == 0 || (!has_br_leaf && total_inline_w <= col_inline + 0.5)) continue;
+        if (!has_br_leaf && !is_multicol) {
+            let any_ahem = false;
+            let actual_inline_w: f32 = 0.0;
+            let li_chk: usize = 0;
+            while (li_chk < leaf_count) : (li_chk += 1) {
+                const lf_chk = leaves[li_chk];
+                if (lf_chk.is_br) continue;
+                if (lf_chk.style_dom != NULL_DOM_NODE && @as(usize, lf_chk.style_dom) < ctx.grid_placements.len) {
+                    if (ctx.grid_placements[@as(usize, lf_chk.style_dom)].is_ahem) {
+                        any_ahem = true;
+                        break;
+                    }
+                }
+                const lbox_chk = &layout_tree.boxes.items[@as(usize, lf_chk.box_id)];
+                actual_inline_w += lbox_chk.border_box.width;
+            }
+            if (!any_ahem && actual_inline_w > 0.0 && actual_inline_w < total_inline_w - 0.5 && actual_inline_w <= col_inline + 0.5) {
+                continue;
+            }
+        }
 
         const avail_inline = col_inline;
         const block_is_rtl = (bcv.inherited_box.direction == .Rtl);
