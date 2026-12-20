@@ -1840,3 +1840,8 @@
   - Verified **`css/CSS2/bidi-text/bidi-breaking-001.xht` `PASS` (`142ms`)** -> closes **dir #32 `/css/CSS2/bidi-text/` `48/48 = 100.0%`!**
 - **Phase 2095 (WPT `css/css-lists/` 3-kill, `11,346/11,801 = 96.14%`)**:
   - `src/render/painter.cp` (`+10/-4`): exclude block-level `::before` from advancing first-child `text_x` (`L11152-L11172`), use natural line height (`nat_ascent + nat_descent`) and `border_top_width` for pseudo list-item `::before`/`::after` `draw_y` & `line_h` (`L9949-L9954`, `L10795-L10798`, `L10939-L10942`) -> **`nested-marker.html` `2,218px -> 0px PASS`**, **`nested-marker-dynamic.html` `2,218px -> 0px PASS`**, **`list-item-definition.html` `1,602px -> 0px PASS`** (4/4 regressions green).
+- **Phase 2096 (WPT dir #33 `/WebCryptoAPI/encap_decap/` `100.0%` + `+291` subtests across 3 dirs, `11,347/11,801 = 96.15%`)**:
+  - `src/js/impl/crypto_impl.cp`: preserve deduplicated input `usages` order in `importSharedSecretKey` via `buildOrderedUsagesJsArray` (`L490-544`, `L4836-4847`) and fix `E0203` move alias (`L2096-2117`) -> **`WebCryptoAPI/encap_decap/encap_decap_keys.tentative.https.any.html` `48/120 -> 120/120 PASS`** (`431ms`, **dir #33 `2/2 = 100.0%`!**).
+  - `src/js/impl/cssom_norm_impl.cp`: add `normOutlineColorProp` for `outline-color` hex->`rgb()` normalization (`L5015-5021`, `L6841-6843`) -> `colors-007.html` `990/1192 -> 1091/1192 (+101)`.
+  - `src/js/impl/window_css_used_p2_impl.cp`: add HTML §15.3.10 UA `unicode-bidi` defaults (`L3045-3137`) -> `unicode-bidi-ua-rules.html` `0/130 -> 118/130 (+118)`.
+  - `src/cdp/dom.cp`, `src/js/impl/animations_impl.cp`: fix full-rebuild `E0209` (`L77`) and `[]u8` vs `[]const u8` initializers (`L940-950, 1963-1964`).

@@ -74,7 +74,7 @@ fn appendFileToDataTransferJs(
         if (fb_free.len > 0) {
             let from_tmp = false;
             if (fb_tmp := f_alloc) {
-                if (@intFromPtr(fb_free.ptr) == @intFromPtr(fb_tmp.ptr)) from_tmp = true;
+                if (unsafe { @intFromPtr(fb_free.ptr) == @intFromPtr(fb_tmp.ptr) }) from_tmp = true;
             }
             if (!from_tmp) {
                 std.heap.page_allocator.free(fb_free);

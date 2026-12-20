@@ -3042,6 +3042,99 @@ fn p2ProcessMiscLayoutAndFilterProps(p: P2Ctx) {
         }
     }
 
+    if (!p2MapHas(p, p.cmap, "unicode-bidi") && p2IsValidObj(p.element)) {
+        const tag_val = p2GetPropStr(p.ctx, p.element, "localName");
+        defer JS_FreeValue(p.ctx, tag_val);
+        let tag_l = p2ToLowerAlloc(p.alloc, p2JsToStr(p.ctx, p.alloc, tag_val));
+        if (tag_l.len == 0) {
+            const tn_val = p2GetPropStr(p.ctx, p.element, "tagName");
+            defer JS_FreeValue(p.ctx, tn_val);
+            tag_l = p2ToLowerAlloc(p.alloc, p2JsToStr(p.ctx, p.alloc, tn_val));
+        }
+        let dir_l: []const u8 = "";
+        const ga_fn = p2GetPropStr(p.ctx, p.element, "getAttribute");
+        defer JS_FreeValue(p.ctx, ga_fn);
+        if (JS_IsFunction(p.ctx, ga_fn)) {
+            let dargs: [1]JSValue = [jsNewString(p.ctx, "dir")];
+            defer JS_FreeValue(p.ctx, dargs[0]);
+            const dv = JS_Call(p.ctx, ga_fn, p.element, 1, unsafe { @ptrCast(&dargs[0]) });
+            if (jsIsException(dv)) {
+                p2ClearEx(p.ctx);
+            } else {
+                defer JS_FreeValue(p.ctx, dv);
+                if (!p2IsNullOrUndef(dv)) {
+                    dir_l = p2ToLowerAlloc(p.alloc, p2JsToStr(p.ctx, p.alloc, dv));
+                }
+            }
+        }
+        let ua_bidi: []const u8 = "normal";
+        if (std.mem.eql(u8, tag_l, "bdo")) {
+            ua_bidi = "isolate-override";
+        } else if (std.mem.eql(u8, tag_l, "input")) {
+            if (std.mem.eql(u8, dir_l, "auto")) {
+                let input_type_l: []const u8 = "";
+                if (JS_IsFunction(p.ctx, ga_fn)) {
+                    let targs: [1]JSValue = [jsNewString(p.ctx, "type")];
+                    defer JS_FreeValue(p.ctx, targs[0]);
+                    const tv = JS_Call(p.ctx, ga_fn, p.element, 1, unsafe { @ptrCast(&targs[0]) });
+                    if (jsIsException(tv)) {
+                        p2ClearEx(p.ctx);
+                    } else {
+                        defer JS_FreeValue(p.ctx, tv);
+                        if (!p2IsNullOrUndef(tv)) {
+                            input_type_l = p2ToLowerAlloc(p.alloc, p2JsToStr(p.ctx, p.alloc, tv));
+                        }
+                    }
+                }
+                if (std.mem.eql(u8, input_type_l, "search") || std.mem.eql(u8, input_type_l, "tel") ||
+                    std.mem.eql(u8, input_type_l, "url") || std.mem.eql(u8, input_type_l, "email")) {
+                    ua_bidi = "plaintext";
+                } else {
+                    ua_bidi = "isolate";
+                }
+            } else if (std.mem.eql(u8, dir_l, "ltr") || std.mem.eql(u8, dir_l, "rtl")) {
+                ua_bidi = "isolate";
+            }
+        } else if (std.mem.eql(u8, tag_l, "textarea") || std.mem.eql(u8, tag_l, "pre")) {
+            if (std.mem.eql(u8, dir_l, "auto")) {
+                ua_bidi = "plaintext";
+            } else if (std.mem.eql(u8, dir_l, "ltr") || std.mem.eql(u8, dir_l, "rtl")) {
+                ua_bidi = "isolate";
+            } else if (std.mem.eql(u8, tag_l, "pre")) {
+                ua_bidi = "isolate";
+            }
+        } else if (std.mem.eql(u8, dir_l, "ltr") || std.mem.eql(u8, dir_l, "rtl") || std.mem.eql(u8, dir_l, "auto")) {
+            ua_bidi = "isolate";
+        } else if (std.mem.eql(u8, tag_l, "address") || std.mem.eql(u8, tag_l, "blockquote") ||
+            std.mem.eql(u8, tag_l, "center") || std.mem.eql(u8, tag_l, "div") ||
+            std.mem.eql(u8, tag_l, "figure") || std.mem.eql(u8, tag_l, "figcaption") ||
+            std.mem.eql(u8, tag_l, "footer") || std.mem.eql(u8, tag_l, "form") ||
+            std.mem.eql(u8, tag_l, "header") || std.mem.eql(u8, tag_l, "hr") ||
+            std.mem.eql(u8, tag_l, "legend") || std.mem.eql(u8, tag_l, "listing") ||
+            std.mem.eql(u8, tag_l, "main") || std.mem.eql(u8, tag_l, "p") ||
+            std.mem.eql(u8, tag_l, "plaintext") || std.mem.eql(u8, tag_l, "summary") ||
+            std.mem.eql(u8, tag_l, "xmp") || std.mem.eql(u8, tag_l, "article") ||
+            std.mem.eql(u8, tag_l, "aside") || std.mem.eql(u8, tag_l, "h1") ||
+            std.mem.eql(u8, tag_l, "h2") || std.mem.eql(u8, tag_l, "h3") ||
+            std.mem.eql(u8, tag_l, "h4") || std.mem.eql(u8, tag_l, "h5") ||
+            std.mem.eql(u8, tag_l, "h6") || std.mem.eql(u8, tag_l, "hgroup") ||
+            std.mem.eql(u8, tag_l, "nav") || std.mem.eql(u8, tag_l, "section") ||
+            std.mem.eql(u8, tag_l, "search") || std.mem.eql(u8, tag_l, "table") ||
+            std.mem.eql(u8, tag_l, "caption") || std.mem.eql(u8, tag_l, "colgroup") ||
+            std.mem.eql(u8, tag_l, "col") || std.mem.eql(u8, tag_l, "thead") ||
+            std.mem.eql(u8, tag_l, "tbody") || std.mem.eql(u8, tag_l, "tfoot") ||
+            std.mem.eql(u8, tag_l, "tr") || std.mem.eql(u8, tag_l, "td") ||
+            std.mem.eql(u8, tag_l, "th") || std.mem.eql(u8, tag_l, "dir") ||
+            std.mem.eql(u8, tag_l, "dd") || std.mem.eql(u8, tag_l, "dl") ||
+            std.mem.eql(u8, tag_l, "dt") || std.mem.eql(u8, tag_l, "menu") ||
+            std.mem.eql(u8, tag_l, "ol") || std.mem.eql(u8, tag_l, "ul") ||
+            std.mem.eql(u8, tag_l, "li") || std.mem.eql(u8, tag_l, "bdi") ||
+            std.mem.eql(u8, tag_l, "output")) {
+            ua_bidi = "isolate";
+        }
+        p2MapSet(p, p.cmap, "unicode-bidi", ua_bidi);
+    }
+
     const bsft_raw = p2Trim(p2MapGet(p, p.cmap, "baseline-shift"));
     if (bsft_raw.len > 0 && !p2EqlIC(bsft_raw, "baseline") && !p2EqlIC(bsft_raw, "sub") && !p2EqlIC(bsft_raw, "super") &&
         !p2EqlIC(bsft_raw, "top") && !p2EqlIC(bsft_raw, "center") && !p2EqlIC(bsft_raw, "bottom")) {

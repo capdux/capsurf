@@ -487,6 +487,61 @@ fn buildUsagesJsArray(ctx: *JSContext, mask: u16, freeze: bool): JSValue {
     return arr;
 }
 
+fn buildOrderedUsagesJsArray(ctx: *JSContext, val: JSValue, freeze: bool): JSValue {
+    if (jsIsUndefined(val) || jsIsNull(val)) return jsUndefined();
+    if (!JS_IsArray(val)) {
+        const g = JS_GetGlobalObject(ctx);
+        const arr_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Array") };
+        const from_fn = unsafe { JS_GetPropertyStr(ctx, arr_ctor, "from") };
+        let fargs: [1]JSValue = [val];
+        const conv = JS_Call(ctx, from_fn, arr_ctor, 1, unsafe { @ptrCast(&fargs[0]) });
+        JS_FreeValue(ctx, from_fn);
+        JS_FreeValue(ctx, arr_ctor);
+        JS_FreeValue(ctx, g);
+        if (jsIsException(conv)) {
+            * = JS_GetException(ctx);
+            return jsUndefined();
+        }
+        defer JS_FreeValue(ctx, conv);
+        if (!JS_IsArray(conv)) return jsUndefined();
+        return buildOrderedUsagesJsArray(ctx, conv, freeze);
+    }
+    const arr = JS_NewArray(ctx);
+    let idx: u32 = 0;
+    let seen: u16 = 0;
+    const len_v = unsafe { JS_GetPropertyStr(ctx, val, "length") };
+    let len_i: i64 = 0;
+    * = JS_ToInt64(ctx, &len_i, len_v);
+    JS_FreeValue(ctx, len_v);
+    let i: u32 = 0;
+    while (@as(i64, i) < len_i) : (i += 1) {
+        const elem = JS_GetPropertyUint32(ctx, val, i);
+        if (s := jsValToAllocString(ctx, elem)) {
+            const bit = usageNameToBit(s);
+            if (bit != 0 && (seen & bit) == 0) {
+                seen |= bit;
+                * = JS_SetPropertyUint32(ctx, arr, idx, jsNewString(ctx, s));
+                idx += 1;
+            }
+            std.heap.c_allocator.free(s);
+        }
+        JS_FreeValue(ctx, elem);
+    }
+    if (freeze) {
+        const g = JS_GetGlobalObject(ctx);
+        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Object") };
+        const freeze_fn = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "freeze") };
+        let args: [1]JSValue = [arr];
+        const frozen = JS_Call(ctx, freeze_fn, obj_ctor, 1, unsafe { @ptrCast(&args[0]) });
+        JS_FreeValue(ctx, freeze_fn);
+        JS_FreeValue(ctx, obj_ctor);
+        JS_FreeValue(ctx, g);
+        JS_FreeValue(ctx, arr);
+        return frozen;
+    }
+    return arr;
+}
+
 fn createCryptoKeyObj(
     ctx: *JSContext,
     key_type: u8,
@@ -2038,21 +2093,26 @@ fn validateImportJwk(
         defer JS_FreeValue(ctx, dv);
         defer JS_FreeValue(ctx, privv);
 
-        let k_src = kv;
-        if (key_type == 1) {
-            if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = dv;
-            if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = privv;
+        let ks_opt: ([]u8)? = null;
+        if (!jsIsUndefined(kv) && !jsIsNull(kv)) {
+            ks_opt = jsValToAllocString(ctx, kv);
+        } else if (key_type == 1 && !jsIsUndefined(dv) && !jsIsNull(dv)) {
+            ks_opt = jsValToAllocString(ctx, dv);
+        } else if (key_type == 1 && !jsIsUndefined(privv) && !jsIsNull(privv)) {
+            ks_opt = jsValToAllocString(ctx, privv);
+        } else if (!jsIsUndefined(xv) && !jsIsNull(xv)) {
+            ks_opt = jsValToAllocString(ctx, xv);
+        } else if (!jsIsUndefined(pubv) && !jsIsNull(pubv)) {
+            ks_opt = jsValToAllocString(ctx, pubv);
+        } else if (!jsIsUndefined(dv) && !jsIsNull(dv)) {
+            ks_opt = jsValToAllocString(ctx, dv);
+        } else if (!jsIsUndefined(privv) && !jsIsNull(privv)) {
+            ks_opt = jsValToAllocString(ctx, privv);
         }
-        if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = xv;
-        if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = pubv;
-        if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = dv;
-        if (jsIsUndefined(k_src) || jsIsNull(k_src)) k_src = privv;
-        if (!jsIsUndefined(k_src) && !jsIsNull(k_src)) {
-            if (ks := jsValToAllocString(ctx, k_src)) {
-                defer std.heap.c_allocator.free(ks);
-                if (dec_buf := b64UrlDecodeAlloc(ks)) {
-                    raw_bytes = dec_buf;
-                }
+        if (ks := ks_opt) {
+            defer std.heap.c_allocator.free(ks);
+            if (dec_buf := b64UrlDecodeAlloc(ks)) {
+                raw_bytes = dec_buf;
             }
         }
         if (!entry.asymmetric) {
@@ -4776,7 +4836,18 @@ fn importSharedSecretKey(
         return jsException();
     }
 
-    return createCryptoKeyObj(ctx, 2, extractable, entry.norm_name, norm_hash, "", key_length, -1, "", usages_mask, shared_secret, "");
+    const key_obj = createCryptoKeyObj(ctx, 2, extractable, entry.norm_name, norm_hash, "", key_length, -1, "", usages_mask, shared_secret, "");
+    if (!jsIsException(key_obj)) {
+        const ptr = JS_GetOpaque(key_obj, g_crypto_key_class_id);
+        if (ptr != null) {
+            const data = unsafe { @as(*CryptoKeyData, @ptrCast(ptr.?)) };
+            const ordered = buildOrderedUsagesJsArray(ctx, usages_val, true);
+            if (!jsIsException(ordered) && !jsIsUndefined(ordered)) {
+                data.cached_usages = ordered;
+            }
+        }
+    }
+    return key_obj;
 }
 
 @c fn qjs_subtle_encapsulate_bits(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

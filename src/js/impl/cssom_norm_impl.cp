@@ -5012,6 +5012,14 @@ fn normBoxShadowColor(nctx: NormCtx, s: []const u8): []const u8 {
     return joinSlices(nctx.alloc, out.items, ", ");
 }
 
+fn normOutlineColorProp(nctx: NormCtx, cs: []const u8): []const u8 {
+    const trimmed = trimCss(cs);
+    if (trimmed.len > 0 && trimmed[0] == '#') {
+        return normalizeSingleColor(nctx, trimmed);
+    }
+    return normColorListProp(nctx, cs);
+}
+
 fn normColorListProp(nctx: NormCtx, cs: []const u8): []const u8 {
     if (hasWordPrefixCI(cs, "light-dark(")) return toLowerAlloc(nctx.alloc, cs);
     const toks = splitCssTokens(nctx.alloc, cs);
@@ -6829,6 +6837,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "color-interpolation-filters")) {
         return toLowerAlloc(nctx.alloc, s);
+    }
+    if (std.mem.eql(u8, key, "outline-color")) {
+        return normOutlineColorProp(nctx, decodeCssEscapes(nctx.alloc, stripComments(nctx.alloc, s)));
     }
     if (std.mem.eql(u8, key, "color") || std.mem.eql(u8, key, "background-color") || std.mem.eql(u8, key, "accent-color") ||
         std.mem.eql(u8, key, "scrollbar-color") || std.mem.eql(u8, key, "flood-color") || std.mem.eql(u8, key, "lighting-color") ||
