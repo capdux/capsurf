@@ -1934,3 +1934,6 @@
   - `src/js/impl/editing_modelcontext_impl.cp:6224-6225`: restrict `isPureConvertibleStyleElem` to `"bold"`/`"700"` (preserving `"600"`/`"800"`/`"900"` spans) -> **`editing/run/bold.html?1001-2000` `989/1000 -> 991/1000`**.
   - `src/js/impl/window_css_rawmap_impl.cp:3583-3591`: add finite float rounding in `rwEvalIdentFn` -> **`css/css-values/random-computed.tentative.html` `145/160 -> 146/160`**.
   - Verified **UPSTREAM_BUG #20** in `test/wpt/.wpt/editing/include/tests.js:5605-5615` + `common/subset-tests.js:51-57`: `subsetTest()` skips `document.execCommand(...)` setup calls on shard split boundaries while still executing trailing `queryCommand* after` subtests -> `editing/run/forecolor.html?2001-last` (`325/327`, 100% of non-split subtests pass).
+- **Phase 2122 (`quirks/tables-inherit-color-from-body-quirk-{006,007}.html` `2/2 PASS`, `11,390/11,801 = 96.52%`)**:
+  - `src/html/tree_builder.cp:1570-1576`: add `.Eof` arm in `TreeBuilder.processAfterHead` so head-only documents do not synthesize a phantom `<body>` before inline scripts run -> **`quirks/tables-inherit-color-from-body-quirk-006.html` `PASS`** (`256ms`), **`007.html` `PASS`** (`264ms`), `001..005` & `html/semantics/interfaces.html` (`438/438`) all green.
+  - Also banked free PASS `quirks/table-cell-nowrap-minimum-width-calculation.html` (`1/1 PASS`, crossed **`96.50%`**).

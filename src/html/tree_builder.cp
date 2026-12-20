@@ -1567,6 +1567,12 @@ pub struct TreeBuilder {
                     }
                 }
             },
+            .Eof => {
+                // Do not synthesize a phantom <body> at EOF when the document has
+                // no body tag or body content (e.g. head-only script documents that
+                // replace documentElement before a body would exist).
+                return NextTokenizerState.Data;
+            },
             * => {},
         }
         _.insertPhantomElement(HtmlTag.Body);
