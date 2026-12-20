@@ -1603,6 +1603,44 @@ fn hasResXUnit(tok: []const u8): bool {
     return false;
 }
 
+fn hasTooManyCalcTerms(tok: []const u8): bool {
+    let ops: usize = 0;
+    let i: usize = 0;
+    let prev_op: bool = true;
+    while (i < tok.len) : (i += 1) {
+        const ch = tok[i];
+        if (isCssWs(ch)) continue;
+        if (ch == '/' && i + 1 < tok.len && tok[i + 1] == '*') {
+            i += 2;
+            while (i + 1 < tok.len && !(tok[i] == '*' && tok[i + 1] == '/')) : (i += 1) {}
+            i += 1;
+            continue;
+        }
+        if (ch == '(' || ch == ',') {
+            prev_op = true;
+            continue;
+        }
+        if (ch == '+' || ch == '-') {
+            if (prev_op) continue;
+            if (i > 0 && (tok[i - 1] == 'e' || tok[i - 1] == 'E')) continue;
+            ops += 1;
+            if (ops > 100) return true;
+            prev_op = true;
+            continue;
+        }
+        if (ch == '*' || ch == '/') {
+            if (!prev_op) {
+                ops += 1;
+                if (ops > 100) return true;
+            }
+            prev_op = true;
+            continue;
+        }
+        prev_op = false;
+    }
+    return false;
+}
+
 fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
     let tok = raw_tok;
     let bal: i32 = 0;
@@ -1620,6 +1658,7 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
         while (bk < @as(usize, @intCast(bal))) : (bk += 1) buf[tok.len + bk] = ')';
         tok = buf;
     }
+    if (hasTooManyCalcTerms(tok)) return false;
     if (containsWordIgnoreCase(tok, "none")) {
         if (cleaned := stripValidClampNone(vctx.alloc, tok, "0px")) {
             tok = cleaned;
@@ -1766,6 +1805,16 @@ fn isValidCalcSyntax(vctx: CssValCtx, raw_tok: []const u8): bool {
                     i += k + 1;
                     expect_val = false;
                     continue;
+                }
+                if (eqlIgnoreCase(id_slice, "progress")) {
+                    let k = id_end + 1;
+                    while (k < rest.len && isCssWs(rest[k])) : (k += 1) {}
+                    if (k + 8 < rest.len && eqlIgnoreCase(rest[k .. k + 8], "no-clamp") && isCssWs(rest[k + 8])) {
+                        depth += 1;
+                        i += k + 8;
+                        expect_val = true;
+                        continue;
+                    }
                 }
                 depth += 1;
                 i += id_end + 1;
@@ -4837,14 +4886,16 @@ fn isValidTransformProp(vctx: CssValCtx, v_lower: []const u8): bool {
             }
         }
     }
-    if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_transform", bal_t)) {
-        if (!r) return false;
-        const MATH_FNS: [18][]const u8 = ["calc", "min", "max", "clamp", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"];
-        let has_math = false;
-        for (mf of MATH_FNS) {
-            if (containsFuncIgnoreCase(bal_t, mf)) { has_math = true; break; }
+    if (!containsFuncIgnoreCase(bal_t, "progress")) {
+        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_transform", bal_t)) {
+            if (!r) return false;
+            const MATH_FNS: [18][]const u8 = ["calc", "min", "max", "clamp", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"];
+            let has_math = false;
+            for (mf of MATH_FNS) {
+                if (containsFuncIgnoreCase(bal_t, mf)) { has_math = true; break; }
+            }
+            if (!has_math) return true;
         }
-        if (!has_math) return true;
     }
     const toks = splitCssTokens(vctx.alloc, bal_t);
     if (toks.len == 1 && std.mem.eql(u8, toks[0], "none")) return true;

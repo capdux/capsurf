@@ -923,7 +923,65 @@ fn p2ReplaceSignUnitTokens(alloc: std.mem.Allocator, inner: []const u8, cw: f64,
     return out.items;
 }
 
-fn p2EvalSignCalls(p: P2Ctx, expr: []const u8): []const u8 {
+fn p2EvalProgressCalls(p: P2Ctx, raw_expr: []const u8): []const u8 {
+    if (p2IndexOfIC(raw_expr, "progress(") == null) return raw_expr;
+    const cw = p2ResolveContainerW(p, p.element);
+    let fs: f64 = if (p.font_size > 0.0) p.font_size else 16.0;
+    if (fs_nu := p2ParseNumberAndUnit(p2MapGet(p, p.cmap, "font-size"))) {
+        if (fs_nu.num > 0.0) fs = fs_nu.num;
+    }
+    const root_fs = p2GetRootFontSize(p, p.element, fs);
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    while (i < raw_expr.len) {
+        if (p2StartsWithIC(raw_expr[i..], "progress(") && (i == 0 || !p2IsIdentChar(raw_expr[i - 1]))) {
+            let j = i + 9;
+            let depth: i32 = 1;
+            while (j < raw_expr.len && depth > 0) : (j += 1) {
+                if (raw_expr[j] == '(') depth += 1 else if (raw_expr[j] == ')') depth -= 1;
+            }
+            if (depth == 0) {
+                const args = p2SplitTopLevelComma(p.alloc, raw_expr[i + 9 .. j - 1], true);
+                if (args.len == 3) {
+                    let arg0 = p2Trim(args[0]);
+                    let no_clamp = false;
+                    if (p2StartsWithIC(arg0, "no-clamp") && arg0.len > 8 && p2IsWs(arg0[8])) {
+                        no_clamp = true;
+                        arg0 = p2Trim(arg0[8..]);
+                    }
+                    const a0 = p2ReplaceSignUnitTokens(p.alloc, p2EvalProgressCalls(p, arg0), cw, fs, root_fs);
+                    const a1 = p2ReplaceSignUnitTokens(p.alloc, p2EvalProgressCalls(p, p2Trim(args[1])), cw, fs, root_fs);
+                    const a2 = p2ReplaceSignUnitTokens(p.alloc, p2EvalProgressCalls(p, p2Trim(args[2])), cw, fs, root_fs);
+                    if (val := p2EvalSimpleMath(a0)) {
+                        if (st := p2EvalSimpleMath(a1)) {
+                            if (en := p2EvalSimpleMath(a2)) {
+                                if (en == st) {
+                                    const s_eq: []const u8 = if (!no_clamp) "0" else if (val > st) "infinity" else if (val < st) "-infinity" else "0";
+                                    out.appendSlice(p.alloc, s_eq) catch return raw_expr;
+                                } else {
+                                    let r = (val - st) / (en - st);
+                                    if (!no_clamp) {
+                                        if (r < 0.0) r = 0.0;
+                                        if (r > 1.0) r = 1.0;
+                                    }
+                                    out.appendSlice(p.alloc, p2FmtNum6(p.alloc, r)) catch return raw_expr;
+                                }
+                                i = j;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        out.append(p.alloc, raw_expr[i]) catch return raw_expr;
+        i += 1;
+    }
+    return out.items;
+}
+
+fn p2EvalSignCalls(p: P2Ctx, expr_in: []const u8): []const u8 {
+    let expr = p2EvalProgressCalls(p, expr_in);
     if (p2IndexOfIC(expr, "sign(") == null) return expr;
     const cw = p2ResolveContainerW(p, p.element);
     let fs: f64 = if (p.font_size > 0.0) p.font_size else 16.0;

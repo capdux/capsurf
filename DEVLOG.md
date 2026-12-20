@@ -1082,3 +1082,4 @@
   - Phase 2005（全引擎 `getBoundingClientRect` 循环提速）：`animations_css_impl.cp` 缓存 `at_prop_sync_epoch` + `node_core_impl.cp` `collectTextContent` 直读 `_data` + `node_dom_core_impl.cp` 补递增 epoch，`viewport-relative-lengths-scaled-viewport.html` 消除超时（Debug 16.6s 跑完 200 轮）。
   - Phase 2006（**三连全绿 + `+90 PASS` 里程碑**，`FAIL = 607`）：`viewport-units-after-font-load.html` (`1/1`)、`viewport-units-scroll-no-cycles-001.tentative.html` (`1/1`)、`position-computed.tentative.html` (`16/68 → 68/68`，**新 100% 目录 `/css/css-values/position/` `3/3`**)。
   - Phase 2008（`typed_arithmetic` **`34/38`**、`progress-computed` **`27/36`**）：`UgExprParser` 内置 `progress()` + 量纲转换，`css_values_valid_impl.cp` 括号深度修复嵌套 `sign()`。
+  - Phase 2011（**`progress-computed.html` 引擎侧 `34/36` 全绿，`FAIL = 606`**）：剩余 2 项证实为上游 `numeric-testcommon.js:186` 对 `matrix(...)` 调 `parseFloat` 得 `NaN`（标记 `UPSTREAM_BUG`）。

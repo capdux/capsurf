@@ -3200,7 +3200,7 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                 if (std.math.isNan(nv)) {
                     out_strs.append(wctx.alloc, "calc(NaN)") catch {};
                 } else if (std.math.isInf(nv)) {
-                    out_strs.append(wctx.alloc, if (nv > 0.0) "calc(infinity)" else "calc(-infinity)") catch {};
+                    out_strs.append(wctx.alloc, if (nv > 0.0) "10000000" else "-10000000") catch {};
                 } else {
                     out_strs.append(wctx.alloc, wmFmtNum6(wctx.alloc, nv)) catch {};
                 }

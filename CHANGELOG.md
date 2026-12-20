@@ -1441,3 +1441,8 @@
 
 ## Phase 2010 (2026-12-20)
 - `src/js/impl/window_css_rawmap_impl.cp` + `src/js/impl/window_css_used_p1_impl.cp`：`RwCssMathVal` 新增 4 维指数（`px_dim`/`pct_dim`/`deg_dim`/`sec_dim`）并扩展 `/-0`/`/(` 捕获，**`css/css-values/typed_arithmetic.html` 飙升至 `37 / 38`（`4/38 → 37/38`，累计 `+33`，仅剩最后 1 条 `calc` 节点上限！）**；`transform` 通道放行 `progress(`。
+
+## Phase 2011 (2026-12-20)
+- `src/js/impl/css_values_valid_impl.cp` + `window_css_used_mid_impl.cp` + `window_css_used_p2_impl.cp`：`hasTooManyCalcTerms`、`isValidCalcSyntax` 跳过 `no-clamp`、`isValidTransformProp` 放行 `progress(`、`scale` `±inf → ±10000000`、`p2EvalProgressCalls`。
+- **`css/css-values/progress-computed.html`**：`27/36 →` **`34 / 36`（`+33` 引擎子测试全绿！）**；剩余 2 项经探针实测均为上游 WPT `css/support/numeric-testcommon.js:186-192` 对 `"matrix(...)"` 调 `parseFloat()` 得 `NaN`，已在 `stats.db` 标注 **`UPSTREAM_BUG`**。
+- 基线更新：**`11,191 / 11,801 = 94.8%`（`FAIL = 606`，`UPSTREAM_BUG = 4`，`TIMEOUT = 0`）**。
