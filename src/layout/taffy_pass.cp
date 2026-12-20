@@ -3843,7 +3843,9 @@ fn tp_computeSingleBoxBaseline(
 
     // For inline-block with in-flow content, CSS 2.1 §10.8.1 specifies that its baseline
     // is the baseline of its LAST line box in normal flow.
-    if (is_atomic_inline) {
+    // For inline-table, CSS 2.1 §17.5.3 specifies that its baseline is the baseline of its
+    // FIRST row in the table.
+    if (is_atomic_inline && display != .InlineTable) {
         const chosen = last_bl ?? first_bl;
         if (v := chosen) {
             return BaselineSet.fromPair(first_bl ?? v, v);
@@ -3885,8 +3887,7 @@ fn tp_propagateBaselinesRec(
         if (lbox_id != NULL_BOX && @as(usize, lbox_id) < layout_tree.boxes.items.len) {
             const is_atomic_inline = node.style.display == .InlineBlock
                 || node.style.display == .InlineFlex
-                || node.style.display == .InlineGrid
-                || node.style.display == .InlineTable;
+                || node.style.display == .InlineGrid;
             const export_bl = if (is_atomic_inline) (bs.last ?? bs.first) else (bs.first ?? bs.last);
             if (v := export_bl) {
                 layout_tree.boxes.items[@as(usize, lbox_id)].baseline_offset = v;

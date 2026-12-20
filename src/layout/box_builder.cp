@@ -619,6 +619,17 @@ fn bb_anonymousTableStyle(parent: *const stylo.ComputedValues, display: LayoutDi
     return resolved;
 }
 
+fn bb_isWhitespaceOnlyTextBox(tree: *const BoxTree, box_id: u32): bool {
+    if (!tree.isValid(box_id)) {
+        return false;
+    }
+    const b = &tree.nodes.items[@as(usize, box_id)];
+    if (b.kind != .Text) {
+        return false;
+    }
+    return isAsciiWhitespaceOnly(b.text_slice);
+}
+
 fn bb_isIgnorableWhitespaceBox(tree: *const BoxTree, box_id: u32, is_flex_or_grid: bool): bool {
     if (!tree.isValid(box_id)) {
         return false;
@@ -1042,12 +1053,6 @@ struct BoxBuilderCtx {
         let i: usize = 0;
         while (i < children.len) {
             const cid = children[i];
-            i += 1;
-
-            if (bb_isIgnorableWhitespaceBox(&_.tree, cid, false)) {
-                continue;
-            }
-
             const role = bb_tableRoleOf(&_.tree, cid);
             let fits: bool = false;
             if (parent_kind == .Table) {
@@ -1060,28 +1065,21 @@ struct BoxBuilderCtx {
 
             if (fits) {
                 output.append(_.allocator, cid)?;
+                i += 1;
                 continue;
             }
 
+            // CSS 2.1 §17.2.1: Collect the full contiguous run of non-fitting children
+            // (including leading/interior/trailing ASCII whitespace text boxes).
+            // If the run contains no non-whitespace box, discard the entire run even
+            // under `white-space: pre`; otherwise preserve non-ignorable whitespace
+            // (e.g. `pre`) and interior collapsible whitespace inside an anonymous cell.
             let run = std.ArrayListUnmanaged(u32).empty;
             defer run.deinit(_.allocator);
-            run.append(_.allocator, cid)?;
-
-            // CSS 2.1 §17.2.1: Keep interior collapsible whitespace between non-fitting
-            // children (e.g. inline spans inside a table-row wrapped into one anonymous cell),
-            // while trimming trailing ignorable whitespace before the next fitting table part.
-            let pending_ws = std.ArrayListUnmanaged(u32).empty;
-            defer pending_ws.deinit(_.allocator);
+            let has_non_ws: bool = false;
 
             while (i < children.len) {
                 const cand = children[i];
-                if (bb_isIgnorableWhitespaceBox(&_.tree, cand, false)) {
-                    if (wrapper_display == .TableCell) {
-                        pending_ws.append(_.allocator, cand)?;
-                    }
-                    i += 1;
-                    continue;
-                }
                 const cand_role = bb_tableRoleOf(&_.tree, cand);
                 let cand_fits: bool = false;
                 if (parent_kind == .Table) {
@@ -1094,18 +1092,43 @@ struct BoxBuilderCtx {
                 if (cand_fits) {
                     break;
                 }
-                if (pending_ws.items.len > 0) {
-                    let pwi: usize = 0;
-                    while (pwi < pending_ws.items.len) : (pwi += 1) {
-                        run.append(_.allocator, pending_ws.items[pwi])?;
-                    }
-                    pending_ws.clearRetainingCapacity();
+                if (!bb_isWhitespaceOnlyTextBox(&_.tree, cand)) {
+                    has_non_ws = true;
                 }
                 run.append(_.allocator, cand)?;
                 i += 1;
             }
 
-            const anon_id = _.buildAnonymousTableBox(owner_dom, parent_cv, wrapper_display, run.items)?;
+            if (!has_non_ws) {
+                continue;
+            }
+
+            let trimmed = std.ArrayListUnmanaged(u32).empty;
+            defer trimmed.deinit(_.allocator);
+
+            let start: usize = 0;
+            let end: usize = run.items.len;
+            while (start < end && bb_isIgnorableWhitespaceBox(&_.tree, run.items[start], false)) {
+                start += 1;
+            }
+            while (end > start && bb_isIgnorableWhitespaceBox(&_.tree, run.items[end - 1], false)) {
+                end -= 1;
+            }
+
+            let ri: usize = start;
+            while (ri < end) : (ri += 1) {
+                const rcid = run.items[ri];
+                if (wrapper_display != .TableCell && bb_isIgnorableWhitespaceBox(&_.tree, rcid, false)) {
+                    continue;
+                }
+                trimmed.append(_.allocator, rcid)?;
+            }
+
+            if (trimmed.items.len == 0) {
+                continue;
+            }
+
+            const anon_id = _.buildAnonymousTableBox(owner_dom, parent_cv, wrapper_display, trimmed.items)?;
             output.append(_.allocator, anon_id)?;
         }
 

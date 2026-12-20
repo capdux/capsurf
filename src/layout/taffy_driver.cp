@@ -9058,6 +9058,39 @@ fn td_applyTableVisibilityCollapse(
     let rows = std.ArrayListUnmanaged(u32).empty;
     defer rows.deinit(ctx.allocator);
     td_collectTableVisualRows(ctx, child_box_ids, &rows)?;
+
+    // Collect definite single-column widths so cells spanning a leading collapsed
+    // column can hide child boxes that fall entirely inside the collapsed region.
+    let col_def_w: [256]f32 = [0.0; 256];
+    let wri: usize = 0;
+    while (wri < rows.items.len) : (wri += 1) {
+        const wrbid = rows.items[wri];
+        if (@as(usize, wrbid) >= total) continue;
+        const wrnode = &ctx.box_tree.nodes.items[@as(usize, wrbid)];
+        let wcol: usize = 0;
+        let wcbid = wrnode.first_child;
+        while (wcbid != NULL_BOX_ID && @as(usize, wcbid) < total && wcol < col_count) {
+            const wcnode = &ctx.box_tree.nodes.items[@as(usize, wcbid)];
+            if (wcnode.style.display != .None && !wcnode.style.position.isOutOfFlow()) {
+                const wc_tid = if (@as(usize, wcbid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, wcbid)] else NULL_TAFFY_NODE;
+                let wcs: usize = 1;
+                if (wc_tid != NULL_TAFFY_NODE) {
+                    if (wcs_val := ctx.taffy_tree.style(wc_tid) catch null) {
+                        if (wcs_val.colspan > 1) wcs = @as(usize, wcs_val.colspan);
+                        if (wcs == 1 && wcs_val.size.width.kind == .Length) {
+                            const dw = wcs_val.size.width.value;
+                            if (dw > col_def_w[wcol] && std.math.isFinite(dw)) {
+                                col_def_w[wcol] = dw;
+                            }
+                        }
+                    }
+                }
+                wcol += wcs;
+            }
+            wcbid = wcnode.next_sibling;
+        }
+    }
+
     let ri: usize = 0;
     while (ri < rows.items.len) : (ri += 1) {
         const rbid = rows.items[ri];
@@ -9086,6 +9119,37 @@ fn td_applyTableVisibilityCollapse(
                                 ns.display = .None;
                             } else {
                                 ns.colspan = @as(u16, @intCast(cs - collapsed_cnt));
+                                // CSS 2.1 §17.5.5: Contents of a spanning cell intersecting a
+                                // leading collapsed column must be clipped/hidden.
+                                let leading_w: f32 = 0.0;
+                                let li: usize = 0;
+                                while (li < cs && (cur_col + li) < col_count && col_collapsed[cur_col + li]) : (li += 1) {
+                                    leading_w += col_def_w[cur_col + li];
+                                }
+                                if (leading_w > 0.0) {
+                                    let consumed_w: f32 = 0.0;
+                                    let ch_bid = cnode.first_child;
+                                    while (ch_bid != NULL_BOX_ID && @as(usize, ch_bid) < total) {
+                                        const ch_node = &ctx.box_tree.nodes.items[@as(usize, ch_bid)];
+                                        if (ch_node.style.display != .None && !ch_node.style.position.isOutOfFlow()) {
+                                            const ch_w = td_estimateBoxInlineWidth(ctx, ch_bid, 0);
+                                            if (ch_w > 0.0 && consumed_w + ch_w <= leading_w + 0.5) {
+                                                const ch_tid = if (@as(usize, ch_bid) < ctx.box_to_taffy.items.len) ctx.box_to_taffy.items[@as(usize, ch_bid)] else NULL_TAFFY_NODE;
+                                                if (ch_tid != NULL_TAFFY_NODE) {
+                                                    if (ch_st := ctx.taffy_tree.style(ch_tid) catch null) {
+                                                        let nchs = ch_st;
+                                                        nchs.display = .None;
+                                                        td_setStylePreservingTracks(ctx, ch_tid, nchs)?;
+                                                    }
+                                                }
+                                                consumed_w += ch_w;
+                                            } else {
+                                                break;
+                                            }
+                                        }
+                                        ch_bid = ch_node.next_sibling;
+                                    }
+                                }
                             }
                             td_setStylePreservingTracks(ctx, c_tid, ns)?;
                         }
@@ -9096,6 +9160,26 @@ fn td_applyTableVisibilityCollapse(
             cbid = cnode.next_sibling;
         }
     }
+}
+
+fn td_estimateBoxInlineWidth(ctx: *TaffyDriverCtx, bid: u32, depth: usize): f32 {
+    if (depth > 8 || bid == NULL_BOX_ID || @as(usize, bid) >= ctx.box_tree.nodes.items.len) return 0.0;
+    const node = &ctx.box_tree.nodes.items[@as(usize, bid)];
+    if (node.style.display == .None || node.style.position.isOutOfFlow()) return 0.0;
+    if (node.kind == .Text) {
+        const m = td_measureLeafText(ctx, node.dom_node, node, node.text_slice, null);
+        return m.width;
+    }
+    if (node.kind == .Inline) {
+        let sum: f32 = 0.0;
+        let ch = node.first_child;
+        while (ch != NULL_BOX_ID && @as(usize, ch) < ctx.box_tree.nodes.items.len) {
+            sum += td_estimateBoxInlineWidth(ctx, ch, depth + 1);
+            ch = ctx.box_tree.nodes.items[@as(usize, ch)].next_sibling;
+        }
+        return sum;
+    }
+    return 0.0;
 }
 
 fn td_parseHtmlSpanAttr(doc: *const Document, dom_node: NodeId): usize {
@@ -14868,6 +14952,11 @@ fn td_projectSubtree(
     const tid = ctx.box_to_taffy.items[@as(usize, box_id)];
     if (tid == NULL_TAFFY_NODE) {
         return;
+    }
+    if (t_st_chk := ctx.taffy_tree.style(tid) catch null) {
+        if (t_st_chk.display == .None) {
+            return;
+        }
     }
 
     // For `position: fixed`, Taffy defers layout until a fixed containing block claims it.
