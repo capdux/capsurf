@@ -1046,3 +1046,4 @@
   - Phase 1967 (`taffy_driver.cp:20382-20389`)：`td_resolveSubgridTracks` 与 `td_applyGridBaselineAlignment` 间补齐中间 `computeLayoutWithMeasure`，一击拿下 `subgrid/baseline-001.html`（`1084→0px`）。
   - Phase 1968 (`taffy_driver.cp`)：`td_isVertRtlTid` 对称化 `flip_c_px`/`flip_r_px`/`flip_r`（`orthogonal-writing-mode-001` `16339→13495px`，0 回归）。
   - Phase 1969 (`painter.cp:6398-6408`)：`gdb` 像素 dump 发现 RTL bidi Ahem 路径未做 `@round` 导致 `48→49px` / `32→33px`；5 行修复双杀 `grid-self-baseline-005` 与 `vertical-rl-006`（均 `160→0px`）。
+  - Phase 1970（高杠杆批量模式启动）：WAMR 互斥确认（`FAST_INTERP` 与 `MULTI_MEMORY`/`MEMORY64`/`EXCE_HANDLING` 互斥，`CLASSIC_INTERP` 与 `SIMD` 互斥），安全开启 `TAIL_CALL=1` + `EXTENDED_CONST_EXPR=1`；`wasm_rt.cp` 将 `externref`/`funcref`/`v128` 导入迁移为 defined global 拿下 `simd_linking` (`8/8`)；`idb_impl.cp` + `messaging_impl.cp` 拦截 `WebAssembly.Module` 拿下 `serialization-via-idb` (`2/2`)；`window_tail_globals_impl.cp` 解除 `wtgDocExecCommandWrapper` 对 `contenteditable` `insertText` 的劫持。

@@ -749,37 +749,27 @@ fn stringifyJsValue(ctx: *JSContext, alloc: std.mem.Allocator, val: JSValue): ([
     if (jsIsUndefined(val)) {
         return dupSlice(alloc, "null") ?? return IDBError.OutOfMemory;
     }
+    let target_val = JS_DupValue(ctx, val);
+    defer JS_FreeValue(ctx, target_val);
     if (val.tag == JS_TAG_OBJECT) {
         if (JS_IsFunction(ctx, val)) return IDBError.DataCloneError;
         const g = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, g);
-        const obj_ctor = JS_GetPropertyStr(ctx, g, "Object");
-        defer JS_FreeValue(ctx, obj_ctor);
-        const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
-        defer JS_FreeValue(ctx, obj_proto);
-        const to_str = JS_GetPropertyStr(ctx, obj_proto, "toString");
-        defer JS_FreeValue(ctx, to_str);
-        if (JS_IsFunction(ctx, to_str)) {
-            let no_args: [1]JSValue = [jsUndefined()];
-            const tag_js = unsafe { JS_Call(ctx, to_str, val, 0, @ptrCast(&no_args[0])) };
-            defer JS_FreeValue(ctx, tag_js);
-            if (!jsIsException(tag_js)) {
-                let tlen: usize = 0;
-                const tptr = JS_ToCStringLen2(ctx, &tlen, tag_js, 0);
-                if (tptr != null) {
-                    defer JS_FreeCString(ctx, tptr);
-                    const ts = unsafe { tptr.?[0..tlen] };
-                    if (std.mem.eql(u8, ts, "[object WebAssembly.Module]")) {
-                        return IDBError.DataCloneError;
-                    }
-                }
-            } else {
+        const sc_fn = JS_GetPropertyStr(ctx, g, "structuredClone");
+        defer JS_FreeValue(ctx, sc_fn);
+        if (JS_IsFunction(ctx, sc_fn)) {
+            let sc_args: [1]JSValue = [val];
+            const cloned = unsafe { JS_Call(ctx, sc_fn, jsUndefined(), 1, @ptrCast(&sc_args[0])) };
+            if (jsIsException(cloned)) {
                 const exc = JS_GetException(ctx);
                 JS_FreeValue(ctx, exc);
+                return IDBError.DataCloneError;
             }
+            JS_FreeValue(ctx, target_val);
+            target_val = cloned;
         }
     }
-    const jstr = JS_JSONStringify(ctx, val, jsUndefined(), jsUndefined());
+    const jstr = JS_JSONStringify(ctx, target_val, jsUndefined(), jsUndefined());
     if (jsIsException(jstr)) {
         const exc = JS_GetException(ctx);
         JS_FreeValue(ctx, exc);
@@ -1386,7 +1376,7 @@ fn txHasStoreScope(data: *const TransactionData, store_name: []const u8): bool {
     }
 
     const s_slice = jsValToSlice(ctx, unsafe { argv[0] }) ?? return jsException();
-    defer JS_FreeCString(ctx, @ptrCast(s_slice.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(s_slice.ptr)); }
 
     if (!txHasStoreScope(tx_data, s_slice)) {
         return webidlThrowDOMException(ctx, "Object store not found in transaction scope.", "NotFoundError");
@@ -1871,7 +1861,7 @@ fn storeGetAllImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
     }
 
     const idx_name = jsValToSlice(ctx, unsafe { argv[0] }) ?? return jsException();
-    defer JS_FreeCString(ctx, @ptrCast(idx_name.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(idx_name.ptr)); }
 
     let unique = false;
     let multi_entry = false;
@@ -1922,7 +1912,7 @@ fn storeGetAllImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
     }
 
     const kp_slice = jsValToSlice(ctx, kp_arg) ?? return jsException();
-    defer JS_FreeCString(ctx, @ptrCast(kp_slice.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(kp_slice.ptr)); }
     const idx = sdata.store.createIndex(alloc, idx_name, kp_slice, opts) catch |e| {
         return throwIdbError(ctx, e, "Failed to create index.");
     };
@@ -1938,7 +1928,7 @@ fn storeGetAllImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
         return webidlThrowDOMException(ctx, "deleteIndex is only allowed during a versionchange transaction.", "InvalidStateError");
     }
     const idx_name = jsValToSlice(ctx, unsafe { argv[0] }) ?? return jsException();
-    defer JS_FreeCString(ctx, @ptrCast(idx_name.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(idx_name.ptr)); }
     sdata.store.deleteIndex(idx_name) catch |e| {
         return throwIdbError(ctx, e, "Failed to delete index.");
     };
@@ -1951,7 +1941,7 @@ fn storeGetAllImpl(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const
     const sdata = unsafe { @as(*ObjectStoreData, @ptrCast(ptr.?)) };
     if (!webidlRequireArgc(ctx, argc, 1, "IDBObjectStore", "index")) return jsException();
     const idx_name = jsValToSlice(ctx, unsafe { argv[0] }) ?? return jsException();
-    defer JS_FreeCString(ctx, @ptrCast(idx_name.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(idx_name.ptr)); }
 
     const idx = sdata.store.index(idx_name) catch |e| {
         return throwIdbError(ctx, e, "Index not found.");
@@ -2698,7 +2688,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
     if (!webidlRequireArgc(ctx, argc, 1, "IDBDatabase", "createObjectStore")) return jsException();
 
     const s_name = jsValToSlice(ctx, unsafe { argv[0] }) ?? return jsException();
-    defer JS_FreeCString(ctx, @ptrCast(s_name.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(s_name.ptr)); }
 
     let opts = ObjectStoreOptions {};
     let kp_cstr: [*]const u8!? = null;
@@ -2766,7 +2756,7 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
     const ddata = unsafe { @as(*DatabaseData, @ptrCast(ptr.?)) };
     if (!webidlRequireArgc(ctx, argc, 1, "IDBDatabase", "deleteObjectStore")) return jsException();
     const s_name = jsValToSlice(ctx, unsafe { argv[0] }) ?? return jsException();
-    defer JS_FreeCString(ctx, @ptrCast(s_name.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(s_name.ptr)); }
     ddata.entry.db.deleteObjectStore(s_name) catch |e| {
         return throwIdbError(ctx, e, "Failed to delete object store.");
     };
@@ -2835,7 +2825,14 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
                 freeStringList(alloc, snames);
                 return webidlThrowDOMException(ctx, "Object store not found.", "NotFoundError");
             }
-            snames[i] = dupSlice(alloc, s) ?? "";
+            if (d := dupSlice(alloc, s)) {
+                snames[i] = d;
+            } else {
+                JS_FreeCString(ctx, iptr);
+                snames = snames[0..i];
+                freeStringList(alloc, snames);
+                return jsException();
+            }
             JS_FreeCString(ctx, iptr);
         }
     } else {
@@ -2849,7 +2846,13 @@ fn wrapDatabase(ctx: *JSContext, entry: *DbEntry): JSValue {
             unsafe { JS_FreeCString(ctx, @ptrCast(s.ptr)); }
             return jsException();
         };
-        snames[0] = dupSlice(alloc, s) ?? "";
+        if (d := dupSlice(alloc, s)) {
+            snames[0] = d;
+        } else {
+            unsafe { JS_FreeCString(ctx, @ptrCast(s.ptr)); }
+            alloc.free(snames);
+            return jsException();
+        }
         unsafe { JS_FreeCString(ctx, @ptrCast(s.ptr)); }
     }
 
@@ -2977,8 +2980,9 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
             alloc.destroy(node);
             return;
         }
+        const next_node = node.next;
         prev = node;
-        it_node = node.next;
+        it_node = next_node;
     }
 }
 
@@ -3002,7 +3006,7 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     const req_data = getRequestData(ctx, req_obj) ?? return jsUndefined();
 
     const db_name = jsValToSlice(ctx, unsafe { argv[1] }) ?? return jsUndefined();
-    defer JS_FreeCString(ctx, @ptrCast(db_name.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(db_name.ptr)); }
 
     let req_ver: u64 = 0;
     if (!jsIsUndefined(unsafe { argv[2] })) {
@@ -3090,7 +3094,7 @@ fn removeDbEntry(alloc: std.mem.Allocator, name: []const u8) {
     const req_data = getRequestData(ctx, req_obj) ?? return jsUndefined();
 
     const db_name = jsValToSlice(ctx, unsafe { argv[1] }) ?? return jsUndefined();
-    defer JS_FreeCString(ctx, @ptrCast(db_name.ptr));
+    defer unsafe { JS_FreeCString(ctx, @ptrCast(db_name.ptr)); }
 
     removeDbEntry(std.heap.c_allocator, db_name);
     req_data.ready_state = 1;

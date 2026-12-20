@@ -2574,10 +2574,11 @@ fn getEditingStateObj(ctx: *JSContext, doc_in: JSValue): JSValue {
         const existing = getPropCStr(ctx, doc, "__capsurf_editing_state");
         if (jsIsObj(existing)) return existing;
         JS_FreeValue(ctx, existing);
+    } else {
+        const existing_g = getPropCStr(ctx, g, "__capsurf_editing_state");
+        if (jsIsObj(existing_g)) return existing_g;
+        JS_FreeValue(ctx, existing_g);
     }
-    const existing_g = getPropCStr(ctx, g, "__capsurf_editing_state");
-    if (jsIsObj(existing_g)) return existing_g;
-    JS_FreeValue(ctx, existing_g);
 
     const st = JS_NewObject(ctx);
     unsafe {
@@ -11695,6 +11696,26 @@ fn delEnsureTableCellPlaceholderBr(ctx: *JSContext, doc: JSValue, range: JSValue
     setRangeEndpoints(ctx, range, container, 0, container, 0);
 }
 
+fn delEnsureEditingHostPlaceholderBr(ctx: *JSContext, doc: JSValue, range: JSValue, host: JSValue, alloc: std.mem.Allocator) {
+    if (!jsIsObj(host) || getPropInt(ctx, host, "nodeType", 0) != 1) return;
+    if (delGetChildCount(ctx, host) != 0) return;
+    if (delIsTableCellElem(ctx, host, alloc)) return;
+    const ce_fn = getPropCStr(ctx, doc, "createElement");
+    defer JS_FreeValue(ctx, ce_fn);
+    if (!JS_IsFunction(ctx, ce_fn)) return;
+    const bj = jsNewString(ctx, "br");
+    let bca: [1]JSValue = [bj];
+    const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bca[0])) };
+    JS_FreeValue(ctx, bj);
+    if (jsIsException(br_el)) {
+        * = JS_GetException(ctx);
+        return;
+    }
+    delAppendChild(ctx, host, br_el);
+    JS_FreeValue(ctx, br_el);
+    setRangeEndpoints(ctx, range, host, 0, host, 0);
+}
+
 fn delIsInlinePlaceholderBrDepth(ctx: *JSContext, node: JSValue, alloc: std.mem.Allocator, depth: usize): bool {
     if (!jsIsObj(node) || depth >= 12) return false;
     if (getPropInt(ctx, node, "nodeType", 0) != 1) return false;
@@ -17573,9 +17594,6 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
     const value = if (argc >= 3) unsafe { argv[2] } else jsUndefined();
 
     if (std.mem.eql(u8, cmd, "stylewithcss")) {
-        const range = getActiveEditingRange(ctx, this_val);
-        defer JS_FreeValue(ctx, range);
-        if (!jsIsObj(range)) return jsBool(false);
         let is_false = false;
         if (!jsIsUndefined(value) && !jsIsNull(value)) {
             if (vs := valueToLowerSlice(ctx, value, alloc)) {
@@ -17588,9 +17606,6 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
     }
 
     if (std.mem.eql(u8, cmd, "usecss")) {
-        const range = getActiveEditingRange(ctx, this_val);
-        defer JS_FreeValue(ctx, range);
-        if (!jsIsObj(range)) return jsBool(false);
         let is_false = false;
         if (!jsIsUndefined(value) && !jsIsNull(value)) {
             if (vs := valueToLowerSlice(ctx, value, alloc)) {
@@ -18556,7 +18571,15 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         defer if (dps_s.len > 0) alloc.free(dps_s);
         syncOverridesWithRange(ctx, st, range);
         const had_ov_del = hasAnyActiveOverride(ctx, st);
+        const sc_del = getPropCStr(ctx, range, "startContainer");
+        const host_del = getEditingHost(ctx, sc_del);
+        JS_FreeValue(ctx, sc_del);
+        defer JS_FreeValue(ctx, host_del);
+        const host_had_children = jsIsObj(host_del) && delGetChildCount(ctx, host_del) > 0;
         const ok_del = performDeleteOrForwardDelete(ctx, doc, range, std.mem.eql(u8, cmd, "forwarddelete"), dps_s);
+        if (ok_del && host_had_children) {
+            delEnsureEditingHostPlaceholderBr(ctx, doc, range, host_del, alloc);
+        }
         if (ok_del && had_ov_del) refreshOverrideRangeIfActive(ctx, this_val, st, range);
         return jsBool(ok_del);
     }

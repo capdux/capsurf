@@ -812,9 +812,48 @@ fn wasmIsWamrBuiltinModName(name: []const u8): bool {
         std.mem.eql(u8, name, "wasi_snapshot_preview1");
 }
 
+struct WasmMovedImpGlobal {
+    orig_imp_idx: u32;
+    orig_gidx: u32;
+    vt: u8;
+    mutability: u8;
+}
+
 struct WasmInstRewriteRes {
     bytes: []u8;
     deferred_start: bool;
+    removed_imp_slots: []const u32;
+}
+
+fn wasmRewriteInitExprGlobals(
+    alloc: std.mem.Allocator,
+    data: []const u8,
+    start: usize,
+    g_map: []const u32,
+    out: *std.ArrayList(u8),
+): usize? {
+    let ip = start;
+    let depth: u32 = 1;
+    while (ip < data.len && depth > 0) {
+        const nxt_opt = wasmStepInstr(data, ip);
+        if (nxt_opt == null) return null;
+        const nxt = nxt_opt.?;
+        const op = data[ip];
+        if (op == 0x0b) {
+            depth -= 1;
+            out.appendSlice(alloc, data[ip..nxt]) catch return null;
+        } else if (op == 0x23) {
+            const gr = wasmReadUleb32(data, ip + 1);
+            if (!gr.ok) return null;
+            const new_g = if (@as(usize, gr.val) < g_map.len) g_map[gr.val] else gr.val;
+            out.append(alloc, 0x23) catch return null;
+            if (!wasmWriteUleb32(alloc, out, new_g)) return null;
+        } else {
+            out.appendSlice(alloc, data[ip..nxt]) catch return null;
+        }
+        ip = nxt;
+    }
+    return ip;
 }
 
 struct WasmArrayCopyPair {
@@ -911,11 +950,16 @@ fn wasmRewriteForInstantiate(
         }
     }
 
-    // Inspect Section 2 (Import) for function imports, memory imports, and non-builtin table/memory module names
+    // Inspect Section 2 (Import) for function imports, memory imports, non-builtin table/memory module names,
+    // and non-numeric global imports (externref 0x6f, funcref 0x70, v128 0x7b) which WAMR's wasm-c-api
+    // interp_link_global does not support.
     let has_func_import: bool = false;
     let imp_func_count: u32 = 0;
+    let imp_global_count: u32 = 0;
     let has_mem_import: bool = false;
     let need_builtin_imp_mod: bool = false;
+    let moved_globals: std.ArrayList(WasmMovedImpGlobal) = .empty;
+    defer moved_globals.deinit(alloc);
     if (sec_import.len > 0) {
         const ic_res = wasmReadUleb32(sec_import, 0);
         if (!ic_res.ok) return null;
@@ -989,7 +1033,17 @@ fn wasmRewriteForInstantiate(
                     ip = nxt.?;
                 }
                 if (ip >= sec_import.len) return null;
+                const mut_b = sec_import[ip];
                 ip += 1;
+                if (vt == 0x6f || vt == 0x70 || vt == 0x7b) {
+                    moved_globals.append(alloc, WasmMovedImpGlobal{
+                        orig_imp_idx: ii,
+                        orig_gidx: imp_global_count,
+                        vt: vt,
+                        mutability: mut_b,
+                    }) catch return null;
+                }
+                imp_global_count += 1;
             } else if (kind == 4) {
                 if (ip >= sec_import.len) return null;
                 ip += 1;
@@ -1116,9 +1170,38 @@ fn wasmRewriteForInstantiate(
     const need_defer_start: bool = allow_defer_start && sec_start.len > 0 && has_func_import;
     const need_mem_size_guard: bool = (has_defined_mem || has_mem_import) && type_sec_standard;
     const need_array_copy_guard: bool = ac_count > 0 && tc_any.ok;
+    const need_moved_globals: bool = moved_globals.items.len > 0;
 
-    if (!need_builtin_imp_mod && !need_defer_start && !need_mem_size_guard && !need_array_copy_guard) {
+    if (!need_builtin_imp_mod && !need_defer_start && !need_mem_size_guard && !need_array_copy_guard && !need_moved_globals) {
         return null;
+    }
+
+    let g_map: std.ArrayList(u32) = .empty;
+    defer g_map.deinit(alloc);
+    let is_moved_g: std.ArrayList(bool) = .empty;
+    defer is_moved_g.deinit(alloc);
+    let removed_imp_slots_list: std.ArrayList(u32) = .empty;
+    let removed_owned: bool = false;
+    defer if (!removed_owned) removed_imp_slots_list.deinit(alloc);
+    if (need_moved_globals) {
+        g_map.appendNTimes(alloc, 0, @as(usize, imp_global_count)) catch return null;
+        is_moved_g.appendNTimes(alloc, false, @as(usize, imp_global_count)) catch return null;
+        for (mg of moved_globals.items) {
+            is_moved_g.items[@as(usize, mg.orig_gidx)] = true;
+            removed_imp_slots_list.append(alloc, mg.orig_imp_idx) catch return null;
+        }
+        let rem_gi: u32 = 0;
+        let gi_i: u32 = 0;
+        while (gi_i < imp_global_count) : (gi_i += 1) {
+            if (!is_moved_g.items[@as(usize, gi_i)]) {
+                g_map.items[@as(usize, gi_i)] = rem_gi;
+                rem_gi += 1;
+            }
+        }
+        for (mg of moved_globals.items) {
+            g_map.items[@as(usize, mg.orig_gidx)] = rem_gi;
+            rem_gi += 1;
+        }
     }
 
     const base_type_count: u32 = if (tc_any.ok) tc_any.val else orig_type_count;
@@ -1179,14 +1262,16 @@ fn wasmRewriteForInstantiate(
     }
 
     // 2. Section 2 (Import)
-    if (need_builtin_imp_mod && sec_import.len > 0) {
+    if ((need_builtin_imp_mod || need_moved_globals) && sec_import.len > 0) {
         let p_imp: std.ArrayList(u8) = .empty;
         defer p_imp.deinit(alloc);
         const ic_res = wasmReadUleb32(sec_import, 0);
         if (!ic_res.ok) return null;
-        if (!wasmWriteUleb32(alloc, &p_imp, ic_res.val)) return null;
+        const new_ic: u32 = ic_res.val - @as(u32, @intCast(moved_globals.items.len));
+        if (!wasmWriteUleb32(alloc, &p_imp, new_ic)) return null;
         let ip = ic_res.next;
         let ii: u32 = 0;
+        let cur_gidx: u32 = 0;
         while (ii < ic_res.val) : (ii += 1) {
             const entry_start = ip;
             const ml_res = wasmReadUleb32(sec_import, ip);
@@ -1204,6 +1289,7 @@ fn wasmRewriteForInstantiate(
             const kind = sec_import[f_end];
             ip = f_end + 1;
 
+            let skip_moved_global: bool = false;
             if (kind == 0) {
                 const tr = wasmReadUleb32(sec_import, ip);
                 if (!tr.ok) return null;
@@ -1251,6 +1337,10 @@ fn wasmRewriteForInstantiate(
                 }
                 if (ip >= sec_import.len) return null;
                 ip += 1;
+                if (need_moved_globals && @as(usize, cur_gidx) < is_moved_g.items.len && is_moved_g.items[@as(usize, cur_gidx)]) {
+                    skip_moved_global = true;
+                }
+                cur_gidx += 1;
             } else if (kind == 4) {
                 if (ip >= sec_import.len) return null;
                 ip += 1;
@@ -1261,6 +1351,7 @@ fn wasmRewriteForInstantiate(
                 return null;
             }
 
+            if (skip_moved_global) continue;
             if ((kind == 1 || kind == 2) && !wasmIsWamrBuiltinModName(mod_name)) {
                 const env_s = "env";
                 if (!wasmWriteUleb32(alloc, &p_imp, 3)) return null;
@@ -1322,12 +1413,60 @@ fn wasmRewriteForInstantiate(
     }
 
     // 6. Section 6 (Global)
-    if (sec_global.len > 0) {
+    if (need_moved_globals) {
+        let p_glob: std.ArrayList(u8) = .empty;
+        defer p_glob.deinit(alloc);
+        let orig_gc: u32 = 0;
+        let g_start: usize = 0;
+        if (sec_global.len > 0) {
+            const gcr = wasmReadUleb32(sec_global, 0);
+            if (!gcr.ok) return null;
+            orig_gc = gcr.val;
+            g_start = gcr.next;
+        }
+        if (!wasmWriteUleb32(alloc, &p_glob, orig_gc + @as(u32, @intCast(moved_globals.items.len)))) return null;
+        for (mg of moved_globals.items) {
+            p_glob.append(alloc, mg.vt) catch return null;
+            p_glob.append(alloc, mg.mutability) catch return null;
+            if (mg.vt == 0x6f) {
+                const init_ext: [3]u8 = [ 0xd0, 0x6f, 0x0b ];
+                p_glob.appendSlice(alloc, init_ext[0..3]) catch return null;
+            } else if (mg.vt == 0x70) {
+                const init_fn: [3]u8 = [ 0xd0, 0x70, 0x0b ];
+                p_glob.appendSlice(alloc, init_fn[0..3]) catch return null;
+            } else {
+                const init_v128: [19]u8 = [ 0xfd, 0x0c, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0b ];
+                p_glob.appendSlice(alloc, init_v128[0..19]) catch return null;
+            }
+        }
+        if (sec_global.len > g_start) {
+            let gp = g_start;
+            let gi: u32 = 0;
+            while (gi < orig_gc) : (gi += 1) {
+                const ts = gp;
+                if (gp >= sec_global.len) return null;
+                const vt = sec_global[gp];
+                gp += 1;
+                if (vt == 0x63 || vt == 0x64) {
+                    const nxt = wasmSkipSleb(sec_global, gp);
+                    if (nxt == null) return null;
+                    gp = nxt.?;
+                }
+                if (gp >= sec_global.len) return null;
+                gp += 1;
+                p_glob.appendSlice(alloc, sec_global[ts..gp]) catch return null;
+                const next_gp = wasmRewriteInitExprGlobals(alloc, sec_global, gp, g_map.items, &p_glob);
+                if (next_gp == null) return null;
+                gp = next_gp.?;
+            }
+        }
+        if (!wasmAppendSection(alloc, &out, 6, p_glob.items)) return null;
+    } else if (sec_global.len > 0) {
         if (!wasmAppendSection(alloc, &out, 6, sec_global)) return null;
     }
 
     // 7. Section 7 (Export)
-    if (need_defer_start) {
+    if (need_defer_start || need_moved_globals) {
         let p_exp: std.ArrayList(u8) = .empty;
         defer p_exp.deinit(alloc);
         let orig_ec: u32 = 0;
@@ -1338,15 +1477,53 @@ fn wasmRewriteForInstantiate(
             orig_ec = ecr.val;
             e_start = ecr.next;
         }
-        if (!wasmWriteUleb32(alloc, &p_exp, orig_ec + 1)) return null;
-        if (sec_export.len > e_start) {
-            p_exp.appendSlice(alloc, sec_export[e_start..]) catch return null;
+        let extra_ref_exp: u32 = 0;
+        if (need_moved_globals) {
+            for (mg of moved_globals.items) {
+                if (mg.vt == 0x6f || mg.vt == 0x70) extra_ref_exp += 1;
+            }
         }
-        const sname = "__cap_wasm_start_fn__";
-        if (!wasmWriteUleb32(alloc, &p_exp, @as(u32, @intCast(sname.len)))) return null;
-        p_exp.appendSlice(alloc, sname) catch return null;
-        p_exp.append(alloc, 0x00) catch return null;
-        if (!wasmWriteUleb32(alloc, &p_exp, start_func_idx)) return null;
+        const add_ec: u32 = (if (need_defer_start) @as(u32, 1) else @as(u32, 0)) + extra_ref_exp;
+        if (!wasmWriteUleb32(alloc, &p_exp, orig_ec + add_ec)) return null;
+        if (sec_export.len > e_start) {
+            if (need_moved_globals) {
+                let ep = e_start;
+                let ei: u32 = 0;
+                while (ei < orig_ec) : (ei += 1) {
+                    const nl = wasmReadUleb32(sec_export, ep);
+                    if (!nl.ok) return null;
+                    const ne = nl.next + @as(usize, nl.val);
+                    if (ne >= sec_export.len) return null;
+                    const ek = sec_export[ne];
+                    const idx_r = wasmReadUleb32(sec_export, ne + 1);
+                    if (!idx_r.ok) return null;
+                    p_exp.appendSlice(alloc, sec_export[ep .. ne + 1]) catch return null;
+                    const new_idx = if (ek == 3 && @as(usize, idx_r.val) < g_map.items.len) g_map.items[@as(usize, idx_r.val)] else idx_r.val;
+                    if (!wasmWriteUleb32(alloc, &p_exp, new_idx)) return null;
+                    ep = idx_r.next;
+                }
+            } else {
+                p_exp.appendSlice(alloc, sec_export[e_start..]) catch return null;
+            }
+        }
+        if (need_defer_start) {
+            const sname = "__cap_wasm_start_fn__";
+            if (!wasmWriteUleb32(alloc, &p_exp, @as(u32, @intCast(sname.len)))) return null;
+            p_exp.appendSlice(alloc, sname) catch return null;
+            p_exp.append(alloc, 0x00) catch return null;
+            if (!wasmWriteUleb32(alloc, &p_exp, start_func_idx)) return null;
+        }
+        if (need_moved_globals) {
+            for (mg of moved_globals.items) {
+                if (mg.vt != 0x6f && mg.vt != 0x70) continue;
+                let nbuf: [32]u8 = @splat(0);
+                const ig_name = std.fmt.bufPrint(&nbuf, "__cap_ig_{d}", .{ mg.orig_gidx }) catch return null;
+                if (!wasmWriteUleb32(alloc, &p_exp, @as(u32, @intCast(ig_name.len)))) return null;
+                p_exp.appendSlice(alloc, ig_name) catch return null;
+                p_exp.append(alloc, 0x03) catch return null;
+                if (!wasmWriteUleb32(alloc, &p_exp, g_map.items[@as(usize, mg.orig_gidx)])) return null;
+            }
+        }
         if (!wasmAppendSection(alloc, &out, 7, p_exp.items)) return null;
     } else if (sec_export.len > 0) {
         if (!wasmAppendSection(alloc, &out, 7, sec_export)) return null;
@@ -1368,7 +1545,7 @@ fn wasmRewriteForInstantiate(
     }
 
     // 10. Section 10 (Code)
-    if (need_mem_size_guard || need_array_copy_guard) {
+    if (need_mem_size_guard || need_array_copy_guard || need_moved_globals) {
         let p_code: std.ArrayList(u8) = .empty;
         defer p_code.deinit(alloc);
         let orig_cc: u32 = 0;
@@ -1381,7 +1558,7 @@ fn wasmRewriteForInstantiate(
         }
         const add_cc: u32 = extra_mem_fn + (if (need_array_copy_guard) @as(u32, @intCast(ac_count)) else @as(u32, 0));
         if (!wasmWriteUleb32(alloc, &p_code, orig_cc + add_cc)) return null;
-        if (need_array_copy_guard && sec_code.len > c_start) {
+        if ((need_array_copy_guard || need_moved_globals) && sec_code.len > c_start) {
             let cp = c_start;
             let ci: u32 = 0;
             while (ci < orig_cc && cp < sec_code.len) : (ci += 1) {
@@ -1406,7 +1583,14 @@ fn wasmRewriteForInstantiate(
                     if (nxt_opt == null) return null;
                     const nxt = nxt_opt.?;
                     let replaced: bool = false;
-                    if (sec_code[ip] == 0xfb) {
+                    if (need_moved_globals && (sec_code[ip] == 0x23 || sec_code[ip] == 0x24)) {
+                        const gr = wasmReadUleb32(sec_code[0..be], ip + 1);
+                        if (gr.ok && @as(usize, gr.val) < g_map.items.len) {
+                            new_body.append(alloc, sec_code[ip]) catch return null;
+                            if (!wasmWriteUleb32(alloc, &new_body, g_map.items[@as(usize, gr.val)])) return null;
+                            replaced = true;
+                        }
+                    } else if (need_array_copy_guard && sec_code[ip] == 0xfb) {
                         const sr = wasmReadUleb32(sec_code[0..be], ip + 1);
                         if (sr.ok && sr.val == 0x11) {
                             const r1 = wasmReadUleb32(sec_code[0..be], sr.next);
@@ -1477,10 +1661,13 @@ fn wasmRewriteForInstantiate(
 
     const res_bytes = out.toOwnedSlice(alloc) catch return null;
     out_owned = true;
+    const rem_slots = if (removed_imp_slots_list.items.len > 0) (removed_imp_slots_list.toOwnedSlice(alloc) catch return null) else [];
+    removed_owned = true;
     wasmDowngradeRelaxedSimdInPlace(res_bytes);
     return WasmInstRewriteRes{
         bytes: res_bytes,
         deferred_start: need_defer_start,
+        removed_imp_slots: rem_slots,
     };
 }
 
@@ -1496,6 +1683,7 @@ pub fn wasmInstantiateModule(mod: WasmModuleHandle, stack_size: u32, heap_size: 
     if (mod.orig_bytecode.len > 0) {
         const rw_opt = wasmRewriteForInstantiate(alloc, mod.orig_bytecode, false);
         if (rw := rw_opt) {
+            if (rw.removed_imp_slots.len > 0) alloc.free(rw.removed_imp_slots);
             let rw_err: [128]u8 = @splat(0);
             const loaded = unsafe { wasm_runtime_load(rw.bytes.ptr, @as(u32, @intCast(rw.bytes.len)), @ptrCast(&rw_err[0]), 128) };
             if (lm := loaded) {
@@ -1559,6 +1747,8 @@ pub fn wasmInstantiateModuleWithImports(
     let is_aux: bool = false;
     let aux_bytes: []u8 = [];
     let deferred_start: bool = false;
+    let removed_imp_slots: []const u32 = [];
+    defer if (removed_imp_slots.len > 0) alloc.free(removed_imp_slots);
 
     if (mod.orig_bytecode.len > 0) {
         const rw_opt = wasmRewriteForInstantiate(alloc, mod.orig_bytecode, true);
@@ -1570,9 +1760,56 @@ pub fn wasmInstantiateModuleWithImports(
                 is_aux = true;
                 aux_bytes = rw.bytes;
                 deferred_start = rw.deferred_start;
+                removed_imp_slots = rw.removed_imp_slots;
             } else {
                 alloc.free(rw.bytes);
+                if (rw.removed_imp_slots.len > 0) alloc.free(rw.removed_imp_slots);
             }
+        }
+    }
+
+    let compacted_vec = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    let compacted_buf: [](*WasmExternT)? = [];
+    defer if (compacted_buf.len > 0) alloc.free(compacted_buf);
+    let active_imports: *const WasmExternVecT = imports;
+    if (removed_imp_slots.len > 0 && imports.data != null) {
+        const total_n = imports.num_elems;
+        if (total_n > removed_imp_slots.len) {
+            const new_n = total_n - removed_imp_slots.len;
+            const src_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(imports.data.?)) };
+            compacted_buf = alloc.alloc((*WasmExternT)?, new_n) catch [];
+            if (compacted_buf.len == new_n) {
+                let dst_i: usize = 0;
+                let rem_i: usize = 0;
+                let src_i: usize = 0;
+                while (src_i < total_n) : (src_i += 1) {
+                    if (rem_i < removed_imp_slots.len && @as(usize, removed_imp_slots[rem_i]) == src_i) {
+                        rem_i += 1;
+                        continue;
+                    }
+                    if (dst_i < new_n) {
+                        compacted_buf[dst_i] = unsafe { src_data[src_i] };
+                        dst_i += 1;
+                    }
+                }
+                compacted_vec = WasmExternVecT{
+                    size: new_n,
+                    data: unsafe { @ptrCast(compacted_buf.ptr) },
+                    num_elems: dst_i,
+                    size_of_elem: imports.size_of_elem,
+                    lock: null,
+                };
+                active_imports = &compacted_vec;
+            }
+        } else {
+            compacted_vec = WasmExternVecT{
+                size: 0,
+                data: null,
+                num_elems: 0,
+                size_of_elem: imports.size_of_elem,
+                lock: null,
+            };
+            active_imports = &compacted_vec;
         }
     }
 
@@ -1581,7 +1818,7 @@ pub fn wasmInstantiateModuleWithImports(
     if (prev_ee != null) {
         unsafe { wasm_runtime_set_exec_env_tls(null); }
     }
-    const ci_opt = unsafe { wasm_instance_new_with_args(store_opt.?, &mod_raw, imports, &trap, stack_size, heap_size) };
+    const ci_opt = unsafe { wasm_instance_new_with_args(store_opt.?, &mod_raw, active_imports, &trap, stack_size, heap_size) };
     if (prev_ee != null) {
         unsafe { wasm_runtime_set_exec_env_tls(prev_ee); }
     }
@@ -1715,6 +1952,19 @@ pub fn wasmReadGlobalValue(gi: WasmGlobalInstT): WasmValT {
         return wasmValRef(gi.kind, @as(usize, @intCast(std.mem.readInt(u64, &b, .little))));
     }
     return wasmValI32(0);
+}
+
+pub fn wasmInitGlobalValue(gi: WasmGlobalInstT, val: WasmValT): bool {
+    const ptr = gi.global_data;
+    if (ptr == null) return false;
+    const bytes = unsafe { @as([*]u8!, @ptrCast(ptr.?)) };
+    if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
+        let b: [8]u8 = [0; 8];
+        std.mem.writeInt(u64, &b, @as(u64, @bitCast(val.of.i64_val)), .little);
+        unsafe { @memcpy(bytes[0..8], b[0..8]); }
+        return true;
+    }
+    return wasmWriteGlobalValue(gi, val);
 }
 
 pub fn wasmWriteGlobalValue(gi: WasmGlobalInstT, val: WasmValT): bool {

@@ -141,18 +141,16 @@ fn clearPendingException(ctx: *JSContext) {
     JS_FreeValue(ctx, exc);
 }
 
-fn isInstanceOfGlobal(ctx: *JSContext, val: JSValue, ctor_name: [*c]const u8): bool {
+fn isInstanceOfCtor(ctx: *JSContext, val: JSValue, ctor: JSValue): bool {
     if (val.tag != JS_TAG_OBJECT) return false;
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const ctor = unsafe { JS_GetPropertyStr(ctx, global, ctor_name) };
-    defer JS_FreeValue(ctx, ctor);
     if (jsIsUndefined(ctor) || jsIsNull(ctor) || jsIsException(ctor)) return false;
     // Check via prototype chain walk: Object.getPrototypeOf vs ctor.prototype
     const ctor_proto = unsafe { JS_GetPropertyStr(ctx, ctor, "prototype") };
     defer JS_FreeValue(ctx, ctor_proto);
     if (ctor_proto.tag != JS_TAG_OBJECT) return false;
 
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
     const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
     defer JS_FreeValue(ctx, obj_ctor);
     const get_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "getPrototypeOf") };
@@ -181,6 +179,15 @@ fn isInstanceOfGlobal(ctx: *JSContext, val: JSValue, ctor_name: [*c]const u8): b
     }
     JS_FreeValue(ctx, cur);
     return false;
+}
+
+fn isInstanceOfGlobal(ctx: *JSContext, val: JSValue, ctor_name: [*c]const u8): bool {
+    if (val.tag != JS_TAG_OBJECT) return false;
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const ctor = unsafe { JS_GetPropertyStr(ctx, global, ctor_name) };
+    defer JS_FreeValue(ctx, ctor);
+    return isInstanceOfCtor(ctx, val, ctor);
 }
 
 fn enqueueMessageTask(ctx: *JSContext, task_fn: JSValue) {
@@ -885,6 +892,19 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
     }
     if (isInstanceOfGlobal(ctx, v, "URL") || isInstanceOfGlobal(ctx, v, "URLSearchParams")) {
         return webidlThrowDOMException(ctx, "URL and URLSearchParams objects cannot be cloned.", "DataCloneError");
+    }
+    {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const wasm_ns = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
+        defer JS_FreeValue(ctx, wasm_ns);
+        if (wasm_ns.tag == JS_TAG_OBJECT) {
+            const mod_ctor = unsafe { JS_GetPropertyStr(ctx, wasm_ns, "Module") };
+            defer JS_FreeValue(ctx, mod_ctor);
+            if (isInstanceOfCtor(ctx, v, mod_ctor)) {
+                return webidlThrowDOMException(ctx, "WebAssembly.Module cannot be cloned.", "DataCloneError");
+            }
+        }
     }
 
     // ArrayBuffer

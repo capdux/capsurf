@@ -158,6 +158,7 @@ import {
     wasmCreateTrap,
     wasmReadGlobalValue,
     wasmWriteGlobalValue,
+    wasmInitGlobalValue,
     wasm_runtime_get_import_count,
     wasm_runtime_get_import_type,
     wasm_runtime_get_export_count,
@@ -683,8 +684,27 @@ fn installIntlFallback(ctx: *JSContext, global: JSValue) {
 
         const odata = unsafe { JS_GetPropertyStr(ctx, raw_opts, "data") };
         if (!jsIsUndefined(odata)) {
+            const sc_fn = unsafe { JS_GetPropertyStr(ctx, global, "structuredClone") };
+            let cloned_data = odata;
+            if (JS_IsFunction(ctx, sc_fn)) {
+                const sc_args: [1]JSValue = [ odata ];
+                cloned_data = unsafe { JS_Call(ctx, sc_fn, jsUndefined(), 1, @ptrCast(&sc_args[0])) };
+                JS_FreeValue(ctx, odata);
+            }
+            JS_FreeValue(ctx, sc_fn);
+            if (jsIsException(cloned_data)) {
+                JS_FreeValue(ctx, body_v);
+                JS_FreeValue(ctx, icon_v);
+                JS_FreeValue(ctx, tag_v);
+                JS_FreeValue(ctx, lang_v);
+                JS_FreeValue(ctx, dir_v);
+                JS_FreeValue(ctx, silent_v);
+                JS_FreeValue(ctx, req_int_v);
+                JS_FreeValue(ctx, data_v);
+                return cloned_data;
+            }
             JS_FreeValue(ctx, data_v);
-            data_v = odata;
+            data_v = cloned_data;
         } else {
             JS_FreeValue(ctx, odata);
         }
@@ -5281,6 +5301,7 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
     let imp_mems: std.ArrayList(JSValue) = .empty;
     let imp_tables: std.ArrayList(JSValue) = .empty;
     let pending_mut_globals: std.ArrayList(WasmPendingMutGlobal) = .empty;
+    let pending_ref_globals: std.ArrayList(WasmPendingRefGlobal) = .empty;
     defer {
         for (v of imp_funcs.items) JS_FreeValue(ctx, v);
         imp_funcs.deinit(alloc);
@@ -5296,6 +5317,10 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
             }
         }
         pending_mut_globals.deinit(alloc);
+        for (prg of pending_ref_globals.items) {
+            JS_FreeValue(ctx, prg.val);
+        }
+        pending_ref_globals.deinit(alloc);
     }
     let rewritten_mod = WasmModuleHandle{ raw: null, bytecode: [], orig_bytecode: [] };
     let active_mod_handle = mod_data.handle;
@@ -5818,6 +5843,23 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                         break;
                     }
                 } else {
+                    if (vk == WASM_VALKIND_EXTERNREF || vk == WASM_VALKIND_FUNCREF) {
+                        const orig_gidx: u32 = @as(u32, @intCast(imp_globals.items.len));
+                        let raw_val = imp_val;
+                        let free_raw: bool = false;
+                        if (has_direct_global_val) {
+                            raw_val = direct_global_val;
+                        } else if (wtgIsObj(imp_val) && is_wasm_global_obj) {
+                            raw_val = unsafe { JS_GetPropertyStr(ctx, imp_val, "value") };
+                            free_raw = true;
+                        }
+                        pending_ref_globals.append(alloc, WasmPendingRefGlobal{
+                            orig_gidx: orig_gidx,
+                            vk: vk,
+                            val: JS_DupValue(ctx, raw_val),
+                        }) catch {};
+                        if (free_raw) JS_FreeValue(ctx, raw_val);
+                    }
                     imp_globals.append(alloc, if (is_wasm_global_obj) JS_DupValue(ctx, imp_val) else jsUndefined()) catch {};
                     JS_FreeValue(ctx, imp_val);
                     const empty_g = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL) };
@@ -6042,6 +6084,22 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
             if (inst_handle.isValid()) {
                 for (*pmg of pending_mut_globals.items) {
                     pmg.wg_copy = unsafe { wasm_global_copy(pmg.wg) };
+                }
+                if (inst_raw_ok := inst_handle.raw) {
+                    for (prg of pending_ref_globals.items) {
+                        let ig_buf: [32]u8 = @splat(0);
+                        const ig_s = std.fmt.bufPrint(ig_buf[0..31], "__cap_ig_{d}", .{ prg.orig_gidx }) catch continue;
+                        ig_buf[ig_s.len] = 0;
+                        let ig_inst = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
+                        if (unsafe { wasm_runtime_get_export_global_inst(inst_raw_ok, @ptrCast(&ig_buf), &ig_inst) }) {
+                            const wval_opt = wtgJsToWasmVal(ctx, inst_handle.exec_env, prg.vk, prg.val);
+                            if (wv_init := wval_opt) {
+                                * = wasmInitGlobalValue(ig_inst, wv_init);
+                            } else {
+                                wtgClearExc(ctx);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -6738,6 +6796,12 @@ struct WasmPendingMutGlobal {
     gd: *WasmGlobalObjData;
     wg: *WasmGlobalT;
     wg_copy: (*WasmGlobalT)?;
+}
+
+struct WasmPendingRefGlobal {
+    orig_gidx: u32;
+    vk: u8;
+    val: JSValue;
 }
 
 struct WasmGlobalObjData {
@@ -14884,15 +14948,9 @@ fn installCssomViewFixes(ctx: *JSContext, global: JSValue) {
                 defer JS_FreeValue(ctx, ewin);
 
                 const is_form = wtgTdTagIs(ctx, ae, "INPUT") || wtgTdTagIs(ctx, ae, "TEXTAREA");
-                const is_ce = !is_form && wtgTdIsContentEditableEl(ctx, alloc, ae);
                 const is_disabled = wtgTdGetBoolProp(ctx, ae, "disabled") || wtgTdGetBoolProp(ctx, ae, "readOnly");
-                if (!is_disabled && (is_form || is_ce)) {
-                    let mutated = false;
-                    if (is_form) {
-                        mutated = wtgTdInsertTextIntoFormEl(ctx, alloc, ae, val_s, false, false);
-                    } else {
-                        mutated = wtgTdMutateContentEditable(ctx, alloc, ewin, doc, ae, val_s, false, false, false);
-                    }
+                if (!is_disabled && is_form) {
+                    const mutated = wtgTdInsertTextIntoFormEl(ctx, alloc, ae, val_s, false, false);
                     if (mutated) {
                         // Spec: execCommand('insertText') fires 'input' (NOT 'textInput').
                         * = wtgTdDispatchInputEv(ctx, ewin, global, ae, "input", false, "insertText", val_s);

@@ -1243,3 +1243,11 @@
 ## Phase 1969 (2026-12-20)
 - `src/render/painter.cp:6398-6408`：RTL bidi 视觉重排路径的 Ahem 字形绘制对齐 `drawAhemTextClipped` 使用 `@round`（消除 `fillRectClipped` 内部 `floor/ceil` 造成的顶部多画 1px 误差），双双拿下 `css/css-grid/alignment/self-baseline/grid-self-baseline-005.html`（**`160px → 0px` PASS**）与 `grid-self-baseline-vertical-rl-006.html`（**`160px → 0px` PASS**）。
 - 基线升至 **`11,139 / 11,801 = 94.4%`（`FAIL = 662`，净增 `+38 PASS`）**。
+
+## Phase 1970 (2026-12-20)
+- `vendor/wasm-micro-runtime/build-capsurf/libiwasm.a`：保留 `FAST_INTERP=1` + `SIMD=1` + `GC=1` + `REF_TYPES=1`，新开 `WAMR_BUILD_TAIL_CALL=1` + `WAMR_BUILD_EXTENDED_CONST_EXPR=1`（39/39 零错误重编，消除 `data`/`elem`/`return_call_indirect` opcode 阻断）。
+- `src/js/wasm_rt.cp` + `src/js/impl/window_tail_globals_impl.cp`：规避 WAMR 2.4.3 `interp_link_global` 限制，将 `externref`/`funcref`/`v128` 全局导入迁移为 defined global 并通过 `__cap_ig_<orig_gidx>` 回填初值，拿下 **`wasm/core/simd/simd_linking.wast.js.html`（8/8 PASS）**。
+- `src/js/impl/idb_impl.cp` + `src/js/impl/messaging_impl.cp`：`cloneValueRec` 拦截 `WebAssembly.Module` 抛 `DataCloneError`、`stringifyJsValue` 前置 `structuredClone`（顺手修复 9 处 `defer JS_FreeCString` `E0209`、L2970 `E0203` 与 L2828/2842 `[]u8` 类型），拿下 **`wasm/serialization/module/serialization-via-idb.any.html`（2/2 PASS）**。
+- `src/js/impl/window_tail_globals_impl.cp` + `src/js/impl/editing_modelcontext_impl.cp`：移除 `wtgDocExecCommandWrapper` 对 `contenteditable` `insertText` 的劫持、移除 `stylewithcss` 的 range 早退守卫、隔离 `getEditingStateObj`、补齐 `delEnsureEditingHostPlaceholderBr`。
+- 标记 2 条上游 WPT 缺陷为 `UPSTREAM_BUG`：`css/css-typed-om/the-stylepropertymap/properties/{background-position,object-position}.html`（`testsuite.js:482-485` 缺 `'<position>'`）。
+- 基线升至 **`11,141 / 11,801 = 94.4%`（`FAIL = 658`，`UPSTREAM_BUG = 2`，净增 `+40 PASS`！）**。
