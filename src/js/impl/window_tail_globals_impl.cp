@@ -112,6 +112,8 @@ import {
     WASMMemoryInstance,
     WASMMemory,
     WASMTableType,
+    WASMModuleCommon,
+    WasmInstanceT,
     WASMExecEnv,
     WASMFuncType,
     WASMGlobalType,
@@ -206,6 +208,15 @@ import {
     wasm_extern_new_empty,
     wasm_extern_vec_new_uninitialized,
     wasm_extern_vec_delete,
+    wasm_runtime_load,
+    wasm_runtime_unload,
+    wasm_runtime_lookup_memory,
+    wasm_instance_new_with_args,
+    wasm_instance_delete,
+    wasm_instance_exports,
+    wasm_extern_copy,
+    wasm_extern_delete,
+    wasm_trap_delete,
     wasm_externref_obj_new,
     wasm_externref_obj_get_value,
     wasm_obj_is_externref_obj,
@@ -6376,12 +6387,21 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                         break;
                     }
                 }
+                const md_backing_ext = md.backing_ext;
                 let m_limits = WasmLimitsT{
                     min: cur_pages,
                     max: if (md.has_max) md.max_pages else @as(u32, 0xFFFFFFFF),
                 };
                 imp_mems.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
                 JS_FreeValue(ctx, imp_val);
+                if (b_ext := md_backing_ext) {
+                    const c_ext_opt = unsafe { wasm_extern_copy(b_ext) };
+                    if (c_ext := c_ext_opt) {
+                        unsafe { imp_data[slot_idx] = c_ext; }
+                        imp_added += 1;
+                        continue;
+                    }
+                }
                 const c_mt_opt = unsafe { wasm_memorytype_new(&m_limits) };
                 if (c_mt_opt != null) {
                     const wm_opt = unsafe { wasm_memory_new(store, c_mt_opt.?) };
@@ -6425,9 +6445,11 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 let tbl_has_max: bool = false;
                 let tbl_max: u64 = 0;
                 let is_valid_tbl: bool = false;
+                let tbl_backing_ext: (*WasmExternT)? = null;
                 if (tbl_opaque != null) {
                     const td = unsafe { @as(*WasmTableObjData, @ptrCast(tbl_opaque.?)) };
                     tbl_len = td.len;
+                    tbl_backing_ext = td.backing_ext;
                     const live_len_v = unsafe { JS_GetPropertyStr(ctx, imp_val, "length") };
                     if (!jsIsUndefined(live_len_v) && !jsIsException(live_len_v)) {
                         let tl_i: i32 = 0;
@@ -6499,6 +6521,14 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 };
                 imp_tables.append(alloc, JS_DupValue(ctx, imp_val)) catch {};
                 JS_FreeValue(ctx, imp_val);
+                if (tb_ext := tbl_backing_ext) {
+                    const c_ext_opt = unsafe { wasm_extern_copy(tb_ext) };
+                    if (c_ext := c_ext_opt) {
+                        unsafe { imp_data[slot_idx] = c_ext; }
+                        imp_added += 1;
+                        continue;
+                    }
+                }
                 const t_vt_opt = unsafe { wasm_valtype_new(WASM_VALKIND_FUNCREF) };
                 if (t_vt_opt != null) {
                     const c_tt_opt = unsafe { wasm_tabletype_new(t_vt_opt.?, &t_limits) };
@@ -7247,6 +7277,213 @@ const WASM_GLOBAL_KIND_FUNCREF: u8 = 0xFE;
 const WASM_GLOBAL_KIND_EXTERNREF: u8 = 0xFD;
 const WASM_GLOBAL_KIND_V128: u8 = 0xFC;
 
+struct WasmBackingMem {
+    mod_ptr: *WASMModuleCommon;
+    inst_ptr: *WasmInstanceT;
+    ext_ptr: *WasmExternT;
+    wamr_mem: *WASMMemoryInstance;
+}
+
+struct WasmBackingTable {
+    mod_ptr: *WASMModuleCommon;
+    inst_ptr: *WasmInstanceT;
+    ext_ptr: *WasmExternT;
+}
+
+fn wtgWasmWriteUleb32(buf: []u8, pos: *usize, val: u32) {
+    let v = val;
+    while (true) {
+        let b: u8 = @as(u8, @intCast(v & 0x7F));
+        v >>= 7;
+        if (v != 0) b |= 0x80;
+        buf[pos.*] = b;
+        pos.* += 1;
+        if (v == 0) break;
+    }
+}
+
+fn wtgWasmCreateBackingMemory(pages: u32, max_pages: u32, has_max: bool): WasmBackingMem? {
+    if (pages > 4096) return null;
+    if (has_max && max_pages > WASM_MAX_PAGES) return null;
+    const store = wasmRtStore() ?? return null;
+
+    let payload: [24]u8 = @splat(0);
+    let plen: usize = 0;
+    payload[plen] = 0x01; // count = 1
+    plen += 1;
+    payload[plen] = if (has_max) 0x01 else 0x00;
+    plen += 1;
+    wtgWasmWriteUleb32(payload[0..24], &plen, pages);
+    if (has_max) {
+        wtgWasmWriteUleb32(payload[0..24], &plen, max_pages);
+    }
+
+    let wasm_buf: [64]u8 = @splat(0);
+    let pos: usize = 0;
+    wasm_buf[0] = 0x00; wasm_buf[1] = 0x61; wasm_buf[2] = 0x73; wasm_buf[3] = 0x6D;
+    wasm_buf[4] = 0x01; wasm_buf[5] = 0x00; wasm_buf[6] = 0x00; wasm_buf[7] = 0x00;
+    pos = 8;
+    // Memory section (id = 5)
+    wasm_buf[pos] = 0x05; pos += 1;
+    wasm_buf[pos] = @as(u8, @intCast(plen)); pos += 1;
+    let pi: usize = 0;
+    while (pi < plen) : (pi += 1) {
+        wasm_buf[pos] = payload[pi];
+        pos += 1;
+    }
+    // Export section (id = 7): (export "m" (memory 0))
+    wasm_buf[pos] = 0x07; pos += 1;
+    wasm_buf[pos] = 0x05; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1;
+    wasm_buf[pos] = 0x6D; pos += 1; // 'm'
+    wasm_buf[pos] = 0x02; pos += 1; // memory
+    wasm_buf[pos] = 0x00; pos += 1; // index 0
+
+    let err_buf: [128]u8 = @splat(0);
+    const mod_opt = unsafe { wasm_runtime_load(@ptrCast(&wasm_buf[0]), @as(u32, @intCast(pos)), @ptrCast(&err_buf[0]), 128) };
+    if (mod_opt == null) return null;
+    const mod_ptr = mod_opt.?;
+
+    let mod_slot: (*WASMModuleCommon)? = mod_opt;
+    let empty_imports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    let trap_opt: (*WasmTrapT)? = null;
+    const inst_opt = unsafe { wasm_instance_new_with_args(store, &mod_slot, &empty_imports, &trap_opt, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE) };
+    if (t := trap_opt) {
+        unsafe { wasm_trap_delete(t); }
+    }
+    if (inst_opt == null) {
+        unsafe { wasm_runtime_unload(mod_ptr); }
+        return null;
+    }
+    const inst_ptr = inst_opt.?;
+    if (inst_ptr.inst_comm_rt == null) {
+        unsafe {
+            wasm_instance_delete(inst_ptr);
+            wasm_runtime_unload(mod_ptr);
+        }
+        return null;
+    }
+    const wm_opt = unsafe { wasm_runtime_lookup_memory(inst_ptr.inst_comm_rt.?, "m") };
+    if (wm_opt == null) {
+        unsafe {
+            wasm_instance_delete(inst_ptr);
+            wasm_runtime_unload(mod_ptr);
+        }
+        return null;
+    }
+    let exports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    unsafe { wasm_instance_exports(inst_ptr, &exports); }
+    let ext_opt: (*WasmExternT)? = null;
+    if (exports.num_elems >= 1 && exports.data != null) {
+        const exp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(exports.data.?)) };
+        if (first := unsafe { exp_data[0] }) {
+            ext_opt = unsafe { wasm_extern_copy(first) };
+        }
+    }
+    unsafe { wasm_extern_vec_delete(&exports); }
+    if (ext_opt == null) {
+        unsafe {
+            wasm_instance_delete(inst_ptr);
+            wasm_runtime_unload(mod_ptr);
+        }
+        return null;
+    }
+    return WasmBackingMem{
+        mod_ptr: mod_ptr,
+        inst_ptr: inst_ptr,
+        ext_ptr: ext_opt.?,
+        wamr_mem: wm_opt.?,
+    };
+}
+
+fn wtgWasmCreateBackingTable(init_len: u32, max_len: u32, has_max: bool, is_externref: bool): WasmBackingTable? {
+    if (init_len > 65536) return null;
+    const store = wasmRtStore() ?? return null;
+
+    let payload: [24]u8 = @splat(0);
+    let plen: usize = 0;
+    payload[plen] = 0x01; // count = 1
+    plen += 1;
+    payload[plen] = if (is_externref) 0x6F else 0x70; // externref / funcref
+    plen += 1;
+    payload[plen] = if (has_max) 0x01 else 0x00;
+    plen += 1;
+    wtgWasmWriteUleb32(payload[0..24], &plen, init_len);
+    if (has_max) {
+        wtgWasmWriteUleb32(payload[0..24], &plen, max_len);
+    }
+
+    let wasm_buf: [64]u8 = @splat(0);
+    let pos: usize = 0;
+    wasm_buf[0] = 0x00; wasm_buf[1] = 0x61; wasm_buf[2] = 0x73; wasm_buf[3] = 0x6D;
+    wasm_buf[4] = 0x01; wasm_buf[5] = 0x00; wasm_buf[6] = 0x00; wasm_buf[7] = 0x00;
+    pos = 8;
+    // Table section (id = 4)
+    wasm_buf[pos] = 0x04; pos += 1;
+    wasm_buf[pos] = @as(u8, @intCast(plen)); pos += 1;
+    let pi: usize = 0;
+    while (pi < plen) : (pi += 1) {
+        wasm_buf[pos] = payload[pi];
+        pos += 1;
+    }
+    // Export section (id = 7): (export "t" (table 0))
+    wasm_buf[pos] = 0x07; pos += 1;
+    wasm_buf[pos] = 0x05; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1;
+    wasm_buf[pos] = 0x01; pos += 1;
+    wasm_buf[pos] = 0x74; pos += 1; // 't'
+    wasm_buf[pos] = 0x01; pos += 1; // table
+    wasm_buf[pos] = 0x00; pos += 1; // index 0
+
+    let err_buf: [128]u8 = @splat(0);
+    const mod_opt = unsafe { wasm_runtime_load(@ptrCast(&wasm_buf[0]), @as(u32, @intCast(pos)), @ptrCast(&err_buf[0]), 128) };
+    if (mod_opt == null) return null;
+    const mod_ptr = mod_opt.?;
+
+    let mod_slot: (*WASMModuleCommon)? = mod_opt;
+    let empty_imports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    let trap_opt: (*WasmTrapT)? = null;
+    const inst_opt = unsafe { wasm_instance_new_with_args(store, &mod_slot, &empty_imports, &trap_opt, DEFAULT_WASM_STACK_SIZE, DEFAULT_WASM_HEAP_SIZE) };
+    if (t := trap_opt) {
+        unsafe { wasm_trap_delete(t); }
+    }
+    if (inst_opt == null) {
+        unsafe { wasm_runtime_unload(mod_ptr); }
+        return null;
+    }
+    const inst_ptr = inst_opt.?;
+    if (inst_ptr.inst_comm_rt == null) {
+        unsafe {
+            wasm_instance_delete(inst_ptr);
+            wasm_runtime_unload(mod_ptr);
+        }
+        return null;
+    }
+    let exports = WasmExternVecT{ size: 0, data: null, num_elems: 0, size_of_elem: 0, lock: null };
+    unsafe { wasm_instance_exports(inst_ptr, &exports); }
+    let ext_opt: (*WasmExternT)? = null;
+    if (exports.num_elems >= 1 && exports.data != null) {
+        const exp_data = unsafe { @as([*](*WasmExternT)?!, @ptrCast(exports.data.?)) };
+        if (first := unsafe { exp_data[0] }) {
+            ext_opt = unsafe { wasm_extern_copy(first) };
+        }
+    }
+    unsafe { wasm_extern_vec_delete(&exports); }
+    if (ext_opt == null) {
+        unsafe {
+            wasm_instance_delete(inst_ptr);
+            wasm_runtime_unload(mod_ptr);
+        }
+        return null;
+    }
+    return WasmBackingTable{
+        mod_ptr: mod_ptr,
+        inst_ptr: inst_ptr,
+        ext_ptr: ext_opt.?,
+    };
+}
+
 struct WasmTableObjData {
     elems: ([*]JSValue!)?;
     len: usize;
@@ -7255,6 +7492,9 @@ struct WasmTableObjData {
     has_max: bool;
     is_i64: bool;
     is_externref: bool;
+    backing_inst: (*WasmInstanceT)?;
+    backing_mod: (*WASMModuleCommon)?;
+    backing_ext: (*WasmExternT)?;
 }
 
 struct WasmGlobalBinding {
@@ -7292,6 +7532,15 @@ struct WasmGlobalObjData {
             if (data.cap > 0) {
                 std.heap.c_allocator.free(unsafe { ep[0..data.cap] });
             }
+        }
+        if (e := data.backing_ext) {
+            unsafe { wasm_extern_delete(e); }
+        }
+        if (inst := data.backing_inst) {
+            unsafe { wasm_instance_delete(inst); }
+        }
+        if (m := data.backing_mod) {
+            unsafe { wasm_runtime_unload(m); }
         }
         std.heap.c_allocator.destroy(data);
     }
@@ -7466,7 +7715,23 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
         elems_ptr = buf.ptr;
     }
 
+    let bt_inst: (*WasmInstanceT)? = null;
+    let bt_mod: (*WASMModuleCommon)? = null;
+    let bt_ext: (*WasmExternT)? = null;
+    if (!is_i64 && initial <= 65536) {
+        const bt_max: u32 = if (has_max && max_len <= 0xFFFFFFFF) @as(u32, @intCast(max_len)) else 0;
+        const bt_opt = wtgWasmCreateBackingTable(@as(u32, @intCast(initial)), bt_max, has_max, is_externref);
+        if (bt := bt_opt) {
+            bt_inst = bt.inst_ptr;
+            bt_mod = bt.mod_ptr;
+            bt_ext = bt.ext_ptr;
+        }
+    }
+
     let data = alloc.create(WasmTableObjData) catch {
+        if (e := bt_ext) { unsafe { wasm_extern_delete(e); } }
+        if (inst := bt_inst) { unsafe { wasm_instance_delete(inst); } }
+        if (m := bt_mod) { unsafe { wasm_runtime_unload(m); } }
         if (ep := elems_ptr) {
             let i: usize = 0;
             while (i < init_usize) : (i += 1) {
@@ -7484,10 +7749,16 @@ fn wtgWasmU64ToJs(ctx: *JSContext, val: u64, is_i64: bool): JSValue {
         has_max: has_max,
         is_i64: is_i64,
         is_externref: is_externref,
+        backing_inst: bt_inst,
+        backing_mod: bt_mod,
+        backing_ext: bt_ext,
     };
 
     const obj = JS_NewObjectClass(ctx, g_wasm_table_class_id);
     if (jsIsException(obj)) {
+        if (e := data.backing_ext) { unsafe { wasm_extern_delete(e); } }
+        if (inst := data.backing_inst) { unsafe { wasm_instance_delete(inst); } }
+        if (m := data.backing_mod) { unsafe { wasm_runtime_unload(m); } }
         if (ep := data.elems) {
             let i: usize = 0;
             while (i < data.len) : (i += 1) {
@@ -14220,6 +14491,9 @@ struct WasmMemoryData {
     buffer: JSValue;
     wamr_mem: (*WASMMemoryInstance)?;
     owner_inst: JSValue;
+    backing_inst: (*WasmInstanceT)?;
+    backing_mod: (*WASMModuleCommon)?;
+    backing_ext: (*WasmExternT)?;
 }
 
 fn wtgWasmReleaseBacking(backing: *WasmMemoryBacking) {
@@ -14260,6 +14534,15 @@ fn wtgWasmReleaseBacking(backing: *WasmMemoryBacking) {
         const data = unsafe { @as(*WasmMemoryData, @ptrCast(ptr)) };
         JS_FreeValueRT(rt, data.buffer);
         JS_FreeValueRT(rt, data.owner_inst);
+        if (e := data.backing_ext) {
+            unsafe { wasm_extern_delete(e); }
+        }
+        if (inst := data.backing_inst) {
+            unsafe { wasm_instance_delete(inst); }
+        }
+        if (m := data.backing_mod) {
+            unsafe { wasm_runtime_unload(m); }
+        }
         wtgWasmReleaseBacking(data.backing);
         std.heap.c_allocator.destroy(data);
     }
@@ -14515,10 +14798,34 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
     }
 
     const alloc = std.heap.c_allocator;
-    let backing = alloc.create(WasmMemoryBacking) catch return webidlThrowRangeError(ctx, "Out of memory");
-    backing.* = WasmMemoryBacking{ ptr: null, cap: 0, refcount: 1, is_external: false };
+    let bm_wamr: (*WASMMemoryInstance)? = null;
+    let bm_inst: (*WasmInstanceT)? = null;
+    let bm_mod: (*WASMModuleCommon)? = null;
+    let bm_ext: (*WasmExternT)? = null;
+    let is_ext_backing = false;
+    if (!is_shared && pages <= 4096) {
+        const bm_opt = wtgWasmCreateBackingMemory(pages, max_pages, has_max);
+        if (bm := bm_opt) {
+            bm_wamr = bm.wamr_mem;
+            bm_inst = bm.inst_ptr;
+            bm_mod = bm.mod_ptr;
+            bm_ext = bm.ext_ptr;
+            is_ext_backing = true;
+        }
+    }
+
+    let backing = alloc.create(WasmMemoryBacking) catch {
+        if (e := bm_ext) { unsafe { wasm_extern_delete(e); } }
+        if (inst := bm_inst) { unsafe { wasm_instance_delete(inst); } }
+        if (m := bm_mod) { unsafe { wasm_runtime_unload(m); } }
+        return webidlThrowRangeError(ctx, "Out of memory");
+    };
+    backing.* = WasmMemoryBacking{ ptr: null, cap: 0, refcount: 1, is_external: is_ext_backing };
 
     let data = alloc.create(WasmMemoryData) catch {
+        if (e := bm_ext) { unsafe { wasm_extern_delete(e); } }
+        if (inst := bm_inst) { unsafe { wasm_instance_delete(inst); } }
+        if (m := bm_mod) { unsafe { wasm_runtime_unload(m); } }
         wtgWasmReleaseBacking(backing);
         return webidlThrowRangeError(ctx, "Out of memory");
     };
@@ -14530,12 +14837,18 @@ fn wtgWasmCreateBuffer(ctx: *JSContext, mem_obj: JSValue, data: *WasmMemoryData)
         shared: is_shared,
         is_resizable: false,
         buffer: jsUndefined(),
-        wamr_mem: null,
+        wamr_mem: bm_wamr,
         owner_inst: jsUndefined(),
+        backing_inst: bm_inst,
+        backing_mod: bm_mod,
+        backing_ext: bm_ext,
     };
 
     const obj = JS_NewObjectClass(ctx, g_wasm_mem_class_id);
     if (jsIsException(obj)) {
+        if (e := data.backing_ext) { unsafe { wasm_extern_delete(e); } }
+        if (inst := data.backing_inst) { unsafe { wasm_instance_delete(inst); } }
+        if (m := data.backing_mod) { unsafe { wasm_runtime_unload(m); } }
         wtgWasmReleaseBacking(backing);
         alloc.destroy(data);
         return obj;
@@ -14726,6 +15039,9 @@ fn wtgWasmWrapMemory(ctx: *JSContext, inst_obj: JSValue, wm: *WASMMemoryInstance
         buffer: jsUndefined(),
         wamr_mem: wm,
         owner_inst: JS_DupValue(ctx, inst_obj),
+        backing_inst: null,
+        backing_mod: null,
+        backing_ext: null,
     };
 
     const obj = JS_NewObjectClass(ctx, g_wasm_mem_class_id);

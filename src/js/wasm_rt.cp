@@ -267,6 +267,9 @@ pub @c {
         heap_size: u32,
     ): (*WasmInstanceT)?;
     fn wasm_instance_delete(inst: *WasmInstanceT);
+    fn wasm_instance_exports(inst: *const WasmInstanceT, out: *WasmExternVecT);
+    fn wasm_extern_copy(src: *const WasmExternT): (*WasmExternT)?;
+    fn wasm_extern_delete(external: *WasmExternT);
     fn wasm_trap_new(store: *WasmStoreT, msg: *const WasmByteVecT): (*WasmTrapT)?;
     fn wasm_trap_message(trap: *const WasmTrapT, out: *WasmByteVecT);
     fn wasm_trap_delete(trap: *WasmTrapT);
