@@ -1752,7 +1752,7 @@ fn wasmRewriteForInstantiate(
         let extra_ref_exp: u32 = 0;
         if (need_moved_globals) {
             for (mg of moved_globals.items) {
-                if (mg.vt == 0x6f || mg.vt == 0x70) extra_ref_exp += 1;
+                if (mg.vt == 0x6f || mg.vt == 0x70 || mg.vt == 0x7b) extra_ref_exp += 1;
             }
         }
         const add_ec: u32 = (if (need_defer_start) @as(u32, 1) else @as(u32, 0)) + extra_ref_exp;
@@ -1787,7 +1787,7 @@ fn wasmRewriteForInstantiate(
         }
         if (need_moved_globals) {
             for (mg of moved_globals.items) {
-                if (mg.vt != 0x6f && mg.vt != 0x70) continue;
+                if (mg.vt != 0x6f && mg.vt != 0x70 && mg.vt != 0x7b) continue;
                 let nbuf: [32]u8 = @splat(0);
                 const ig_name = std.fmt.bufPrint(&nbuf, "__cap_ig_{d}", .{ mg.orig_gidx }) catch return null;
                 if (!wasmWriteUleb32(alloc, &p_exp, @as(u32, @intCast(ig_name.len)))) return null;

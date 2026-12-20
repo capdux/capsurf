@@ -5969,6 +5969,45 @@ fn wptBuildWasmEsmJsAlloc(alloc: std.mem.Allocator, raw_code: []const u8): ([]u8
     out.appendSlice(alloc, "globalThis.__capWasmInsts[import.meta.url] = __inst;\n")?;
     out.appendSlice(alloc, "if (!globalThis.__capWasmSyncFns) globalThis.__capWasmSyncFns = [];\n")?;
 
+    let g_imp_idx: u32 = 0;
+    for (imp of imports) {
+        if (imp.kind != 3) continue;
+        if (!wptIsWasmBuiltinModule(imp.module_name)) {
+            let mod_idx: usize = 0;
+            let found_mod = false;
+            while (mod_idx < dep_mods.items.len) : (mod_idx += 1) {
+                if (std.mem.eql(u8, dep_mods.items[mod_idx], imp.module_name)) {
+                    found_mod = true;
+                    break;
+                }
+            }
+            if (found_mod) {
+                let dst_name_buf: [32]u8 = @splat(0);
+                let dst_exp_name: []const u8 = std.fmt.bufPrint(dst_name_buf[0..31], "__cap_ig_{d}", .{ g_imp_idx }) catch "";
+                for (exp of exports) {
+                    if (exp.kind == 3 && exp.index == g_imp_idx) {
+                        dst_exp_name = exp.name;
+                        break;
+                    }
+                }
+                if (dst_exp_name.len > 0) {
+                    let num_buf: [32]u8 = undefined;
+                    const idx_s = std.fmt.bufPrint(&num_buf, "{d}", .{ mod_idx })?;
+                    out.appendSlice(alloc, "{ const __sg = __io_")?;
+                    out.appendSlice(alloc, idx_s)?;
+                    out.append(alloc, '[')?;
+                    wptAppendJsStr(alloc, *out, imp.name)?;
+                    out.appendSlice(alloc, "]; const __st = new ArrayBuffer(16); if (__sg && typeof globalThis.__capWasmSyncGlobalPair === \"function\") { globalThis.__capWasmSyncGlobalPair(__sg, __inst, ")?;
+                    wptAppendJsStr(alloc, *out, dst_exp_name)?;
+                    out.appendSlice(alloc, ", __st, 1); globalThis.__capWasmSyncFns.push(function() { globalThis.__capWasmSyncGlobalPair(__sg, __inst, ")?;
+                    wptAppendJsStr(alloc, *out, dst_exp_name)?;
+                    out.appendSlice(alloc, ", __st, 0); }); } }\n")?;
+                }
+            }
+        }
+        g_imp_idx += 1;
+    }
+
     let ei: usize = 0;
     while (ei < exports.len) : (ei += 1) {
         let num_buf: [32]u8 = undefined;
