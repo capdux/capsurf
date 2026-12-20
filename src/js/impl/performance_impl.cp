@@ -737,7 +737,20 @@ pub fn recordResourceTiming(ctx: *JSContext, name: []const u8, initiator_type: [
     data.response_end = now_ms;
     * = JS_SetOpaque(obj, data);
     notifyPerfObservers(ctx, pdata, OBS_TYPE_RESOURCE, obj);
-    pdata.entries = pushJsValList(pdata.entries, &pdata.entries_cap, obj);
+    let res_count: f64 = 0.0;
+    for (entry_item of pdata.entries) {
+        const et_prop = unsafe { JS_GetPropertyStr(ctx, entry_item, "entryType") };
+        const et_s = jsValToCAllocString(ctx, et_prop);
+        JS_FreeValue(ctx, et_prop);
+        if (std.mem.eql(u8, et_s, "resource")) res_count += 1.0;
+        freeBytesC(et_s);
+    }
+    if (pdata.resource_timing_buffer_size >= 0.0 && res_count >= pdata.resource_timing_buffer_size) {
+        pdata.dropped_resource_count += 1;
+        JS_FreeValue(ctx, obj);
+    } else {
+        pdata.entries = pushJsValList(pdata.entries, &pdata.entries_cap, obj);
+    }
 }
 
 @c fn qjs_perf_res_get_initiator_type(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1510,7 +1523,7 @@ fn getObsPtr(ctx: *JSContext, val: JSValue): (*PerfObsData)? {
     if (ptr := JS_GetOpaque(obs_val, g_perf_obs_class_id)) {
         const data = unsafe { @as(*PerfObsData, @ptrCast(ptr)) };
         data.scheduled = false;
-        if (data.records.len > 0 && data.active) {
+        if (data.active && (data.records.len > 0 || data.needs_dropped_count)) {
             const list_obj = makeObsEntryListFromSlice(ctx, data.records);
             let i: usize = 0;
             while (i < data.records.len) : (i += 1) {
@@ -1674,6 +1687,7 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
         const is_buffered = jsToBool(ctx, buf_val);
         JS_FreeValue(ctx, buf_val);
 
+        let buffered_has_dropped = false;
         if (is_buffered && mask != 0) {
             if (pdata := getGlobalPerfData(ctx)) {
                 for (entry_item of pdata.entries) {
@@ -1685,9 +1699,17 @@ fn notifyPerfObservers(ctx: *JSContext, perf_data: *PerfData, mask: u8, entry_va
                     }
                     freeBytesC(et_s);
                 }
+                if ((mask & OBS_TYPE_RESOURCE) != 0 && pdata.dropped_resource_count > 0) {
+                    buffered_has_dropped = true;
+                }
             }
         }
         freeBytesC(s);
+        if (buffered_has_dropped && !data.scheduled) {
+            data.scheduled = true;
+            let job_args: [1]JSValue = [this_val];
+            * = unsafe { JS_EnqueueJob(ctx, qjs_perf_obs_flush_job, 1, @ptrCast(&job_args)) };
+        }
     }
 
     if (!data.active) {

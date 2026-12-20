@@ -1343,3 +1343,10 @@
 - `src/js/impl/history_location_impl.cp`：`javascript:` URL 无条件剥离 `#fragment` + 前置 percent-decode + `setTimeout(cb, 0)` 异步调度，拿下 **`url/javascript-urls.window.html`（`6 / 6` PASS，292ms！）**，**新达成 100.0% 目录 `/url/`（`34 / 34`）！**
 - `src/css/cascade.cp`：`StyleSheet.normalizeMediaPreludeBuf` 将 MQ4 独立 `=` 比较符重写为 `:`，拿下 **`css/css-values/viewport-units-scrollbars-mq-001.html`（`1 / 1` PASS，437ms！）**。
 - 基线升至 **`11,164 / 11,801 = 94.6%`（`FAIL = 634`，`UPSTREAM_BUG = 3`，净增 `+63 PASS`！）**。
+
+## Phase 1987 (2026-12-20)
+- `src/js/impl/observable_impl.cp`：`EventTarget.prototype.when` 兼容跨 realm `_isEventTarget`，拿下 **`dom/observable/tentative/observable-constructor.window.html`（`4 / 4` PASS！）**，**新达成 100.0% 目录 `/dom/observable/tentative/`（`23 / 23`）！**
+- `src/js/impl/fetch_core_impl.cp` + `src/js/impl/performance_impl.cp`：补齐 `fetch()` `recordResourceTiming`、`dropped_resource_count` 与 `needs_dropped_count` 回调调度，拿下 **`performance-timeline/droppedentriescount.any.html`（`5 / 5` PASS！）**，**新达成 100.0% 目录 `/performance-timeline/`（`21 / 21`）！**
+- `src/js/impl/html_image_iframe_impl.cp:4708-4720`：为 `rawContentWindow` 补齐 `opener`/`closed`/`close()`，拿下 **`html/browsers/history/the-session-history-of-browsing-contexts/navigation-in-onload.html`（`1 / 1` PASS！）**，**新达成 100.0% 目录（`5 / 5`）！**
+- `src/js/impl/editing_modelcontext_impl.cp`：`inserttext` 校验 `has_editable_rng`（`uievents/textInput/api.html` 耗时 `15.8s → 1.7s`）。
+- 基线升至 **`11,167 / 11,801 = 94.6%`（`FAIL = 631`，`UPSTREAM_BUG = 3`，净增 `+66 PASS`！）**。

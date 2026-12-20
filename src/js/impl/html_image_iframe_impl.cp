@@ -3312,7 +3312,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    "performance", "Performance", "PerformanceEntry", "PerformanceMark", "PerformanceMeasure",
             \\    "PerformanceResourceTiming", "PerformanceNavigationTiming", "PerformanceTiming", "PerformanceNavigation",
             \\    "Worker", "SharedWorker", "ErrorEvent",
-            \\    "getComputedStyle", "CSS", "matchMedia",
+            \\    "getComputedStyle", "CSS", "CSSStyleSheet", "matchMedia",
             \\    "navigator", "crypto", "btoa", "atob", "queueMicrotask", "structuredClone",
             \\    "TextEncoder", "TextDecoder", "TextDecoderStream", "TextEncoderStream", "CompressionStream", "DecompressionStream", "EventTarget", "MutationObserver", "ResizeObserver",
             \\    "ReadableStream", "ReadableStreamDefaultReader", "WritableStream", "TransformStream",
@@ -3464,6 +3464,25 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\    Object.setPrototypeOf(FrameBroadcastChannel, BaseBC);
             \\    markNativeFn(FrameBroadcastChannel, "BroadcastChannel");
             \\    win.BroadcastChannel = FrameBroadcastChannel;
+            \\  }
+            \\  if (typeof pageGlobal.CSSStyleSheet === "function" && (!win.CSSStyleSheet || win.CSSStyleSheet === pageGlobal.CSSStyleSheet)) {
+            \\    var BaseCSSStyleSheet = pageGlobal.CSSStyleSheet;
+            \\    var FrameCSSStyleSheet = function CSSStyleSheet() {
+            \\      if (!(this instanceof FrameCSSStyleSheet)) {
+            \\        throw new TypeError("Failed to construct 'CSSStyleSheet': Please use the 'new' operator, this DOM object constructor cannot be called as a function.");
+            \\      }
+            \\      var prev = globalThis.__capsurf_css_sheet_ctor_doc;
+            \\      globalThis.__capsurf_css_sheet_ctor_doc = win.document;
+            \\      try {
+            \\        return Reflect.construct(BaseCSSStyleSheet, arguments, new.target || FrameCSSStyleSheet);
+            \\      } finally {
+            \\        globalThis.__capsurf_css_sheet_ctor_doc = prev;
+            \\      }
+            \\    };
+            \\    FrameCSSStyleSheet.prototype = BaseCSSStyleSheet.prototype;
+            \\    Object.setPrototypeOf(FrameCSSStyleSheet, BaseCSSStyleSheet);
+            \\    markNativeFn(FrameCSSStyleSheet, "CSSStyleSheet");
+            \\    win.CSSStyleSheet = FrameCSSStyleSheet;
             \\  }
             \\  if (!win.history) {
             \\    var frameHistoryState = null;
@@ -3717,7 +3736,7 @@ fn iiDecorateIframeWindow(ctx: *JSContext, win: JSValue) {
             \\  if (win.onmessageerror === undefined) win.onmessageerror = null;
             \\  if (win.onload === undefined) win.onload = null;
             \\  if (win.onerror === undefined) win.onerror = null;
-            \\  if (win.getSelection === undefined) {
+            \\  if (!Object.prototype.hasOwnProperty.call(win, "getSelection")) {
             \\    win.getSelection = function () {
             \\      if (win.document && typeof win.document.getSelection === "function") return win.document.getSelection();
             \\      if (typeof pageGlobal.getSelection === "function") return pageGlobal.getSelection.call(pageGlobal);
@@ -4685,6 +4704,19 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      if (topWin === null || topWin === undefined) return null;
             \\      if (topWin && shouldWrapParentForCaller()) return wrapCrossOriginWin(topWin);
             \\      return topWin;
+            \\    },
+            \\    get opener() {
+            \\      return (iframeEl && iframeEl._isTopLevelPopup) ? (iframeEl._openerWin || null) : null;
+            \\    },
+            \\    get closed() {
+            \\      return Boolean(contentWindow._capsurf_closed);
+            \\    },
+            \\    close: function () {
+            \\      var target = (this && typeof this === "object") ? this : contentWindow;
+            \\      try { target._capsurf_closed = true; } catch (_) {}
+            \\      if (iframeEl && iframeEl._isTopLevelPopup && iframeEl.parentNode && typeof iframeEl.parentNode.removeChild === "function") {
+            \\        try { iframeEl.parentNode.removeChild(iframeEl); } catch (_) {}
+            \\      }
             \\    },
             \\    get frames() { return contentWindow; },
             \\    onmessage: null,

@@ -48,6 +48,7 @@ import {
     requestGetClassId,
     responseGetClassId,
 } from "./request_response_impl.cp";
+import { recordResourceTiming } from "./performance_impl.cp";
 import { privateNetworkRefusal } from "../../net/private_network.cp";
 import {
     JSRuntime,
@@ -1342,6 +1343,9 @@ fn fcResolveFetchState(ctx: *JSContext, st: *FetchAsyncState, resp: JSValue) {
         return;
     }
     st.settled = true;
+    if (!st.is_navigation) {
+        recordResourceTiming(ctx, st.url, "fetch");
+    }
     let args: [1]JSValue = [resp];
     const r = JS_Call(ctx, st.resolve_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
     JS_FreeValue(ctx, r);

@@ -1292,7 +1292,7 @@ const OBSERVABLE_BOOTSTRAP_JS: []const u8 =
     \\      _Object.defineProperty(ET.prototype, 'when', {
     \\        value: function when(type, options = {}) {
     \\          const CurET = globalThis.EventTarget;
-    \\          if (!CurET || !(this instanceof CurET)) {
+    \\          if (!this || typeof this !== 'object' || ((!CurET || !(this instanceof CurET)) && !this._isEventTarget)) {
     \\            throw new _TypeError("Failed to execute 'when' on 'EventTarget': Illegal invocation");
     \\          }
     \\          if (arguments.length < 1) {

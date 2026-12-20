@@ -18050,9 +18050,16 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                 return jsBool(true);
             } else if (isNodeEditable(ctx, ae_it0)) {
                 const existing_rng = getActiveEditingRange(ctx, this_val);
-                const has_rng = jsIsObj(existing_rng);
+                let has_editable_rng = false;
+                if (jsIsObj(existing_rng)) {
+                    const sc_it = getPropCStr(ctx, existing_rng, "startContainer");
+                    const ec_it = getPropCStr(ctx, existing_rng, "endContainer");
+                    has_editable_rng = isNodeEditable(ctx, sc_it) && isNodeEditable(ctx, ec_it);
+                    JS_FreeValue(ctx, sc_it);
+                    JS_FreeValue(ctx, ec_it);
+                }
                 JS_FreeValue(ctx, existing_rng);
-                if (!has_rng) {
+                if (!has_editable_rng) {
                     let ins_ce: []u8 = [];
                     if (!jsIsUndefined(value) && !jsIsNull(value)) {
                         if (vs := valueToSlice(ctx, value, alloc)) ins_ce = vs;
