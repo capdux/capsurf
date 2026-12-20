@@ -11007,6 +11007,20 @@ fn td_buildTaffySubtree(
                 is_grid_content_row_axis = false;
             }
         }
+        // CSS Align 3 §5.1 / Writing Modes §7.1: `align-self: self-start / self-end` flips when
+        // both the grid container and item are vertical with opposite block flow (`vl` vs `vr`).
+        if (has_gp && parent_grid_is_vert && (gp_val.align_self_kind == .SelfStart || gp_val.align_self_kind == .SelfEnd)) {
+            const item_eff_dom_ss = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+            const item_wm_ss = td_getNodeWritingMode(ctx, item_eff_dom_ss);
+            const item_is_vert_ss = (item_wm_ss == .VerticalLr || item_wm_ss == .VerticalRl);
+            if (item_is_vert_ss && (item_wm_ss == .VerticalRl) != parent_grid_is_vrl) {
+                if (style.align_self == .Start) {
+                    style.align_self = .End;
+                } else if (style.align_self == .End) {
+                    style.align_self = .Start;
+                }
+            }
+        }
         if (parent_grid_is_vert) {
             if (!has_gp) {
                 const tmp_gcol = style.grid_column;
