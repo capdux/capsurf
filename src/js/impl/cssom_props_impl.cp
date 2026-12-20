@@ -170,7 +170,7 @@ fn callGlobalCanonicalizeSelector(ctx: *JSContext, global_obj: JSValue, sel: []c
 // 2. Standard CSS Properties & Property Name Support
 // =========================================================================
 
-const STANDARD_CSS_PROPERTIES: [564][]const u8 = [
+const STANDARD_CSS_PROPERTIES: [569][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "all",
     "anchor-scope",
     "animation", "animation-composition", "animation-delay", "animation-direction",
@@ -209,7 +209,9 @@ const STANDARD_CSS_PROPERTIES: [564][]const u8 = [
     "column-span", "column-width", "column-wrap", "columns", "contain", "contain-intrinsic-block-size",
     "contain-intrinsic-height", "contain-intrinsic-inline-size", "contain-intrinsic-size",
     "contain-intrinsic-width", "container", "container-name", "container-type", "content",
-    "content-visibility", "continue", "counter-increment", "counter-reset", "counter-set", "cursor",
+    "content-visibility", "continue", "corner-bottom-left-shape", "corner-bottom-right-shape",
+    "corner-shape", "corner-top-left-shape", "corner-top-right-shape",
+    "counter-increment", "counter-reset", "counter-set", "cursor",
     "direction", "display", "dominant-baseline", "empty-cells", "field-sizing", "filter", "flex",
     "flex-basis", "flex-direction", "flood-color", "flood-opacity",
     "flex-flow", "flex-grow", "flex-shrink", "flex-wrap", "float", "flow-tolerance", "font", "font-family",

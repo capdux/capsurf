@@ -4151,7 +4151,29 @@ fn wptExecuteReftestScripts(
             const exc = ctx.getException();
             ctx.freeValue(exc);
         }
-        if (!is_waiting) break;
+        if (!is_waiting) {
+            if (pump_iter >= 3) break;
+            const raf_val = ctx.eval("(typeof __capsurf_has_pending_raf === 'function' && __capsurf_has_pending_raf()) || false;");
+            let has_raf = false;
+            if (!jsIsException(raf_val)) {
+                has_raf = jsToBool(ctx.raw_ctx, raf_val);
+                ctx.freeValue(raf_val);
+            } else {
+                const exc = ctx.getException();
+                ctx.freeValue(exc);
+            }
+            if (has_raf) {
+                const run_raf_val = ctx.eval("typeof __capsurf_pump_raf === 'function' ? __capsurf_pump_raf() : 0;");
+                if (!jsIsException(run_raf_val)) {
+                    ctx.freeValue(run_raf_val);
+                } else {
+                    const exc = ctx.getException();
+                    ctx.freeValue(exc);
+                }
+                ctx.drainJobs();
+                continue;
+            }
+        }
 
         const pump_val = ctx.eval("typeof __capsurf_pump_timers === 'function' ? __capsurf_pump_timers() : -1;");
         let rem_ms: i32 = -1;
@@ -4164,6 +4186,7 @@ fn wptExecuteReftestScripts(
         }
         ctx.drainJobs();
         if (rem_ms < 0) break;
+        if (!is_waiting && rem_ms > 0) break;
         if (rem_ms > 0 && total_slept_ms < 2000) {
             const step_ms: i32 = if (rem_ms > 16) @as(i32, 16) else rem_ms;
             * = usleep(@as(u32, @intCast(step_ms)) * 1000);

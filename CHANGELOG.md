@@ -1798,3 +1798,6 @@
   - `src/js/impl/window_tail_globals_impl.cp`: reuse live imported `WebAssembly.Global` object when re-exporting (`L6822-6826`) -> `linking.wast.js.html` `#118` PASS (`326 -> 327/360`).
 - **Phase 2082 (`+1 PASS`, `11,319/11,801 = 95.92%`, `FAIL=465`, `UPSTREAM_BUG=17`, `REAL_ACTIONABLE=396`!)**:
   - `vendor/quickjs/quickjs.c` (`L9224-9241`, rebuilt `libqjs.a`): enforce `em->has_property` check before `em->get_property` when `throw_ref_error` is true (resolving QuickJS's own `/* XXX: should pass throw_ref_error */`!) -> bare undeclared global identifiers now properly throw `ReferenceError` across the entire runtime (`typeof foo` and named access unaffected); **`dom/events/event-global-is-still-set-when-reporting-exception-onerror.html` `0/1 -> 1/1 PASS` (`226ms`)** (`eventhandler-cancellation` `15/15`, `existing-prop` `4/4`).
+- **Phase 2082c (`pump_raf` without `reftest-wait` + `corner-*-shape` CSS properties, `3/3` regressions green)**:
+  - `src/eval/wpt_native_runner.cp`: pump up to 3 pending rAF/0ms timer turns after `load` even when `reftest-wait` is absent (`L4154-4189`).
+  - `src/js/impl/cssom_props_impl.cp`: add all 5 `corner-*-shape` properties to `STANDARD_CSS_PROPERTIES` (`564 -> 569`, `L175, 215-217`).
