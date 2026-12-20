@@ -2058,12 +2058,131 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return Promise.resolve('');\n" ++
     "      }\n" ++
     "    };\n" ++
+    "    root.__capsurf_test_driver_get_computed_role = function(element) {\n" ++
+    "      try {\n" ++
+    "        if (!element || typeof element !== 'object' || element.nodeType !== 1 || !element.isConnected) {\n" ++
+    "          return Promise.resolve('');\n" ++
+    "        }\n" ++
+    "        var _getExplicitRole = function(el) {\n" ++
+    "          if (!el || typeof el.getAttribute !== 'function') return '';\n" ++
+    "          var rAttr = null;\n" ++
+    "          try { rAttr = el.getAttribute('role'); } catch (_eR) { rAttr = null; }\n" ++
+    "          if (!rAttr || typeof rAttr !== 'string') return '';\n" ++
+    "          var toks = rAttr.trim().toLowerCase().split(/\\s+/);\n" ++
+    "          for (var i = 0; i < toks.length; i++) {\n" ++
+    "            var tok = toks[i];\n" ++
+    "            if (tok) return tok;\n" ++
+    "          }\n" ++
+    "          return '';\n" ++
+    "        };\n" ++
+    "        var _hasAccessibleName = function(el) {\n" ++
+    "          if (!el || typeof el.getAttribute !== 'function') return false;\n" ++
+    "          var al = null;\n" ++
+    "          try { al = el.getAttribute('aria-label'); } catch (_eAl) { al = null; }\n" ++
+    "          if (al && typeof al === 'string' && al.trim()) return true;\n" ++
+    "          var lb = null;\n" ++
+    "          try { lb = el.getAttribute('aria-labelledby'); } catch (_eLb) { lb = null; }\n" ++
+    "          if (lb && typeof lb === 'string' && lb.trim()) return true;\n" ++
+    "          var refs = null;\n" ++
+    "          try { refs = el.ariaLabelledByElements; } catch (_eAr) { refs = null; }\n" ++
+    "          if (Array.isArray(refs) && refs.length > 0) return true;\n" ++
+    "          return false;\n" ++
+    "        };\n" ++
+    "        var _explicit = _getExplicitRole(element);\n" ++
+    "        if (_explicit) return Promise.resolve(_explicit);\n" ++
+    "        var tag = String(element.localName || element.tagName || '').toLowerCase();\n" ++
+    "        if (tag === 'button' || tag === 'summary') return Promise.resolve('button');\n" ++
+    "        if (tag === 'a' || tag === 'area') {\n" ++
+    "          return Promise.resolve((typeof element.hasAttribute === 'function' && element.hasAttribute('href')) ? 'link' : 'generic');\n" ++
+    "        }\n" ++
+    "        if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4' || tag === 'h5' || tag === 'h6') return Promise.resolve('heading');\n" ++
+    "        if (tag === 'ul' || tag === 'ol' || tag === 'menu') return Promise.resolve('list');\n" ++
+    "        if (tag === 'li') return Promise.resolve('listitem');\n" ++
+    "        if (tag === 'table') return Promise.resolve('table');\n" ++
+    "        if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') return Promise.resolve('rowgroup');\n" ++
+    "        if (tag === 'tr') return Promise.resolve('row');\n" ++
+    "        if (tag === 'th') {\n" ++
+    "          var sc = (typeof element.getAttribute === 'function') ? String(element.getAttribute('scope') || '').toLowerCase() : '';\n" ++
+    "          if (sc === 'row' || sc === 'rowgroup') return Promise.resolve('rowheader');\n" ++
+    "          return Promise.resolve('columnheader');\n" ++
+    "        }\n" ++
+    "        if (tag === 'td') {\n" ++
+    "          var p = element.parentElement;\n" ++
+    "          while (p) {\n" ++
+    "            var pt = String(p.localName || p.tagName || '').toLowerCase();\n" ++
+    "            var pr = _getExplicitRole(p);\n" ++
+    "            if (pr === 'grid' || pr === 'treegrid') return Promise.resolve('gridcell');\n" ++
+    "            if (pr === 'table' || pt === 'table') return Promise.resolve('cell');\n" ++
+    "            p = p.parentElement;\n" ++
+    "          }\n" ++
+    "          return Promise.resolve('cell');\n" ++
+    "        }\n" ++
+    "        if (tag === 'nav') return Promise.resolve('navigation');\n" ++
+    "        if (tag === 'main') return Promise.resolve('main');\n" ++
+    "        if (tag === 'aside') return Promise.resolve('complementary');\n" ++
+    "        if (tag === 'search') return Promise.resolve('search');\n" ++
+    "        if (tag === 'header' || tag === 'footer') {\n" ++
+    "          var sp = element.parentElement;\n" ++
+    "          var scoped = false;\n" ++
+    "          while (sp) {\n" ++
+    "            var spt = String(sp.localName || sp.tagName || '').toLowerCase();\n" ++
+    "            if (spt === 'article' || spt === 'aside' || spt === 'main' || spt === 'nav' || spt === 'section' || spt === 'blockquote' || spt === 'details' || spt === 'dialog' || spt === 'fieldset' || spt === 'figure' || spt === 'td') {\n" ++
+    "              scoped = true;\n" ++
+    "              break;\n" ++
+    "            }\n" ++
+    "            sp = sp.parentElement;\n" ++
+    "          }\n" ++
+    "          return Promise.resolve(scoped ? 'generic' : (tag === 'header' ? 'banner' : 'contentinfo'));\n" ++
+    "        }\n" ++
+    "        if (tag === 'form') return Promise.resolve(_hasAccessibleName(element) ? 'form' : 'generic');\n" ++
+    "        if (tag === 'section') return Promise.resolve(_hasAccessibleName(element) ? 'region' : 'generic');\n" ++
+    "        if (tag === 'article') return Promise.resolve('article');\n" ++
+    "        if (tag === 'dialog') return Promise.resolve('dialog');\n" ++
+    "        if (tag === 'details' || tag === 'fieldset' || tag === 'g') return Promise.resolve('group');\n" ++
+    "        if (tag === 'figure') return Promise.resolve('figure');\n" ++
+    "        if (tag === 'hr') return Promise.resolve('separator');\n" ++
+    "        if (tag === 'img') {\n" ++
+    "          var alt = (typeof element.getAttribute === 'function') ? element.getAttribute('alt') : null;\n" ++
+    "          return Promise.resolve(alt === '' ? 'presentation' : 'img');\n" ++
+    "        }\n" ++
+    "        if (tag === 'svg') return Promise.resolve('img');\n" ++
+    "        if (tag === 'input') {\n" ++
+    "          var it = (typeof element.getAttribute === 'function') ? String(element.getAttribute('type') || 'text').toLowerCase() : 'text';\n" ++
+    "          if (it === 'button' || it === 'image' || it === 'reset' || it === 'submit') return Promise.resolve('button');\n" ++
+    "          if (it === 'checkbox') return Promise.resolve('checkbox');\n" ++
+    "          if (it === 'radio') return Promise.resolve('radio');\n" ++
+    "          if (it === 'range') return Promise.resolve('slider');\n" ++
+    "          if (it === 'number') return Promise.resolve('spinbutton');\n" ++
+    "          if (it === 'search') return Promise.resolve('searchbox');\n" ++
+    "          if (it === 'hidden') return Promise.resolve('');\n" ++
+    "          return Promise.resolve('textbox');\n" ++
+    "        }\n" ++
+    "        if (tag === 'textarea') return Promise.resolve('textbox');\n" ++
+    "        if (tag === 'select') {\n" ++
+    "          var mult = (typeof element.hasAttribute === 'function' && element.hasAttribute('multiple'));\n" ++
+    "          var sz = (typeof element.getAttribute === 'function') ? Number(element.getAttribute('size') || 0) : 0;\n" ++
+    "          return Promise.resolve((mult || sz > 1) ? 'listbox' : 'combobox');\n" ++
+    "        }\n" ++
+    "        if (tag === 'option') return Promise.resolve('option');\n" ++
+    "        if (tag === 'datalist') return Promise.resolve('listbox');\n" ++
+    "        if (tag === 'output') return Promise.resolve('status');\n" ++
+    "        if (tag === 'progress') return Promise.resolve('progressbar');\n" ++
+    "        if (tag === 'meter') return Promise.resolve('meter');\n" ++
+    "        if (tag === 'math') return Promise.resolve('math');\n" ++
+    "        if (tag === 'dd') return Promise.resolve('definition');\n" ++
+    "        if (tag === 'dt') return Promise.resolve('term');\n" ++
+    "        return Promise.resolve('generic');\n" ++
+    "      } catch (_eCr) {\n" ++
+    "        return Promise.resolve('');\n" ++
+    "      }\n" ++
+    "    };\n" ++
     "    var _tdInternal = (root.test_driver_internal && typeof root.test_driver_internal === 'object') ? root.test_driver_internal : {};\n" ++
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "    _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
     "    _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
+    "    _tdInternal.get_computed_role = root.__capsurf_test_driver_get_computed_role;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
     "      root.__capsurf_grant_user_activation(root);\n" ++
@@ -2598,6 +2717,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "            _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
     "            _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
+    "            _tdInternal.get_computed_role = root.__capsurf_test_driver_get_computed_role;\n" ++
     "            _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "          }\n" ++
     "        }\n" ++

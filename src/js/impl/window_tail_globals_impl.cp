@@ -14694,7 +14694,8 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
         const td_as = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_action_sequence") };
         const td_bl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_bless") };
         const td_gl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_get_computed_label") };
-        if (JS_IsFunction(ctx, td_sk) || JS_IsFunction(ctx, td_cl) || JS_IsFunction(ctx, td_as) || JS_IsFunction(ctx, td_bl) || JS_IsFunction(ctx, td_gl)) {
+        const td_gr = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_get_computed_role") };
+        if (JS_IsFunction(ctx, td_sk) || JS_IsFunction(ctx, td_cl) || JS_IsFunction(ctx, td_as) || JS_IsFunction(ctx, td_bl) || JS_IsFunction(ctx, td_gl) || JS_IsFunction(ctx, td_gr)) {
             unsafe { * = JS_SetPropertyStr(ctx, v, "in_automation", jsBool(true)); }
         }
         if (JS_IsFunction(ctx, td_sk)) {
@@ -14721,6 +14722,11 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
             unsafe { * = JS_SetPropertyStr(ctx, v, "get_computed_label", td_gl); }
         } else {
             JS_FreeValue(ctx, td_gl);
+        }
+        if (!already && JS_IsFunction(ctx, td_gr)) {
+            unsafe { * = JS_SetPropertyStr(ctx, v, "get_computed_role", td_gr); }
+        } else {
+            JS_FreeValue(ctx, td_gr);
         }
 
         const orig_click = unsafe { JS_GetPropertyStr(ctx, v, "click") };

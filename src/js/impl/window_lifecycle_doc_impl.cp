@@ -3,7 +3,7 @@
 // - 13. HTML5 Lifecycle Events Dispatcher & Window scroll / viewport globals
 // - 10.5. DocumentType, Document constructor & WHATWG Document members
 
-import { eucKrEncodePtr, jis0208EncodePtr, big5EncodePtr, ISO2022JP_KATAKANA } from "./cjk_tables.cp";
+import { eucKrEncodePtr, jis0208EncodePtr, big5EncodePtr, gb18030EncodePtr, gb18030RangesPtr, ISO2022JP_KATAKANA } from "./cjk_tables.cp";
 import {
     JSContext,
     JSValue,
@@ -2390,7 +2390,8 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
     const is_euc_jp = std.mem.eql(u8, cs, "EUC-JP");
     const is_iso_2022_jp = std.mem.eql(u8, cs, "ISO-2022-JP");
     const is_big5 = std.mem.eql(u8, cs, "Big5");
-    const is_gb18030 = std.mem.eql(u8, cs, "gb18030") || std.mem.eql(u8, cs, "GBK");
+    const is_gbk = std.mem.eql(u8, cs, "GBK");
+    const is_gb18030 = std.mem.eql(u8, cs, "gb18030") || is_gbk;
     const is_iso_8859_2 = std.mem.eql(u8, cs, "ISO-8859-2");
     const is_win1251 = std.mem.eql(u8, cs, "windows-1251");
     const is_win1252 = std.mem.eql(u8, cs, "windows-1252");
@@ -2561,9 +2562,36 @@ fn wldAppendNumericEntity(out: *std.ArrayListUnmanaged(u8), alloc: std.mem.Alloc
         } else if (is_gb18030) {
             if (cp == 0xE5E5) {
                 wldAppendNumericEntity(&out, alloc, cp);
+            } else if (is_gbk && cp == 0x20AC) {
+                wldAppendEncodedByte(&out, alloc, 0x80, for_form);
             } else {
-                for (ub of raw_q[i..end]) {
-                    wldAppendHexByte(&out, alloc, ub);
+                const ptr_v = gb18030EncodePtr(@as(u32, cp));
+                if (ptr_v >= 0) {
+                    const pu: usize = @as(usize, @intCast(ptr_v));
+                    const lead: u8 = @as(u8, @intCast(pu / 190 + 0x81));
+                    const trail = pu % 190;
+                    const second: u8 = @as(u8, @intCast(trail + (if (trail < 0x3F) @as(usize, 0x40) else @as(usize, 0x41))));
+                    wldAppendEncodedByte(&out, alloc, lead, for_form);
+                    wldAppendEncodedByte(&out, alloc, second, for_form);
+                } else if (is_gbk) {
+                    wldAppendNumericEntity(&out, alloc, cp);
+                } else {
+                    const rptr = gb18030RangesPtr(@as(u32, cp));
+                    if (rptr >= 0) {
+                        let rp: usize = @as(usize, @intCast(rptr));
+                        const b1: u8 = @as(u8, @intCast(rp / 12600));
+                        rp = rp - @as(usize, b1) * 12600;
+                        const b2: u8 = @as(u8, @intCast(rp / 1260));
+                        rp = rp - @as(usize, b2) * 1260;
+                        const b3: u8 = @as(u8, @intCast(rp / 10));
+                        const b4: u8 = @as(u8, @intCast(rp - @as(usize, b3) * 10));
+                        wldAppendEncodedByte(&out, alloc, b1 + 0x81, for_form);
+                        wldAppendEncodedByte(&out, alloc, b2 + 0x30, for_form);
+                        wldAppendEncodedByte(&out, alloc, b3 + 0x81, for_form);
+                        wldAppendEncodedByte(&out, alloc, b4 + 0x30, for_form);
+                    } else {
+                        wldAppendNumericEntity(&out, alloc, cp);
+                    }
                 }
             }
         } else if (is_iso_8859_2) {
