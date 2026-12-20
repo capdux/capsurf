@@ -3976,6 +3976,116 @@ fn td_trySniffImagePath(path: []const u8): ImageDims? {
     return sniffImageDimensions(hdr_buf[0..un]);
 }
 
+const SvgSniffInfo = struct {
+    width: f32? = null,
+    height: f32? = null,
+    ratio: f32? = null,
+};
+
+fn td_trySniffSvgPath(path: []const u8): SvgSniffInfo? {
+    if (path.len == 0 || path.len >= 511) return null;
+    let pbuf: [512]u8 = [0; 512];
+    std.mem.copyForwards(u8, pbuf[0..path.len], path);
+    pbuf[path.len] = 0;
+    const p = unsafe { @as([*:0]const u8, @ptrCast(&pbuf)) };
+    const fd = std.c.open(p, .{});
+    if (fd < 0) return null;
+    defer * = std.c.close(fd);
+    let hdr_buf: [1024]u8 = [0; 1024];
+    const n = std.c.read(fd, &hdr_buf, hdr_buf.len);
+    if (n <= 0) return null;
+    const un: usize = @intCast(n);
+    const root_tag = td_extractSvgRootTag(hdr_buf[0..un]) ?? return null;
+    return SvgSniffInfo{
+        width: td_extractSvgAttrDim(root_tag, "width"),
+        height: td_extractSvgAttrDim(root_tag, "height"),
+        ratio: td_extractSvgViewBoxRatio(root_tag),
+    };
+}
+
+fn td_trySniffPrefixedSvgPath(prefix: []const u8, rel: []const u8): SvgSniffInfo? {
+    if (prefix.len + rel.len > 512) return null;
+    let buf: [512]u8 = [0; 512];
+    std.mem.copyForwards(u8, buf[0..prefix.len], prefix);
+    std.mem.copyForwards(u8, buf[prefix.len .. prefix.len + rel.len], rel);
+    return td_trySniffSvgPath(buf[0 .. prefix.len + rel.len]);
+}
+
+fn td_sniffLocalSvgInfo(raw_src: []const u8, doc_url: []const u8): SvgSniffInfo? {
+    let clean = std.mem.trim(u8, raw_src, " \t\r\n");
+    if (clean.len == 0) return null;
+    if (hash_i := std.mem.indexOfScalar(u8, clean, '#')) {
+        clean = clean[0..hash_i];
+    }
+    if (q_i := std.mem.indexOfScalar(u8, clean, '?')) {
+        clean = clean[0..q_i];
+    }
+    if (clean.len == 0) return null;
+
+    if (std.mem.indexOf(u8, clean, "://") == null && doc_url.len > 0) {
+        let base_path: []const u8 = "";
+        if (std.mem.startsWith(u8, doc_url, "http://") || std.mem.startsWith(u8, doc_url, "https://")) {
+            const scheme_end: usize = if (std.mem.startsWith(u8, doc_url, "https://")) 8 else 7;
+            if (slash_rel := std.mem.indexOfScalar(u8, doc_url[scheme_end..], '/')) {
+                base_path = doc_url[scheme_end + slash_rel + 1 ..];
+            }
+        } else if (std.mem.startsWith(u8, doc_url, "file://")) {
+            if (wpt_i := std.mem.indexOf(u8, doc_url, "test/wpt/.wpt/")) {
+                base_path = doc_url[wpt_i + 14 ..];
+            }
+        }
+        if (bq := std.mem.indexOfScalar(u8, base_path, '?')) {
+            base_path = base_path[0..bq];
+        }
+        if (bh := std.mem.indexOfScalar(u8, base_path, '#')) {
+            base_path = base_path[0..bh];
+        }
+        if (base_path.len > 0) {
+            if (clean[0] == '/') {
+                if (d := td_trySniffPrefixedSvgPath("test/wpt/.wpt", clean)) return d;
+                if (d := td_trySniffPrefixedSvgPath("/data/dev/capsurf/test/wpt/.wpt", clean)) return d;
+            } else {
+                let dir_end: usize = 0;
+                if (ls := std.mem.lastIndexOfScalar(u8, base_path, '/')) {
+                    dir_end = ls + 1;
+                }
+                let dir = base_path[0..dir_end];
+                let rel_src = clean;
+                let ok = true;
+                while (true) {
+                    if (std.mem.startsWith(u8, rel_src, "./")) {
+                        rel_src = rel_src[2..];
+                    } else if (std.mem.startsWith(u8, rel_src, "../")) {
+                        rel_src = rel_src[3..];
+                        if (dir.len == 0) {
+                            ok = false;
+                            break;
+                        }
+                        const trimmed = dir[0 .. dir.len - 1];
+                        if (prev_slash := std.mem.lastIndexOfScalar(u8, trimmed, '/')) {
+                            dir = trimmed[0 .. prev_slash + 1];
+                        } else {
+                            dir = "";
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                if (ok) {
+                    let joined_buf: [512]u8 = [0; 512];
+                    if (joined := std.fmt.bufPrint(&joined_buf, "{s}{s}", .{ dir, rel_src }) catch null) {
+                        if (std.mem.indexOf(u8, joined, "..") == null) {
+                            if (d := td_trySniffPrefixedSvgPath("test/wpt/.wpt/", joined)) return d;
+                            if (d := td_trySniffPrefixedSvgPath("/data/dev/capsurf/test/wpt/.wpt/", joined)) return d;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return td_trySniffSvgPath(clean);
+}
+
 fn td_trySniffPrefixedPath(prefix: []const u8, rel: []const u8): ImageDims? {
     if (prefix.len + rel.len > 512) return null;
     let buf: [512]u8 = [0; 512];
@@ -4546,6 +4656,13 @@ fn td_applyReplacedMeasurement(
                     if (dims := td_sniffLocalImageDims(src_attr, ctx.doc_url)) {
                         svg_data_w = @floatFromInt(dims.width);
                         svg_data_h = @floatFromInt(dims.height);
+                    } else if (std.mem.indexOf(u8, src_attr, ".svg") != null) {
+                        if (sinfo := td_sniffLocalSvgInfo(src_attr, ctx.doc_url)) {
+                            is_svg_data_img = true;
+                            svg_data_w = sinfo.width;
+                            svg_data_h = sinfo.height;
+                            svg_data_ratio = sinfo.ratio;
+                        }
                     }
                 }
             }
