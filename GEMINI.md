@@ -755,3 +755,10 @@
     - **旧快照延迟清理铁律**：确认**无在途只读子智能体**引用 `temp/wpt_dbg_pNNNN` 后再删除，防止 sweep 中途 `ENOENT`（如 Wave 11）。
     - **原生 vs JS fallback 双路径路由必核**：测试驱动事件（`send_keys`、`pointerUp`、`hover`）同时存在原生 `window_tail_globals_impl.cp` 与 JS `wpt_native_runner.cp` 两条分支（如 `btn != 0` 走原生、`btn == 0` 走 JS `_syncRemovedTarget`），排查时必核实际命中分支。
     - **全量验证必带 `ulimit -s 65536 WPT_THREADS=1`**：避免 Debug 二进制在多线程下触发默认栈溢出 `SIGSEGV`。
+  - **定时审计 #35 / 批量表模型清零、跨 Worker 零拷贝与 `zig-cache` 防护固化规则（2026-12-20，Phase 2112–2143，3 小时净增 `+47 PASS` / `-49 FAIL` / **+12 个 `100.0%` 满贯目录 `#46..#57`！**，`11,426 / 11,801 = 96.82%`，`FAIL = 355` [真实非互斥 `286`]，`UPSTREAM_BUG = 20`，单日累计新增 **57 个全新 `100.0%` 满贯目录！**）**：
+    - **独立 `/dev/shm/zig_cache_tmp` 规避 `zig-cache` 段错误**：`temp/fast_build.sh` 已固化 `mkdir -p /dev/shm/zig_cache_tmp` 作为 `--cache-dir`，消除 `.cap/ws/.../zig-cache` 偶发 `SIGSEGV (exit 139)` 导致的编译中断重试。
+    - **大集群分层爆破 + 通用规范收割（单日清空 `/css/CSS2/tables/` 全部 20/20 失败！）**：① `MinContent` 探测禁强置 `.PreWrap`（`087..092` `681/3186 -> 27/1848`）；② Blink/Gecko 通用 `monospace: 13px` 默认字号（严格限定无显式 `font-size` 且切换主字体为 `monospace`，`081..084` 直通 `0px`、`079/080/085/086/155/156` 暴降至 `4px`）；③ `+2e-2` 水平字形量化吸附覆盖 Taffy `1/64px` 累积漂移（6 连杀清零）；④ 复用既有 `table_row_group_kind = 4` 旁路通道传递 `display: inline-table`（零改外部 `cap:css` 库，封板 **dir #49**）。
+    - **FNV-1a 短后缀必加 SplitMix64 finalizer**：仅末字节不同（如 `ua-prop-1` vs `ua-prop-2`）的 FNV-1a 哈希 `(h>>11)/2^53` 差值仅 `~1.8e-7 < 1e-4` 导致随机碰撞，叠加 SplitMix64 终结器彻底散列全 64 位。
+    - **规范校验与序列化前置统一排障**：实现新 CSS 函数（如 `random()`）时，务必同步核查 `normalizeCssVal`（`css_style_decl_impl.cp` 提前返回）、`isValidCustomDeclValueEx`（引号外 `\` 转义）、以及 `normalizeCssSpecifiedValue` 派发顺序（置于 `transition-delay`/`font`/`grid*` 之前）。
+    - **上游 `subsetTest` 分片边界缺陷与 `<meta name="timeout" content="long">` 规范核查**：`editing/include/tests.js:5605-5615` 在 `?1001-2000`/`?2001-last` 跨界处跳过 `document.execCommand()` 却仍跑 `after` 断言（标 `UPSTREAM_BUG #20`）；`wpt_native_runner.cp:12303` `is_long_timeout` 已由 `20s -> 30s`，直接解锁多段串行定时器测试（`exposedTo-defaults-cross-origin` `4/4 PASS`）。
+    - **先证伪假设再改渲染/布局源码**：在 `backdrop-filter`（Python 数值验证 `3-pass box + mirrorIndex` 误差 `0.00`）与 `table-anonymous-objects-211`/`self-baseline-004` 中严格遵守零盲改原则，避免破坏已通过基线。
