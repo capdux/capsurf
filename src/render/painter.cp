@@ -9945,7 +9945,12 @@ fn paintNodeCore(
                 let marker_y = r.y;
                 let line_h = if (style.has_line_height) style.line_height_px else (if (style.font_size_px > 0.0) style.font_size_px * 1.2 else 19.2);
                 let first_text_x: f32? = null;
-                if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
+                const has_before_li_marker = style.has_before_content && style.before_content_len > 0 && (if (bd := style.before_display) bd.isListItem() else false);
+                if (has_before_li_marker) {
+                    if (!is_vert_m) {
+                        marker_y = r.y + effective_paint_style.border_top_width + pad_t;
+                    }
+                } else if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
                     first_text_x = tr.x;
                     if (!is_vert_m) {
                         marker_y = tr.y;
@@ -11303,13 +11308,15 @@ fn paintNodeCore(
                             } else {
                                 let eff_draw_x = text_x;
                                 if (ps := p_style_opt) {
-                                    if (ps.display.isTableCell() && ps.text_align == CssTextAlign.Center) {
-                                        const pn_c = &doc.nodes.items[@as(usize, parent_id)];
-                                        if (pn_c.first_child == node_id && node.next_sibling == NULL_NODE) {
-                                            const step_w = if (text_step_x > 0.0) text_step_x else (8.0 * @max(1.0, scaled_h / 8.0));
-                                            const drawn_w = @as(f32, @floatFromInt(countUtf8Cols(draw_slice))) * step_w;
-                                            if (drawn_w > 0.0 && drawn_w < r.width) {
+                                    const pn_c = &doc.nodes.items[@as(usize, parent_id)];
+                                    if (pn_c.first_child == node_id && node.next_sibling == NULL_NODE) {
+                                        const step_w = if (text_step_x > 0.0) text_step_x else (8.0 * @max(1.0, scaled_h / 8.0));
+                                        const drawn_w = @as(f32, @floatFromInt(countUtf8Cols(draw_slice))) * step_w;
+                                        if (drawn_w > 0.0 && drawn_w < r.width) {
+                                            if (ps.display.isTableCell() && ps.text_align == CssTextAlign.Center) {
                                                 eff_draw_x = r.x + (r.width - drawn_w) * 0.5;
+                                            } else if (!ps.display.isInline() && !ps.direction.isRtl() && (ps.text_align == CssTextAlign.Right || ps.text_align == CssTextAlign.End)) {
+                                                eff_draw_x = r.x + (r.width - drawn_w);
                                             }
                                         }
                                     }

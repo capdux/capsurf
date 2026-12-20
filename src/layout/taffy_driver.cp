@@ -12198,12 +12198,33 @@ fn td_buildTaffySubtree(
             }
             let any_text: bool = false;
             let any_box_only: bool = false;
+            let strut_covered_by_inline_flex: bool = false;
+            const strut_desc = if (parent_strut_h > parent_strut_bl) (parent_strut_h - parent_strut_bl) else 0.0;
             let ak: usize = 0;
             while (ak < child_is_text.items.len) : (ak += 1) {
                 if (child_is_text.items[ak]) any_text = true;
-                if (child_is_box_only.items[ak]) any_box_only = true;
+                if (child_is_box_only.items[ak]) {
+                    any_box_only = true;
+                    if (!strut_covered_by_inline_flex && ak < child_box_ids.items.len && ak < child_taffy_ids.items.len) {
+                        const b_id = child_box_ids.items[ak];
+                        if (b_id != NULL_BOX_ID && @as(usize, b_id) < ctx.box_tree.nodes.items.len) {
+                            const b_node = &ctx.box_tree.nodes.items[@as(usize, b_id)];
+                            if (b_node.style.display == .InlineFlex || b_node.style.display == .InlineGrid) {
+                                const b_tid = child_taffy_ids.items[ak];
+                                if (b_st := ctx.taffy_tree.style(b_tid) catch null) {
+                                    const b_bl = if (@as(usize, b_id) < ctx.box_baseline.items.len) ctx.box_baseline.items[@as(usize, b_id)] else -1.0;
+                                    if (b_st.size.height.kind == .Length && b_st.size.height.value >= parent_strut_h) {
+                                        if (b_bl < 0.0 || (b_st.size.height.value - b_bl) >= strut_desc) {
+                                            strut_covered_by_inline_flex = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            if (!is_vert_wm && !ctx.doc.in_quirks_mode && !any_text && any_box_only && parent_strut_h > 0.0 && parent_strut_bl > 0.0) {
+            if (!is_vert_wm && !ctx.doc.in_quirks_mode && !any_text && any_box_only && !strut_covered_by_inline_flex && parent_strut_h > 0.0 && parent_strut_bl > 0.0) {
                 let strut_s = taffy.Style{};
                 strut_s.size.width = taffy.Dimension.length(0.0);
                 strut_s.size.height = taffy.Dimension.length(parent_strut_bl);
