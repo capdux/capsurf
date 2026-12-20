@@ -10278,6 +10278,199 @@ fn wtgTdIsDisabledFormControl(ctx: *JSContext, el: JSValue): bool {
     return false;
 }
 
+fn wtgTdHandleDatalistOptionClick(ctx: *JSContext, global: JSValue, doc: JSValue, target: JSValue) {
+    if (!wtgIsObj(target) || !wtgIsObj(doc)) return;
+    let opt = jsNull();
+    let datalist = jsNull();
+    let cur = JS_DupValue(ctx, target);
+    let depth: i32 = 0;
+    while (wtgIsObj(cur) && depth < 16) : (depth += 1) {
+        const tag_v = unsafe { JS_GetPropertyStr(ctx, cur, "tagName") };
+        let is_opt = false;
+        let is_dl = false;
+        if (!jsIsUndefined(tag_v) && !jsIsNull(tag_v)) {
+            let tlen: usize = 0;
+            const tptr = JS_ToCStringLen2(ctx, &tlen, tag_v, 0);
+            if (tptr != null) {
+                const ts = unsafe { tptr.?[0..tlen] };
+                if (std.ascii.eqlIgnoreCase(ts, "option")) {
+                    is_opt = true;
+                } else if (std.ascii.eqlIgnoreCase(ts, "datalist")) {
+                    is_dl = true;
+                }
+                JS_FreeCString(ctx, tptr);
+            }
+        }
+        JS_FreeValue(ctx, tag_v);
+        if (is_opt && !wtgIsObj(opt)) {
+            opt = JS_DupValue(ctx, cur);
+        }
+        if (is_dl && wtgIsObj(opt)) {
+            datalist = JS_DupValue(ctx, cur);
+            JS_FreeValue(ctx, cur);
+            break;
+        }
+        const parent = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+        if (depth == 15) JS_FreeValue(ctx, cur);
+    }
+    defer JS_FreeValue(ctx, opt);
+    defer JS_FreeValue(ctx, datalist);
+    if (!wtgIsObj(opt) || !wtgIsObj(datalist)) return;
+    if (!wtgTdGetBoolProp(ctx, datalist, "_popoverOpen")) return;
+
+    const dl_id = unsafe { JS_GetPropertyStr(ctx, datalist, "id") };
+    defer JS_FreeValue(ctx, dl_id);
+    if (jsIsUndefined(dl_id) || jsIsNull(dl_id)) return;
+    let id_len: usize = 0;
+    const id_ptr = JS_ToCStringLen2(ctx, &id_len, dl_id, 0);
+    if (id_ptr == null) return;
+    const id_s = unsafe { id_ptr.?[0..id_len] };
+    defer JS_FreeCString(ctx, id_ptr);
+    if (id_s.len == 0) return;
+
+    // Find associated <input list="...">
+    const gebt = unsafe { JS_GetPropertyStr(ctx, doc, "getElementsByTagName") };
+    if (!JS_IsFunction(ctx, gebt)) {
+        JS_FreeValue(ctx, gebt);
+        return;
+    }
+    const inp_tag = jsNewString(ctx, "input");
+    const g_args: [1]JSValue = [ inp_tag ];
+    const inputs = unsafe { JS_Call(ctx, gebt, doc, 1, @ptrCast(&g_args[0])) };
+    JS_FreeValue(ctx, inp_tag);
+    JS_FreeValue(ctx, gebt);
+    if (jsIsException(inputs) || !wtgIsObj(inputs)) {
+        if (jsIsException(inputs)) wtgClearExc(ctx);
+        JS_FreeValue(ctx, inputs);
+        return;
+    }
+    defer JS_FreeValue(ctx, inputs);
+
+    const n_inputs = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, inputs, "length", 0.0)));
+    let matched_input = jsNull();
+    let i: i32 = 0;
+    while (i < n_inputs) : (i += 1) {
+        const inp = JS_GetPropertyUint32(ctx, inputs, @as(u32, @intCast(i)));
+        if (wtgIsObj(inp)) {
+            const ga = unsafe { JS_GetPropertyStr(ctx, inp, "getAttribute") };
+            if (JS_IsFunction(ctx, ga)) {
+                const ln = jsNewString(ctx, "list");
+                const la: [1]JSValue = [ ln ];
+                const lv = unsafe { JS_Call(ctx, ga, inp, 1, @ptrCast(&la[0])) };
+                JS_FreeValue(ctx, ln);
+                if (!jsIsException(lv) && !jsIsNull(lv) && !jsIsUndefined(lv)) {
+                    let ll: usize = 0;
+                    const lp = JS_ToCStringLen2(ctx, &ll, lv, 0);
+                    if (lp != null) {
+                        const ls = unsafe { lp.?[0..ll] };
+                        const eq = std.mem.eql(u8, ls, id_s);
+                        JS_FreeCString(ctx, lp);
+                        if (eq) {
+                            JS_FreeValue(ctx, lv);
+                            JS_FreeValue(ctx, ga);
+                            matched_input = inp;
+                            break;
+                        }
+                    }
+                } else if (jsIsException(lv)) {
+                    wtgClearExc(ctx);
+                }
+                JS_FreeValue(ctx, lv);
+            }
+            JS_FreeValue(ctx, ga);
+        }
+        JS_FreeValue(ctx, inp);
+    }
+    defer JS_FreeValue(ctx, matched_input);
+    if (!wtgIsObj(matched_input)) return;
+
+    // Value attribute takes precedence over textContent; label attribute is ignored.
+    let chosen = jsNewString(ctx, "");
+    const has_val_attr = wtgTdHasAttr(ctx, opt, "value");
+    if (has_val_attr) {
+        const ga = unsafe { JS_GetPropertyStr(ctx, opt, "getAttribute") };
+        if (JS_IsFunction(ctx, ga)) {
+            const vn = jsNewString(ctx, "value");
+            const va: [1]JSValue = [ vn ];
+            const vv = unsafe { JS_Call(ctx, ga, opt, 1, @ptrCast(&va[0])) };
+            JS_FreeValue(ctx, vn);
+            if (!jsIsException(vv) && !jsIsNull(vv) && !jsIsUndefined(vv)) {
+                JS_FreeValue(ctx, chosen);
+                chosen = vv;
+            } else {
+                if (jsIsException(vv)) wtgClearExc(ctx);
+                JS_FreeValue(ctx, vv);
+            }
+        }
+        JS_FreeValue(ctx, ga);
+    } else {
+        const tc = unsafe { JS_GetPropertyStr(ctx, opt, "textContent") };
+        if (!jsIsException(tc) && !jsIsNull(tc) && !jsIsUndefined(tc)) {
+            JS_FreeValue(ctx, chosen);
+            chosen = tc;
+        } else {
+            if (jsIsException(tc)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, tc);
+        }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, matched_input, "value", chosen); }
+
+    // Close the datalist popover
+    unsafe { * = JS_SetPropertyStr(ctx, datalist, "_popoverOpen", jsBool(false)); }
+    const set_po = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_set_popover_open") };
+    if (JS_IsFunction(ctx, set_po)) {
+        const po_args: [2]JSValue = [ datalist, jsBool(false) ];
+        const r = unsafe { JS_Call(ctx, set_po, global, 2, @ptrCast(&po_args[0])) };
+        if (jsIsException(r)) wtgClearExc(ctx);
+        JS_FreeValue(ctx, r);
+    }
+    JS_FreeValue(ctx, set_po);
+
+    // Dispatch input & change events on the associated input
+    const disp = unsafe { JS_GetPropertyStr(ctx, matched_input, "dispatchEvent") };
+    const ev_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Event") };
+    if (JS_IsFunction(ctx, disp) && JS_IsFunction(ctx, ev_ctor)) {
+        const init_in = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, init_in, "bubbles", jsBool(true)); }
+        unsafe { * = JS_SetPropertyStr(ctx, init_in, "composed", jsBool(true)); }
+        const n_in = jsNewString(ctx, "input");
+        const ia: [2]JSValue = [ n_in, init_in ];
+        const ev_in = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&ia[0])) };
+        JS_FreeValue(ctx, n_in);
+        JS_FreeValue(ctx, init_in);
+        if (!jsIsException(ev_in)) {
+            const da: [1]JSValue = [ ev_in ];
+            const r = unsafe { JS_Call(ctx, disp, matched_input, 1, @ptrCast(&da[0])) };
+            if (jsIsException(r)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, r);
+        } else {
+            wtgClearExc(ctx);
+        }
+        JS_FreeValue(ctx, ev_in);
+
+        const init_ch = JS_NewObject(ctx);
+        unsafe { * = JS_SetPropertyStr(ctx, init_ch, "bubbles", jsBool(true)); }
+        const n_ch = jsNewString(ctx, "change");
+        const ca: [2]JSValue = [ n_ch, init_ch ];
+        const ev_ch = unsafe { JS_CallConstructor(ctx, ev_ctor, 2, @ptrCast(&ca[0])) };
+        JS_FreeValue(ctx, n_ch);
+        JS_FreeValue(ctx, init_ch);
+        if (!jsIsException(ev_ch)) {
+            const da: [1]JSValue = [ ev_ch ];
+            const r = unsafe { JS_Call(ctx, disp, matched_input, 1, @ptrCast(&da[0])) };
+            if (jsIsException(r)) wtgClearExc(ctx);
+            JS_FreeValue(ctx, r);
+        } else {
+            wtgClearExc(ctx);
+        }
+        JS_FreeValue(ctx, ev_ch);
+    }
+    JS_FreeValue(ctx, ev_ctor);
+    JS_FreeValue(ctx, disp);
+}
+
 @c fn wtgTdClick(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = magic;
     const global = JS_GetGlobalObject(ctx);
@@ -10480,8 +10673,10 @@ fn wtgTdIsDisabledFormControl(ctx: *JSContext, el: JSValue): bool {
         JS_FreeValue(ctx, ua_win);
         if (trusted_failed) {
             wtgTdFocusAndFlushPendingChange(ctx, global, hit);
+            wtgTdHandleDatalistOptionClick(ctx, global, doc, hit);
             return wtgPromiseResolve(ctx, global, jsUndefined());
         }
+        wtgTdHandleDatalistOptionClick(ctx, global, doc, hit);
         const args: [2]JSValue = [ element, coords ];
         return unsafe { JS_Call(ctx, orig_click, this_val, 2, @ptrCast(&args[0])) };
     }
@@ -13978,6 +14173,7 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
                             }
                             if (btn == 0) {
                                 * = wtgTdDispatchMouse(ctx, win, click_target, "click", true, true, cx, cy, btn, new_btns, up_detail, jsNull(), td_state);
+                                wtgTdHandleDatalistOptionClick(ctx, global, doc, click_target);
                                 if (up_detail == 2) {
                                     * = wtgTdDispatchMouse(ctx, win, click_target, "dblclick", true, true, cx, cy, btn, new_btns, 2, jsNull(), td_state);
                                 }

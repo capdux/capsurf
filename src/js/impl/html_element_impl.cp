@@ -4834,6 +4834,7 @@ fn heResetStickyScrollIfNeeded(ctx: *JSContext, global: JSValue, el: JSValue): b
     const related = if (same_owner_doc) prev_active else jsNull();
     heDispatchFocusEvent(ctx, this_val, "focus", false, related);
     heDispatchFocusEvent(ctx, this_val, "focusin", true, related);
+    heMaybeOpenInputDatalistPopover(ctx, global, this_val);
     return jsUndefined();
 }
 
@@ -4880,6 +4881,26 @@ fn heSetPopoverOpenFlag(ctx: *JSContext, global: JSValue, el: JSValue, open: boo
         if (jsIsException(res)) heClearExc(ctx);
         JS_FreeValue(ctx, res);
     }
+}
+
+fn heMaybeOpenInputDatalistPopover(ctx: *JSContext, global: JSValue, el: JSValue) {
+    const alloc = std.heap.c_allocator;
+    const tag = heElGetTagLower(ctx, el, alloc) ?? return;
+    defer alloc.free(tag);
+    if (!std.mem.eql(u8, tag, "input")) return;
+    const list_el = unsafe { JS_GetPropertyStr(ctx, el, "list") };
+    if (jsIsException(list_el)) {
+        heClearExc(ctx);
+        return;
+    }
+    defer JS_FreeValue(ctx, list_el);
+    if (!isObjectOrFunction(list_el)) return;
+    const list_tag = heElGetTagLower(ctx, list_el, alloc) ?? return;
+    defer alloc.free(list_tag);
+    if (!std.mem.eql(u8, list_tag, "datalist")) return;
+    unsafe { * = JS_SetPropertyStr(ctx, list_el, "_popoverOpen", jsBool(true)); }
+    heSetPopoverOpenFlag(ctx, global, list_el, true);
+    heBumpDomMutationEpoch(ctx, global);
 }
 
 fn heBumpGlobalEpoch(ctx: *JSContext, global: JSValue, prop: [*:0]const u8) {

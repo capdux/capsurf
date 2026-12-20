@@ -8977,10 +8977,15 @@ fn rwApplyHtml5UaMapDefaults(
     if (tag.len == 0) return;
 
     // Display defaults
-    if (std.mem.eql(u8, tag, "head") || std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "script") ||
+    if (std.mem.eql(u8, tag, "datalist")) {
+        const pop_v = unsafe { JS_GetPropertyStr(ctx, element, "_popoverOpen") };
+        const is_open = JS_ToBool(ctx, pop_v) > 0;
+        JS_FreeValue(ctx, pop_v);
+        rwMapSetStr(ctx, ua_map, "display", if (is_open) "block" else "none");
+    } else if (std.mem.eql(u8, tag, "head") || std.mem.eql(u8, tag, "style") || std.mem.eql(u8, tag, "script") ||
         std.mem.eql(u8, tag, "meta") || std.mem.eql(u8, tag, "link") || std.mem.eql(u8, tag, "title") ||
         std.mem.eql(u8, tag, "template") || std.mem.eql(u8, tag, "param") || std.mem.eql(u8, tag, "track") ||
-        std.mem.eql(u8, tag, "source") || std.mem.eql(u8, tag, "noscript") || std.mem.eql(u8, tag, "datalist"))
+        std.mem.eql(u8, tag, "source") || std.mem.eql(u8, tag, "noscript"))
     {
         rwMapSetStr(ctx, ua_map, "display", "none");
     } else if (std.mem.eql(u8, tag, "a") || std.mem.eql(u8, tag, "abbr") || std.mem.eql(u8, tag, "b") ||

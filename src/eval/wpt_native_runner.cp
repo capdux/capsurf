@@ -51,6 +51,7 @@ import {
     JS_TAG_FLOAT64,
     jsBool,
     jsIsException,
+    jsException,
     jsIsUndefined,
     jsIsNull,
     jsToBool,
@@ -133,6 +134,7 @@ struct WptPendingDynImport {
 @tls let g_wpt_loaded_mod_keys: std.ArrayListUnmanaged(WptLoadedModKey) = .empty;
 @tls let g_wpt_pending_dyn_imports: std.ArrayListUnmanaged(WptPendingDynImport) = .empty;
 @tls let g_wpt_dyn_import_seq: u32 = 0;
+@tls let g_wpt_is_serviceworker: bool = false;
 @tls let g_wpt_csp_policies: [8]CspPolicy = [CspPolicy{}; 8];
 @tls let g_wpt_csp_count: usize = 0;
 
@@ -200,6 +202,7 @@ fn wptResetImportMapAndCsp() {
     g_wpt_pending_dyn_imports.deinit(alloc);
     g_wpt_pending_dyn_imports = .empty;
     g_wpt_dyn_import_seq = 0;
+    g_wpt_is_serviceworker = false;
     g_wpt_csp_count = 0;
     g_wpt_doc_base_url_len = 0;
     g_wpt_doc_origin_len = 0;
@@ -2000,7 +2003,18 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "        return { x: ox, y: oy, el: null };\n" ++
     "      }\n" ++
+    "      function _isOpenDatalistOption(el) {\n" ++
+    "        var c = el, opt = null, g = 0;\n" ++
+    "        while (c && c.nodeType === 1 && g++ < 16) {\n" ++
+    "          var t = String(c.tagName || '').toLowerCase();\n" ++
+    "          if (!opt && t === 'option') opt = c;\n" ++
+    "          if (opt && t === 'datalist') return !!c._popoverOpen;\n" ++
+    "          c = c.parentElement || c.parentNode;\n" ++
+    "        }\n" ++
+    "        return false;\n" ++
+    "      }\n" ++
     "      function _hitTarget(x, y, fallbackEl) {\n" ++
+    "        if (fallbackEl && _isOpenDatalistOption(fallbackEl)) return fallbackEl;\n" ++
     "        if (doc && typeof doc.elementFromPoint === 'function') {\n" ++
     "          try {\n" ++
     "            var h = doc.elementFromPoint(x, y);\n" ++
@@ -2428,6 +2442,29 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              if (clickTarget === lastClickTarget) clickCount += 1;\n" ++
     "              else { clickCount = 1; lastClickTarget = clickTarget; }\n" ++
     "              disp(clickTarget, _mkMouse('click', true, true, curX, curY, btnU, clickCount, null));\n" ++
+    "              var _dlOpt = null, _dlEl = null, _dlCur = clickTarget, _dlG = 0;\n" ++
+    "              while (_dlCur && _dlCur.nodeType === 1 && _dlG++ < 16) {\n" ++
+    "                var _dlTag = String(_dlCur.tagName || '').toLowerCase();\n" ++
+    "                if (!_dlOpt && _dlTag === 'option') _dlOpt = _dlCur;\n" ++
+    "                if (_dlOpt && _dlTag === 'datalist') { _dlEl = _dlCur; break; }\n" ++
+    "                _dlCur = _dlCur.parentElement || _dlCur.parentNode;\n" ++
+    "              }\n" ++
+    "              if (_dlOpt && _dlEl && _dlEl._popoverOpen && _dlEl.id && doc && typeof doc.getElementsByTagName === 'function') {\n" ++
+    "                var _dlInps = doc.getElementsByTagName('input');\n" ++
+    "                var _dlMatch = null;\n" ++
+    "                for (var _di = 0; _di < _dlInps.length; _di++) {\n" ++
+    "                  if (_dlInps[_di].getAttribute && _dlInps[_di].getAttribute('list') === _dlEl.id) { _dlMatch = _dlInps[_di]; break; }\n" ++
+    "                }\n" ++
+    "                if (_dlMatch) {\n" ++
+    "                  _dlMatch.value = (_dlOpt.hasAttribute && _dlOpt.hasAttribute('value')) ? (_dlOpt.getAttribute('value') || '') : (_dlOpt.textContent || '');\n" ++
+    "                  _dlEl._popoverOpen = false;\n" ++
+    "                  if (typeof root.__capsurf_set_popover_open === 'function') root.__capsurf_set_popover_open(_dlEl, false);\n" ++
+    "                  if (typeof root.Event === 'function' && typeof _dlMatch.dispatchEvent === 'function') {\n" ++
+    "                    _dlMatch.dispatchEvent(new root.Event('input', { bubbles: true, composed: true }));\n" ++
+    "                    _dlMatch.dispatchEvent(new root.Event('change', { bubbles: true }));\n" ++
+    "                  }\n" ++
+    "                }\n" ++
+    "              }\n" ++
     "              if (clickCount === 2) {\n" ++
     "                disp(clickTarget, _mkMouse('dblclick', true, true, curX, curY, btnU, 2, null));\n" ++
     "              }\n" ++
@@ -6587,6 +6624,12 @@ fn wptFinishDynImportSync(raw_ctx: *JSContext, basename: [*c]const u8, filename:
 
 @c fn wptNativeDynamicImport(raw_ctx: *JSContext, basename: [*c]const u8, filename: [*c]const u8, token: JSValue, attributes: JSValue, opaque_ptr: *!?) {
     * = opaque_ptr;
+    if (g_wpt_is_serviceworker) {
+        * = JS_ThrowTypeError(raw_ctx, "import() is disallowed on ServiceWorkerGlobalScope");
+        const exc = JS_GetException(raw_ctx);
+        * = JS_FinishDynamicImport(raw_ctx, token, jsException(), exc);
+        return;
+    }
     const bn = if (basename != null) std.mem.span(basename) else "";
     const fn_s = if (filename != null) std.mem.span(filename) else "";
     let base_url = wptDocBaseUrl();
@@ -10406,6 +10449,7 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
 
     let has_window_global = false;
     let has_worker_global = false;
+    let has_serviceworker_global = false;
     let has_module_global = false;
     let has_classic_global = false;
 
@@ -10447,9 +10491,12 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
                         } else if (std.mem.endsWith(u8, tok, "-module")) {
                             has_worker_global = true;
                             has_module_global = true;
+                        } else if (std.mem.eql(u8, tok, "serviceworker")) {
+                            has_worker_global = true;
+                            has_serviceworker_global = true;
+                            has_classic_global = true;
                         } else if (std.mem.eql(u8, tok, "dedicatedworker") ||
                             std.mem.eql(u8, tok, "sharedworker") ||
-                            std.mem.eql(u8, tok, "serviceworker") ||
                             std.mem.eql(u8, tok, "worker")) {
                             has_worker_global = true;
                             has_classic_global = true;
@@ -10471,6 +10518,9 @@ fn wptBuildSyntheticHtmlFromJs(allocator: std.mem.Allocator, js_code: []const u8
     out.appendSlice(allocator, "<!DOCTYPE html><html><head>")?;
     if (is_worker_only) {
         out.appendSlice(allocator, "<meta name=\"capsurf-wpt-worker\" content=\"1\">")?;
+        if (has_serviceworker_global) {
+            out.appendSlice(allocator, "<meta name=\"capsurf-wpt-serviceworker\" content=\"1\">")?;
+        }
     }
     out.appendSlice(allocator, "</head><body>\n")?;
     if (meta_scripts.items.len > 0) {
@@ -11443,7 +11493,9 @@ pub struct WptNativeRunner {
                 "}\n" ++
                 "if (typeof Response === 'function' && !Response.__capsurf_ab_wrapped) {\n" ++
                 "  var _OrigResponse = Response;\n" ++
-                "  var _WrappedResponse = function Response(body, init) {\n" ++
+                "  var _WrappedResponse = function Response() {\n" ++
+                "    var body = arguments[0];\n" ++
+                "    var init = arguments[1];\n" ++
                 "    if (body && typeof ArrayBuffer === 'function' && ArrayBuffer.isView(body) && !(typeof DataView === 'function' && body instanceof DataView)) {\n" ++
                 "      body = (body.byteOffset === 0 && body.byteLength === body.buffer.byteLength)\n" ++
                 "        ? body.buffer\n" ++
@@ -11451,8 +11503,14 @@ pub struct WptNativeRunner {
                 "    }\n" ++
                 "    return arguments.length >= 2 ? new _OrigResponse(body, init) : (arguments.length === 1 ? new _OrigResponse(body) : new _OrigResponse());\n" ++
                 "  };\n" ++
-                "  _WrappedResponse.prototype = _OrigResponse.prototype;\n" ++
-                "  Object.setPrototypeOf(_WrappedResponse, _OrigResponse);\n" ++
+                "  Object.setPrototypeOf(_WrappedResponse, Function.prototype);\n" ++
+                "  Object.defineProperty(_WrappedResponse, 'prototype', { value: _OrigResponse.prototype, writable: false, enumerable: false, configurable: false });\n" ++
+                "  Object.defineProperty(_OrigResponse.prototype, 'constructor', { value: _WrappedResponse, writable: true, enumerable: false, configurable: true });\n" ++
+                "  ['error', 'redirect', 'json'].forEach(function(k) {\n" ++
+                "    if (typeof _OrigResponse[k] === 'function') {\n" ++
+                "      Object.defineProperty(_WrappedResponse, k, { value: _OrigResponse[k], writable: true, enumerable: true, configurable: true });\n" ++
+                "    }\n" ++
+                "  });\n" ++
                 "  _WrappedResponse.__capsurf_ab_wrapped = true;\n" ++
                 "  globalThis.Response = _WrappedResponse;\n" ++
                 "}\n";
@@ -11598,6 +11656,9 @@ pub struct WptNativeRunner {
         ctx.freeValue(reftest_id_val);
     }
 
+    if (std.mem.indexOf(u8, html, "name=\"capsurf-wpt-serviceworker\"") != null) {
+        g_wpt_is_serviceworker = true;
+    }
     if (std.mem.indexOf(u8, html, "name=\"capsurf-wpt-worker\"") != null) {
         const worker_shim_js =
             "(function(g) {\n" ++

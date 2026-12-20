@@ -1364,7 +1364,8 @@ struct BoxBuilderCtx {
         }
 
         // 1. Skip non-rendered metadata/script elements, hidden inputs, and display:none.
-        if (node_data.is_display_none || isNonRenderedTag(node_data.tag_name) || isHiddenInput(node_data)) {
+        const is_open_datalist = std.ascii.eqlIgnoreCase(node_data.tag_name, "datalist") && node_data.popover_open;
+        if ((node_data.is_display_none || isNonRenderedTag(node_data.tag_name) || isHiddenInput(node_data)) && !is_open_datalist) {
             return;
         }
 
@@ -1389,6 +1390,10 @@ struct BoxBuilderCtx {
             }
         }
 
+        if (is_open_datalist && resolved_style.display == .None) {
+            resolved_style.display = .Block;
+            resolved_style.taffy_style.display = toTaffyDisplay(.Block);
+        }
         if (resolved_style.display == .None) {
             return;
         }

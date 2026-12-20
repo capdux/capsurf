@@ -21,6 +21,7 @@ import {
     JS_NewError,
     JS_NewStringLen,
     JS_ToCStringLen2,
+    JS_ToFloat64,
     JS_FreeCString,
     JS_FreeValue,
     JS_DupValue,
@@ -31,9 +32,13 @@ import {
     JS_PROP_ENUMERABLE,
     JS_PROP_C_W_E,
     jsInt,
+    jsFloat,
     jsBool,
+    jsNull,
     jsUndefined,
     jsException,
+    jsIsNull,
+    JS_TAG_OBJECT,
     jsIsUndefined,
 } from "../qjs_engine.cp";
 import {
@@ -44,6 +49,7 @@ import {
 } from "../webidl_runtime.cp";
 
 pub let g_domexception_class_id: u32 = 0;
+pub let g_quota_exceeded_error_class_id: u32 = 0;
 
 @c {
     fn JS_IsError(val: JSValue): bool;
@@ -58,6 +64,9 @@ pub let g_domexception_class_id: u32 = 0;
     if (g_domexception_class_id != 0) {
         if (JS_GetOpaque(arg, g_domexception_class_id) != null) return jsBool(true);
     }
+    if (g_quota_exceeded_error_class_id != 0) {
+        if (JS_GetOpaque(arg, g_quota_exceeded_error_class_id) != null) return jsBool(true);
+    }
     return jsBool(false);
 }
 
@@ -65,6 +74,10 @@ struct DomExceptionData {
     name: []u8,
     message: []u8,
     code: u16,
+    has_quota: bool,
+    quota: f64,
+    has_requested: bool,
+    requested: f64,
 }
 
 fn lookupDomExceptionCode(name: []const u8): u16 {
@@ -152,6 +165,10 @@ fn lookupDomExceptionCode(name: []const u8): u16 {
         name: name_copy,
         message: msg_copy,
         code: lookupDomExceptionCode(name_slice),
+        has_quota: false,
+        quota: 0.0,
+        has_requested: false,
+        requested: 0.0,
     };
 
     const obj = JS_NewObjectClass(ctx, g_domexception_class_id);
@@ -278,5 +295,155 @@ pub fn registerNativeDomException(ctx: *JSContext, rt: *JSRuntime, global_obj: J
     attachDomExceptionConstants(ctx, ctor);
 
     unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "DOMException", ctor, JS_PROP_C_W_E); }
+
+    // Register QuotaExceededError : DOMException
+    if (g_quota_exceeded_error_class_id == 0) {
+        * = JS_NewClassID(rt, &g_quota_exceeded_error_class_id);
+    }
+    let qee_class_def = JSClassDef {
+        class_name: "QuotaExceededError",
+        finalizer: qjs_quota_exceeded_error_finalizer,
+        gc_mark: null,
+        call_fn: null,
+        exotic: null,
+    };
+    * = JS_NewClass(rt, g_quota_exceeded_error_class_id, &qee_class_def);
+    webidlRegisterDescriptor(g_quota_exceeded_error_class_id, g_domexception_class_id, "QuotaExceededError");
+
+    const qee_proto = JS_NewObject(ctx);
+    * = JS_SetPrototype(ctx, qee_proto, proto);
+    webidlDefineGetterSetter(ctx, qee_proto, "quota", qjs_quota_exceeded_error_get_quota, null);
+    webidlDefineGetterSetter(ctx, qee_proto, "requested", qjs_quota_exceeded_error_get_requested, null);
+    JS_SetClassProto(ctx, g_quota_exceeded_error_class_id, JS_DupValue(ctx, qee_proto));
+
+    const qee_ctor = unsafe { JS_NewCFunction2(ctx, qjs_quota_exceeded_error_ctor, "QuotaExceededError", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, qee_ctor, qee_proto);
+    * = JS_SetPrototype(ctx, qee_ctor, ctor);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, global_obj, "QuotaExceededError", qee_ctor, JS_PROP_C_W_E); }
+    JS_FreeValue(ctx, qee_proto);
     JS_FreeValue(ctx, proto);
+}
+
+@c fn qjs_quota_exceeded_error_finalizer(rt: *JSRuntime, val: JSValue) {
+    * = rt;
+    if (ptr := JS_GetOpaque(val, g_quota_exceeded_error_class_id)) {
+        const data = unsafe { @as(*DomExceptionData, @ptrCast(ptr)) };
+        const alloc = std.heap.c_allocator;
+        if (data.name.len > 0) alloc.free(data.name);
+        if (data.message.len > 0) alloc.free(data.message);
+        alloc.destroy(data);
+    }
+}
+
+@c fn qjs_quota_exceeded_error_ctor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (jsIsUndefined(new_target)) {
+        return webidlThrowTypeError(ctx, "Failed to construct 'QuotaExceededError': Please use the 'new' operator.");
+    }
+    let msg_slice: []const u8 = "";
+    let msg_ptr: [*]const u8!? = null;
+    let msg_len: usize = 0;
+    if (argc >= 1) {
+        const arg0 = unsafe { argv[0] };
+        if (!jsIsUndefined(arg0)) {
+            msg_ptr = JS_ToCStringLen2(ctx, &msg_len, arg0, 0);
+            if (msg_ptr == null) return jsException();
+            msg_slice = unsafe { msg_ptr.?[0..msg_len] };
+        }
+    }
+    defer if (msg_ptr != null) JS_FreeCString(ctx, msg_ptr);
+
+    let has_quota = false;
+    let quota_val: f64 = 0.0;
+    let has_requested = false;
+    let requested_val: f64 = 0.0;
+    if (argc >= 2) {
+        const arg1 = unsafe { argv[1] };
+        if (!jsIsUndefined(arg1) && !jsIsNull(arg1)) {
+            if (arg1.tag != JS_TAG_OBJECT) {
+                return webidlThrowTypeError(ctx, "Failed to construct 'QuotaExceededError': The provided value is not of type 'QuotaExceededErrorOptions'.");
+            }
+            const qv = unsafe { JS_GetPropertyStr(ctx, arg1, "quota") };
+            defer JS_FreeValue(ctx, qv);
+            if (!jsIsUndefined(qv)) {
+                if (JS_ToFloat64(ctx, &quota_val, qv) < 0) return jsException();
+                has_quota = true;
+            }
+            const rv = unsafe { JS_GetPropertyStr(ctx, arg1, "requested") };
+            defer JS_FreeValue(ctx, rv);
+            if (!jsIsUndefined(rv)) {
+                if (JS_ToFloat64(ctx, &requested_val, rv) < 0) return jsException();
+                has_requested = true;
+            }
+        }
+    }
+
+    const qee_name: []const u8 = "QuotaExceededError";
+    const alloc = std.heap.c_allocator;
+    let data = alloc.create(DomExceptionData) catch return jsException();
+    const name_copy = alloc.alloc(u8, qee_name.len) catch {
+        alloc.destroy(data);
+        return jsException();
+    };
+    @memcpy(name_copy, qee_name);
+    const msg_copy = alloc.alloc(u8, msg_slice.len) catch {
+        alloc.free(name_copy);
+        alloc.destroy(data);
+        return jsException();
+    };
+    @memcpy(msg_copy, msg_slice);
+
+    data.* = DomExceptionData{
+        name: name_copy,
+        message: msg_copy,
+        code: 22,
+        has_quota: has_quota,
+        quota: quota_val,
+        has_requested: has_requested,
+        requested: requested_val,
+    };
+
+    const obj = JS_NewObjectClass(ctx, g_quota_exceeded_error_class_id);
+    if (jsIsUndefined(obj)) {
+        alloc.free(name_copy);
+        alloc.free(msg_copy);
+        alloc.destroy(data);
+        return jsException();
+    }
+    const nt_proto = unsafe { JS_GetPropertyStr(ctx, new_target, "prototype") };
+    if (!jsIsUndefined(nt_proto)) {
+        * = JS_SetPrototype(ctx, obj, nt_proto);
+    }
+    JS_FreeValue(ctx, nt_proto);
+    const tmp_err = JS_NewError(ctx);
+    if (!jsIsUndefined(tmp_err)) {
+        const stack_val = unsafe { JS_GetPropertyStr(ctx, tmp_err, "stack") };
+        if (!jsIsUndefined(stack_val)) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "stack", stack_val, JS_PROP_C_W_E); }
+        } else {
+            JS_FreeValue(ctx, stack_val);
+        }
+        JS_FreeValue(ctx, tmp_err);
+    }
+    * = unsafe { JS_SetOpaque(obj, @ptrCast(data)) };
+    return obj;
+}
+
+@c fn qjs_quota_exceeded_error_get_quota(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_quota_exceeded_error_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*DomExceptionData, @ptrCast(ptr.?)) };
+    if (!data.has_quota) return jsNull();
+    return jsFloat(data.quota);
+}
+
+@c fn qjs_quota_exceeded_error_get_requested(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    const ptr = webidlCheckBrand(ctx, this_val, g_quota_exceeded_error_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*DomExceptionData, @ptrCast(ptr.?)) };
+    if (!data.has_requested) return jsNull();
+    return jsFloat(data.requested);
 }

@@ -2661,7 +2661,7 @@ fn wceInstallFetchAccessor(ctx: *JSContext, obj: JSValue, default_fetch: JSValue
 }
 
 fn installFetchEnv(ctx: *JSContext, global: JSValue) {
-    const fetch_fn = JS_NewCFunction2(ctx, wceFetchFn, "fetch", 2, JS_CFUNC_generic, 0);
+    const fetch_fn = JS_NewCFunction2(ctx, wceFetchFn, "fetch", 1, JS_CFUNC_generic, 0);
     wceMarkNative(ctx, fetch_fn, "fetch");
     defer JS_FreeValue(ctx, fetch_fn);
 
