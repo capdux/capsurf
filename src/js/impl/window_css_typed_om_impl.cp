@@ -1355,6 +1355,24 @@ fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, fon
 
                 if (wctStartsWithCaseInsensitive(raw_trim, "calc-size(")) {
                     const fs_px = wctGetFontSizePx(ctx, alloc, cs);
+                    const cs_gp0 = unsafe { JS_GetPropertyStr(ctx, cs, "getPropertyValue") };
+                    defer JS_FreeValue(ctx, cs_gp0);
+                    if (JS_IsFunction(ctx, cs_gp0)) {
+                        const cargs0: [1]JSValue = [ p_js ];
+                        const live_js = unsafe { JS_Call(ctx, cs_gp0, cs, 1, @ptrCast(&cargs0[0])) };
+                        if (jsIsException(live_js)) return live_js;
+                        defer JS_FreeValue(ctx, live_js);
+                        if (!jsIsUndefined(live_js) && !jsIsNull(live_js)) {
+                            const live_s = wctToSlice(ctx, alloc, live_js);
+                            defer alloc.free(live_s);
+                            const live_trim = wctTrim(live_s);
+                            if (wctStartsWithCaseInsensitive(live_trim, "calc-size(") && !std.mem.eql(u8, live_trim, raw_trim)) {
+                                const norm_live = wctNormalizeCalcSizeForTypedOm(alloc, live_trim, fs_px);
+                                defer alloc.free(norm_live);
+                                return jsNewString(ctx, norm_live);
+                            }
+                        }
+                    }
                     const norm_cs = wctNormalizeCalcSizeForTypedOm(alloc, raw_trim, fs_px);
                     defer alloc.free(norm_cs);
                     return jsNewString(ctx, norm_cs);
