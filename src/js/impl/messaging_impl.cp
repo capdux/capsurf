@@ -84,7 +84,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
-import { cloneBlobOrFileJS, encodeBlobToPayloadJS } from "./blob_file_impl.cp";
+import { cloneBlobOrFileJS, encodeBlobToPayloadJS, createFileListJS } from "./blob_file_impl.cp";
 import { getImageBitmapClassId, transferImageBitmapJS, cloneImageBitmapJS } from "./canvas2d_impl.cp";
 
 @c {
@@ -92,6 +92,7 @@ import { getImageBitmapClassId, transferImageBitmapJS, cloneImageBitmapJS } from
     fn JS_FreePropertyEnum(ctx: *JSContext, tab: [*]JSPropertyEnum!?, len: u32);
     fn JS_DetachArrayBuffer(ctx: *JSContext, obj: JSValue);
     fn JS_IsArrayBuffer(obj: JSValue): bool;
+    fn JS_IsDataView(val: JSValue): bool;
     fn JS_IsDate(v: JSValue): bool;
     fn JS_NewDate(ctx: *JSContext, epoch_ms: f64): JSValue;
     fn JS_IsRegExp(val: JSValue): bool;
@@ -830,6 +831,85 @@ fn freeCloneState(state: *CloneState) {
     state.port_transfers.deinit(alloc);
 }
 
+fn copyArrayBufferPreservingResizable(ctx: *JSContext, ab: JSValue, ab_ptr: [*]u8!, ab_len: usize): JSValue {
+    const res_val = unsafe { JS_GetPropertyStr(ctx, ab, "resizable") };
+    let is_resizable = false;
+    if (jsIsException(res_val)) {
+        clearPendingException(ctx);
+    } else {
+        is_resizable = jsToBool(ctx, res_val);
+        JS_FreeValue(ctx, res_val);
+    }
+    if (is_resizable) {
+        const mbl_val = unsafe { JS_GetPropertyStr(ctx, ab, "maxByteLength") };
+        if (jsIsException(mbl_val)) {
+            clearPendingException(ctx);
+        } else {
+            const global = JS_GetGlobalObject(ctx);
+            const ab_ctor = unsafe { JS_GetPropertyStr(ctx, global, "ArrayBuffer") };
+            const opts = JS_NewObject(ctx);
+            * = unsafe { JS_SetPropertyStr(ctx, opts, "maxByteLength", mbl_val) };
+            let args: [2]JSValue = [jsInt(@intCast(ab_len)), opts];
+            const copy = unsafe { JS_CallConstructor(ctx, ab_ctor, 2, @ptrCast(&args)) };
+            JS_FreeValue(ctx, opts);
+            JS_FreeValue(ctx, ab_ctor);
+            JS_FreeValue(ctx, global);
+            if (jsIsException(copy)) return jsException();
+            if (ab_len > 0) {
+                let dst_len: usize = 0;
+                let dst_ptr = JS_GetArrayBuffer(ctx, &dst_len, copy);
+                if (dst_ptr != null && dst_len >= ab_len) {
+                    unsafe {
+                        let k: usize = 0;
+                        while (k < ab_len) : (k += 1) {
+                            dst_ptr.?[k] = ab_ptr[k];
+                        }
+                    }
+                }
+            }
+            return copy;
+        }
+    }
+    if (ab_len == 0) {
+        let empty: [1]u8 = [0];
+        return unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty), 0) };
+    }
+    return JS_NewArrayBufferCopy(ctx, ab_ptr, ab_len);
+}
+
+fn isSharedArrayBufferJS(ctx: *JSContext, v: JSValue): bool {
+    if (v.tag != JS_TAG_OBJECT) return false;
+    if (isInstanceOfGlobal(ctx, v, "SharedArrayBuffer")) return true;
+    const g_val = unsafe { JS_GetPropertyStr(ctx, v, "growable") };
+    if (jsIsException(g_val)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    const is_growable = g_val.tag == JS_TAG_BOOL && jsToBool(ctx, g_val);
+    JS_FreeValue(ctx, g_val);
+    return is_growable;
+}
+
+fn isResizableArrayBufferJS(ctx: *JSContext, ab: JSValue): bool {
+    const res_val = unsafe { JS_GetPropertyStr(ctx, ab, "resizable") };
+    if (jsIsException(res_val)) {
+        clearPendingException(ctx);
+        return false;
+    }
+    const r = jsToBool(ctx, res_val);
+    JS_FreeValue(ctx, res_val);
+    return r;
+}
+
+fn getArrayBufferByteLenJS(ctx: *JSContext, ab: JSValue): usize {
+    let len: usize = 0;
+    if (JS_GetArrayBuffer(ctx, &len, ab) == null) {
+        clearPendingException(ctx);
+        return 0;
+    }
+    return len;
+}
+
 fn detachAndCopyArrayBuffer(ctx: *JSContext, ab: JSValue): JSValue {
     let ab_len: usize = 0;
     const ab_ptr = JS_GetArrayBuffer(ctx, &ab_len, ab);
@@ -837,13 +917,7 @@ fn detachAndCopyArrayBuffer(ctx: *JSContext, ab: JSValue): JSValue {
         clearPendingException(ctx);
         return webidlThrowDOMException(ctx, "ArrayBuffer is already detached.", "DataCloneError");
     }
-    let copy = jsUndefined();
-    if (ab_len == 0) {
-        let empty: [1]u8 = [0];
-        copy = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty), 0) };
-    } else {
-        copy = JS_NewArrayBufferCopy(ctx, ab_ptr.?, ab_len);
-    }
+    const copy = copyArrayBufferPreservingResizable(ctx, ab, ab_ptr.?, ab_len);
     if (!jsIsException(copy)) {
         JS_DetachArrayBuffer(ctx, ab);
     }
@@ -887,11 +961,14 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         return webidlThrowDOMException(ctx, "MessagePort must be in transfer list to be cloned.", "DataCloneError");
     }
 
-    if (isInstanceOfGlobal(ctx, v, "SharedArrayBuffer")) {
+    if (isSharedArrayBufferJS(ctx, v)) {
         return webidlThrowDOMException(ctx, "SharedArrayBuffer cannot be cloned.", "DataCloneError");
     }
     if (isInstanceOfGlobal(ctx, v, "URL") || isInstanceOfGlobal(ctx, v, "URLSearchParams")) {
         return webidlThrowDOMException(ctx, "URL and URLSearchParams objects cannot be cloned.", "DataCloneError");
+    }
+    if (isInstanceOfGlobal(ctx, v, "Response") || isInstanceOfGlobal(ctx, v, "Request") || isInstanceOfGlobal(ctx, v, "Headers")) {
+        return webidlThrowDOMException(ctx, "Platform object cannot be cloned.", "DataCloneError");
     }
     {
         const global = JS_GetGlobalObject(ctx);
@@ -915,54 +992,114 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
             clearPendingException(ctx);
             return webidlThrowDOMException(ctx, "Cannot clone a detached ArrayBuffer.", "DataCloneError");
         }
-        let copy = jsUndefined();
-        if (ab_len == 0) {
-            let empty: [1]u8 = [0];
-            copy = unsafe { JS_NewArrayBufferCopy(ctx, @ptrCast(&empty), 0) };
-        } else {
-            copy = JS_NewArrayBufferCopy(ctx, ab_ptr.?, ab_len);
-        }
+        const copy = copyArrayBufferPreservingResizable(ctx, v, ab_ptr.?, ab_len);
         if (jsIsException(copy)) return jsException();
         state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, copy) }) catch {};
         return copy;
     }
 
-    // TypedArray / DataView (ArrayBuffer.isView)
-    {
+    // DataView
+    if (JS_IsDataView(v)) {
+        const bl_val = unsafe { JS_GetPropertyStr(ctx, v, "byteLength") };
+        if (jsIsException(bl_val)) {
+            clearPendingException(ctx);
+            return webidlThrowDOMException(ctx, "Cannot clone an out-of-bounds or detached DataView.", "DataCloneError");
+        }
+        let byte_len_i32: i32 = 0;
+        * = JS_ToInt32(ctx, &byte_len_i32, bl_val);
+        JS_FreeValue(ctx, bl_val);
+
+        const bo_val = unsafe { JS_GetPropertyStr(ctx, v, "byteOffset") };
+        if (jsIsException(bo_val)) {
+            clearPendingException(ctx);
+            return webidlThrowDOMException(ctx, "Cannot clone an out-of-bounds or detached DataView.", "DataCloneError");
+        }
+        let offset_i32: i32 = 0;
+        * = JS_ToInt32(ctx, &offset_i32, bo_val);
+        JS_FreeValue(ctx, bo_val);
+
+        const view_ab = unsafe { JS_GetPropertyStr(ctx, v, "buffer") };
+        if (jsIsException(view_ab)) {
+            clearPendingException(ctx);
+            return webidlThrowDOMException(ctx, "Cannot clone DataView buffer.", "DataCloneError");
+        }
+        defer JS_FreeValue(ctx, view_ab);
+        if (isSharedArrayBufferJS(ctx, view_ab)) {
+            return webidlThrowDOMException(ctx, "SharedArrayBuffer cannot be cloned.", "DataCloneError");
+        }
+        const orig_ab_len = getArrayBufferByteLenJS(ctx, view_ab);
+        const orig_resizable = isResizableArrayBufferJS(ctx, view_ab);
+        const offset: usize = if (offset_i32 < 0) 0 else @intCast(offset_i32);
+        const byte_len: usize = if (byte_len_i32 < 0) 0 else @intCast(byte_len_i32);
+
+        const cloned_buf = cloneValueRec(state, view_ab, depth + 1);
+        if (jsIsException(cloned_buf)) return jsException();
+        defer JS_FreeValue(ctx, cloned_buf);
+
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        const dv_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DataView") };
+        defer JS_FreeValue(ctx, dv_ctor);
+
+        let dv = jsUndefined();
+        if (orig_resizable && offset + byte_len == orig_ab_len) {
+            if (offset == 0) {
+                let args: [1]JSValue = [cloned_buf];
+                dv = unsafe { JS_CallConstructor(ctx, dv_ctor, 1, @ptrCast(&args)) };
+            } else {
+                let args: [2]JSValue = [cloned_buf, jsInt(@intCast(offset))];
+                dv = unsafe { JS_CallConstructor(ctx, dv_ctor, 2, @ptrCast(&args)) };
+            }
+        } else {
+            let args: [3]JSValue = [cloned_buf, jsInt(@intCast(offset)), jsInt(@intCast(byte_len))];
+            dv = unsafe { JS_CallConstructor(ctx, dv_ctor, 3, @ptrCast(&args)) };
+        }
+        if (jsIsException(dv)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, dv) }) catch {};
+        return dv;
+    }
+
+    // TypedArray
+    if (JS_GetTypedArrayType(v) >= 0) {
         let offset: usize = 0;
         let byte_len: usize = 0;
         let bpe: usize = 0;
         const view_ab = JS_GetTypedArrayBuffer(ctx, v, &offset, &byte_len, &bpe);
-        if (!jsIsException(view_ab)) {
-            defer JS_FreeValue(ctx, view_ab);
-            if (isInstanceOfGlobal(ctx, view_ab, "SharedArrayBuffer")) {
-                return webidlThrowDOMException(ctx, "SharedArrayBuffer cannot be cloned.", "DataCloneError");
-            }
-            const cloned_buf = cloneValueRec(state, view_ab, depth + 1);
-            if (jsIsException(cloned_buf)) return jsException();
-            defer JS_FreeValue(ctx, cloned_buf);
-
-            if (isInstanceOfGlobal(ctx, v, "DataView")) {
-                const global = JS_GetGlobalObject(ctx);
-                defer JS_FreeValue(ctx, global);
-                const dv_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DataView") };
-                defer JS_FreeValue(ctx, dv_ctor);
-                let args: [3]JSValue = [cloned_buf, jsInt(@intCast(offset)), jsInt(@intCast(byte_len))];
-                const dv = unsafe { JS_CallConstructor(ctx, dv_ctor, 3, @ptrCast(&args)) };
-                if (jsIsException(dv)) return jsException();
-                state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, dv) }) catch {};
-                return dv;
-            }
-            const ctor = unsafe { JS_GetPropertyStr(ctx, v, "constructor") };
-            defer JS_FreeValue(ctx, ctor);
-            const count = if (bpe > 0) byte_len / bpe else byte_len;
-            let args: [3]JSValue = [cloned_buf, jsInt(@intCast(offset)), jsInt(@intCast(count))];
-            const ta = unsafe { JS_CallConstructor(ctx, ctor, 3, @ptrCast(&args)) };
-            if (jsIsException(ta)) return jsException();
-            state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ta) }) catch {};
-            return ta;
+        if (jsIsException(view_ab)) {
+            clearPendingException(ctx);
+            return webidlThrowDOMException(ctx, "Cannot clone an out-of-bounds or detached TypedArray.", "DataCloneError");
         }
-        clearPendingException(ctx);
+        defer JS_FreeValue(ctx, view_ab);
+        if (isSharedArrayBufferJS(ctx, view_ab)) {
+            return webidlThrowDOMException(ctx, "SharedArrayBuffer cannot be cloned.", "DataCloneError");
+        }
+        const orig_ab_len = getArrayBufferByteLenJS(ctx, view_ab);
+        const orig_resizable = isResizableArrayBufferJS(ctx, view_ab);
+
+        const cloned_buf = cloneValueRec(state, view_ab, depth + 1);
+        if (jsIsException(cloned_buf)) return jsException();
+        defer JS_FreeValue(ctx, cloned_buf);
+
+        const ctor = unsafe { JS_GetPropertyStr(ctx, v, "constructor") };
+        defer JS_FreeValue(ctx, ctor);
+        const count = if (bpe > 0) byte_len / bpe else byte_len;
+
+        let ta = jsUndefined();
+        if (orig_resizable && offset + byte_len == orig_ab_len) {
+            if (offset == 0) {
+                let args: [1]JSValue = [cloned_buf];
+                ta = unsafe { JS_CallConstructor(ctx, ctor, 1, @ptrCast(&args)) };
+            } else {
+                let args: [2]JSValue = [cloned_buf, jsInt(@intCast(offset))];
+                ta = unsafe { JS_CallConstructor(ctx, ctor, 2, @ptrCast(&args)) };
+            }
+        } else {
+            let args: [3]JSValue = [cloned_buf, jsInt(@intCast(offset)), jsInt(@intCast(count))];
+            ta = unsafe { JS_CallConstructor(ctx, ctor, 3, @ptrCast(&args)) };
+        }
+        if (jsIsException(ta)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, ta) }) catch {};
+        return ta;
     }
 
     // Date
@@ -1174,6 +1311,35 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         if (jsIsException(cloned_blob)) return jsException();
         state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, cloned_blob) }) catch {};
         return cloned_blob;
+    }
+
+    // FileList
+    if (isInstanceOfGlobal(ctx, v, "FileList")) {
+        const len_val = unsafe { JS_GetPropertyStr(ctx, v, "length") };
+        let fl_len: i32 = 0;
+        * = JS_ToInt32(ctx, &fl_len, len_val);
+        JS_FreeValue(ctx, len_val);
+        let cloned_files = std.ArrayListUnmanaged(JSValue).empty;
+        defer {
+            for (cf of cloned_files.items) {
+                JS_FreeValue(ctx, cf);
+            }
+            cloned_files.deinit(alloc);
+        }
+        let fi: i32 = 0;
+        while (fi < fl_len) : (fi += 1) {
+            const fv = JS_GetPropertyUint32(ctx, v, @intCast(fi));
+            const cfv = cloneValueRec(state, fv, depth + 1);
+            JS_FreeValue(ctx, fv);
+            if (jsIsException(cfv)) return jsException();
+            cloned_files.append(alloc, cfv) catch {
+                JS_FreeValue(ctx, cfv);
+            };
+        }
+        const fl = createFileListJS(ctx, cloned_files.items);
+        if (jsIsException(fl)) return jsException();
+        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, fl) }) catch {};
+        return fl;
     }
 
     // ImageBitmap
@@ -1515,6 +1681,24 @@ fn structuredCloneInternal(ctx: *JSContext, value: JSValue, transfer_list: JSVal
                 }
                 state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: cloned_ib }) catch {
                     JS_FreeValue(ctx, cloned_ib);
+                };
+            } else if (isInstanceOfGlobal(ctx, item, "OffscreenCanvas")) {
+                const w_val = unsafe { JS_GetPropertyStr(ctx, item, "width") };
+                const h_val = unsafe { JS_GetPropertyStr(ctx, item, "height") };
+                const global_oc = JS_GetGlobalObject(ctx);
+                const oc_ctor = unsafe { JS_GetPropertyStr(ctx, global_oc, "OffscreenCanvas") };
+                let oc_args: [2]JSValue = [w_val, h_val];
+                const cloned_oc = unsafe { JS_CallConstructor(ctx, oc_ctor, 2, @ptrCast(&oc_args)) };
+                JS_FreeValue(ctx, oc_ctor);
+                JS_FreeValue(ctx, global_oc);
+                JS_FreeValue(ctx, w_val);
+                JS_FreeValue(ctx, h_val);
+                JS_FreeValue(ctx, item);
+                if (jsIsException(cloned_oc)) {
+                    return CloneResult{ ok: false, data: jsException(), ports: jsUndefined() };
+                }
+                state.transfer_map.append(alloc, ClonePair{ key_ptr: key, val: cloned_oc }) catch {
+                    JS_FreeValue(ctx, cloned_oc);
                 };
             } else {
                 JS_FreeValue(ctx, item);
