@@ -1753,3 +1753,7 @@
   - `cap_modules/taffy/src/grid.cp`: mirror `if (tr.fit_content_limit == null)` guard to row tracks (`L4603-4617`; `columns-fit-content-001` stays `1/1 PASS`).
 - **Phase 2066 (`+4 PASS`, `11,283/11,801 = 95.61%`, `FAIL=506`, `UPSTREAM_BUG=12`, `REAL_ACTIONABLE=437`!)**:
   - `src/layout/taffy_driver.cp`: generalize `td_applyInlineTableBaselineAlignment` (`L19465-19555`) from `all_orth_ib` to `all_ib_only` (mixed orthogonal `vertical-lr/rl` + horizontal `horizontal-tb` `inline-block` baseline alignment, restoring `box_va_shift`) -> **4-kill (`79,129px -> 0px`)**: `grid-self-baseline-vertical-lr-005.html`, `grid-self-baseline-vertical-rl-005.html`, `grid-self-baseline-horiz-002.html`, `grid-self-baseline-horiz-003.html` (`4/4` regressions green; `self-baseline/` `28/42`).
+- **Phase 2067 (`+1 PASS`, `11,284/11,801 = 95.62%`, `FAIL=500`, `UPSTREAM_BUG=17`, `REAL_ACTIONABLE=431`!)**:
+  - `src/layout/taffy_driver.cp`:
+    - `td_applyIfcChildVerticalAlign` (`L5832-5843, 5980-5995`): flip `.Top`/`.Bottom` `align_self` in `vertical-rl` IFC -> **`grid-self-baseline-horiz-005.html` `7,994px -> 0px PASS`!**
+    - `td_applyInlineTableBaselineAlignment` (`L19510-19521`): fall back to `td_findLastInFlowBaselineOffset` when `box_baseline < 0 && overflow == Visible` -> `grid-self-baseline-004.html` `14,954 -> 9,608px` (`-360px` below pre-P2066; `8/8` regressions green; `self-baseline/` **`30/42`**!).

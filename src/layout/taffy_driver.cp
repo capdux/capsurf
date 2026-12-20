@@ -5836,6 +5836,9 @@ fn td_applyIfcChildVerticalAlign(
     child_box_ids: []const u32,
     child_taffy_ids: []const taffy.NodeId,
 )! {
+    const parent_dom_va = if (parent_node.dom_node != NULL_NODE) parent_node.dom_node else parent_node.owner_dom_node;
+    const parent_wm_va = td_getNodeWritingMode(ctx, parent_dom_va);
+    const parent_is_vrl_va = (parent_wm_va == .VerticalRl);
     const parent_font_sz: f32 = if (parent_node.style.font_size > 0.0) parent_node.style.font_size else 16.0;
     let parent_x_ratio: f32 = 0.50;
     if (parent_node.dom_node != NULL_NODE) {
@@ -5980,12 +5983,12 @@ fn td_applyIfcChildVerticalAlign(
             if (c_style_val := ctx.taffy_tree.style(c_tid) catch null) {
                 let c_style = c_style_val;
                 if (va_kind == .Top) {
-                    c_style.align_self = .FlexStart;
+                    c_style.align_self = if (parent_is_vrl_va) .FlexEnd else .FlexStart;
                     td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                     continue;
                 }
                 if (va_kind == .Bottom) {
-                    c_style.align_self = .FlexEnd;
+                    c_style.align_self = if (parent_is_vrl_va) .FlexStart else .FlexEnd;
                     td_setStylePreservingTracks(ctx, c_tid, c_style)?;
                     continue;
                 }
@@ -19506,6 +19509,10 @@ fn td_applyInlineTableBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                                             let bl_from_top: f32 = oc_lay.size.height + orig_mb;
                                             if (oc_idx < ctx.box_baseline.items.len && ctx.box_baseline.items[oc_idx] >= 0.0) {
                                                 bl_from_top = ctx.box_baseline.items[oc_idx];
+                                            } else if (oc_node.style.overflow_x == .Visible && oc_node.style.overflow_y == .Visible) {
+                                                if (rec_bl := td_findLastInFlowBaselineOffset(ctx, @as(u32, oc_idx), 0)) {
+                                                    bl_from_top = rec_bl;
+                                                }
                                             }
                                             om = orig_mt + bl_from_top;
                                         }
