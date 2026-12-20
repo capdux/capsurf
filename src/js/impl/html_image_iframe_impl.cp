@@ -4262,6 +4262,21 @@ fn iiFireIframeLoadEvent(ctx: *JSContext, iframe_el: JSValue) {
     unsafe { * = JS_SetPropertyStr(ctx, iframe_el, "_hasLoadedDocument", jsBool(true)); }
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    const defer_v = unsafe { JS_GetPropertyStr(ctx, iframe_el, "_deferLoad") };
+    const should_defer = iiIsTruthy(ctx, defer_v);
+    JS_FreeValue(ctx, defer_v);
+    if (should_defer) {
+        let q = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_deferred_iframe_loads") };
+        if (!JS_IsArray(q)) {
+            JS_FreeValue(ctx, q);
+            q = JS_NewArray(ctx);
+            unsafe { * = JS_SetPropertyStr(ctx, g, "__capsurf_deferred_iframe_loads", JS_DupValue(ctx, q)); }
+        }
+        const pr = iiCallMethod1(ctx, q, "push", iframe_el);
+        JS_FreeValue(ctx, pr);
+        JS_FreeValue(ctx, q);
+        return;
+    }
     const ev_ctor = unsafe { JS_GetPropertyStr(ctx, g, "Event") };
     defer JS_FreeValue(ctx, ev_ctor);
     if (!JS_IsFunction(ctx, ev_ctor)) {
@@ -5018,7 +5033,9 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\      var list = frameListeners.get(String(evt.type));
             \\      var snapshot = (list && list.length > 0) ? list.slice() : [];
             \\      var stack = g.__capsurf_active_window_stack;
+            \\      var savedFrameEv = frameCurrentEvent;
             \\      if (Array.isArray(stack)) stack.push(contentWindow);
+            \\      frameCurrentEvent = evt;
             \\      try {
             \\        var onFn = contentWindow["on" + evType];
             \\        if (typeof onFn === "function") {
@@ -5062,7 +5079,7 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
             \\            else if (item.listener && typeof item.listener.handleEvent === "function") item.listener.handleEvent(evt);
             \\          } catch (e) { reportFrameErr(e, item.listener); } finally { setWinEv(cbRealm, savedEv); }
             \\        }
-            \\      } finally { if (Array.isArray(stack)) stack.pop(); }
+            \\      } finally { frameCurrentEvent = savedFrameEv; if (Array.isArray(stack)) stack.pop(); }
             \\      return !evt.defaultPrevented;
             \\    }
             \\  };

@@ -1586,6 +1586,24 @@ fn whpCurrentDocOrigin(ctx: *JSContext, global: JSValue): JSValue {
                     JS_FreeValue(ctx, stack);
                     return jsNewString(ctx, "null");
                 }
+                const w_loc = unsafe { JS_GetPropertyStr(ctx, w, "location") };
+                if (whpIsObj(w_loc)) {
+                    const w_href = unsafe { JS_GetPropertyStr(ctx, w_loc, "href") };
+                    if (w_href.tag == JS_TAG_STRING) {
+                        let arena_h = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+                        const hs = whpToStr(ctx, arena_h.allocator(), w_href);
+                        const is_data = std.mem.startsWith(u8, hs, "data:");
+                        arena_h.deinit();
+                        if (is_data) {
+                            JS_FreeValue(ctx, w_href);
+                            JS_FreeValue(ctx, w_loc);
+                            JS_FreeValue(ctx, stack);
+                            return jsNewString(ctx, "null");
+                        }
+                    }
+                    JS_FreeValue(ctx, w_href);
+                }
+                JS_FreeValue(ctx, w_loc);
                 const gwo = unsafe { JS_GetPropertyStr(ctx, global, "getWindowOrigin") };
                 if (JS_IsFunction(ctx, gwo)) {
                     const args: [1]JSValue = [ w ];
@@ -1595,7 +1613,7 @@ fn whpCurrentDocOrigin(ctx: *JSContext, global: JSValue): JSValue {
                         let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
                         const alloc = arena.allocator();
                         const ws = whpToStr(ctx, alloc, wo);
-                        const ok = ws.len > 0 && !std.mem.eql(u8, ws, "null");
+                        const ok = ws.len > 0;
                         arena.deinit();
                         if (ok) {
                             JS_FreeValue(ctx, stack);
@@ -2486,6 +2504,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     const wname_v = unsafe { JS_GetPropertyStr(ctx, ws, "worker_name") };
     const ua_v = unsafe { JS_GetPropertyStr(ctx, ws, "ua") };
     const orig_v = unsafe { JS_GetPropertyStr(ctx, ws, "origin") };
+    const bc_part_key_v = unsafe { JS_GetPropertyStr(ctx, ws, "bc_part_key") };
 
     const date_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Date") };
     const now_fn = unsafe { JS_GetPropertyStr(ctx, date_ctor, "now") };
@@ -2494,8 +2513,8 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, now_fn);
     JS_FreeValue(ctx, date_ctor);
 
-    const sargs: [7]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v ];
-    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 7, @ptrCast(&sargs[0])) };
+    const sargs: [8]JSValue = [ id_v, href_v, wname_v, src_val, ua_v, orig_v, now_v, bc_part_key_v ];
+    let status_v = unsafe { JS_Call(ctx, spawn_fn, global, 8, @ptrCast(&sargs[0])) };
 
     let arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
@@ -2511,6 +2530,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
         JS_FreeValue(ctx, wname_v);
         JS_FreeValue(ctx, ua_v);
         JS_FreeValue(ctx, orig_v);
+        JS_FreeValue(ctx, bc_part_key_v);
         JS_FreeValue(ctx, now_v);
         whpFinishWorker(ctx, wstate, ws);
         const ev = whpNewEvent(ctx, global, "error");
@@ -2549,7 +2569,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
                 }
                 JS_FreeValue(ctx, old_ws);
             }
-            const retry_v = unsafe { JS_Call(ctx, spawn_fn, global, 7, @ptrCast(&sargs[0])) };
+            const retry_v = unsafe { JS_Call(ctx, spawn_fn, global, 8, @ptrCast(&sargs[0])) };
             if (!jsIsException(retry_v)) {
                 status_s = whpToStr(ctx, alloc, retry_v);
                 JS_FreeValue(ctx, retry_v);
@@ -2567,6 +2587,7 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, wname_v);
     JS_FreeValue(ctx, ua_v);
     JS_FreeValue(ctx, orig_v);
+    JS_FreeValue(ctx, bc_part_key_v);
     JS_FreeValue(ctx, now_v);
 
     if (std.mem.eql(u8, status_s, "NO_SLOT")) {
@@ -3143,10 +3164,30 @@ fn whpStartNativeWorker(ctx: *JSContext, global: JSValue, wstate: JSValue, ws: J
     JS_FreeValue(ctx, gt2);
 
     const ws = JS_NewObject(ctx);
+    let bc_part_key_s: []const u8 = "";
+    if (std.mem.eql(u8, orig_s, "null") && std.mem.eql(u8, proto_s, "blob:")) {
+        const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+        if (JS_IsArray(stk)) {
+            const slen = whpGetArrayLen(ctx, stk);
+            if (slen > 0) {
+                const top_win = JS_GetPropertyUint32(ctx, stk, slen - 1);
+                if (whpIsObj(top_win) && top_win.u.uint64 != global.u.uint64) {
+                    bc_part_key_s = std.fmt.allocPrint(alloc, "opaque:{x}", .{top_win.u.uint64}) catch "";
+                }
+                JS_FreeValue(ctx, top_win);
+            }
+        }
+        JS_FreeValue(ctx, stk);
+        if (bc_part_key_s.len == 0) {
+            const ctx_addr: usize = unsafe { @intFromPtr(ctx) };
+            bc_part_key_s = std.fmt.allocPrint(alloc, "opaque:ctx:{x}", .{ctx_addr}) catch "";
+        }
+    }
     unsafe {
         * = JS_SetPropertyStr(ctx, ws, "id", jsInt(id_i));
         * = JS_SetPropertyStr(ctx, ws, "owner", JS_DupValue(ctx, worker_obj));
         * = JS_SetPropertyStr(ctx, ws, "origin", JS_DupValue(ctx, orig_v));
+        * = JS_SetPropertyStr(ctx, ws, "bc_part_key", jsNewString(ctx, bc_part_key_s));
         * = JS_SetPropertyStr(ctx, ws, "href", JS_DupValue(ctx, href_v));
         * = JS_SetPropertyStr(ctx, ws, "protocol", JS_DupValue(ctx, proto_v));
         * = JS_SetPropertyStr(ctx, ws, "worker_name", jsNewString(ctx, wname_s));

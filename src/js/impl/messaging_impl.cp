@@ -2871,7 +2871,10 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
     let optr: [*]const u8!? = null;
     if (!jsIsUndefined(origin_arg) && !jsIsNull(origin_arg)) {
         optr = JS_ToCStringLen2(ctx, &olen, origin_arg, 0);
-        if (optr != null) origin_slice = unsafe { optr.?[0..olen] };
+        if (optr != null) {
+            origin_slice = unsafe { optr.?[0..olen] };
+            if (std.mem.startsWith(u8, origin_slice, "opaque:")) origin_slice = "null";
+        }
     }
 
     const json_arg = unsafe { argv[2] };

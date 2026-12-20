@@ -1695,10 +1695,13 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "    };\n" ++
     "    root.__capsurf_test_driver_send_keys = function(element, keys) {\n" ++
     "      try {\n" ++
-    "        var _skWin = (element && element.ownerDocument && element.ownerDocument.defaultView) || root;\n" ++
-    "        root.__capsurf_grant_user_activation(_skWin);\n" ++
-    "        if (element && typeof element.focus === 'function' && (!root.document || root.document.activeElement !== element)) element.focus();\n" ++
+    "        var _isIframeTarget = !!(element && element.tagName === 'IFRAME' && element.contentWindow);\n" ++
+    "        var _skWin = _isIframeTarget ? element.contentWindow : ((element && element.ownerDocument && element.ownerDocument.defaultView) || root);\n" ++
+    "        var _targetDoc = _isIframeTarget ? (element.contentDocument || _skWin.document || null) : ((element && element.ownerDocument) || root.document);\n" ++
     "        var s = String(keys == null ? '' : keys);\n" ++
+    "        var _isEscapeOnly = (s.length === 1 && (_wptPuaMap[s.charAt(0)] || s.charAt(0)) === 'Escape');\n" ++
+    "        if (!_isEscapeOnly) root.__capsurf_grant_user_activation(_skWin);\n" ++
+    "        if (element && typeof element.focus === 'function' && (!root.document || root.document.activeElement !== element)) element.focus();\n" ++
     "        var KE = typeof root.KeyboardEvent === 'function' ? root.KeyboardEvent : (typeof KeyboardEvent === 'function' ? KeyboardEvent : root.Event);\n" ++
     "        var IE = typeof root.InputEvent === 'function' ? root.InputEvent : root.Event;\n" ++
     "        var disp = typeof root.__capsurf_dispatchTrustedEvent === 'function' ? root.__capsurf_dispatchTrustedEvent : function(t, ev) { return t.dispatchEvent(ev); };\n" ++
@@ -1879,6 +1882,35 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "          if (element && (element.tagName === 'BUTTON' || (element.tagName === 'INPUT' && (element.type || '').toLowerCase() === 'button')) && (ch === ' ' || ch === 'Enter' || ch === '\\r' || ch === '\\n')) {\n" ++
     "            element._capsurfBtnKeyPending = !kd.defaultPrevented;\n" ++
+    "          }\n" ++
+    "          if (ch === 'Escape' && !kd.defaultPrevented && _targetDoc && typeof _targetDoc.querySelectorAll === 'function') {\n" ++
+    "            var _escDialogs = _targetDoc.querySelectorAll('dialog[open]');\n" ++
+    "            var _topDialog = null;\n" ++
+    "            for (var _di = _escDialogs.length - 1; _di >= 0; _di--) {\n" ++
+    "              var _dc = _escDialogs[_di];\n" ++
+    "              if (_dc && _dc.open && _dc._isModalDialog) { _topDialog = _dc; break; }\n" ++
+    "            }\n" ++
+    "            if (_topDialog) {\n" ++
+    "              var _escHasUA = !!(_skWin._userActivationActive || (_skWin !== root && root.__capsurf_user_activation_active));\n" ++
+    "              if (_escHasUA) {\n" ++
+    "                try { root.__capsurf_user_activation_active = false; } catch (_eCu0) {}\n" ++
+    "                try { root._userActivationActive = false; } catch (_eCu1) {}\n" ++
+    "                try { _skWin._userActivationActive = false; } catch (_eCu2) {}\n" ++
+    "                try { if (element && typeof element === 'object') element._userActivationActive = false; } catch (_eCu3) {}\n" ++
+    "                try {\n" ++
+    "                  if (root.__capsurf_ua_timer && typeof root.clearTimeout === 'function') {\n" ++
+    "                    root.clearTimeout(root.__capsurf_ua_timer);\n" ++
+    "                    root.__capsurf_ua_timer = 0;\n" ++
+    "                  }\n" ++
+    "                } catch (_eCu4) {}\n" ++
+    "              }\n" ++
+    "              var _escEvCtor = (_skWin && typeof _skWin.Event === 'function') ? _skWin.Event : root.Event;\n" ++
+    "              var _escCancelEv = new _escEvCtor('cancel', { bubbles: false, cancelable: _escHasUA, composed: false });\n" ++
+    "              disp(_topDialog, _escCancelEv);\n" ++
+    "              if (!_escCancelEv.defaultPrevented && _topDialog.open && typeof _topDialog.close === 'function') {\n" ++
+    "                _topDialog.close();\n" ++
+    "              }\n" ++
+    "            }\n" ++
     "          }\n" ++
     "          var ku = new KE('keyup', { key: ch, shiftKey: modState.shiftKey, ctrlKey: modState.ctrlKey, altKey: modState.altKey, metaKey: modState.metaKey, bubbles: true, cancelable: true, composed: true, view: root });\n" ++
     "          disp(element, ku);\n" ++
@@ -12019,6 +12051,16 @@ pub struct WptNativeRunner {
     let script_buf = std.ArrayListUnmanaged(u8).empty;
         defer script_buf.deinit(allocator);
 
+        {
+            const defer_init_v = ctx.eval(
+                "if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {\n" ++
+                "  var _pifs = document.querySelectorAll('iframe, frame');\n" ++
+                "  for (var _pi = 0; _pi < _pifs.length; _pi++) _pifs[_pi]._deferLoad = true;\n" ++
+                "}"
+            );
+            ctx.freeValue(defer_init_v);
+        }
+
         let idx: usize = 0;
         while (idx < script_nodes.items.len) : (idx += 1) {
             const sid = script_nodes.items[idx];
@@ -12118,7 +12160,7 @@ pub struct WptNativeRunner {
 
             let eval_val = jsNull();
             {
-                let cs_buf: [1024]u8 = undefined;
+                let cs_buf: [1536]u8 = undefined;
                 const cs_js = std.fmt.bufPrint(&cs_buf, "if (typeof document !== 'undefined') {{ (globalThis.__capsurf_wpt_cs_stack || (globalThis.__capsurf_wpt_cs_stack = [])).push(document._currentScript || null); if (document.querySelectorAll) document._currentScript = document.querySelectorAll('script')[{d}] || null; if (typeof __capsurf_on_iframe_connected === 'function' && document._currentScript && typeof document.querySelectorAll === 'function') {{ var _cs = document._currentScript; var _ifs = document.querySelectorAll('iframe, frame'); for (var _ii = 0; _ii < _ifs.length; _ii++) {{ var _f = _ifs[_ii]; if (!_f._navSeq && !_f._contentWindow && typeof _f.compareDocumentPosition === 'function' && (_f.compareDocumentPosition(_cs) & 4)) {{ try {{ __capsurf_on_iframe_connected(_f); }} catch (_e) {{}} }} }} }} }}", .{idx}) catch "";
                 if (cs_js.len > 0) {
                     const sv = ctx.eval(cs_js);
@@ -12256,6 +12298,12 @@ pub struct WptNativeRunner {
             "      var _ifs = document.querySelectorAll('iframe, frame');\n" ++
             "      for (var _ii = 0; _ii < _ifs.length; _ii++) {\n" ++
             "        try { if (!_ifs[_ii]._navSeq && !_ifs[_ii]._contentWindow) __capsurf_on_iframe_connected(_ifs[_ii]); } catch (_e) {}\n" ++
+            "      }\n" ++
+            "    }\n" ++
+            "    if (Array.isArray(globalThis.__capsurf_deferred_iframe_loads) && typeof __capsurf_fire_iframe_load === 'function') {\n" ++
+            "      var _dfl = globalThis.__capsurf_deferred_iframe_loads.splice(0);\n" ++
+            "      for (var _di = 0; _di < _dfl.length; _di++) {\n" ++
+            "        try { _dfl[_di]._deferLoad = false; __capsurf_fire_iframe_load(_dfl[_di]); } catch (_e) {}\n" ++
             "      }\n" ++
             "    }\n" ++
             "    if (typeof __capsurf_checkLazyIframes === 'function') {\n" ++

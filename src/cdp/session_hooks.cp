@@ -1924,6 +1924,7 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
         target_indices[sj] = cur;
     }
 
+    const deliver_origin: []const u8 = if (std.mem.startsWith(u8, src_origin, "opaque:")) "null" else src_origin;
     let k: usize = 0;
     while (k < target_count) : (k += 1) {
         const idx = target_indices[k];
@@ -1939,10 +1940,10 @@ fn cleanupBroadcastForCtx(target_ctx_opt: (*JSContext)?) {
                     seq: msg_seq,
                     target_channel_id: g_bc_channels[idx].channel_id,
                     target_ctx: g_bc_channels[idx].owner_ctx,
-                    origin_len: src_origin.len,
+                    origin_len: deliver_origin.len,
                     payload: copy,
                 };
-                @memcpy(msg.origin[0..src_origin.len], src_origin);
+                @memcpy(msg.origin[0..deliver_origin.len], deliver_origin);
                 g_bc_pending[pi] = msg;
                 break;
             }
@@ -2663,7 +2664,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    this.colorSpace = 'srgb';\n" ++
     "  }\n" ++
     "  g.ImageData = ImageData;\n" ++
-    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _closing = false;\n" ++
+    "  var _workerId = 0, _scriptUrl = '', _creatorOrigin = 'null', _bcPartKey = 'null', _closing = false;\n" ++
     "  var _listeners = new Map(), _handlers = new Map();\n" ++
     "  var _timers = [], _nextTimerId = 1;\n" ++
     "  var _startHr = g.__capsurf_hr_now(), _timeOrigin = Date.now();\n" ++
@@ -2988,7 +2989,8 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    var ch = _workerBcMap.get(channelId);\n" ++
     "    if (!ch || ch._closed) return;\n" ++
     "    var data = _decodePayload(jsonStr);\n" ++
-    "    var evt = new MessageEvent('message', { data: data, origin: origin, _trusted: true });\n" ++
+    "    var evtOrigin = (origin && String(origin).indexOf('opaque:') === 0) ? 'null' : origin;\n" ++
+    "    var evt = new MessageEvent('message', { data: data, origin: evtOrigin, _trusted: true });\n" ++
     "    evt.target = ch; evt.currentTarget = ch;\n" ++
     "    ch.dispatchEvent(evt);\n" ++
     "  };\n" ++
@@ -2996,11 +2998,23 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (!(this instanceof BroadcastChannel)) throw new TypeError(\"Illegal constructor\");\n" ++
     "    if (arguments.length === 0) throw new TypeError(\"1 argument required\");\n" ++
     "    this.name = String(name);\n" ++
-    "    this._origin = (_creatorOrigin && _creatorOrigin !== 'null') ? _creatorOrigin : ((g.location && g.location.origin) ? String(g.location.origin) : 'null');\n" ++
+    "    var isDataWorker = (typeof _scriptUrl === 'string' && _scriptUrl.indexOf('data:') === 0);\n" ++
+    "    var rawPart = (_bcPartKey && _bcPartKey !== 'null') ? _bcPartKey : _creatorOrigin;\n" ++
+    "    if (isDataWorker) {\n" ++
+    "      this._partKey = (rawPart && String(rawPart).indexOf('opaque:') === 0) ? String(rawPart) : ('opaque:worker:' + _workerId);\n" ++
+    "      this._origin = 'null';\n" ++
+    "    } else if (rawPart && String(rawPart).indexOf('opaque:') === 0) {\n" ++
+    "      this._partKey = String(rawPart);\n" ++
+    "      this._origin = 'null';\n" ++
+    "    } else {\n" ++
+    "      var effOrigin = (_creatorOrigin && _creatorOrigin !== 'null') ? _creatorOrigin : ((g.location && g.location.origin) ? String(g.location.origin) : 'null');\n" ++
+    "      this._origin = effOrigin;\n" ++
+    "      this._partKey = effOrigin;\n" ++
+    "    }\n" ++
     "    this._closed = false;\n" ++
     "    this._listeners = new Map();\n" ++
     "    this.onmessage = null; this.onmessageerror = null;\n" ++
-    "    this._bcId = (!_closing && typeof g.__capsurf_bc_open === 'function') ? g.__capsurf_bc_open(this._origin, this.name) : 0;\n" ++
+    "    this._bcId = (!_closing && typeof g.__capsurf_bc_open === 'function') ? g.__capsurf_bc_open(this._partKey, this.name) : 0;\n" ++
     "    if (this._bcId > 0) _workerBcMap.set(this._bcId, this);\n" ++
     "  }\n" ++
     "  BroadcastChannel.prototype.addEventListener = function(type, fn) {\n" ++
@@ -3032,7 +3046,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "    if (this._bcId > 0 && typeof g.__capsurf_bc_post === 'function') g.__capsurf_bc_post(this._bcId, enc);\n" ++
     "    var selfCh = this;\n" ++
     "    _workerBcMap.forEach(function(peer) {\n" ++
-    "      if (peer !== selfCh && !peer._closed && peer._origin === selfCh._origin && peer.name === selfCh.name) {\n" ++
+    "      if (peer !== selfCh && !peer._closed && peer._partKey === selfCh._partKey && peer.name === selfCh.name) {\n" ++
     "        var evt = new MessageEvent('message', { data: _decodePayload(enc), origin: selfCh._origin, _trusted: true });\n" ++
     "        evt.target = peer; evt.currentTarget = peer;\n" ++
     "        peer.dispatchEvent(evt);\n" ++
@@ -3323,8 +3337,9 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.WorkerGlobalScope = WorkerGlobalScope;\n" ++
     "  g.DedicatedWorkerGlobalScope = DedicatedWorkerGlobalScope;\n" ++
     "  g.self = g;\n" ++
-    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin) {\n" ++
+    "  g.__capsurf_worker_init = function(wid, url, wname, ua, creatorOrigin, timeOrigin, bcPartKey) {\n" ++
     "    _workerId = wid; _scriptUrl = url; _creatorOrigin = creatorOrigin || 'null';\n" ++
+    "    _bcPartKey = bcPartKey || _creatorOrigin;\n" ++
     "    if (typeof timeOrigin === 'number' && timeOrigin > 0) _timeOrigin = timeOrigin;\n" ++
     "    g.name = wname || '';\n" ++
     "    var loc = new URL(url);\n" ++
@@ -3396,6 +3411,11 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     let time_orig: f64 = 0.0;
     * = JS_ToFloat64(ctx, &time_orig, unsafe { argv[6] });
 
+    let passed_bc_part_key_len: usize = 0;
+    const passed_bc_part_key_ptr = if (argc >= 8) JS_ToCStringLen2(ctx, &passed_bc_part_key_len, unsafe { argv[7] }, 0) else null;
+    defer if (passed_bc_part_key_ptr != null) JS_FreeCString(ctx, passed_bc_part_key_ptr);
+    const passed_bc_part_key_s = if (passed_bc_part_key_ptr != null) unsafe { passed_bc_part_key_ptr.?[0..passed_bc_part_key_len] } else "";
+
     let slot_idx: usize = MAX_WORKER_SLOTS;
     let i: usize = 0;
     while (i < MAX_WORKER_SLOTS) : (i += 1) {
@@ -3466,22 +3486,64 @@ fn getGlobalProp(ctx: *JSContext, name: [*c]const u8): JSValue {
     }
     JS_FreeValue(w_ctx, boot_res);
 
+    let bc_part_key_buf: [256]u8 = [0; 256];
+    let bc_part_key_s: []const u8 = orig_s;
+    if (std.mem.startsWith(u8, url_s, "data:")) {
+        bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "opaque:worker:{d}", .{wid}) catch "opaque:worker:0";
+    } else if (std.mem.eql(u8, orig_s, "null") && std.mem.startsWith(u8, url_s, "blob:")) {
+        let resolved_opaque = false;
+        if (passed_bc_part_key_s.len > 0 && std.mem.startsWith(u8, passed_bc_part_key_s, "opaque:")) {
+            bc_part_key_s = passed_bc_part_key_s;
+            resolved_opaque = true;
+        }
+        if (!resolved_opaque) {
+            const g_creator = JS_GetGlobalObject(ctx);
+            const stk = unsafe { JS_GetPropertyStr(ctx, g_creator, "__capsurf_active_window_stack") };
+            if (stk.tag == JS_TAG_OBJECT && !jsIsNull(stk)) {
+                const lval = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+                let slen: i32 = 0;
+                if (JS_ToInt32(ctx, &slen, lval) < 0) {
+                    const _exc = JS_GetException(ctx);
+                    JS_FreeValue(ctx, _exc);
+                }
+                JS_FreeValue(ctx, lval);
+                if (slen > 0) {
+                    let idx_buf: [16]u8 = [0; 16];
+                    const idx_s = std.fmt.bufPrint(&idx_buf, "{d}\x00", .{slen - 1}) catch "0";
+                    const top_win = unsafe { JS_GetPropertyStr(ctx, stk, idx_s.ptr) };
+                    if (top_win.tag == JS_TAG_OBJECT && !jsIsNull(top_win) && top_win.u.uint64 != g_creator.u.uint64) {
+                        bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "opaque:{x}", .{top_win.u.uint64}) catch "opaque:0";
+                        resolved_opaque = true;
+                    }
+                    JS_FreeValue(ctx, top_win);
+                }
+            }
+            JS_FreeValue(ctx, stk);
+            JS_FreeValue(ctx, g_creator);
+        }
+        if (!resolved_opaque) {
+            const ctx_addr: usize = unsafe { @intFromPtr(ctx) };
+            bc_part_key_s = std.fmt.bufPrint(&bc_part_key_buf, "opaque:ctx:{x}", .{ctx_addr}) catch "opaque:ctx:0";
+        }
+    }
+
     const init_fn = getGlobalProp(w_ctx, "__capsurf_worker_init");
     if (JS_IsFunction(w_ctx, init_fn)) {
-        let init_args: [6]JSValue = [
+        let init_args: [7]JSValue = [
             jsInt(wid),
             jsNewString(w_ctx, url_s),
             jsNewString(w_ctx, name_s),
             jsNewString(w_ctx, ua_s),
             jsNewString(w_ctx, orig_s),
             jsFloat(time_orig),
+            jsNewString(w_ctx, bc_part_key_s),
         ];
         const wg2 = JS_GetGlobalObject(w_ctx);
-        const ir = JS_Call(w_ctx, init_fn, wg2, 6, &init_args);
+        const ir = JS_Call(w_ctx, init_fn, wg2, 7, &init_args);
         JS_FreeValue(w_ctx, ir);
         JS_FreeValue(w_ctx, wg2);
         let k: usize = 0;
-        while (k < 6) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
+        while (k < 7) : (k += 1) JS_FreeValue(w_ctx, init_args[k]);
     }
     JS_FreeValue(w_ctx, init_fn);
 
