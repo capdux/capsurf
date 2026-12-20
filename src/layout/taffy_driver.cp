@@ -9804,7 +9804,7 @@ fn td_buildTaffySubtree(
         style.justify_items = tmp_ai;
 
         if (gp_val.align_content_kind != .Normal) {
-            style.justify_content = td_resolveJustifyContent(gp_val.align_content_kind, false);
+            style.justify_content = td_resolveJustifyContent(gp_val.align_content_kind, gp_val.is_rtl);
         } else {
             style.justify_content = .Stretch;
         }
@@ -11818,11 +11818,15 @@ fn td_buildTaffySubtree(
     } else if (style.display == .Block && is_vert_wm && child_taffy_ids.items.len > 0) {
         // CSS Writing Modes §3.1: Vertical block formatting context stacks block children
         // horizontally (left-to-right for `vertical-lr`, right-to-left for `vertical-rl`).
+        let p_dir_rtl = false;
+        if (cv := td_getComputedValues(ctx.styles, eff_wm_dom)) {
+            p_dir_rtl = (cv.inherited_box.direction == .Rtl);
+        }
         style.display = .Flex;
         style.direction = .Ltr;
         style.flex_direction = if (is_vrl_wm) .RowReverse else .Row;
         style.flex_wrap = .NoWrap;
-        style.align_items = .FlexStart;
+        style.align_items = if (p_dir_rtl) .FlexEnd else .FlexStart;
         // Keep `flex_shrink = 0.0` for multi-child vertical BFCs so sibling blocks do not compress
         // below intrinsic width, but allow a single child inside an explicit `min-content` vertical
         // block to shrink down to the container's min-content width.
@@ -15351,6 +15355,44 @@ fn td_projectSubtree(
         }
         if (node.style.display.isGridContainer() && lbox_id != NULL_BOX) {
             td_applyGridSafeContentAlignment(ctx, layout_tree, node, tid, lbox_id);
+            // Mirror in-flow grid items along the physical Y axis (inline axis) for
+            // vertical writing-mode grids with `direction: rtl`, since Taffy reserves
+            // `direction: .Rtl` for `vertical-rl` X-axis reversal.
+            if (node.dom_node != NULL_NODE && @as(usize, node.dom_node) < ctx.grid_placements.len && @as(usize, lbox_id) < layout_tree.boxes.items.len) {
+                const p_gp = ctx.grid_placements[@as(usize, node.dom_node)];
+                if (p_gp.is_vertical_wm && p_gp.is_rtl) {
+                    const p_lbox = layout_tree.boxes.items[@as(usize, lbox_id)];
+                    const cb_y = p_lbox.content_box.y;
+                    const cb_h = p_lbox.content_box.height;
+                    if (cb_h > 0.0) {
+                        let c_lbox_id = p_lbox.first_child;
+                        let guard_m: u32 = 0;
+                        while (c_lbox_id != NULL_BOX && @as(usize, c_lbox_id) < layout_tree.boxes.items.len && guard_m < 4096) : (guard_m += 1) {
+                            const clb = layout_tree.boxes.items[@as(usize, c_lbox_id)];
+                            let is_oof_or_float = clb.is_out_of_flow;
+                            if (ccv := td_getComputedValues(ctx.styles, clb.dom_node)) {
+                                if (ccv.position.position == .Absolute || ccv.position.position == .Fixed || ccv.box.float_mode != .None) {
+                                    is_oof_or_float = true;
+                                }
+                            }
+                            if (!is_oof_or_float) {
+                                const child_y = clb.border_box.y;
+                                const child_h = clb.border_box.height;
+                                const mt = clb.margin.top;
+                                const mb = clb.margin.bottom;
+                                const orig_m_bottom = child_y + child_h + mb;
+                                const new_m_top = 2.0 * cb_y + cb_h - orig_m_bottom;
+                                const mirrored_y = new_m_top + mt;
+                                const dy = mirrored_y - child_y;
+                                if (dy != 0.0) {
+                                    td_shiftLayoutSubtree(layout_tree, c_lbox_id, 0.0, dy, 0);
+                                }
+                            }
+                            c_lbox_id = clb.next_sibling;
+                        }
+                    }
+                }
+            }
         }
         if (!node.is_anonymous
             && td_eqlIgnoreCaseAscii(node.tag_name, "button")

@@ -1443,13 +1443,65 @@ fn wcrTryParseQuirkyColor(alloc: std.mem.Allocator, raw_tok: []const u8): ([]con
     return null;
 }
 
+fn wcrRewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
+    if (wcrIndexOfIgnoreCase(raw, "clamp(") == null) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < raw.len) {
+        if (i + 6 <= raw.len && wcrStartsWithIgnoreCase(raw[i..], "clamp(") && (i == 0 || !wcrIsIdentChar(raw[i - 1]))) {
+            let d: i32 = 1;
+            let j: usize = i + 6;
+            while (j < raw.len && d > 0) : (j += 1) {
+                if (raw[j] == '(') d += 1
+                else if (raw[j] == ')') d -= 1;
+            }
+            if (d != 0) return null;
+            const inner = raw[i + 6 .. j - 1];
+            const parts = wcrSplitTopLevelComma(alloc, inner);
+            if (parts.items.len != 3) return null;
+            const p0 = wcrTrim(parts.items[0]);
+            const p1 = wcrTrim(parts.items[1]);
+            const p2 = wcrTrim(parts.items[2]);
+            if (p0.len == 0 || p1.len == 0 || p2.len == 0) return null;
+            if (wcrEqlIgnoreCase(p1, "none")) return null;
+            let pi: usize = 0;
+            while (pi < 3) : (pi += 1) {
+                const pt = wcrTrim(parts.items[pi]);
+                if (wcrIndexOfIgnoreCase(pt, "px") != null || wcrIndexOfIgnoreCase(pt, "em") != null ||
+                    wcrIndexOfIgnoreCase(pt, "rem") != null || wcrIndexOfIgnoreCase(pt, "vh") != null ||
+                    wcrIndexOfIgnoreCase(pt, "vw") != null || wcrIndexOfIgnoreCase(pt, "ms") != null) {
+                    return null;
+                }
+            }
+            out.appendSlice(alloc, "calc(") catch return null;
+            out.appendSlice(alloc, p1) catch return null;
+            out.append(alloc, ')') catch return null;
+            changed = true;
+            i = j;
+            continue;
+        }
+        out.append(alloc, raw[i]) catch return null;
+        i += 1;
+    }
+    return if (changed) out.items else null;
+}
+
 fn wcrIsValidStandardColor(wctx: WcrCtx, tok: []const u8): bool {
     if (!wcrHasGlobalFn(wctx, "__capsurf_isValidColor")) return true;
     const jv = jsNewString(wctx.ctx, tok);
     defer JS_FreeValue(wctx.ctx, jv);
     const ok = wcrCallGlobal1(wctx, "__capsurf_isValidColor", jv);
     defer JS_FreeValue(wctx.ctx, ok);
-    return JS_ToBool(wctx.ctx, ok) != 0;
+    if (JS_ToBool(wctx.ctx, ok) != 0) return true;
+    if (rewritten := wcrRewriteClampInColorForValidation(wctx.alloc, tok)) {
+        const jv2 = jsNewString(wctx.ctx, rewritten);
+        defer JS_FreeValue(wctx.ctx, jv2);
+        const ok2 = wcrCallGlobal1(wctx, "__capsurf_isValidColor", jv2);
+        defer JS_FreeValue(wctx.ctx, ok2);
+        return JS_ToBool(wctx.ctx, ok2) != 0;
+    }
+    return false;
 }
 
 fn wcrValidateAndNormQuirkColorValue(

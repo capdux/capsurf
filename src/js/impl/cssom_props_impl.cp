@@ -1360,7 +1360,7 @@ fn isValidColorStr(alloc: std.mem.Allocator, val: []const u8): bool {
         const is_hsl = std.ascii.eqlIgnoreCase(fn_raw, "hsl") || std.ascii.eqlIgnoreCase(fn_raw, "hsla");
         if (is_rgb || is_hsl) {
             const starts_from = inner.len >= 5 && std.ascii.eqlIgnoreCase(inner[0..4], "from") && isCssWs(inner[4]);
-            if (!starts_from && std.mem.indexOfScalar(u8, inner, ',') != null) {
+            if (!starts_from && hasTopLevelComma(inner)) {
                 let parts = splitTopLevelComma(alloc, inner);
                 defer parts.deinit(alloc);
                 if (parts.items.len != 3 && parts.items.len != 4) return false;
@@ -2728,7 +2728,7 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
     defer alloc.free(name_s);
     if (!std.mem.startsWith(u8, name_s, "--") || name_s.len <= 2) {
         const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') is not a valid custom property name.", .{name_s}) catch "Invalid custom property name.";
-        defer if (@intFromPtr(msg.ptr) != @intFromPtr("Invalid custom property name.".ptr)) alloc.free(msg);
+        defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Invalid custom property name.".ptr) }) alloc.free(msg);
         return throwDomException(ctx, g, msg, "SyntaxError");
     }
 
@@ -2749,7 +2749,7 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
 
     let parsed = parsePropertySyntaxAlloc(alloc, syntax_s) orelse {
         const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The syntax provided ('{s}') is not a valid syntax string.", .{syntax_s}) catch "Invalid syntax string.";
-        defer if (@intFromPtr(msg.ptr) != @intFromPtr("Invalid syntax string.".ptr)) alloc.free(msg);
+        defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Invalid syntax string.".ptr) }) alloc.free(msg);
         return throwDomException(ctx, g, msg, "SyntaxError");
     };
     const is_universal = parsed.universal;
@@ -2763,7 +2763,7 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
         defer alloc.free(init_s);
         if (!isValidRegisteredPropertyValueNative(ctx, g, alloc, syntax_s, init_s, true, true)) {
             const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The initial value provided ('{s}') is not valid for the given syntax.", .{init_s}) catch "Invalid initialValue.";
-            defer if (@intFromPtr(msg.ptr) != @intFromPtr("Invalid initialValue.".ptr)) alloc.free(msg);
+            defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Invalid initialValue.".ptr) }) alloc.free(msg);
             return throwDomException(ctx, g, msg, "SyntaxError");
         }
         init_js = jsNewString(ctx, init_s);
@@ -2786,7 +2786,7 @@ fn ensureGlobalMap(ctx: *JSContext, global_obj: JSValue, prop_name: [*:0]const u
         if (already) {
             JS_FreeValue(ctx, init_js);
             const msg = std.fmt.allocPrint(alloc, "Failed to execute 'registerProperty' on 'CSS': The name provided ('{s}') has already been registered.", .{name_s}) catch "Property already registered.";
-            defer if (@intFromPtr(msg.ptr) != @intFromPtr("Property already registered.".ptr)) alloc.free(msg);
+            defer if (unsafe { @intFromPtr(msg.ptr) != @intFromPtr("Property already registered.".ptr) }) alloc.free(msg);
             return throwDomException(ctx, g, msg, "InvalidModificationError");
         }
     }

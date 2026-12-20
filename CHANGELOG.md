@@ -1185,3 +1185,13 @@
 - `src/layout/taffy_driver.cp:9816`：`vertical-lr`（`writing_mode == 2`）下强制重置 `style.direction = .Ltr`（1 行修复：`style.direction = if (gp_val.writing_mode == 1) .Rtl else .Ltr;`）。
 - 拿下 `css/css-grid/grid-items/grid-item-margins-and-writing-modes-001.html`（`865px → 0px` PASS），连带使 `grid-positioned-children-writing-modes-001.html` 由 `6000px` 降至 `4800px`。
 - 基线：`test/stats.db` **`11,120 / 11,801 = 94.2%`（`FAIL = 681`）**。
+
+## Phase 1948–1949 (2026-12-20)
+- `src/layout/taffy_driver.cp`：
+  - L11821–11830：竖排 `block` 转 Flex 时按 `p_dir_rtl` 设置 `align_items = .FlexEnd / .FlexStart`；
+  - L9807：`td_resolveJustifyContent` 传入 `gp_val.is_rtl`；
+  - L15356–15397：`td_projectSubtree` 对竖排 RTL Grid 容器 in-flow 子项按 `margin_box`（`mt`/`mb`）沿父 `content_box` 做 Y 轴镜像；
+  - 拿下 `grid-positioned-children-writing-modes-001.html`（`6000→0px` PASS），保持 `grid-item-margins-and-writing-modes-001.html` PASS。
+- `src/js/impl/window_css_gcs_impl.cp`、`src/js/impl/window_css_rules_impl.cp`、`src/js/impl/cssom_props_impl.cp`：绕过 `color` 快速路径对 `clamp/min/max/calc` 的提前拦截，补齐 `wcrRewriteClampInColorForValidation` 回退并修复 `isValidColorStr` 误判括号内逗号（`clamp-color-computed.html`: `5/15 → 11/15`）。
+- 顺手补齐 `cssom_props_impl.cp` L2731..2789 4 处 `@intFromPtr` `unsafe {}` 块通过 `cpc` `E0209`。
+- 基线：`test/stats.db` **`11,121 / 11,801 = 94.2%`（`FAIL = 680`）**。

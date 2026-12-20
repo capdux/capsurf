@@ -1018,3 +1018,7 @@
 
 ## Phase 1947 (2026-12-20)
 - **`grid-item-margins-and-writing-modes-001.html`**：`vertical-lr` + `direction: rtl` 下未重置 `style.direction = .Ltr` 导致物理 X 轴被误反转；1 行修复后直接全绿（`865→0px`），并顺带修复 `grid-positioned-children-writing-modes-001.html` 中 2 个 `vertical-lr` 网格（`6000→4800px`）。
+
+## Phase 1948–1949 (2026-12-20)
+- **竖排 RTL Grid Y 轴镜像必须基于 `margin_box`**：初版按 `border_box` 镜像使带不对称上下 margin（`4px/12px`）的 `grid-item-margins-and-writing-modes-001.html` 回归至 `1430px`，改为 `orig_m_bottom = child_y + child_h + mb; new_m_top = 2*cb_y + cb_h - orig_m_bottom; mirrored_y = new_m_top + mt` 后双双 0px 全绿。
+- **`clamp-color-computed.html`**：打通 `gcs` 快速路径 + `wcrIsValidStandardColor` + `hasTopLevelComma` 后由 `5/15` 升至 `11/15`，仅剩 `p2 == "none"` 的 `clamp(3, r, none)` / `clamp(r, 30, none)`。

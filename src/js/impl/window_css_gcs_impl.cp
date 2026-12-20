@@ -1613,7 +1613,9 @@ fn gcsTryNativeComputedProp(
                     std.mem.indexOf(u8, low_col, "currentcolor") == null && std.mem.indexOf(u8, low_col, "from ") == null &&
                     std.mem.indexOf(u8, low_col, "color-mix(") == null && std.mem.indexOf(u8, low_col, "contrast-color(") == null &&
                     std.mem.indexOf(u8, low_col, "light-dark(") == null && std.mem.indexOf(u8, low_col, "none") == null &&
-                    std.mem.indexOf(u8, low_col, "sign(") == null) {
+                    std.mem.indexOf(u8, low_col, "sign(") == null &&
+                    std.mem.indexOf(u8, low_col, "clamp(") == null && std.mem.indexOf(u8, low_col, "min(") == null &&
+                    std.mem.indexOf(u8, low_col, "max(") == null && std.mem.indexOf(u8, low_col, "calc(") == null) {
                     const jc = jsNewString(ctx, clean_col);
                     defer JS_FreeValue(ctx, jc);
                     let na: [1]JSValue = [jc];
@@ -1679,6 +1681,8 @@ fn gcsTryNativeComputedProp(
             if (gcsContainsAsciiCI(anim_style_attr, "color-mix") || gcsContainsAsciiCI(anim_style_attr, "contrast-color") ||
                 gcsContainsAsciiCI(anim_style_attr, "color(") || gcsContainsAsciiCI(anim_style_attr, "from ") ||
                 gcsHasWordCI(anim_style_attr, "none") || gcsContainsAsciiCI(anim_style_attr, "sign(") ||
+                gcsContainsAsciiCI(anim_style_attr, "clamp(") || gcsContainsAsciiCI(anim_style_attr, "min(") ||
+                gcsContainsAsciiCI(anim_style_attr, "max(") || gcsContainsAsciiCI(anim_style_attr, "calc(") ||
                 gcsContainsAsciiCI(anim_style_attr, "var(") ||
                 gcsContainsAsciiCI(anim_style_attr, "currentcolor") || gcsContainsAsciiCI(anim_style_attr, "light-dark(")) {
                 return null;
