@@ -1607,3 +1607,8 @@
   - `src/js/impl/element_core_impl.cp`（`:819`, `:1196`）：移除只读路径 `qjs_element_get_attribute` 与 `qjs_element_has_attribute` 中误调的 `clearAriaOrPopoverExplicit`。
   - `src/js/impl/shim_boot_bridges_impl.cp`（`:399`）：将内部 `global.errorMessage` 重命名为 `__capsurf_errorMessage`，消除对 `<span id="errorMessage">` 的遮蔽。**`html/dom/aria-element-reflection.html` `25/27 → 27/27 PASS`（`1337ms`）！**
 - 回归验证：`flex-content-resolution-rows-002.html` (`21/21`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,239 / 11,801` (`95.24%`, `FAIL = 556`, `UPSTREAM_BUG = 6`)**！
+
+## Phase 2039 (2026-12-20)
+- `cap_modules/taffy/src/table.cp`（`+60/-8`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK` 31s）：
+  - `TableLayout.Auto` 记录 `col_has_explicit_w` 与 `row_has_explicit_h`，多余宽高优先均分给 auto 列/行（仅全为显式列/行时才退回平均分配）。
+- **`fr-unit.html` 与 `fr-unit-with-percentage.html` 一修双杀 `14,317px → 0px PASS`**！`/css/css-grid/grid-definition/` 跃升至 **`39 / 41`（`403/405` 子测，仅剩 2 条 `fit-content`！）**；`/css/css-tables/` **`18/18`**、`border-spacing-095`/`caption-side-applies-to-{001,005}` 前后 diff 像素完全一致（零回归）。WPT 达 **`11,241 / 11,801` (`95.25%`, `FAIL = 554`, `UPSTREAM_BUG = 6`)**！
