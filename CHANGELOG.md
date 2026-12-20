@@ -1208,3 +1208,7 @@
 ## Phase 1955 (2026-12-20)
 - `src/layout/taffy_driver.cp:7461-7477`：`td_prepareSubgridProxies` 的 `rec_subgrid_cols` 对称补齐 `flip_c_px` 镜像（与 `flip_r_px` / Pass 2 `flip_c` 一致）。
 - 双杀 `css/css-grid/subgrid/orthogonal-writing-mode-003.html`（`3720→0px` PASS）与 `004.html`（`12355→0px` PASS），基线 **`11,126 / 11,801 = 94.3%`（`FAIL = 675`）**。
+
+## Phase 1958 (2026-12-20)
+- `src/eval/wpt_native_runner.cp:1399`：`docProto.baseURI` getter wrapper 跳过存在显式 `<base href="...">` 的文档（不将 `<base href="about:blank">` 覆写为 `root.__capsurfWptBaseUrl`）。
+- 满分双杀 `url/a-element-origin.html`（412/412 PASS）与 `url/a-element-origin-xhtml.xhtml`（412/412 PASS），基线 **`11,128 / 11,801 = 94.3%`（`FAIL = 673`）**。

@@ -1396,7 +1396,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          configurable: true,\n" ++
     "          get: function() {\n" ++
     "            var v = origBaseDesc.get.call(this);\n" ++
-    "            if ((!v || v === 'about:blank') && this === root.document && root.__capsurfWptBaseUrl) {\n" ++
+    "            if ((!v || v === 'about:blank') && this === root.document && root.__capsurfWptBaseUrl && !(typeof this.querySelector === 'function' && this.querySelector('base[href]'))) {\n" ++
     "              return root.__capsurfWptBaseUrl;\n" ++
     "            }\n" ++
     "            return v;\n" ++

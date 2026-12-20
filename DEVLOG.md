@@ -1031,3 +1031,6 @@
 
 ## Phase 1955 (2026-12-20)
 - **Subgrid 正交写作模式双杀**：Pass 1 `td_prepareSubgridProxies` 的 `rec_subgrid_cols` 补齐 `flip_c_px = (s_style.direction != p_style.direction)` 镜像后，`orthogonal-writing-mode-003.html` 与 `004.html` 均一次归零全绿，较交接累计净增 **`+25 PASS`**（0 回归）。
+
+## Phase 1958 (2026-12-20)
+- **`url/a-element-origin*.html` 双杀（+2 PASS, `412/412`）**：极简临时复现 1 秒抓出 `wpt_native_runner.cp:1399` 覆写显式 `<base href="about:blank">` 的真凶；1 行修复后零回归全绿（`resolve-relative-to-base.sub.html` 2/2 PASS）。
