@@ -2404,7 +2404,22 @@ fn crFpvParseOverrideColorsAlloc(ctx: *JSContext, alloc: std.mem.Allocator, raw:
             let serialized_owned: ([]u8)? = null;
             defer if (so := serialized_owned) alloc.free(so);
             let serialized: []const u8 = color_raw;
-            if (!jsIsUndefined(parse_c4_fn)) {
+            let is_alpha_kw = color_raw.len > 0;
+            for (ch of color_raw) {
+                if (!std.ascii.isAlphabetic(ch)) {
+                    is_alpha_kw = false;
+                    break;
+                }
+            }
+            if (is_alpha_kw) {
+                let kw_buf = alloc.alloc(u8, color_raw.len) catch return null;
+                let ki: usize = 0;
+                while (ki < color_raw.len) : (ki += 1) {
+                    kw_buf[ki] = std.ascii.toLower(color_raw[ki]);
+                }
+                serialized_owned = kw_buf;
+                serialized = kw_buf;
+            } else if (!jsIsUndefined(parse_c4_fn)) {
                 const pres = JS_Call(ctx, parse_c4_fn, jsUndefined(), 1, unsafe { @ptrCast(&c_arg) });
                 if (!jsIsNull(pres) && !jsIsUndefined(pres) && !jsIsException(pres)) {
                     if (ps := jsValToSliceAlloc(ctx, pres)) {

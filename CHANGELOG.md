@@ -1415,3 +1415,7 @@
 - `src/css/cascade.cp` + `src/render/painter.cp` + `src/js/impl/fonts_impl.cp`：完整实现背景图与 `@font-face` 真实 **SHA-256/384/512 SRI 校验**（修复 Zig 0.17 `u11` 与 `stdio` 读取），双杀 **`url-image-integrity-negative.sub.html`（`10,000px → 0px` PASS！）** 与 **`url-font-integrity-negative.sub.html`（`1 / 1` PASS，正向 `url-font-integrity.sub.html` `1/1` 零回退！）**。
 - `src/js/impl/cssom_rules_impl.cp`：`@page`/`@font-face`/`@font-palette-values`/`@counter-style` 过滤 `sibling-index()`/`sibling-count()`，**`sibling-function-descriptors.tentative.html`** 推进至 **`8 / 10`（`+6`）**。
 - 基线升至 **`11,186 / 11,801 = 94.8%`（`FAIL = 612`，`UPSTREAM_BUG = 3`，净增 `+85 PASS`！）**。
+
+## Phase 2003 (2026-12-20)
+- `src/js/impl/cssom_rules_impl.cp:2404-2429`：`crFpvParseOverrideColorsAlloc` 保留纯 ASCII 命名颜色关键字（如 `"green"`），拿下 **`css/css-values/tree-counting/sibling-function-descriptors.tentative.html`（`10 / 10` PASS，206ms！）**（`font-palette-values-valid.html` `36/36` 零回退）。
+- 基线升至 **`11,187 / 11,801 = 94.8%`（`FAIL = 611`，`UPSTREAM_BUG = 3`，净增 `+86 PASS`！）**。

@@ -1077,3 +1077,4 @@
   - **Phase 2000 里程碑**（`typed_arithmetic.html` **`30/38`**、`progress-computed.html` **`18/36`**）：`mathCombineAdd` + `deg/grad/rad/turn/s/ms` 归一化 + `WmLhDimParser` + `scale` 前置 `wmEvalProgressCalls`。
   - Phase 2001（**双连全绿 `94.8%`**，累计 **`+82 PASS`**，`FAIL = 615`）：`window_css_used_{geom,p2}_impl.cp` 拿下 `ch-pseudo-recalc-on-font-load.html` (`5/5`，`ch-empty-pseudo` `3/3` 零回退)；`window_css_rawmap_impl.cp` 拿下 `if-media-invalidation.html` (`1/1`)。
   - Phase 2002（**三连全绿 + 真实 SRI 校验**，累计 **`+85 PASS`**，`FAIL = 612`）：`url-request-modifiers-serialize.sub.html` (`33/33`)、`url-image-integrity-negative.sub.html` (`10,000→0px`)、`url-font-integrity-negative.sub.html` (`1/1`，正向零回退)；`cssom_rules_impl.cp` 过滤 tree-counting 描述符推进 `sibling-function-descriptors.tentative.html` (`2/10 → 8/10`)。
+  - Phase 2003（累计 **`+86 PASS`**，`FAIL = 611`）：`cssom_rules_impl.cp` 保留纯 ASCII 命名颜色关键字，拿下 `sibling-function-descriptors.tentative.html` (`10/10`，`font-palette-values-valid` `36/36` 零回退)。
