@@ -14559,6 +14559,11 @@ fn td_projectSubtree(
             height: if (bh := block_cb_h) TAvail.definite(bh) else TAvail.maxContent(),
         };
         ctx.taffy_tree.computeLayoutWithMeasure(tid, float_avail, td_measureTaffyNode, null)?;
+        if (node.style.display.isGridContainer() && ctx.grid_baseline_items.items.len >= 2) {
+            if (td_applyGridBaselineAlignmentScoped(ctx, box_id)?) {
+                ctx.taffy_tree.computeLayoutWithMeasure(tid, float_avail, td_measureTaffyNode, null)?;
+            }
+        }
     }
 
     let t_layout = ctx.taffy_tree.layout(tid)?;
@@ -19137,6 +19142,9 @@ fn td_findFirstInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: us
                         continue;
                     };
                     let offset_y: f32 = c_lay.location.y + c_bl;
+                    if (@as(usize, child_id) < ctx.box_va_shift.items.len) {
+                        offset_y -= ctx.box_va_shift.items[@as(usize, child_id)];
+                    }
                     // If child was wrapped inside an IFC row wrapper, add the wrapper's y offset.
                     const rw_tid = ctx.box_row_wrapper.items[@as(usize, child_id)];
                     if (rw_tid != NULL_TAFFY_NODE) {
@@ -19770,6 +19778,9 @@ fn td_findLastInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: usi
                 if (c_bl := td_findLastInFlowBaselineOffset(ctx, child_id, depth + 1)) {
                     if (c_lay := ctx.taffy_tree.layout(c_tid) catch null) {
                         let offset_y: f32 = c_lay.location.y + c_bl;
+                        if (@as(usize, child_id) < ctx.box_va_shift.items.len) {
+                            offset_y -= ctx.box_va_shift.items[@as(usize, child_id)];
+                        }
                         const rw_tid = ctx.box_row_wrapper.items[@as(usize, child_id)];
                         if (rw_tid != NULL_TAFFY_NODE) {
                             if (rw_lay := ctx.taffy_tree.layout(rw_tid) catch null) {
@@ -20061,6 +20072,10 @@ fn td_liftBaselineItemToOwnerGrid(
 }
 
 fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
+    return td_applyGridBaselineAlignmentScoped(ctx, NULL_BOX_ID);
+}
+
+fn td_applyGridBaselineAlignmentScoped(ctx: *TaffyDriverCtx, target_grid_box_id: u32): bool! {
     const n = ctx.grid_baseline_items.items.len;
     if (n < 2) return false;
 
@@ -20079,6 +20094,8 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
         const seed = ctx.grid_baseline_items.items[i];
         const seed_lay = ctx.taffy_tree.layout(seed.item_tid) catch continue;
         const seed_owner = td_liftBaselineItemToOwnerGrid(ctx, seed.grid_box_id, seed.is_row_axis);
+        if (target_grid_box_id != NULL_BOX_ID && seed_owner.owner_grid_box_id != target_grid_box_id) continue;
+        if (target_grid_box_id == NULL_BOX_ID && seed_lay.size.width <= 0.0 && seed_lay.size.height <= 0.0) continue;
         let grid_is_vrl = false;
         const grid_box_idx = @as(usize, seed_owner.owner_grid_box_id);
         if (grid_box_idx < ctx.box_tree.nodes.items.len) {
@@ -20111,6 +20128,8 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
 
         let grp_idx: [64]usize = [0; 64];
         let grp_metric: [64]f32 = [0.0; 64];
+        let grp_cross0: [64]f32 = [0.0; 64];
+        let grp_cross1: [64]f32 = [0.0; 64];
         let grp_cnt: usize = 0;
         let max_metric: f32 = -1.0e9;
 
@@ -20135,6 +20154,23 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
                     (lay.location.y - lay.margin.top))
             );
             if (@abs(track_pos - seed_track_pos) > 0.5) continue;
+
+            // Items in a zero-sized prior row/column can share the same physical `track_pos`
+            // as items in the next row/column; exclude candidates overlapping any group member
+            // along the cross axis (columns for row-baseline, rows for column-baseline).
+            const cross0: f32 = if (seed_eff_x_axis) (rec_owner.offset_y + lay.location.y) else (rec_owner.offset_x + lay.location.x);
+            const cross1: f32 = cross0 + (if (seed_eff_x_axis) lay.size.height else lay.size.width);
+            if (j != i) {
+                let overlaps_cross = false;
+                let ci: usize = 0;
+                while (ci < grp_cnt) : (ci += 1) {
+                    if (cross0 < grp_cross1[ci] - 0.5 && grp_cross0[ci] < cross1 - 0.5) {
+                        overlaps_cross = true;
+                        break;
+                    }
+                }
+                if (overlaps_cross) continue;
+            }
 
             const item_node = &ctx.box_tree.nodes.items[@as(usize, rec.item_box_id)];
             const eff_dom = if (item_node.dom_node != NULL_NODE) item_node.dom_node else item_node.owner_dom_node;
@@ -20182,6 +20218,8 @@ fn td_applyGridBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
             }
             grp_idx[grp_cnt] = j;
             grp_metric[grp_cnt] = metric;
+            grp_cross0[grp_cnt] = cross0;
+            grp_cross1[grp_cnt] = cross1;
             if (metric > max_metric) max_metric = metric;
             grp_cnt += 1;
         }

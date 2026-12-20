@@ -4318,38 +4318,60 @@ fn heIsAtomicCaretStopTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "embed");
 }
 
+fn heParsePreserveWsVal(ctx: *JSContext, ws_v: JSValue): i32 {
+    if (jsIsNull(ws_v) || jsIsUndefined(ws_v)) return -1;
+    let wlen: usize = 0;
+    const wptr = JS_ToCStringLen2(ctx, &wlen, ws_v, 0);
+    if (wptr == null) return -1;
+    defer JS_FreeCString(ctx, wptr);
+    const ws = unsafe { wptr.?[0..wlen] };
+    const wt = heTrimAscii(ws);
+    if (wt.len == 0) return -1;
+    if (std.ascii.eqlIgnoreCase(wt, "pre") ||
+        std.ascii.eqlIgnoreCase(wt, "pre-wrap") ||
+        std.ascii.eqlIgnoreCase(wt, "break-spaces")) {
+        return 1;
+    }
+    if (std.ascii.eqlIgnoreCase(wt, "normal") ||
+        std.ascii.eqlIgnoreCase(wt, "nowrap") ||
+        std.ascii.eqlIgnoreCase(wt, "pre-line")) {
+        return 0;
+    }
+    return -1;
+}
+
 fn heGetPreserveWs(ctx: *JSContext, el: JSValue, inherited: bool): bool {
     if (!isObjectOrFunction(el)) return inherited;
     const st = unsafe { JS_GetPropertyStr(ctx, el, "style") };
-    if (!isObjectOrFunction(st)) {
+    if (isObjectOrFunction(st)) {
+        const ws_v = unsafe { JS_GetPropertyStr(ctx, st, "whiteSpace") };
+        const parsed = heParsePreserveWsVal(ctx, ws_v);
+        JS_FreeValue(ctx, ws_v);
         JS_FreeValue(ctx, st);
-        return inherited;
+        if (parsed == 1) return true;
+        if (parsed == 0) return false;
+    } else {
+        JS_FreeValue(ctx, st);
     }
-    defer JS_FreeValue(ctx, st);
-    const ws_v = unsafe { JS_GetPropertyStr(ctx, st, "whiteSpace") };
-    defer JS_FreeValue(ctx, ws_v);
-    let res = inherited;
-    if (!jsIsNull(ws_v) && !jsIsUndefined(ws_v)) {
-        let wlen: usize = 0;
-        const wptr = JS_ToCStringLen2(ctx, &wlen, ws_v, 0);
-        if (wptr != null) {
-            const ws = unsafe { wptr.?[0..wlen] };
-            const wt = heTrimAscii(ws);
-            if (wt.len > 0) {
-                if (std.ascii.eqlIgnoreCase(wt, "pre") ||
-                    std.ascii.eqlIgnoreCase(wt, "pre-wrap") ||
-                    std.ascii.eqlIgnoreCase(wt, "break-spaces")) {
-                    res = true;
-                } else if (std.ascii.eqlIgnoreCase(wt, "normal") ||
-                    std.ascii.eqlIgnoreCase(wt, "nowrap") ||
-                    std.ascii.eqlIgnoreCase(wt, "pre-line")) {
-                    res = false;
-                }
-            }
-            JS_FreeCString(ctx, wptr);
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const gcs = unsafe { JS_GetPropertyStr(ctx, global, "getComputedStyle") };
+    defer JS_FreeValue(ctx, gcs);
+    if (JS_IsFunction(ctx, gcs)) {
+        const cs = jsCall1(ctx, gcs, global, el);
+        if (!jsIsException(cs) && isObjectOrFunction(cs)) {
+            const cws_v = unsafe { JS_GetPropertyStr(ctx, cs, "whiteSpace") };
+            const cparsed = heParsePreserveWsVal(ctx, cws_v);
+            JS_FreeValue(ctx, cws_v);
+            JS_FreeValue(ctx, cs);
+            if (cparsed == 1) return true;
+            if (cparsed == 0) return false;
+        } else {
+            if (jsIsException(cs)) heClearExc(ctx);
+            JS_FreeValue(ctx, cs);
         }
     }
-    return res;
+    return inherited;
 }
 
 fn heIsNonEditableEl(ctx: *JSContext, el: JSValue): bool {

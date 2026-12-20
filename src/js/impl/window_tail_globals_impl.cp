@@ -11657,6 +11657,73 @@ fn wtgTdCollectTextNodes(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValu
     }
 }
 
+fn wtgTdCEHasVisibleContent(ctx: *JSContext, alloc: std.mem.Allocator, node: JSValue, depth: u32): bool {
+    if (depth > 32 || !wtgIsObj(node)) return false;
+    const clist = unsafe { JS_GetPropertyStr(ctx, node, "childNodes") };
+    if (!wtgIsObj(clist)) {
+        JS_FreeValue(ctx, clist);
+        return false;
+    }
+    defer JS_FreeValue(ctx, clist);
+    const clen = wtgTdArrLen(ctx, clist);
+    let i: u32 = 0;
+    while (i < clen) : (i += 1) {
+        const ch = JS_GetPropertyUint32(ctx, clist, i);
+        const nt = @as(i32, @intFromFloat(wtgTdGetNumProp(ctx, ch, "nodeType", 0.0)));
+        if (nt == 3) {
+            const dv = unsafe { JS_GetPropertyStr(ctx, ch, "data") };
+            const td = wtgToSlice(ctx, alloc, dv);
+            JS_FreeValue(ctx, dv);
+            const non_empty = td.len > 0;
+            alloc.free(td);
+            if (non_empty) {
+                JS_FreeValue(ctx, ch);
+                return true;
+            }
+        } else if (nt == 1) {
+            const is_void_vis = wtgTdTagIs(ctx, ch, "BR") || wtgTdTagIs(ctx, ch, "IMG") || wtgTdTagIs(ctx, ch, "HR") ||
+                wtgTdTagIs(ctx, ch, "INPUT") || wtgTdTagIs(ctx, ch, "TEXTAREA") || wtgTdTagIs(ctx, ch, "SELECT") ||
+                wtgTdTagIs(ctx, ch, "VIDEO") || wtgTdTagIs(ctx, ch, "AUDIO") || wtgTdTagIs(ctx, ch, "CANVAS") ||
+                wtgTdTagIs(ctx, ch, "SVG") || wtgTdTagIs(ctx, ch, "IFRAME");
+            if (is_void_vis || wtgTdCEHasVisibleContent(ctx, alloc, ch, depth + 1)) {
+                JS_FreeValue(ctx, ch);
+                return true;
+            }
+        }
+        JS_FreeValue(ctx, ch);
+    }
+    return false;
+}
+
+fn wtgTdCENormalizeEmptyHost(ctx: *JSContext, doc: JSValue, alloc: std.mem.Allocator, host: JSValue, sel: JSValue) {
+    if (!wtgIsObj(host) || !wtgIsObj(doc)) return;
+    if (wtgTdCEHasVisibleContent(ctx, alloc, host, 0)) return;
+    unsafe { * = JS_SetPropertyStr(ctx, host, "textContent", jsNewString(ctx, "")); }
+    const ce_fn = unsafe { JS_GetPropertyStr(ctx, doc, "createElement") };
+    defer JS_FreeValue(ctx, ce_fn);
+    if (JS_IsFunction(ctx, ce_fn)) {
+        const br_s = jsNewString(ctx, "br");
+        defer JS_FreeValue(ctx, br_s);
+        const cargs: [1]JSValue = [br_s];
+        const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&cargs[0])) };
+        if (!jsIsException(br_el) && wtgIsObj(br_el)) {
+            const ac_fn = unsafe { JS_GetPropertyStr(ctx, host, "appendChild") };
+            if (JS_IsFunction(ctx, ac_fn)) {
+                const aargs: [1]JSValue = [br_el];
+                const ar = unsafe { JS_Call(ctx, ac_fn, host, 1, @ptrCast(&aargs[0])) };
+                if (jsIsException(ar)) wtgClearExc(ctx) else JS_FreeValue(ctx, ar);
+            }
+            JS_FreeValue(ctx, ac_fn);
+            JS_FreeValue(ctx, br_el);
+        } else if (jsIsException(br_el)) {
+            wtgClearExc(ctx);
+        } else {
+            JS_FreeValue(ctx, br_el);
+        }
+    }
+    if (wtgIsObj(sel)) wtgTdSelCollapse(ctx, sel, host, 0);
+}
+
 fn wtgTdMutateContentEditable(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -11778,6 +11845,7 @@ fn wtgTdMutateContentEditable(
                                                     const plen = @as(i32, @intCast(pcur.len - 1));
                                                     alloc.free(pcur);
                                                     wtgTdSelCollapse(ctx, sel, ptn, plen);
+                                                    wtgTdCENormalizeEmptyHost(ctx, edoc, alloc, el, sel);
                                                     return true;
                                                 }
                                                 alloc.free(pcur);
@@ -11820,6 +11888,9 @@ fn wtgTdMutateContentEditable(
                                 JS_FreeValue(ctx, ss_fn);
                                 JS_FreeValue(ctx, se_fn);
                                 wtgTdSelCollapse(ctx, sel, sc, @as(i32, @intCast(next_o)));
+                                if (is_backspace || is_delete) {
+                                    wtgTdCENormalizeEmptyHost(ctx, edoc, alloc, el, sel);
+                                }
                                 return true;
                             }
                             return false;
@@ -11832,6 +11903,7 @@ fn wtgTdMutateContentEditable(
                             }
                             JS_FreeValue(ctx, dc_fn);
                             wtgTdSelCollapse(ctx, sel, sc, so_i);
+                            wtgTdCENormalizeEmptyHost(ctx, edoc, alloc, el, sel);
                             return true;
                         } else if (rng_in_el && !is_backspace && !is_delete && ins.len > 0) {
                             const ctn_fn = unsafe { JS_GetPropertyStr(ctx, edoc, "createTextNode") };
@@ -11904,6 +11976,9 @@ fn wtgTdMutateContentEditable(
         out.appendSlice(alloc, ins) catch return false;
     }
     unsafe { * = JS_SetPropertyStr(ctx, el, "textContent", jsNewString(ctx, out.items)); }
+    if (is_backspace && out.items.len == 0) {
+        wtgTdCENormalizeEmptyHost(ctx, edoc, alloc, el, jsNull());
+    }
     return true;
 }
 

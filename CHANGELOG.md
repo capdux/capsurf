@@ -1757,3 +1757,7 @@
   - `src/layout/taffy_driver.cp`:
     - `td_applyIfcChildVerticalAlign` (`L5832-5843, 5980-5995`): flip `.Top`/`.Bottom` `align_self` in `vertical-rl` IFC -> **`grid-self-baseline-horiz-005.html` `7,994px -> 0px PASS`!**
     - `td_applyInlineTableBaselineAlignment` (`L19510-19521`): fall back to `td_findLastInFlowBaselineOffset` when `box_baseline < 0 && overflow == Visible` -> `grid-self-baseline-004.html` `14,954 -> 9,608px` (`-360px` below pre-P2066; `8/8` regressions green; `self-baseline/` **`30/42`**!).
+- **Phase 2068 (`delete-to-make-editing-host-empty` `4/12 -> 10/12`, `self-baseline-004` `9,608 -> 5,784px`, `mixed-baseline-{002,003}` `5,592 -> 3,829px`, `004` `3,154 -> 2,014px`)**:
+  - `src/layout/taffy_driver.cp`: add `td_applyGridBaselineAlignmentScoped` for `is_ifc_float` grids (`L14561, 20063`), orthogonal non-overlap check (`L20118, 20208`), and subtract `box_va_shift` in `td_find{First,Last}InFlowBaselineOffset` (`L19144, 19780`) (`5/5` regressions green).
+  - `src/js/impl/html_element_impl.cp`: `heGetPreserveWs` falls back to `getComputedStyle(el).whiteSpace` (`L4321-4374`).
+  - `src/js/impl/window_tail_globals_impl.cp`: add `wtgTdCENormalizeEmptyHost` across all 4 delete paths in `wtgTdMutateContentEditable` (`L11660-11975`) -> **`delete-to-make-editing-host-empty.html` `4/12 -> 10/12`!**
