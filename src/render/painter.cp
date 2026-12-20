@@ -9949,6 +9949,8 @@ fn paintNodeCore(
                 if (has_before_li_marker) {
                     if (!is_vert_m) {
                         marker_y = r.y + effective_paint_style.border_top_width + pad_t;
+                        const nat_lh_m = if (style.hasFontFamily("monospace")) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
+                        line_h = if (style.has_line_height) style.line_height_px else nat_lh_m;
                     }
                 } else if (tr := findFirstTextRect(doc, styles, rects, node_id)) {
                     first_text_x = tr.x;
@@ -10791,7 +10793,9 @@ fn paintNodeCore(
                 canvas.drawAhemTextClipped(computed_before_x, draw_y, before_pseudo_txt, fsz, before_color, active_clip);
             } else if (fsz >= 14.0) {
                 const scaled_h = fsz * 0.75;
-                const draw_y = if (before_is_li) (r.y + pad_t + @max(0.0, (fsz - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5));
+                const before_nat_lh = if (style.hasFontFamily("monospace")) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
+                const before_line_h = if (style.has_line_height) style.line_height_px else before_nat_lh;
+                const draw_y = if (before_is_li) (r.y + effective_paint_style.border_top_width + pad_t + @max(0.0, (before_line_h - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (eff_before_h - scaled_h) * 0.5));
                 let before_x = r.x + pad_l;
                 if (before_overflow_marker) {
                     const before_w_px = @as(f32, @floatFromInt(countUtf8Cols(before_pseudo_txt))) * scaled_h;
@@ -10933,7 +10937,9 @@ fn paintNodeCore(
                 }
                 canvas.drawAhemTextClipped(draw_x, draw_y, after_pseudo_txt, fsz, paint_style.text_color, active_clip);
             } else if (fsz >= 14.0) {
-                const draw_y = if (after_is_li) (r.y + @max(pad_t_a, r.height - fsz) + @max(0.0, (fsz - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5));
+                const after_nat_lh = if (style.hasFontFamily("monospace")) (@round(fsz * 0.80) + @round(fsz * 0.20)) else (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
+                const after_line_h = if (style.has_line_height) style.line_height_px else after_nat_lh;
+                const draw_y = if (after_is_li) (r.y + @max(pad_t_a, r.height - after_line_h) + @max(0.0, (after_line_h - scaled_h) * 0.5)) else (r.y + pad_t + @max(0.0, (r.height - pad_t - scaled_h) * 0.5));
                 if (after_is_li) {
                     draw_x += paintPseudoListItemMarker(canvas, doc, node, style, r, draw_x, draw_y, fsz, false, after_is_inside, style.has_after_marker_content, style.after_marker_content_buf[0..style.after_marker_content_len], style.has_after_resolved_list_item_val, style.after_resolved_list_item_val, paint_style.text_color, active_clip);
                 }
@@ -11146,7 +11152,7 @@ fn paintNodeCore(
                                 } else if (ps.has_before_content && ps.before_content_len > 0) {
                                     let b_not_none = true;
                                     if (bd := ps.before_display) {
-                                        if (bd.isNone()) b_not_none = false;
+                                        if (bd.isNone() || (!bd.is_keyword && bd.pair.outside == .Block)) b_not_none = false;
                                     }
                                     if (b_not_none) {
                                         const btxt = ps.before_content_buf[0..ps.before_content_len];
@@ -11162,7 +11168,7 @@ fn paintNodeCore(
                                     const gps = &styles[@as(usize, gp_id)];
                                     let gp_b_not_none = true;
                                     if (gbd := gps.before_display) {
-                                        if (gbd.isNone()) gp_b_not_none = false;
+                                        if (gbd.isNone() || (!gbd.is_keyword && gbd.pair.outside == .Block)) gp_b_not_none = false;
                                     }
                                     if (gp_b_not_none && gps.has_before_content && gps.before_content_len > 0) {
                                         const gp_rect = rects[@as(usize, gp_id)];
