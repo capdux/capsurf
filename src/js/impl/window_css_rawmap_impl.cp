@@ -3430,6 +3430,7 @@ struct RwCssFuncDef {
     params: []const RwCssFuncParam,
     return_type: []const u8,
     body_text: []const u8,
+    scope_idx: usize,
 }
 
 struct RwFuncLocalEntry {
@@ -3449,6 +3450,7 @@ struct RwFuncStackFrame {
     locals: std.StringHashMapUnmanaged(RwFuncLocalEntry),
     result_raw: ([]const u8)?,
     return_type: []const u8,
+    scope_idx: usize,
 }
 
 const VisitedCustomProp = struct {
@@ -3478,10 +3480,11 @@ const VarResolverState = struct {
     attr_tainted_custom: std.StringHashMapUnmanaged(u8),
     font_rel_custom: std.StringHashMapUnmanaged(u8),
     funcs_loaded: bool,
-    funcs: std.StringHashMapUnmanaged(RwCssFuncDef),
+    func_scopes: std.ArrayListUnmanaged(std.StringHashMapUnmanaged(RwCssFuncDef)),
     func_frames: std.ArrayListUnmanaged(RwFuncStackFrame),
     func_frame_limit: i64?,
     active_funcs: std.StringHashMapUnmanaged(u8),
+    skip_own_shadow: bool,
 };
 
 fn rwResolveRegisteredInitialValue(st: *VarResolverState, var_name: []const u8): ([]const u8)? {
@@ -5597,7 +5600,7 @@ fn rwEvalAtContainerCondForFunc(st: *VarResolverState, cond_raw: []const u8): bo
     return rwEvalAtContainerOr3(st, cond, cw, ch_v, found_c) == RwCqEval.True;
 }
 
-fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8) {
+fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8, scope_idx: usize) {
     if (rwIndexOfIgnoreCase(raw_css, "@function") == null) return;
     const css = rwStripCssComments(st.alloc, raw_css);
     let i: usize = 0;
@@ -5638,11 +5641,12 @@ fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8) {
                             if (close_b := rwFindMatchingBraceCss(css, p)) {
                                 const body = css[p + 1 .. close_b];
                                 const params = rwParseFunctionParams(st.alloc, params_raw);
-                                st.funcs.put(st.alloc, fn_name, RwCssFuncDef{
+                                st.func_scopes.items[scope_idx].put(st.alloc, fn_name, RwCssFuncDef{
                                     name: fn_name,
                                     params: params,
                                     return_type: ret_type,
                                     body_text: body,
+                                    scope_idx: scope_idx,
                                 }) catch {};
                                 i = close_b + 1;
                                 continue;
@@ -5667,7 +5671,7 @@ fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8) {
                         ok = rwEvalAtMediaCondForFunc(st, rwTrim(hdr[6..]));
                     }
                     if (ok) {
-                        rwCollectFunctionsFromCssText(st, inner);
+                        rwCollectFunctionsFromCssText(st, inner, scope_idx);
                     }
                     i = close_b + 1;
                     continue;
@@ -5678,11 +5682,38 @@ fn rwCollectFunctionsFromCssText(st: *VarResolverState, raw_css: []const u8) {
     }
 }
 
+fn rwMakeActiveFuncKey(alloc: std.mem.Allocator, scope_idx: usize, fn_name: []const u8): []const u8 {
+    return std.fmt.allocPrint(alloc, "{d}:{s}", .{ scope_idx, fn_name }) catch fn_name;
+}
+
+fn rwCurrentFuncScopeIdx(st: *VarResolverState): usize {
+    if (st.func_frames.items.len > 0) {
+        return st.func_frames.items[st.func_frames.items.len - 1].scope_idx;
+    }
+    if (st.func_scopes.items.len > 0) {
+        return st.func_scopes.items.len - 1;
+    }
+    return 0;
+}
+
+fn rwLookupFunc(st: *VarResolverState, fn_name: []const u8, max_scope_idx: usize): RwCssFuncDef? {
+    if (st.func_scopes.items.len == 0) return null;
+    const hi = if (max_scope_idx < st.func_scopes.items.len) max_scope_idx else st.func_scopes.items.len - 1;
+    let si: i64 = @as(i64, @intCast(hi));
+    while (si >= 0) : (si -= 1) {
+        const u_si: usize = @intCast(si);
+        if (def := st.func_scopes.items[u_si].get(fn_name)) {
+            return def;
+        }
+    }
+    return null;
+}
+
 fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
     if (st.funcs_loaded) return;
     st.funcs_loaded = true;
 
-    // Collect scopes from outermost (document) to innermost (element's shadow root)
+    // Collect scopes from innermost (element's shadow root) to outermost (document)
     let scopes: std.ArrayListUnmanaged(JSValue) = .empty;
     defer {
         for (sc of scopes.items) JS_FreeValue(st.ctx, sc);
@@ -5712,13 +5743,79 @@ fn rwEnsureFunctionsLoaded(st: *VarResolverState) {
         }
     }
 
-    // Iterate outer -> inner so inner shadow @function overrides outer document @function
+    // Iterate outer -> inner so each scope gets its own table (0 = outermost/doc)
     let si: i64 = @as(i64, scopes.items.len) - 1;
     while (si >= 0) : (si -= 1) {
         const sc = scopes.items[@as(usize, @intCast(si))];
+        const cur_idx = st.func_scopes.items.len;
+        st.func_scopes.append(st.alloc, .empty) catch break;
         const css_txt = rwCollectScopeCssText(st.ctx, st.global_obj, st.alloc, sc);
         if (css_txt.len > 0) {
-            rwCollectFunctionsFromCssText(st, css_txt);
+            rwCollectFunctionsFromCssText(st, css_txt, cur_idx);
+        }
+    }
+
+    // Mirror L8252-8325: include ::slotted() shadow scopes and :host own _shadowRoot
+    if (rwIsValidObj(st.element) && rwGetIntProp(st.ctx, st.element, "nodeType", 0) == 1) {
+        if (!std.mem.eql(u8, rwGetTagLower(st.ctx, st.alloc, st.element), "slot")) {
+            const get_slot_fn = rwGetPropStr(st.ctx, st.global_obj, "__capsurf_findAssignedSlot");
+            defer JS_FreeValue(st.ctx, get_slot_fn);
+            const has_get_slot = JS_IsFunction(st.ctx, get_slot_fn);
+
+            let slot_chain: std.ArrayListUnmanaged(JSValue) = .empty;
+            defer {
+                for (sl of slot_chain.items) JS_FreeValue(st.ctx, sl);
+            }
+            const seen_slots = rwNewJsSet(st.ctx, st.global_obj, null);
+            defer JS_FreeValue(st.ctx, seen_slots);
+
+            let cur_slot: JSValue = jsNull();
+            if (has_get_slot) {
+                let args: [2]JSValue = [st.element, jsBool(true)];
+                cur_slot = JS_Call(st.ctx, get_slot_fn, st.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+                if (jsIsException(cur_slot)) { rwClearEx(st.ctx); cur_slot = jsNull(); }
+            } else {
+                cur_slot = rwGetPropStr(st.ctx, st.element, "assignedSlot");
+            }
+            while (rwIsValidObj(cur_slot) && !rwSetHas(st.ctx, seen_slots, cur_slot)) {
+                rwSetAdd(st.ctx, seen_slots, cur_slot);
+                slot_chain.append(st.alloc, cur_slot) catch { JS_FreeValue(st.ctx, cur_slot); break; };
+                if (has_get_slot) {
+                    let args: [2]JSValue = [cur_slot, jsBool(true)];
+                    cur_slot = JS_Call(st.ctx, get_slot_fn, st.global_obj, 2, unsafe { @ptrCast(&args[0]) });
+                    if (jsIsException(cur_slot)) { rwClearEx(st.ctx); cur_slot = jsNull(); }
+                } else {
+                    cur_slot = rwGetPropStr(st.ctx, cur_slot, "assignedSlot");
+                }
+            }
+            JS_FreeValue(st.ctx, cur_slot);
+
+            let sli: i64 = @as(i64, slot_chain.items.len) - 1;
+            while (sli >= 0) : (sli -= 1) {
+                const sl = slot_chain.items[@as(usize, @intCast(sli))];
+                const sl_scope = rwGetRootNode(st.ctx, sl);
+                defer JS_FreeValue(st.ctx, sl_scope);
+                if (!rwIsValidObj(sl_scope) || rwGetIntProp(st.ctx, sl_scope, "nodeType", 0) != 11) continue;
+                const css_txt_sl = rwCollectScopeCssText(st.ctx, st.global_obj, st.alloc, sl_scope);
+                if (css_txt_sl.len > 0 && rwIndexOf(css_txt_sl, "::slotted(") != null) {
+                    const cur_idx = st.func_scopes.items.len;
+                    st.func_scopes.append(st.alloc, .empty) catch break;
+                    rwCollectFunctionsFromCssText(st, css_txt_sl, cur_idx);
+                }
+            }
+        }
+
+        if (!st.skip_own_shadow) {
+            const own_shadow = rwGetPropStr(st.ctx, st.element, "_shadowRoot");
+            defer JS_FreeValue(st.ctx, own_shadow);
+            if (rwIsValidObj(own_shadow)) {
+                const css_txt_host = rwCollectScopeCssText(st.ctx, st.global_obj, st.alloc, own_shadow);
+                if (css_txt_host.len > 0 && rwIndexOf(css_txt_host, ":host") != null) {
+                    const cur_idx = st.func_scopes.items.len;
+                    st.func_scopes.append(st.alloc, .empty) catch return;
+                    rwCollectFunctionsFromCssText(st, css_txt_host, cur_idx);
+                }
+            }
         }
     }
 }
@@ -5892,8 +5989,12 @@ fn rwRawCallsActiveFunc(st: *VarResolverState, raw: []const u8): bool {
                 let k: usize = i + 2;
                 while (k < raw.len && rwIsIdentChar(raw[k])) : (k += 1) {}
                 if (k > i + 2 && k < raw.len && raw[k] == '(') {
-                    if (st.active_funcs.contains(raw[i..k])) {
-                        return true;
+                    const caller_scope = rwCurrentFuncScopeIdx(st);
+                    if (callee_def := rwLookupFunc(st, raw[i..k], caller_scope)) {
+                        const akey = rwMakeActiveFuncKey(st.alloc, callee_def.scope_idx, raw[i..k]);
+                        if (st.active_funcs.contains(akey)) {
+                            return true;
+                        }
                     }
                 }
             }
@@ -5905,8 +6006,10 @@ fn rwRawCallsActiveFunc(st: *VarResolverState, raw: []const u8): bool {
 fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []const u8, depth: i32, out_tainted: *bool): ([]const u8)? {
     if (depth > 32) return null;
     rwEnsureFunctionsLoaded(st);
-    const def = st.funcs.get(fn_name) orelse return null;
-    if (st.active_funcs.contains(fn_name)) return null;
+    const caller_scope = rwCurrentFuncScopeIdx(st);
+    const def = rwLookupFunc(st, fn_name, caller_scope) orelse return null;
+    const active_key = rwMakeActiveFuncKey(st.alloc, def.scope_idx, fn_name);
+    if (st.active_funcs.contains(active_key)) return null;
 
     // Parse call arguments
     const trimmed_args = rwTrim(raw_args);
@@ -5970,11 +6073,12 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
         locals: .empty,
         result_raw: null,
         return_type: def.return_type,
+        scope_idx: def.scope_idx,
     };
 
-    st.active_funcs.put(st.alloc, fn_name, 1) catch return null;
+    st.active_funcs.put(st.alloc, active_key, 1) catch return null;
     st.func_frames.append(st.alloc, frame) catch {
-        * = st.active_funcs.remove(fn_name);
+        * = st.active_funcs.remove(active_key);
         return null;
     };
     const prev_limit = st.func_frame_limit;
@@ -5982,7 +6086,7 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     defer {
         st.func_frame_limit = prev_limit;
         * = st.func_frames.pop();
-        * = st.active_funcs.remove(fn_name);
+        * = st.active_funcs.remove(active_key);
     }
 
     const top_idx = st.func_frames.items.len - 1;
@@ -6714,10 +6818,11 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         attr_tainted_custom: .empty,
         font_rel_custom: .empty,
         funcs_loaded: false,
-        funcs: .empty,
+        func_scopes: .empty,
         func_frames: .empty,
         func_frame_limit: null,
         active_funcs: .empty,
+        skip_own_shadow: false,
     };
     {
         const t_props = rwGetPropStr(ctx, computed_map, "_attrTaintedProps");
@@ -7933,7 +8038,7 @@ fn rwVisitScopedRulesNested(
                 } else {
                     if (rwIndexOfIgnoreCase(sel, "::part(") != null && rwMatchPartSelector(ctx, global_obj, alloc, element, normalized_pseudo, exposed_parts, sel, slot_or_host, scope_node, require_host_pseudo)) {
                         let resolved_decl = decl_text;
-                        if (rwIndexOfIgnoreCase(decl_text, "attr(") != null && rwIsValidObj(slot_or_host)) {
+                        if ((rwIndexOfIgnoreCase(decl_text, "attr(") != null || rwIndexOf(decl_text, "--") != null) && rwIsValidObj(slot_or_host)) {
                             let host_st = VarResolverState{
                                 ctx: ctx,
                                 global_obj: global_obj,
@@ -7956,10 +8061,11 @@ fn rwVisitScopedRulesNested(
                                 attr_tainted_custom: .empty,
                                 font_rel_custom: .empty,
                                 funcs_loaded: false,
-                                funcs: .empty,
+                                func_scopes: .empty,
                                 func_frames: .empty,
                                 func_frame_limit: null,
                                 active_funcs: .empty,
+                                skip_own_shadow: true,
                             };
                             let out_d: std.ArrayListUnmanaged(u8) = .empty;
                             let di: usize = 0;
@@ -8006,6 +8112,36 @@ fn rwVisitScopedRulesNested(
                                             out_d.appendSlice(alloc, a_res) catch break;
                                             di = dj;
                                             continue;
+                                        }
+                                    }
+                                } else if (di + 3 < decl_text.len && dch == '-' && decl_text[di + 1] == '-' && (di == 0 || !rwIsIdentChar(decl_text[di - 1]))) {
+                                    let fk: usize = di + 2;
+                                    while (fk < decl_text.len && rwIsIdentChar(decl_text[fk])) : (fk += 1) {}
+                                    if (fk > di + 2 && fk < decl_text.len && decl_text[fk] == '(') {
+                                        let pd: i32 = 1;
+                                        let dj: usize = fk + 1;
+                                        let pq: u8 = 0;
+                                        while (dj < decl_text.len && pd > 0) : (dj += 1) {
+                                            const pc = decl_text[dj];
+                                            if (pq != 0) {
+                                                if (pc == '\\' && dj + 1 < decl_text.len) { dj += 1; } else if (pc == pq) { pq = 0; }
+                                            } else if (pc == '"' || pc == '\'') {
+                                                pq = pc;
+                                            } else if (pc == '(') {
+                                                pd += 1;
+                                            } else if (pc == ')') {
+                                                pd -= 1;
+                                            }
+                                        }
+                                        if (pd == 0) {
+                                            const fn_name = decl_text[di..fk];
+                                            const f_inside = decl_text[fk + 1 .. dj - 1];
+                                            let f_tainted = false;
+                                            if (f_res := rwEvalDashedFunction(&host_st, fn_name, f_inside, 0, &f_tainted)) {
+                                                out_d.appendSlice(alloc, f_res) catch break;
+                                                di = dj;
+                                                continue;
+                                            }
                                         }
                                     }
                                 }

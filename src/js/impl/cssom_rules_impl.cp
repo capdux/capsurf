@@ -5761,6 +5761,25 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
                 JS_FreeValue(ctx, rule);
                 JS_FreeValue(ctx, chunk);
             }
+            const had_fn_at_rule = std.mem.indexOf(u8, stripped, "@function") != null || std.mem.indexOf(u8, stripped, "@mixin") != null;
+            if (had_fn_at_rule) {
+                setOptSlice(&data.cascade_css_text, text);
+                const sync_fn = getGlobalHelperFn(ctx, "__capsurf_syncAdoptedAndInvalidate");
+                if (!jsIsUndefined(sync_fn)) {
+                    defer JS_FreeValue(ctx, sync_fn);
+                    let doc_val = jsNull();
+                    if (!jsIsNull(data.owner_node) && !jsIsUndefined(data.owner_node)) {
+                        doc_val = JS_GetPropertyStr(ctx, data.owner_node, "ownerDocument");
+                    } else if (data.constructor_doc.tag == JS_TAG_OBJECT && !jsIsNull(data.constructor_doc)) {
+                        doc_val = JS_DupValue(ctx, data.constructor_doc);
+                    }
+                    defer JS_FreeValue(ctx, doc_val);
+                    let args: [1]JSValue = [doc_val];
+                    const res = JS_Call(ctx, sync_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+                    JS_FreeValue(ctx, res);
+                }
+                return;
+            }
             sheetNotifyRemirror(ctx, sheet_val, data);
             return;
         }
@@ -5872,6 +5891,25 @@ fn sheetReparseText(ctx: *JSContext, sheet_val: JSValue, data: *CSSStyleSheetDat
             }
             JS_FreeValue(ctx, rule);
         }
+    }
+    const had_fn_at_rule = std.mem.indexOf(u8, stripped, "@function") != null || std.mem.indexOf(u8, stripped, "@mixin") != null;
+    if (had_fn_at_rule) {
+        setOptSlice(&data.cascade_css_text, text);
+        const sync_fn = getGlobalHelperFn(ctx, "__capsurf_syncAdoptedAndInvalidate");
+        if (!jsIsUndefined(sync_fn)) {
+            defer JS_FreeValue(ctx, sync_fn);
+            let doc_val = jsNull();
+            if (!jsIsNull(data.owner_node) && !jsIsUndefined(data.owner_node)) {
+                doc_val = JS_GetPropertyStr(ctx, data.owner_node, "ownerDocument");
+            } else if (data.constructor_doc.tag == JS_TAG_OBJECT && !jsIsNull(data.constructor_doc)) {
+                doc_val = JS_DupValue(ctx, data.constructor_doc);
+            }
+            defer JS_FreeValue(ctx, doc_val);
+            let args: [1]JSValue = [doc_val];
+            const res = JS_Call(ctx, sync_fn, jsUndefined(), 1, unsafe { @ptrCast(&args[0]) });
+            JS_FreeValue(ctx, res);
+        }
+        return;
     }
     sheetNotifyRemirror(ctx, sheet_val, data);
 }

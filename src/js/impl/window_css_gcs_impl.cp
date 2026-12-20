@@ -1316,6 +1316,20 @@ fn gcsGetNativePropStr(ctx_raw: *JSContext!, alloc: std.mem.Allocator, get_prop_
     return gcsToStrOpt(ctx, alloc, r);
 }
 
+fn gcsHasDashedFuncCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 3 < s.len) : (i += 1) {
+        if (s[i] == '-' && s[i + 1] == '-') {
+            if (i == 0 || !(std.ascii.isAlphanumeric(s[i - 1]) || s[i - 1] == '-' || s[i - 1] == '_')) {
+                let k = i + 2;
+                while (k < s.len && (std.ascii.isAlphanumeric(s[k]) || s[k] == '-' || s[k] == '_')) : (k += 1) {}
+                if (k > i + 2 && k < s.len && s[k] == '(') return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn gcsTryNativeComputedProp(
     ctx_raw: *JSContext!,
     alloc: std.mem.Allocator,
@@ -1712,7 +1726,10 @@ fn gcsTryNativeComputedProp(
         gcsContainsAsciiCI(res, "round(") || gcsContainsAsciiCI(res, "mod(") ||
         gcsContainsAsciiCI(res, "rem(") || gcsContainsAsciiCI(res, "abs(") ||
         gcsContainsAsciiCI(res, "sign(") || gcsContainsAsciiCI(res, "sibling-") ||
-        gcsContainsAsciiCI(res, "calc-size(")) {
+        gcsContainsAsciiCI(res, "calc-size(") ||
+        gcsContainsAsciiCI(res, "if(") || gcsContainsAsciiCI(res, "ident(") ||
+        gcsContainsAsciiCI(res, "inherit(") || gcsContainsAsciiCI(res, "random-item(") ||
+        gcsHasDashedFuncCall(res)) {
         return null;
     }
     if (gcsIsSvgPresentationDefaultOverride(ctx, alloc, element, normalized_pseudo, kebab_prop, res)) {

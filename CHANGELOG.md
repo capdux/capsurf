@@ -1893,3 +1893,8 @@
 - **Phase 2111 (WPT `css/css-mixins/functions/` 2-kill, only `function-shadow.html` left, `11,379/11,801 = 96.42%`)**:
   - `src/js/impl/window_css_rules_impl.cp`: add `wcrHasDashedFuncCall(s)` into `wcrHasVarOrEnvCall(s)` so `_prevLayerSnap` / `_prevRuleSnap` are recorded for `revert-layer` / `revert-rule` -> **`dashed-function-eval.html` `87/89 -> 89/89 PASS`** (`6,180ms`).
   - `src/js/impl/window_css_rawmap_impl.cp`: add `rwRawCallsActiveFunc(st, raw)` checking default args and `locals.raw` for active function recursion -> **`dashed-function-cycles.html` `23/25 -> 25/25 PASS`** (3/3 regressions green).
+- **Phase 2112 (WPT dir #46 `/css/css-mixins/` `100.0%`, `11,380/11,801 = 96.43%`)**:
+  - `src/js/impl/cssom_computed_impl.cp`: bypass `ov_map` fast-path on `cmHasDashedFuncCall(ov_raw)` in `qjs_computed_get_property_value` & Proxy `get`.
+  - `src/js/impl/cssom_rules_impl.cp`: preserve raw `@function`/`@mixin` text in `cascade_css_text` without stripping via `sheetNotifyRemirror`.
+  - `src/js/impl/window_css_gcs_impl.cp`: bail out of `gcsTryNativeComputedProp` on `gcsHasDashedFuncCall(res)`.
+  - `src/js/impl/window_css_rawmap_impl.cp`: replace flat `funcs` with lexically scoped `func_scopes`, key `active_funcs` by `(scope_idx, name)`, load `:host`/`::slotted()` shadow roots in `rwEnsureFunctionsLoaded`, and evaluate `::part()` dashed calls against `host_st` -> **`css/css-mixins/functions/function-shadow.html` `1/11 -> 11/11 PASS`** (`1,113ms`, **dir #46 `/css/css-mixins/` `100.0%`**!; 4/4 regressions green).

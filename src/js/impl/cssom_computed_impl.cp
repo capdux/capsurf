@@ -4271,6 +4271,20 @@ fn cmResolveContainerPseudoProp(
     return null;
 }
 
+fn cmHasDashedFuncCall(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 3 < s.len) : (i += 1) {
+        if (s[i] == '-' && s[i + 1] == '-') {
+            if (i == 0 || !(std.ascii.isAlphanumeric(s[i - 1]) || s[i - 1] == '-' || s[i - 1] == '_')) {
+                let k = i + 2;
+                while (k < s.len && (std.ascii.isAlphanumeric(s[k]) || s[k] == '-' || s[k] == '_')) : (k += 1) {}
+                if (k > i + 2 && k < s.len && s[k] == '(') return true;
+            }
+        }
+    }
+    return false;
+}
+
 @c fn qjs_computed_get_property_value(
     ctx: *JSContext,
     this_val: JSValue,
@@ -4315,17 +4329,19 @@ fn cmResolveContainerPseudoProp(
     const ov_map = cmOverridesObjToMap(cctx, ov_obj);
     if (om := ov_map) {
         if (ov_raw := om.get(k)) {
-            let ov = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
-            const cur_col = if (std.mem.eql(u8, k, "color"))
-                cmGetParentColor(cctx, element)
-            else
-                cmGetReceiverColor(cctx, receiver);
-            if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || std.mem.eql(u8, k, "box-shadow") || std.mem.eql(u8, k, "text-shadow")) {
-                ov = normalizePropColors(cctx, alloc, k, ov, cur_col);
+            if (!cmHasDashedFuncCall(ov_raw)) {
+                let ov = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
+                const cur_col = if (std.mem.eql(u8, k, "color"))
+                    cmGetParentColor(cctx, element)
+                else
+                    cmGetReceiverColor(cctx, receiver);
+                if (std.mem.eql(u8, k, "color") || std.mem.endsWith(u8, k, "-color") || std.mem.eql(u8, k, "box-shadow") || std.mem.eql(u8, k, "text-shadow")) {
+                    ov = normalizePropColors(cctx, alloc, k, ov, cur_col);
+                }
+                ov = cmNormalizeAlignKeywords(alloc, k, ov);
+                ov = cmPostProcessComputedProp(alloc, k, ov);
+                return jsNewString(ctx, ov);
             }
-            ov = cmNormalizeAlignKeywords(alloc, k, ov);
-            ov = cmPostProcessComputedProp(alloc, k, ov);
-            return jsNewString(ctx, ov);
         }
     }
 
@@ -4537,15 +4553,16 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
     const ov_map = cmOverridesObjToMap(cctx, ov_obj);
     if (om := ov_map) {
         if (ov_raw := om.get(kebab)) {
-            const ov0 = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
-            const cur_col = if (std.mem.eql(u8, kebab, "color"))
-                cmGetParentColor(cctx, element)
-            else
-                cmGetReceiverColor(cctx, receiver);
-            const ov1 = if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color") || std.mem.eql(u8, kebab, "box-shadow") || std.mem.eql(u8, kebab, "text-shadow"))
-                normalizePropColors(cctx, alloc, kebab, ov0, cur_col)
-            else
-                ov0;
+            if (!cmHasDashedFuncCall(ov_raw)) {
+                const ov0 = resolveVarsWithOverrides(cctx, element, ov_raw, ov_map);
+                const cur_col = if (std.mem.eql(u8, kebab, "color"))
+                    cmGetParentColor(cctx, element)
+                else
+                    cmGetReceiverColor(cctx, receiver);
+                const ov1 = if (std.mem.eql(u8, kebab, "color") || std.mem.endsWith(u8, kebab, "-color") || std.mem.eql(u8, kebab, "box-shadow") || std.mem.eql(u8, kebab, "text-shadow"))
+                    normalizePropColors(cctx, alloc, kebab, ov0, cur_col)
+                else
+                    ov0;
             if (std.mem.eql(u8, kebab, "background-image") || std.mem.eql(u8, kebab, "mask-image") || std.mem.eql(u8, kebab, "list-style-image") || std.mem.eql(u8, kebab, "border-image-source")) {
                 if (std.mem.indexOf(u8, ov1, "url(") != null && std.mem.indexOf(u8, ov1, "http://") == null && std.mem.indexOf(u8, ov1, "https://") == null) {
                     if (t_abs := cmGetPropertyValueStr(cctx, target, kebab)) {
@@ -4556,6 +4573,7 @@ fn cmIsConnected(ctx: *JSContext, el: JSValue): bool {
                 }
             }
             return jsNewString(ctx, cmPostProcessComputedProp(alloc, kebab, ov1));
+            }
         }
     }
 
