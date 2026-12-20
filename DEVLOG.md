@@ -1075,3 +1075,4 @@
   - Phase 1998（`typed_arithmetic.html` **`11/38 → 27/38`，`+16`**）：`css_values_valid_impl.cp` 实现 6 维量纲代数；`wpt_native_runner.cp` 点击前清选区（`user-select-on-input-and-contenteditable.html` `5/5` 零回退）。
   - Phase 1999（**本段累计 `+80 PASS`**，`FAIL = 617`）：`navigator_impl.cp` + `cssom_rules_impl.cp` 括号深度感知 `,` 切分，拿下 `css/css-values/random-in-media.tentative.html` (`4/4`，184ms)。
   - **Phase 2000 里程碑**（`typed_arithmetic.html` **`30/38`**、`progress-computed.html` **`18/36`**）：`mathCombineAdd` + `deg/grad/rad/turn/s/ms` 归一化 + `WmLhDimParser` + `scale` 前置 `wmEvalProgressCalls`。
+  - Phase 2001（**双连全绿 `94.8%`**，累计 **`+82 PASS`**，`FAIL = 615`）：`window_css_used_{geom,p2}_impl.cp` 拿下 `ch-pseudo-recalc-on-font-load.html` (`5/5`，`ch-empty-pseudo` `3/3` 零回退)；`window_css_rawmap_impl.cp` 拿下 `if-media-invalidation.html` (`1/1`)。

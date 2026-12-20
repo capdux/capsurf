@@ -1033,7 +1033,7 @@ fn rwGetIframeElementForWin(ctx: *JSContext, win: JSValue, doc: JSValue): JSValu
     return jsNull();
 }
 
-fn rwGetIframeDimFromEl(ctx: *JSContext, alloc: std.mem.Allocator, fe: JSValue, prop: [*c]const u8, attr_name: []const u8, fallback: f64): f64 {
+fn rwGetIframeDimFromEl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, fe: JSValue, prop: [*c]const u8, attr_name: []const u8, fallback: f64): f64 {
     const st = rwGetPropStr(ctx, fe, "style");
     defer JS_FreeValue(ctx, st);
     if (rwIsValidObj(st)) {
@@ -1062,6 +1062,30 @@ fn rwGetIframeDimFromEl(ctx: *JSContext, alloc: std.mem.Allocator, fe: JSValue, 
                 }
                 const af = std.fmt.parseFloat(f64, a_trim) catch -1.0;
                 if (std.math.isFinite(af) && af > 0.0) return af;
+            }
+        }
+    }
+    let nid: i32 = 0;
+    const nid_v = rwGetPropStr(ctx, fe, "_nid");
+    if (nid_v.tag == JS_TAG_INT) * = JS_ToInt32(ctx, &nid, nid_v);
+    JS_FreeValue(ctx, nid_v);
+    if (nid > 0) {
+        const fn_val = rwGetPropStr(ctx, global_obj, "__capsurf_get_computed_prop");
+        defer JS_FreeValue(ctx, fn_val);
+        if (JS_IsFunction(ctx, fn_val)) {
+            const j_prop = jsNewString(ctx, attr_name);
+            defer JS_FreeValue(ctx, j_prop);
+            let args: [2]JSValue = [jsInt(nid), j_prop];
+            const res = JS_Call(ctx, fn_val, global_obj, 2, unsafe { @ptrCast(&args[0]) });
+            defer JS_FreeValue(ctx, res);
+            if (jsIsException(res)) {
+                rwClearEx(ctx);
+            } else if (res.tag == JS_TAG_STRING) {
+                if (cv := rwToAllocStr(ctx, alloc, res)) {
+                    if (px := rwParsePxCssValue(cv)) {
+                        if (px > 0.0) return px;
+                    }
+                }
             }
         }
     }
@@ -1179,8 +1203,8 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
             let arena_inst = std.heap.ArenaAllocator.init(std.heap.page_allocator);
             defer arena_inst.deinit();
             const tmp_alloc = arena_inst.allocator();
-            vw = rwGetIframeDimFromEl(ctx, tmp_alloc, fe, "width", "width", if (vw > 0.0) vw else 300.0);
-            vh = rwGetIframeDimFromEl(ctx, tmp_alloc, fe, "height", "height", if (vh > 0.0) vh else 150.0);
+            vw = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "width", "width", if (vw > 0.0) vw else 300.0);
+            vh = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "height", "height", if (vh > 0.0) vh else 150.0);
         }
     }
     return RwVpDims{ vw: vw, vh: vh };
@@ -4778,6 +4802,83 @@ fn rwIsValidIfAtom(atom_raw: []const u8): bool {
     return false;
 }
 
+fn rwEvalMediaRangeLeaf(query: []const u8, vw: f64, vh: f64): bool? {
+    const q = rwStripOuterParens(query);
+    if (q.len == 0) return null;
+    let op_idx: usize? = null;
+    let op_len: usize = 0;
+    let op_kind: u8 = 0; // 1:<, 2:<=, 3:>, 4:>=, 5:=
+    let i: usize = 0;
+    while (i < q.len) : (i += 1) {
+        if (q[i] == '<') {
+            op_idx = i;
+            if (i + 1 < q.len && q[i + 1] == '=') { op_len = 2; op_kind = 2; } else { op_len = 1; op_kind = 1; }
+            break;
+        }
+        if (q[i] == '>') {
+            op_idx = i;
+            if (i + 1 < q.len && q[i + 1] == '=') { op_len = 2; op_kind = 4; } else { op_len = 1; op_kind = 3; }
+            break;
+        }
+        if (q[i] == '=') {
+            op_idx = i;
+            op_len = 1;
+            op_kind = 5;
+            break;
+        }
+    }
+    const oi = op_idx ?? return null;
+    const lhs = rwTrim(q[0..oi]);
+    const rhs = rwTrim(q[oi + op_len ..]);
+    let actual: f64 = 0.0;
+    if (rwEqlIgnoreCase(lhs, "width")) {
+        actual = vw;
+    } else if (rwEqlIgnoreCase(lhs, "height")) {
+        actual = vh;
+    } else {
+        return null;
+    }
+    const target = rwParsePxCssValue(rhs) ?? return null;
+    const eps: f64 = 0.001;
+    if (op_kind == 1) return actual < target - eps;
+    if (op_kind == 2) return actual <= target + eps;
+    if (op_kind == 3) return actual > target + eps;
+    if (op_kind == 4) return actual + eps >= target;
+    return @abs(actual - target) <= eps;
+}
+
+fn rwEvalMediaConditionForEl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, element: JSValue, raw_q: []const u8, depth: i32): bool {
+    if (depth > 32) return false;
+    const q = rwStripOuterParens(raw_q);
+    if (q.len == 0) return false;
+    const or_parts = rwSplitStyleQueryByKw(alloc, q, "or");
+    if (or_parts.items.len > 1) {
+        for (op of or_parts.items) {
+            if (rwEvalMediaConditionForEl(ctx, global_obj, alloc, element, op, depth + 1)) return true;
+        }
+        return false;
+    }
+    const and_parts = rwSplitStyleQueryByKw(alloc, q, "and");
+    if (and_parts.items.len > 1) {
+        for (ap of and_parts.items) {
+            if (!rwEvalMediaConditionForEl(ctx, global_obj, alloc, element, ap, depth + 1)) return false;
+        }
+        return true;
+    }
+    if (rwStartsWithIgnoreCase(q, "not ") || rwStartsWithIgnoreCase(q, "not(")) {
+        return !rwEvalMediaConditionForEl(ctx, global_obj, alloc, element, rwTrim(q[3..]), depth + 1);
+    }
+    const dims = rwGetElementViewDims(ctx, global_obj, element);
+    if (r := rwEvalMediaRangeLeaf(q, dims.vw, dims.vh)) return r;
+    let mq = q;
+    if (q[0] != '(' && !rwStartsWithIgnoreCase(q, "not ") &&
+        !rwStartsWithIgnoreCase(q, "all") && !rwStartsWithIgnoreCase(q, "screen") &&
+        !rwStartsWithIgnoreCase(q, "print")) {
+        mq = std.fmt.allocPrint(alloc, "({s})", .{q}) catch q;
+    }
+    return rwEvaluateMediaQueryForEl(ctx, global_obj, alloc, element, mq);
+}
+
 fn rwEvalIfCondition(st: *VarResolverState, cond_raw: []const u8, depth: i32, out_tainted: *bool): bool {
     let cond = rwTrim(cond_raw);
     if (cond.len == 0) return false;
@@ -4827,13 +4928,7 @@ fn rwEvalIfCondition(st: *VarResolverState, cond_raw: []const u8, depth: i32, ou
     if (rwStartsWithIgnoreCase(cond, "media(") && cond[cond.len - 1] == ')') {
         const inner_m = rwTrim(cond[6 .. cond.len - 1]);
         if (inner_m.len == 0) return false;
-        let mq = inner_m;
-        if (inner_m[0] != '(' && !rwStartsWithIgnoreCase(inner_m, "not ") &&
-            !rwStartsWithIgnoreCase(inner_m, "all") && !rwStartsWithIgnoreCase(inner_m, "screen") &&
-            !rwStartsWithIgnoreCase(inner_m, "print")) {
-            mq = std.fmt.allocPrint(st.alloc, "({s})", .{inner_m}) catch inner_m;
-        }
-        return rwEvaluateMediaQueryForEl(st.ctx, st.global_obj, st.alloc, st.element, mq);
+        return rwEvalMediaConditionForEl(st.ctx, st.global_obj, st.alloc, st.element, inner_m, depth + 1);
     }
     if (rwStartsWithIgnoreCase(cond, "supports(") && cond[cond.len - 1] == ')') {
         const inner_s = rwTrim(cond[9 .. cond.len - 1]);

@@ -1404,3 +1404,8 @@
 ## Phase 2000 (2026-12-20)
 - `src/js/impl/css_values_valid_impl.cp` + `window_css_used_geom_impl.cp` + `window_css_used_mid_impl.cp`：`mathCombineAdd` 对齐 `len_e + pct_e`、`ugEvalCssLengthExpr` 归一化角度/时间单位、新增 `WmLhDimParser`、`scale` 前置 `wmEvalProgressCalls` 绕过裸数字守卫。
 - **`css/css-values/typed_arithmetic.html`**：`27/38 →` **`30 / 38`**（累计 **`+26`** 子测试！）；**`css/css-values/progress-computed.html`**：`11/36 →` **`18 / 36`**（累计 **`+17`** 子测试！）。
+
+## Phase 2001 (2026-12-20)
+- `src/js/impl/window_css_used_geom_impl.cp` + `window_css_used_p2_impl.cp`：`p2MapFontIsAhem` 剥离 `font` 缩写前缀并放行伪元素 `font-size: Nch`，拿下 **`css/css-values/ch-pseudo-recalc-on-font-load.html`（`5 / 5` PASS，287ms！）**（`ch-empty-pseudo` `3/3` 零回退）。
+- `src/js/impl/window_css_rawmap_impl.cp`：新增 `rwEvalMediaRangeLeaf`/`rwEvalMediaConditionForEl` 支持嵌套 `or`/`and`/`not` 与范围比较，`rwGetIframeDimFromEl` 回退计算样式，拿下 **`css/css-values/if-media-invalidation.html`（`1 / 1` PASS，5.1s！）**。
+- 基线升至 **`11,183 / 11,801 = 94.8%`（`FAIL = 615`，`UPSTREAM_BUG = 3`，净增 `+82 PASS`！）**。

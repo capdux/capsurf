@@ -5578,7 +5578,27 @@ fn p2MapFontIsAhem(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocato
                     let s_len: usize = 0;
                     const s_ptr = JS_ToCStringLen2(ctx, &s_len, rv2, 0);
                     if (s_ptr != null) {
-                        if (s_len > 0) ff_raw = alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+                        if (s_len > 0) {
+                            const full_f = alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+                            let fi: usize = 0;
+                            let found_px = false;
+                            while (fi < full_f.len) : (fi += 1) {
+                                if (fi + 2 <= full_f.len && p2EqlIC(full_f[fi .. fi + 2], "px")) {
+                                    fi += 2;
+                                    found_px = true;
+                                    break;
+                                }
+                            }
+                            if (found_px) {
+                                if (fi < full_f.len && full_f[fi] == '/') {
+                                    fi += 1;
+                                    while (fi < full_f.len && full_f[fi] != ' ' && full_f[fi] != '\t') : (fi += 1) {}
+                                }
+                                ff_raw = p2Trim(full_f[fi..]);
+                            } else {
+                                ff_raw = full_f;
+                            }
+                        }
                         JS_FreeCString(ctx, s_ptr);
                     }
                 }
@@ -5742,30 +5762,31 @@ fn p2ApplyLoadedAhemChRewrite(
     const tbl = p2GetPropStr(ctx, global_obj, "__capsurf_loaded_ahem_families");
     const has_tbl = p2IsValidObj(tbl);
     JS_FreeValue(ctx, tbl);
-    if (!has_tbl) return;
 
-    const self_is_ahem = p2MapFontIsAhem(ctx, global_obj, alloc, cmap, false);
-    const self_fs = p2GetFontPxFromMap(ctx, alloc, cmap);
+    if (has_tbl) {
+        const self_is_ahem = p2MapFontIsAhem(ctx, global_obj, alloc, cmap, false);
+        const self_fs = p2GetFontPxFromMap(ctx, alloc, cmap);
 
-    if (self_is_ahem) {
-        const len_props: [6][]const u8 = ["width", "height", "min-width", "max-width", "min-height", "max-height"];
-        for (kp of len_props) {
-            let ch_count: f64 = -1.0;
-            {
-                const raw = p2GetMapStrSimple(ctx, alloc, cmap, kp);
-                if (raw.len > 0) {
-                    if (nu := p2ParseNumberAndUnit(p2Trim(raw))) {
-                        if (p2EqlIC(nu.unit, "ch")) ch_count = nu.num;
+        if (self_is_ahem) {
+            const len_props: [6][]const u8 = ["width", "height", "min-width", "max-width", "min-height", "max-height"];
+            for (kp of len_props) {
+                let ch_count: f64 = -1.0;
+                {
+                    const raw = p2GetMapStrSimple(ctx, alloc, cmap, kp);
+                    if (raw.len > 0) {
+                        if (nu := p2ParseNumberAndUnit(p2Trim(raw))) {
+                            if (p2EqlIC(nu.unit, "ch")) ch_count = nu.num;
+                        }
                     }
                 }
+                if (ch_count >= 0.0) {
+                    const num_s = p2FmtNum6(alloc, ch_count * self_fs);
+                    const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
+                    if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, kp, rep);
+                }
             }
-            if (ch_count >= 0.0) {
-                const num_s = p2FmtNum6(alloc, ch_count * self_fs);
-                const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
-                if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, kp, rep);
-            }
+            p2ResolveChInBgSize(ctx, alloc, cmap, self_fs);
         }
-        p2ResolveChInBgSize(ctx, alloc, cmap, self_fs);
     }
 
     if (norm_pseudo_s.len > 0) {
@@ -5788,13 +5809,12 @@ fn p2ApplyLoadedAhemChRewrite(
                 if (jsIsException(orig_map)) {
                     p2ClearEx(ctx);
                 } else {
-                    const orig_is_ahem = p2MapFontIsAhem(ctx, global_obj, alloc, orig_map, false);
-                    if (orig_is_ahem) {
-                        const orig_fs = p2GetFontPxFromMap(ctx, alloc, orig_map);
-                        const num_s = p2FmtNum6(alloc, fs_ch_count * orig_fs);
-                        const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
-                        if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, "font-size", rep);
-                    }
+                    const orig_is_ahem = if (has_tbl) p2MapFontIsAhem(ctx, global_obj, alloc, orig_map, false) else false;
+                    const orig_fs = p2GetFontPxFromMap(ctx, alloc, orig_map);
+                    const ch_factor: f64 = if (orig_is_ahem) 1.0 else 0.5;
+                    const num_s = p2FmtNum6(alloc, fs_ch_count * orig_fs * ch_factor);
+                    const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
+                    if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, "font-size", rep);
                     JS_FreeValue(ctx, orig_map);
                 }
             }
