@@ -21103,7 +21103,7 @@ pub struct Cascade {
                 let bri: usize = 0;
                 while (bri < st.before_counter_reset_count) : (bri += 1) {
                     const bop = &st.before_counter_resets[bri];
-                    stack.pushResetScoped(bop.name[0..bop.name_len], bop.val, bop.reversed, pre_before_scope);
+                    stack.pushResetScopedDepth(bop.name[0..bop.name_len], bop.val, bop.reversed, pre_before_scope, tree_depth);
                 }
             }
             let before_inc_list_item = false;
@@ -21111,13 +21111,13 @@ pub struct Cascade {
             while (bci < st.before_counter_inc_count) : (bci += 1) {
                 const bop = &st.before_counter_incs[bci];
                 if (std.mem.eql(u8, bop.name[0..bop.name_len], "list-item")) before_inc_list_item = true;
-                stack.increment(bop.name[0..bop.name_len], bop.val);
+                stack.incrementDepth(bop.name[0..bop.name_len], bop.val, tree_depth);
             }
             if (!before_inc_list_item && st.has_before_content) {
                 if (bd := st.before_display) {
                     if (bd.isListItem()) {
                         const b_delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
-                        stack.increment("list-item", b_delta);
+                        stack.incrementDepth("list-item", b_delta, tree_depth);
                         if (li_val_b := stack.getCounterValue("list-item")) {
                             st.before_resolved_list_item_val = li_val_b;
                             st.has_before_resolved_list_item_val = true;
@@ -21129,7 +21129,7 @@ pub struct Cascade {
                 let bsi: usize = 0;
                 while (bsi < st.before_counter_set_count) : (bsi += 1) {
                     const bop = &st.before_counter_sets[bsi];
-                    stack.setCounter(bop.name[0..bop.name_len], bop.val);
+                    stack.setCounterDepth(bop.name[0..bop.name_len], bop.val, tree_depth);
                 }
             }
             if (st.before_content_expr_len > 0) {
@@ -21199,7 +21199,7 @@ pub struct Cascade {
                         let ari: usize = 0;
                         while (ari < st_after.after_counter_reset_count) : (ari += 1) {
                             const aop = &st_after.after_counter_resets[ari];
-                            stack.pushResetScoped(aop.name[0..aop.name_len], aop.val, aop.reversed, pre_after_scope);
+                            stack.pushResetScopedDepth(aop.name[0..aop.name_len], aop.val, aop.reversed, pre_after_scope, tree_depth);
                         }
                     }
                     let after_inc_list_item = false;
@@ -21207,11 +21207,11 @@ pub struct Cascade {
                     while (aci < st_after.after_counter_inc_count) : (aci += 1) {
                         const aop = &st_after.after_counter_incs[aci];
                         if (std.mem.eql(u8, aop.name[0..aop.name_len], "list-item")) after_inc_list_item = true;
-                        stack.increment(aop.name[0..aop.name_len], aop.val);
+                        stack.incrementDepth(aop.name[0..aop.name_len], aop.val, tree_depth);
                     }
                     if (after_is_li && !after_inc_list_item) {
                         const a_delta: i32 = if (stack.isCounterReversed("list-item")) -1 else 1;
-                        stack.increment("list-item", a_delta);
+                        stack.incrementDepth("list-item", a_delta, tree_depth);
                         if (li_val_a := stack.getCounterValue("list-item")) {
                             st_after.after_resolved_list_item_val = li_val_a;
                             st_after.has_after_resolved_list_item_val = true;
@@ -21221,7 +21221,7 @@ pub struct Cascade {
                         let asi: usize = 0;
                         while (asi < st_after.after_counter_set_count) : (asi += 1) {
                             const aop = &st_after.after_counter_sets[asi];
-                            stack.setCounter(aop.name[0..aop.name_len], aop.val);
+                            stack.setCounterDepth(aop.name[0..aop.name_len], aop.val, tree_depth);
                         }
                     }
                     if (st_after.after_content_expr_len > 0) {

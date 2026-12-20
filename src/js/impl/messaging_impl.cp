@@ -2251,6 +2251,39 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
     return JS_DupValue(ctx, data.onmessage);
 }
 
+fn updateBcKeepalive(ctx: *JSContext, bc_obj: JSValue, data: *BroadcastChannelData) {
+    const keep = !data.closed && (JS_IsFunction(ctx, data.onmessage) || JS_IsFunction(ctx, data.onmessageerror));
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    let set_obj = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_keepalive") };
+    if (jsIsUndefined(set_obj) || jsIsNull(set_obj) || jsIsException(set_obj)) {
+        if (jsIsException(set_obj)) clearPendingException(ctx) else JS_FreeValue(ctx, set_obj);
+        if (!keep) return;
+        const set_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Set") };
+        if (!JS_IsFunction(ctx, set_ctor)) {
+            JS_FreeValue(ctx, set_ctor);
+            return;
+        }
+        let empty_args: [1]JSValue = [jsUndefined()];
+        set_obj = unsafe { JS_CallConstructor(ctx, set_ctor, 0, @ptrCast(&empty_args[0])) };
+        JS_FreeValue(ctx, set_ctor);
+        if (jsIsException(set_obj)) {
+            clearPendingException(ctx);
+            return;
+        }
+        * = unsafe { JS_SetPropertyStr(ctx, global, "__capsurf_bc_keepalive", JS_DupValue(ctx, set_obj)) };
+    }
+    defer JS_FreeValue(ctx, set_obj);
+    const method_name = if (keep) "add" else "delete";
+    const m = unsafe { JS_GetPropertyStr(ctx, set_obj, method_name) };
+    defer JS_FreeValue(ctx, m);
+    if (JS_IsFunction(ctx, m)) {
+        let args: [1]JSValue = [bc_obj];
+        const r = unsafe { JS_Call(ctx, m, set_obj, 1, @ptrCast(&args)) };
+        if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
+    }
+}
+
 @c fn qjs_broadcastchannel_set_onmessage(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     const ptr = webidlCheckBrand(ctx, this_val, g_broadcastchannel_class_id);
     if (ptr == null) return jsException();
@@ -2261,6 +2294,7 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
     } else {
         data.onmessage = jsNull();
     }
+    updateBcKeepalive(ctx, this_val, data);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const set_slot = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_setEventHandlerSlot") };
@@ -2294,6 +2328,7 @@ fn computeBcPartitionKey(ctx: *JSContext, owner_win: JSValue, origin: []const u8
     } else {
         data.onmessageerror = jsNull();
     }
+    updateBcKeepalive(ctx, this_val, data);
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
     const set_slot = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_setEventHandlerSlot") };
@@ -2785,6 +2820,7 @@ fn decodeBcCrossCtxValue(ctx: *JSContext, v: JSValue, depth: u32): JSValue {
     const data = unsafe { @as(*BroadcastChannelData, @ptrCast(ptr.?)) };
     if (data.closed) return jsUndefined();
     data.closed = true;
+    updateBcKeepalive(ctx, this_val, data);
     if (data.bc_id > 0) {
         const global = JS_GetGlobalObject(ctx);
         const bc_close = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_bc_close") };
