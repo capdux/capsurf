@@ -695,7 +695,17 @@ fn isSupportedLengthUnit(unit: []const u8): bool {
         eqlIgnoreCase(unit, "lh") || eqlIgnoreCase(unit, "rlh") ||
         eqlIgnoreCase(unit, "ex") || eqlIgnoreCase(unit, "ch") ||
         eqlIgnoreCase(unit, "vw") || eqlIgnoreCase(unit, "vh") ||
+        eqlIgnoreCase(unit, "vi") || eqlIgnoreCase(unit, "vb") ||
         eqlIgnoreCase(unit, "vmin") || eqlIgnoreCase(unit, "vmax") ||
+        eqlIgnoreCase(unit, "svw") || eqlIgnoreCase(unit, "svh") ||
+        eqlIgnoreCase(unit, "svi") || eqlIgnoreCase(unit, "svb") ||
+        eqlIgnoreCase(unit, "svmin") || eqlIgnoreCase(unit, "svmax") ||
+        eqlIgnoreCase(unit, "lvw") || eqlIgnoreCase(unit, "lvh") ||
+        eqlIgnoreCase(unit, "lvi") || eqlIgnoreCase(unit, "lvb") ||
+        eqlIgnoreCase(unit, "lvmin") || eqlIgnoreCase(unit, "lvmax") ||
+        eqlIgnoreCase(unit, "dvw") || eqlIgnoreCase(unit, "dvh") ||
+        eqlIgnoreCase(unit, "dvi") || eqlIgnoreCase(unit, "dvb") ||
+        eqlIgnoreCase(unit, "dvmin") || eqlIgnoreCase(unit, "dvmax") ||
         std.mem.eql(u8, unit, "%");
 }
 
@@ -1191,6 +1201,8 @@ struct AnimMathParser {
     root_fs_px: f64,
     vw_px: f64,
     vh_px: f64,
+    vi_px: f64,
+    vb_px: f64,
 
     fn skipWs(*_) {
         while (_.pos < _.src.len && isAsciiSpace(_.src[_.pos])) : (_.pos += 1) {}
@@ -1379,16 +1391,22 @@ struct AnimMathParser {
             const eff_rfs = if (_.root_fs_px > 0.0) _.root_fs_px else 16.0;
             return AnimMathVal{ val: num_val * eff_rfs, dim: AnimMathDim.px };
         }
-        if (eqlIgnoreCase(unit, "vw")) {
+        if (eqlIgnoreCase(unit, "vw") || eqlIgnoreCase(unit, "svw") || eqlIgnoreCase(unit, "lvw") || eqlIgnoreCase(unit, "dvw")) {
             return AnimMathVal{ val: num_val * (_.vw_px / 100.0), dim: AnimMathDim.px };
         }
-        if (eqlIgnoreCase(unit, "vh")) {
+        if (eqlIgnoreCase(unit, "vh") || eqlIgnoreCase(unit, "svh") || eqlIgnoreCase(unit, "lvh") || eqlIgnoreCase(unit, "dvh")) {
             return AnimMathVal{ val: num_val * (_.vh_px / 100.0), dim: AnimMathDim.px };
         }
-        if (eqlIgnoreCase(unit, "vmin")) {
+        if (eqlIgnoreCase(unit, "vi") || eqlIgnoreCase(unit, "svi") || eqlIgnoreCase(unit, "lvi") || eqlIgnoreCase(unit, "dvi")) {
+            return AnimMathVal{ val: num_val * (_.vi_px / 100.0), dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "vb") || eqlIgnoreCase(unit, "svb") || eqlIgnoreCase(unit, "lvb") || eqlIgnoreCase(unit, "dvb")) {
+            return AnimMathVal{ val: num_val * (_.vb_px / 100.0), dim: AnimMathDim.px };
+        }
+        if (eqlIgnoreCase(unit, "vmin") || eqlIgnoreCase(unit, "svmin") || eqlIgnoreCase(unit, "lvmin") || eqlIgnoreCase(unit, "dvmin")) {
             return AnimMathVal{ val: num_val * (@min(_.vw_px, _.vh_px) / 100.0), dim: AnimMathDim.px };
         }
-        if (eqlIgnoreCase(unit, "vmax")) {
+        if (eqlIgnoreCase(unit, "vmax") || eqlIgnoreCase(unit, "svmax") || eqlIgnoreCase(unit, "lvmax") || eqlIgnoreCase(unit, "dvmax")) {
             return AnimMathVal{ val: num_val * (@max(_.vw_px, _.vh_px) / 100.0), dim: AnimMathDim.px };
         }
         if (eqlIgnoreCase(unit, "deg")) return AnimMathVal{ val: num_val, dim: AnimMathDim.deg };
@@ -1401,7 +1419,7 @@ struct AnimMathParser {
     }
 }
 
-fn evalAnimMathSpan(span: []const u8, fs_px: f64, root_fs_px: f64, vw_px: f64, vh_px: f64): AnimMathVal? {
+fn evalAnimMathSpan(span: []const u8, fs_px: f64, root_fs_px: f64, vw_px: f64, vh_px: f64, vi_px: f64, vb_px: f64): AnimMathVal? {
     let parser = AnimMathParser{
         src: span,
         pos: 0,
@@ -1409,6 +1427,8 @@ fn evalAnimMathSpan(span: []const u8, fs_px: f64, root_fs_px: f64, vw_px: f64, v
         root_fs_px: root_fs_px,
         vw_px: vw_px,
         vh_px: vh_px,
+        vi_px: vi_px,
+        vb_px: vb_px,
     };
     const res = parser.parseExpr() ?? return null;
     parser.skipWs();
@@ -1439,27 +1459,134 @@ fn formatAnimMathVal(alloc: std.mem.Allocator, mv: AnimMathVal): ([]u8)? {
     }
 }
 
-fn getAnimViewportSize(ctx: *JSContext, vw_out: *f64, vh_out: *f64) {
+struct AnimViewportSnapshot {
+    has_vp: bool,
+    vw: f64,
+    vh: f64,
+    vi: f64,
+    vb: f64,
+}
+
+@tls let g_anim_has_vp: bool = false;
+@tls let g_anim_vp_vw: f64 = 1280.0;
+@tls let g_anim_vp_vh: f64 = 720.0;
+@tls let g_anim_vp_vi: f64 = 1280.0;
+@tls let g_anim_vp_vb: f64 = 720.0;
+
+fn restoreAnimViewport(prev: AnimViewportSnapshot) {
+    g_anim_has_vp = prev.has_vp;
+    g_anim_vp_vw = prev.vw;
+    g_anim_vp_vh = prev.vh;
+    g_anim_vp_vi = prev.vi;
+    g_anim_vp_vb = prev.vb;
+}
+
+fn getAnimViewportSizeForEl(ctx: *JSContext, el: JSValue, vw_out: *f64, vh_out: *f64, vi_out: *f64, vb_out: *f64) {
     vw_out.* = 1280.0;
     vh_out.* = 720.0;
-    const global = JS_GetGlobalObject(ctx);
-    defer JS_FreeValue(ctx, global);
-    const iw = unsafe { JS_GetPropertyStr(ctx, global, "innerWidth") };
-    if (!jsIsException(iw)) {
-        let v: f64 = 0.0;
-        if (jsValToDouble(ctx, iw, &v) && v > 0.0) vw_out.* = v;
-    } else {
-        clearPendingException(ctx);
+    let got_w = false;
+    let got_h = false;
+
+    if (el.tag == JS_TAG_OBJECT) {
+        const od = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
+        if (!jsIsException(od)) {
+            if (od.tag == JS_TAG_OBJECT) {
+                const dv = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
+                if (!jsIsException(dv)) {
+                    if (dv.tag == JS_TAG_OBJECT) {
+                        const iw = unsafe { JS_GetPropertyStr(ctx, dv, "innerWidth") };
+                        if (!jsIsException(iw)) {
+                            let v: f64 = 0.0;
+                            if (jsValToDouble(ctx, iw, &v) && v > 0.0) {
+                                vw_out.* = v;
+                                got_w = true;
+                            }
+                        } else {
+                            clearPendingException(ctx);
+                        }
+                        JS_FreeValue(ctx, iw);
+                        const ih = unsafe { JS_GetPropertyStr(ctx, dv, "innerHeight") };
+                        if (!jsIsException(ih)) {
+                            let v: f64 = 0.0;
+                            if (jsValToDouble(ctx, ih, &v) && v > 0.0) {
+                                vh_out.* = v;
+                                got_h = true;
+                            }
+                        } else {
+                            clearPendingException(ctx);
+                        }
+                        JS_FreeValue(ctx, ih);
+                    }
+                    JS_FreeValue(ctx, dv);
+                } else {
+                    clearPendingException(ctx);
+                }
+            }
+            JS_FreeValue(ctx, od);
+        } else {
+            clearPendingException(ctx);
+        }
     }
-    JS_FreeValue(ctx, iw);
-    const ih = unsafe { JS_GetPropertyStr(ctx, global, "innerHeight") };
-    if (!jsIsException(ih)) {
-        let v: f64 = 0.0;
-        if (jsValToDouble(ctx, ih, &v) && v > 0.0) vh_out.* = v;
-    } else {
-        clearPendingException(ctx);
+
+    if (!got_w || !got_h) {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        if (!got_w) {
+            const iw = unsafe { JS_GetPropertyStr(ctx, global, "innerWidth") };
+            if (!jsIsException(iw)) {
+                let v: f64 = 0.0;
+                if (jsValToDouble(ctx, iw, &v) && v > 0.0) vw_out.* = v;
+            } else {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, iw);
+        }
+        if (!got_h) {
+            const ih = unsafe { JS_GetPropertyStr(ctx, global, "innerHeight") };
+            if (!jsIsException(ih)) {
+                let v: f64 = 0.0;
+                if (jsValToDouble(ctx, ih, &v) && v > 0.0) vh_out.* = v;
+            } else {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, ih);
+        }
     }
-    JS_FreeValue(ctx, ih);
+
+    vi_out.* = vw_out.*;
+    vb_out.* = vh_out.*;
+}
+
+fn setAnimViewportForEl(ctx: *JSContext, el: JSValue): AnimViewportSnapshot {
+    const prev = AnimViewportSnapshot{
+        has_vp: g_anim_has_vp,
+        vw: g_anim_vp_vw,
+        vh: g_anim_vp_vh,
+        vi: g_anim_vp_vi,
+        vb: g_anim_vp_vb,
+    };
+    let vw: f64 = 1280.0;
+    let vh: f64 = 720.0;
+    let vi: f64 = 1280.0;
+    let vb: f64 = 720.0;
+    getAnimViewportSizeForEl(ctx, el, &vw, &vh, &vi, &vb);
+    g_anim_has_vp = true;
+    g_anim_vp_vw = vw;
+    g_anim_vp_vh = vh;
+    g_anim_vp_vi = vi;
+    g_anim_vp_vb = vb;
+    return prev;
+}
+
+fn getAnimViewportSize(ctx: *JSContext, vw_out: *f64, vh_out: *f64, vi_out: *f64, vb_out: *f64) {
+    if (g_anim_has_vp) {
+        vw_out.* = g_anim_vp_vw;
+        vh_out.* = g_anim_vp_vh;
+        vi_out.* = g_anim_vp_vi;
+        vb_out.* = g_anim_vp_vb;
+        return;
+    }
+    getAnimViewportSizeForEl(ctx, jsUndefined(), vw_out, vh_out, vi_out, vb_out);
 }
 
 fn hasAnimMathFn(s: []const u8): bool {
@@ -1511,8 +1638,10 @@ fn resolveAnimCalcInValue(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []
     if (!hasAnimMathFn(raw_val)) return null;
     let vw_px: f64 = 1280.0;
     let vh_px: f64 = 720.0;
+    let vi_px: f64 = 1280.0;
+    let vb_px: f64 = 720.0;
     if (std.mem.indexOfScalar(u8, raw_val, 'v') != null || std.mem.indexOfScalar(u8, raw_val, 'V') != null) {
-        getAnimViewportSize(ctx, &vw_px, &vh_px);
+        getAnimViewportSize(ctx, &vw_px, &vh_px, &vi_px, &vb_px);
     }
     let out = std.ArrayListUnmanaged(u8).empty;
     let changed = false;
@@ -1549,7 +1678,7 @@ fn resolveAnimCalcInValue(ctx: *JSContext, alloc: std.mem.Allocator, raw_val: []
             if (fn_len > 0) {
                 if (close_idx := findMatchingParenIdx(raw_val, i + fn_len)) {
                     const span = raw_val[i .. close_idx + 1];
-                    if (mv := evalAnimMathSpan(span, fs_px, 16.0, vw_px, vh_px)) {
+                    if (mv := evalAnimMathSpan(span, fs_px, 16.0, vw_px, vh_px, vi_px, vb_px)) {
                         if (fmt_s := formatAnimMathVal(alloc, mv)) {
                             defer freeSlice(alloc, fmt_s);
                             * = out.appendSlice(alloc, fmt_s) catch {};
@@ -5541,6 +5670,8 @@ fn setAnimatedStyleProp(ctx: *JSContext, alloc: std.mem.Allocator, result: JSVal
 
     const prev_allow_kw = g_anim_allow_size_kw;
     defer g_anim_allow_size_kw = prev_allow_kw;
+    const prev_vp = setAnimViewportForEl(ctx, el);
+    defer restoreAnimViewport(prev_vp);
     if (matching.items.len > 0) {
         if (underlying_map.tag == JS_TAG_OBJECT) {
             restoreAutoMinSizingInSnapshot(ctx, alloc, el, want_pseudo, underlying_map);
@@ -7196,6 +7327,8 @@ fn evalCssAnimationStyles(
 
     const prev_allow_kw = g_anim_allow_size_kw;
     defer g_anim_allow_size_kw = prev_allow_kw;
+    const prev_vp = setAnimViewportForEl(ctx, el);
+    defer restoreAnimViewport(prev_vp);
     let has_sizing_prop = false;
     for (p of all_props.items) {
         if (isAnimSizingProp(p)) {
@@ -7927,7 +8060,10 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                         start_from = "";
                         break;
                     }
-                    if (retargeted := evalTransitionValue(ctx, alloc, &st.transitions.items[ex_i], now)) {
+                    const prev_vp_rt = setAnimViewportForEl(ctx, el);
+                    const retargeted_opt = evalTransitionValue(ctx, alloc, &st.transitions.items[ex_i], now);
+                    restoreAnimViewport(prev_vp_rt);
+                    if (retargeted := retargeted_opt) {
                         freeSlice(alloc, start_from);
                         start_from = retargeted;
                     }
@@ -8577,6 +8713,9 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         let decls = std.ArrayListUnmanaged(u8).empty;
         defer decls.deinit(alloc);
 
+        const prev_vp = setAnimViewportForEl(ctx, el);
+        defer restoreAnimViewport(prev_vp);
+
         for (tr of st.transitions.items) {
             if (decls.items.len > 0) * = decls.append(alloc, ';') catch {};
             * = decls.appendSlice(alloc, tr.prop) catch {};
@@ -8667,6 +8806,9 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
     let st = getOrCreateSubState(el_st, "") ?? return out;
     const alloc = std.heap.c_allocator;
     const now = getCssAnimNow(ctx, eng);
+
+    const prev_vp = setAnimViewportForEl(ctx, el);
+    defer restoreAnimViewport(prev_vp);
 
     for (tr of st.transitions.items) {
         if (tv := evalTransitionValue(ctx, alloc, &tr, now)) {
