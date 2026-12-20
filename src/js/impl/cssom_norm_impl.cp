@@ -5037,7 +5037,8 @@ fn normColorListProp(nctx: NormCtx, cs: []const u8): []const u8 {
 }
 
 fn normPlaceProp(alloc: std.mem.Allocator, key: []const u8, s: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     if (p.len >= 2) {
         const split_at: usize = if (std.mem.eql(u8, p[0], "first") || std.mem.eql(u8, p[0], "last") || std.mem.eql(u8, p[0], "safe") || std.mem.eql(u8, p[0], "unsafe") || std.mem.eql(u8, p[0], "legacy")) 2 else 1;
         if (split_at < p.len) {
@@ -5054,7 +5055,8 @@ fn normPlaceProp(alloc: std.mem.Allocator, key: []const u8, s: []const u8): []co
 }
 
 fn normAlignJustify(alloc: std.mem.Allocator, key: []const u8, s: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     if (p.len == 2 && std.mem.eql(u8, p[0], "first") && std.mem.eql(u8, p[1], "baseline")) return "baseline";
     if (std.mem.eql(u8, key, "justify-items") && p.len == 2 && std.mem.eql(u8, p[1], "legacy")) {
         return std.fmt.allocPrint(alloc, "legacy {s}", .{ p[0] }) catch s;
@@ -5063,7 +5065,8 @@ fn normAlignJustify(alloc: std.mem.Allocator, key: []const u8, s: []const u8): [
 }
 
 fn normTextEmphasisPos(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     let o0 = if (p.len > 0) p[0] else "";
     let o1 = if (p.len > 1) p[1] else "";
     if (p.len == 2 && (std.mem.eql(u8, p[0], "left") || std.mem.eql(u8, p[0], "right"))) {
@@ -5076,20 +5079,23 @@ fn normTextEmphasisPos(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 }
 
 fn normObjectFit(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     if (p.len == 2 && (std.mem.eql(u8, p[0], "contain") || std.mem.eql(u8, p[1], "contain"))) return "scale-down";
     if (p.len == 2 && std.mem.eql(u8, p[0], "scale-down")) return std.fmt.allocPrint(alloc, "{s} scale-down", .{ p[1] }) catch s;
     return joinSlices(alloc, p, " ");
 }
 
 fn normPairEq2(alloc: std.mem.Allocator, s: []const u8, eq2_val: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     if (p.len == 2) return eq2_val;
     return joinSlices(alloc, p, " ");
 }
 
 fn normTextDecInset(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    const raw_p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const raw_p_low = toLowerAlloc(alloc, s);
+    const raw_p = splitCssTokens(alloc, raw_p_low);
     let list: std.ArrayListUnmanaged([]const u8) = .empty;
     for (pt of raw_p) {
         let val = pt;
@@ -5119,7 +5125,8 @@ fn normTextDecInset(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 }
 
 fn normTextUnderlinePos(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     if (p.len == 2 && (std.mem.eql(u8, p[0], "left") || std.mem.eql(u8, p[0], "right"))) {
         return std.fmt.allocPrint(alloc, "{s} {s}", .{ p[1], p[0] }) catch s;
     }
@@ -5127,13 +5134,15 @@ fn normTextUnderlinePos(alloc: std.mem.Allocator, s: []const u8): []const u8 {
 }
 
 fn normRepeat2(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     if (p.len == 2 && std.mem.eql(u8, p[0], p[1])) return p[0];
     return joinSlices(alloc, p, " ");
 }
 
 fn normMarginTrim(alloc: std.mem.Allocator, s: []const u8): []const u8 {
-    const p = splitCssTokens(alloc, toLowerAlloc(alloc, s));
+    const p_low = toLowerAlloc(alloc, s);
+    const p = splitCssTokens(alloc, p_low);
     if (p.len == 2 && ((std.mem.eql(u8, p[0], "block-start") && std.mem.eql(u8, p[1], "block-end")) || (std.mem.eql(u8, p[0], "block-end") && std.mem.eql(u8, p[1], "block-start")))) {
         return "block";
     }
@@ -6088,7 +6097,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return canonicalizeCalcToken(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "grid-lanes-direction")) {
-        const toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const toks_low = toLowerAlloc(nctx.alloc, s);
+        const toks = splitCssTokens(nctx.alloc, toks_low);
         if (toks.len == 1 && std.mem.eql(u8, toks[0], "normal")) return "normal";
         let axis: []const u8 = "";
         let has_fill_rev = false;
@@ -6193,7 +6203,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return normRepeat2(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "border-image-slice") || std.mem.eql(u8, key, "mask-border-slice")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         let has_fill = false;
         let nums: std.ArrayListUnmanaged([]const u8) = .empty;
         for (t of p) {
@@ -6205,7 +6216,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return std.fmt.allocPrint(nctx.alloc, "{s} fill", .{ col_str }) catch col_str;
     }
     if (std.mem.eql(u8, key, "border-image-outset") || std.mem.eql(u8, key, "border-image-width") || std.mem.eql(u8, key, "mask-border-outset") || std.mem.eql(u8, key, "mask-border-width")) {
-        const raw_bi = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const raw_bi_low = toLowerAlloc(nctx.alloc, s);
+        const raw_bi = splitCssTokens(nctx.alloc, raw_bi_low);
         let bi_list: std.ArrayListUnmanaged([]const u8) = .empty;
         for (pt of raw_bi) {
             bi_list.append(nctx.alloc, if (startsWithIgnoreCase(pt, "calc(")) canonicalizeCalcToken(nctx.alloc, pt) else pt) catch {};
@@ -6213,7 +6225,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return collapse4Join(nctx.alloc, bi_list.items);
     }
     if (std.mem.eql(u8, key, "border-style")) {
-        const parts = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const parts_low = toLowerAlloc(nctx.alloc, s);
+        const parts = splitCssTokens(nctx.alloc, parts_low);
         return collapse4Join(nctx.alloc, parts);
     }
     if (std.mem.eql(u8, key, "scale")) {
@@ -6292,7 +6305,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return collapse4Join(nctx.alloc, br_list.items);
     }
     if (std.mem.eql(u8, key, "flex-flow")) {
-        const parts = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const parts_low = toLowerAlloc(nctx.alloc, s);
+        const parts = splitCssTokens(nctx.alloc, parts_low);
         let d: []const u8 = "";
         let w: []const u8 = "";
         for (pt of parts) {
@@ -6739,7 +6753,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return if (std.mem.eql(u8, low, "none")) "spaces" else low;
     }
     if (std.mem.eql(u8, key, "position-visibility")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && std.mem.eql(u8, p[0], "always")) return "always";
         const order: [3][]const u8 = [ "anchors-valid", "anchors-visible", "no-overflow" ];
         return filterOrderedKeywords(nctx.alloc, p, order[0..]);
@@ -6863,7 +6878,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "text-transform")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && (std.mem.eql(u8, p[0], "none") || std.mem.eql(u8, p[0], "math-auto"))) return p[0];
         let c: []const u8 = "";
         let fw = false;
@@ -6880,7 +6896,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return joinSlices(nctx.alloc, tt_out.items, " ");
     }
     if (std.mem.eql(u8, key, "white-space")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         let col: []const u8 = "collapse";
         let wr: []const u8 = "wrap";
         if (p.len == 1) {
@@ -6904,7 +6921,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return std.fmt.allocPrint(nctx.alloc, "{s} {s}", .{ col, wr }) catch s;
     }
     if (std.mem.eql(u8, key, "text-wrap")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         let m: []const u8 = "";
         let st: []const u8 = "";
         for (t of p) {
@@ -6927,7 +6945,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return normTextUnderlinePos(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "grid-auto-flow")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         let ax: []const u8 = "";
         let den = false;
         for (t of p) {
@@ -6962,7 +6981,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     }
     if (std.mem.eql(u8, key, "grid-template-columns") || std.mem.eql(u8, key, "grid-template-rows")) {
         let res = s;
-        if (indexOfChar(res, '[') != null) {
+        const trimmed_res = trimCss(res);
+        const is_subgrid = trimmed_res.len >= 7 && startsWithIgnoreCase(trimmed_res, "subgrid") && (trimmed_res.len == 7 || isCssWs(trimmed_res[7]));
+        if (!is_subgrid && indexOfChar(res, '[') != null) {
             let cleaned: std.ArrayListUnmanaged(u8) = .empty;
             let ci: usize = 0;
             while (ci < res.len) {
@@ -6978,6 +6999,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
                 ci += 1;
             }
             res = joinSlices(nctx.alloc, splitCssTokens(nctx.alloc, cleaned.items), " ");
+        } else if (is_subgrid && indexOfChar(res, '[') != null) {
+            res = joinSlices(nctx.alloc, splitCssTokens(nctx.alloc, trimmed_res), " ");
         }
         if (containsIgnoreCase(res, "calc(") || containsIgnoreCase(res, "min(") || containsIgnoreCase(res, "max(") || containsIgnoreCase(res, "clamp(") || containsIgnoreCase(res, "repeat(") || containsIgnoreCase(res, "minmax(") || containsIgnoreCase(res, "fit-content(")) {
             res = canonGridTrackExpr(nctx.alloc, res);
@@ -6985,25 +7008,29 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return res;
     }
     if (std.mem.eql(u8, key, "font-synthesis")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && std.mem.eql(u8, p[0], "none")) return "none";
         const order: [5][]const u8 = [ "weight", "style", "oblique-only", "small-caps", "position" ];
         return filterOrderedKeywords(nctx.alloc, p, order[0..]);
     }
     if (std.mem.eql(u8, key, "font-variant-numeric")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && std.mem.eql(u8, p[0], "normal")) return "normal";
         const order: [8][]const u8 = [ "lining-nums", "oldstyle-nums", "proportional-nums", "tabular-nums", "diagonal-fractions", "stacked-fractions", "ordinal", "slashed-zero" ];
         return filterOrderedKeywords(nctx.alloc, p, order[0..]);
     }
     if (std.mem.eql(u8, key, "font-variant-east-asian")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && std.mem.eql(u8, p[0], "normal")) return "normal";
         const order: [9][]const u8 = [ "jis78", "jis83", "jis90", "jis04", "simplified", "traditional", "full-width", "proportional-width", "ruby" ];
         return filterOrderedKeywords(nctx.alloc, p, order[0..]);
     }
     if (std.mem.eql(u8, key, "font-variant-ligatures")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && (std.mem.eql(u8, p[0], "normal") || std.mem.eql(u8, p[0], "none"))) return p[0];
         const order: [8][]const u8 = [ "common-ligatures", "no-common-ligatures", "discretionary-ligatures", "no-discretionary-ligatures", "historical-ligatures", "no-historical-ligatures", "contextual", "no-contextual" ];
         return filterOrderedKeywords(nctx.alloc, p, order[0..]);
@@ -7229,7 +7256,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return s;
     }
     if (std.mem.eql(u8, key, "hyphenate-limit-chars")) {
-        const raw_p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const raw_p_low = toLowerAlloc(nctx.alloc, s);
+        const raw_p = splitCssTokens(nctx.alloc, raw_p_low);
         let hlc_list: std.ArrayListUnmanaged([]const u8) = .empty;
         let idx: usize = 0;
         while (idx < raw_p.len) : (idx += 1) {
@@ -7260,7 +7288,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return normalizePositionArea(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "container-type")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len <= 1) return if (p.len == 1) p[0] else "normal";
         let sz_kw: []const u8 = "";
         let has_ss = false;
@@ -7278,7 +7307,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return toLowerAlloc(nctx.alloc, s);
     }
     if (std.mem.eql(u8, key, "text-autospace")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && (std.mem.eql(u8, p[0], "normal") || std.mem.eql(u8, p[0], "no-autospace") || std.mem.eql(u8, p[0], "auto"))) return p[0];
         let has_ia = false;
         let has_in = false;
@@ -7301,7 +7331,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return joinSlices(nctx.alloc, out.items, " ");
     }
     if (std.mem.eql(u8, key, "text-spacing")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && (std.mem.eql(u8, p[0], "none") || std.mem.eql(u8, p[0], "auto") || std.mem.eql(u8, p[0], "normal"))) return p[0];
         if (p.len == 2 && std.mem.eql(u8, p[0], "auto") && std.mem.eql(u8, p[1], "auto")) return "auto";
         let trim_v: []const u8 = "normal";
@@ -7364,7 +7395,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return joinSlices(nctx.alloc, parts.items, " ");
     }
     if (std.mem.eql(u8, key, "max-lines")) {
-        const toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const toks_low = toLowerAlloc(nctx.alloc, s);
+        const toks = splitCssTokens(nctx.alloc, toks_low);
         if (toks.len == 2 && std.mem.eql(u8, toks[0], "auto")) {
             return std.fmt.allocPrint(nctx.alloc, "{s} auto", .{ toks[1] }) catch s;
         }
@@ -7445,7 +7477,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return addLeadingZeroStr(nctx.alloc, if (s.len > 0 && s[0] == '+') s[1..] else s);
     }
     if (std.mem.eql(u8, key, "scroll-snap-type")) {
-        const toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const toks_low = toLowerAlloc(nctx.alloc, s);
+        const toks = splitCssTokens(nctx.alloc, toks_low);
         if (toks.len == 1) { const t0 = toks[0]; return t0; }
         if (toks.len == 2) {
             if (std.mem.eql(u8, toks[1], "proximity")) { const t0 = toks[0]; return t0; }
@@ -7454,7 +7487,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return s;
     }
     if (std.mem.eql(u8, key, "scroll-snap-align")) {
-        const toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const toks_low = toLowerAlloc(nctx.alloc, s);
+        const toks = splitCssTokens(nctx.alloc, toks_low);
         if (toks.len == 1) { const t0 = toks[0]; return t0; }
         if (toks.len == 2) {
             if (std.mem.eql(u8, toks[0], toks[1])) { const t0 = toks[0]; return t0; }
@@ -7474,7 +7508,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return collapse4Join(nctx.alloc, tok_list.items);
     }
     if (std.mem.eql(u8, key, "border-block-style") || std.mem.eql(u8, key, "border-inline-style")) {
-        const toks = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const toks_low = toLowerAlloc(nctx.alloc, s);
+        const toks = splitCssTokens(nctx.alloc, toks_low);
         return collapse4Join(nctx.alloc, toks);
     }
     if (std.mem.eql(u8, key, "border-block-color") || std.mem.eql(u8, key, "border-inline-color") ||
@@ -7511,7 +7546,8 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         return joinNonEmpty(nctx.alloc, items[0..], " ");
     }
     if (std.mem.eql(u8, key, "text-decoration-line")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s));
+        const p_low = toLowerAlloc(nctx.alloc, s);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && (std.mem.eql(u8, p[0], "none") || std.mem.eql(u8, p[0], "spelling-error") || std.mem.eql(u8, p[0], "grammar-error"))) return p[0];
         const order: [4][]const u8 = [ "underline", "overline", "line-through", "blink" ];
         return filterOrderedKeywords(nctx.alloc, p, order[0..]);
@@ -8098,7 +8134,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
     }
 
     if (std.mem.eql(u8, key, "overscroll-behavior")) {
-        const t = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, norm_v));
+        const t_low = toLowerAlloc(nctx.alloc, norm_v);
+        const t = splitCssTokens(nctx.alloc, t_low);
         if (t.len == 1) {
             addKvPair(nctx.alloc, list, "overscroll-behavior-x", t[0]);
             addKvPair(nctx.alloc, list, "overscroll-behavior-y", t[0]);
@@ -8307,7 +8344,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         const kind = key[6..];
         const a_prop = std.fmt.allocPrint(nctx.alloc, "align-{s}", .{ kind }) catch "";
         const j_prop = std.fmt.allocPrint(nctx.alloc, "justify-{s}", .{ kind }) catch "";
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, norm_v));
+        const p_low = toLowerAlloc(nctx.alloc, norm_v);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1) {
             const j_val = if (std.mem.eql(u8, key, "place-content") && std.mem.eql(u8, p[0], "baseline")) "start" else p[0];
             addKvPair(nctx.alloc, list, a_prop, p[0]);
@@ -8330,7 +8368,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         return false;
     }
     if (std.mem.eql(u8, key, "flex-flow")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, norm_v));
+        const p_low = toLowerAlloc(nctx.alloc, norm_v);
+        const p = splitCssTokens(nctx.alloc, p_low);
         let dir: []const u8 = "row";
         let wr: []const u8 = "nowrap";
         for (t of p) {
@@ -8396,7 +8435,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         return true;
     }
     if (std.mem.eql(u8, key, "overflow")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, norm_v));
+        const p_low = toLowerAlloc(nctx.alloc, norm_v);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1) { addKvPair(nctx.alloc, list, "overflow-x", p[0]); addKvPair(nctx.alloc, list, "overflow-y", p[0]); return true; }
         if (p.len == 2) { addKvPair(nctx.alloc, list, "overflow-x", p[0]); addKvPair(nctx.alloc, list, "overflow-y", p[1]); return true; }
         return false;
@@ -8529,7 +8569,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         return true;
     }
     if (std.mem.eql(u8, key, "text-spacing")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, norm_v));
+        const p_low = toLowerAlloc(nctx.alloc, norm_v);
+        const p = splitCssTokens(nctx.alloc, p_low);
         if (p.len == 1 && std.mem.eql(u8, p[0], "none")) {
             addKvPair(nctx.alloc, list, "text-spacing-trim", "space-all");
             addKvPair(nctx.alloc, list, "text-autospace", "no-autospace");
@@ -8552,7 +8593,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         return true;
     }
     if (std.mem.eql(u8, key, "text-wrap")) {
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, norm_v));
+        const p_low = toLowerAlloc(nctx.alloc, norm_v);
+        const p = splitCssTokens(nctx.alloc, p_low);
         let m: []const u8 = "wrap";
         let st: []const u8 = "auto";
         for (t of p) {
@@ -8655,7 +8697,8 @@ fn expandCssShorthand(nctx: NormCtx, key: []const u8, norm_v: []const u8, list: 
         const si_opt = indexOfChar(norm_v, '/');
         const left_str = if (si_opt != null) norm_v[0..si_opt.?] else norm_v;
         const right_str = if (si_opt != null) trimCss(norm_v[si_opt.? + 1 ..]) else "";
-        const p = splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, left_str));
+        const p_low = toLowerAlloc(nctx.alloc, left_str);
+        const p = splitCssTokens(nctx.alloc, p_low);
         let w: []const u8 = "auto";
         let c: []const u8 = "auto";
         for (tk of p) {

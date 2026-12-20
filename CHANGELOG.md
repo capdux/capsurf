@@ -1476,3 +1476,7 @@
 ## Phase 2018 (2026-12-20)
 - `src/layout/taffy_driver.cp:19327`：移除 `text-orientation: mixed` (`to == 0`) 下误调的 `td_textIsVerticalSidewaysOnly` 回退（严格遵循 CSS Writing Modes §4.2，仅 `to == 2` 使用 `0.2em` 字母基线，其余用 `0.5em` 中心基线）。
 - **`grid-self-baseline-changes-grid-area-size-001..012.html` 达成 `12 / 12 = 100.0%` 满分全绿（`743ms`！）**，完整恢复 `self-baseline/` 全部 12 项回归（`12/42 → 24/42`，+12 真实实时 PASS！）！
+
+## Phase 2019 (2026-12-20)
+- `src/js/impl/cssom_norm_impl.cp`：修复 `normalizeCssSpecifiedValue` 对 `grid-template-columns`/`grid-template-rows` 中 `subgrid` 行名占位符 `[]` 的误删（仅当非 `subgrid` 时移除空括号）；同时拆分 39 处 `splitCssTokens(..., toLowerAlloc(...))` 中间变量以消除 Dec 18 `cpc` 预存在 `E0200` 误报，恢复全文件 `cpc fix` + `cpc brief -n 8` 洁净门禁。
+- **`css/css-grid/subgrid/line-names-004.html` 达成 `1 / 1 PASS`（`4,500px → 0px`, `381ms`）**，`line-names-005.html` 差异骤降 **`21,696px → 6,658px` (-69.3%)**，`line-names-001..003` 零回归；WPT 权威统计正式突破 **`11,200 / 11,801` (`FAIL = 597`)**！
