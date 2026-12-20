@@ -1331,3 +1331,7 @@
 - `src/render/painter.cp`：离屏 `filter_pad > 0` 时屏蔽祖先裁剪 + `has_scale` 放行负 `scale()`，`backdrop-filter-edge-mirror.html` 骤降至 **`4,093px`**（`7,100 → 4,093`）、`backdrop-filter-edge-pixels-2.html` 骤降至 **`5,107px / max_delta=40`**（`11,472 → 5,107`，`max_delta 125 → 40`）。
 - `src/js/dom_binding.cp`：新增 `getOwnDataPropStr` 替换 9 处 `global_obj` 内部属性读取，根治 `WindowProperties` Proxy 无限递归，**`css/css-grid/alignment/grid-item-aspect-ratio-stretch-4.html`** 消除 `rc=124` 死循环（`1.05s` 退出，`800px`）。
 - `editing/run/insert-list-items-in-table-cell.html` 在 `ReleaseFast` 下升至 **`79 / 112`（`+21`）**。
+
+## Phase 1984 (2026-12-20)
+- `src/layout/taffy_driver.cp`：新增 `td_recordFloatBottom`（`AnonymousBlock` 浮动底部记录）与 `td_applyTableCellContentAlignment`（单单元格 `td`/`th` `text-align`/`vertical-align: middle` 居中），`border-collapse-offset-002.xht` 差异降至 **`108px`**（`664 → 200 → 108px`，`border-collapse-offset-001.xht` 保持 PASS）。
+- 盘点 `/css/CSS2/tables/` 40 个 FAIL，确认 **`table-anonymous-objects-*.xht` 占 35/40（87.5%）**，列为下一最高杠杆单族靶点；同时 4 秒 GDB 采样抓到 `editing/run/` 17+ 分片共享热点 `ensureChildren → qjs_ib_upgrade_element → qjs_element_get_namespace_uri`。

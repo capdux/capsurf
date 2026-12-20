@@ -13976,6 +13976,29 @@ fn td_applyClearToMax(cl: taffy.Clear, max_left_b: f32, max_right_b: f32, max_cl
     }
 }
 
+fn td_recordFloatBottom(
+    layout_tree: *const MoliLayoutTree,
+    fnode: *const BoxNode,
+    max_left_b: *f32,
+    max_right_b: *f32,
+) {
+    if (fnode.style.taffy_style.float != .None && fnode.dom_node != NULL_NODE) {
+        const dom_idx: usize = @as(usize, fnode.dom_node);
+        if (dom_idx < layout_tree.dom_to_box.items.len) {
+            const clb = layout_tree.dom_to_box.items[dom_idx];
+            if (clb != NULL_BOX && @as(usize, clb) < layout_tree.boxes.items.len) {
+                const cbox = &layout_tree.boxes.items[@as(usize, clb)];
+                const cb_end = cbox.border_box.y + cbox.border_box.height + cbox.margin.bottom;
+                if (fnode.style.taffy_style.float == .Left) {
+                    if (cb_end > max_left_b.*) max_left_b.* = cb_end;
+                } else if (cb_end > max_right_b.*) {
+                    max_right_b.* = cb_end;
+                }
+            }
+        }
+    }
+}
+
 fn td_maxClearedFloatBottom(
     ctx: *const TaffyDriverCtx,
     layout_tree: *const MoliLayoutTree,
@@ -13997,27 +14020,19 @@ fn td_maxClearedFloatBottom(
                 let gguard: u32 = 0;
                 while (gcid != NULL_BOX_ID && @as(usize, gcid) < ctx.box_tree.nodes.items.len && gguard < 4096) : (gguard += 1) {
                     const gnode = &ctx.box_tree.nodes.items[@as(usize, gcid)];
-                    if (!gnode.style.out_of_flow && gnode.kind == .Replaced && td_eqlIgnoreCaseAscii(gnode.tag_name, "br")) {
-                        td_applyClearToMax(gnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
+                    if (!gnode.style.out_of_flow) {
+                        if (gnode.kind == .Replaced && td_eqlIgnoreCaseAscii(gnode.tag_name, "br")) {
+                            td_applyClearToMax(gnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
+                        } else if (gnode.style.taffy_style.float != .None) {
+                            td_recordFloatBottom(layout_tree, gnode, &max_left_b, &max_right_b);
+                        }
                     }
                     gcid = gnode.next_sibling;
                 }
             } else if (cnode.kind == .Replaced && td_eqlIgnoreCaseAscii(cnode.tag_name, "br")) {
                 td_applyClearToMax(cnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
-            } else if (cnode.style.taffy_style.float != .None && cnode.dom_node != NULL_NODE) {
-                const dom_idx: usize = @as(usize, cnode.dom_node);
-                if (dom_idx < layout_tree.dom_to_box.items.len) {
-                    const clb = layout_tree.dom_to_box.items[dom_idx];
-                    if (clb != NULL_BOX && @as(usize, clb) < layout_tree.boxes.items.len) {
-                        const cbox = &layout_tree.boxes.items[@as(usize, clb)];
-                        const cb_end = cbox.border_box.y + cbox.border_box.height + cbox.margin.bottom;
-                        if (cnode.style.taffy_style.float == .Left) {
-                            if (cb_end > max_left_b) max_left_b = cb_end;
-                        } else if (cb_end > max_right_b) {
-                            max_right_b = cb_end;
-                        }
-                    }
-                }
+            } else if (cnode.style.taffy_style.float != .None) {
+                td_recordFloatBottom(layout_tree, cnode, &max_left_b, &max_right_b);
             }
         }
         cid = cnode.next_sibling;
@@ -18675,6 +18690,151 @@ fn td_applyTableCellBaselineAlignment(ctx: *TaffyDriverCtx): bool! {
     return changed;
 }
 
+fn td_containsIgnoreCaseAscii(hay: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (hay.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= hay.len) : (i += 1) {
+        if (td_eqlIgnoreCaseAscii(hay[i..(i + needle.len)], needle)) return true;
+    }
+    return false;
+}
+
+/// Applies CSS 2.1 §17.5.3 `vertical-align` (`middle`/`bottom`, defaulting HTML `<td>`/`<th>`
+/// single-cell rows to `middle`) and `text-align` (`center`/`right`/`end`/RTL `start`) to the
+/// in-flow inline children of a `table-cell` inside its content box without altering the cell's
+/// own border/padding/content box geometry.
+fn td_applyTableCellContentAlignment(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
+    const total_boxes = ctx.box_tree.nodes.items.len;
+    let bi: usize = 0;
+    while (bi < total_boxes) : (bi += 1) {
+        const node = &ctx.box_tree.nodes.items[bi];
+        if ((node.kind != .TableCell && node.style.display != .TableCell) || node.style.out_of_flow) continue;
+        if (node.dom_node == NULL_NODE) continue;
+        if (td_getNodeWritingMode(ctx, node.dom_node) != .HorizontalTb) continue;
+
+        const dom_idx: usize = @as(usize, node.dom_node);
+        if (dom_idx >= layout_tree.dom_to_box.items.len) continue;
+        const cell_lbox_id = layout_tree.dom_to_box.items[dom_idx];
+        if (!layout_tree.isValidBox(cell_lbox_id)) continue;
+
+        const cell_cb = layout_tree.boxes.items[@as(usize, cell_lbox_id)].content_box;
+        if (cell_cb.width <= 0.0 || cell_cb.height <= 0.0) continue;
+
+        let va_kind: stylo.VerticalAlignKind = .Baseline;
+        let cell_ta: stylo.TextAlignKind = .Start;
+        let dir_rtl: bool = false;
+        if (cv := td_getComputedValues(ctx.styles, node.dom_node)) {
+            va_kind = cv.text_extra.vertical_align;
+            cell_ta = cv.inherited_text.text_align;
+            dir_rtl = (cv.inherited_box.direction == .Rtl);
+        }
+
+        // Because `cascade.cp` leaves `td`/`th` at the default `.Baseline` rather than the
+        // HTML UA default `middle`, treat single-cell rows without explicit `vertical-align: baseline`
+        // as `middle`. Multi-cell `.Baseline` rows are already handled by `td_applyTableCellBaselineAlignment`.
+        if (va_kind == .Baseline
+            && (td_eqlIgnoreCaseAscii(node.tag_name, "td") || td_eqlIgnoreCaseAscii(node.tag_name, "th")))
+        {
+            let row_cell_count: u32 = 0;
+            if (node.parent != NULL_BOX_ID && @as(usize, node.parent) < total_boxes) {
+                const pnode = &ctx.box_tree.nodes.items[@as(usize, node.parent)];
+                if (pnode.kind == .TableRow || pnode.style.display == .TableRow) {
+                    let sib_id = pnode.first_child;
+                    let sguard: u32 = 0;
+                    while (sib_id != NULL_BOX_ID && @as(usize, sib_id) < total_boxes && sguard < 1024) : (sguard += 1) {
+                        const snode = &ctx.box_tree.nodes.items[@as(usize, sib_id)];
+                        if ((snode.kind == .TableCell || snode.style.display == .TableCell) && !snode.style.out_of_flow) {
+                            row_cell_count += 1;
+                        }
+                        if (snode.next_sibling == sib_id) break;
+                        sib_id = snode.next_sibling;
+                    }
+                }
+            }
+            let explicit_baseline = false;
+            if (dom_idx < ctx.doc.nodes.items.len) {
+                const dnd = &ctx.doc.nodes.items[dom_idx];
+                if (dnd.inline_style.len > 0 && td_containsIgnoreCaseAscii(dnd.inline_style, "baseline")) {
+                    explicit_baseline = true;
+                }
+            }
+            if (row_cell_count == 1 && !explicit_baseline) {
+                va_kind = .Middle;
+            }
+        }
+
+        const is_align_center = (cell_ta == .Center);
+        const is_align_right = (cell_ta == .Right) || (cell_ta == .Start && dir_rtl) || (cell_ta == .End && !dir_rtl);
+        const want_h = (is_align_center || is_align_right);
+        const want_v = (va_kind == .Middle || va_kind == .Bottom);
+        if (!want_h && !want_v) continue;
+
+        let min_x: f32 = std.math.inf(f32);
+        let max_r: f32 = 0.0 - std.math.inf(f32);
+        let min_y: f32 = std.math.inf(f32);
+        let max_b: f32 = 0.0 - std.math.inf(f32);
+        let inflow_count: u32 = 0;
+        let all_inline: bool = true;
+
+        let cid = layout_tree.boxes.items[@as(usize, cell_lbox_id)].first_child;
+        let cguard: u32 = 0;
+        while (layout_tree.isValidBox(cid) && cguard < 4096) : (cguard += 1) {
+            const cb = &layout_tree.boxes.items[@as(usize, cid)];
+            if (!cb.is_out_of_flow && !cb.is_fixed) {
+                if (cb.kind != .TextRun && cb.kind != .Inline) {
+                    all_inline = false;
+                }
+                const r = cb.border_box;
+                if (r.width > 0.0 || r.height > 0.0) {
+                    if (r.x < min_x) min_x = r.x;
+                    if (r.x + r.width > max_r) max_r = r.x + r.width;
+                    if (r.y < min_y) min_y = r.y;
+                    if (r.y + r.height > max_b) max_b = r.y + r.height;
+                    inflow_count += 1;
+                }
+            }
+            if (cb.next_sibling == cid) break;
+            cid = cb.next_sibling;
+        }
+        if (inflow_count == 0) continue;
+
+        const span_w = max_r - min_x;
+        const span_h = max_b - min_y;
+        let dx: f32 = 0.0;
+        let dy: f32 = 0.0;
+
+        if (want_v && span_h > 0.0 && span_h < cell_cb.height) {
+            const target_y = if (va_kind == .Middle)
+                (cell_cb.y + (cell_cb.height - span_h) * 0.5)
+            else
+                (cell_cb.y + (cell_cb.height - span_h));
+            dy = target_y - min_y;
+        }
+        if (want_h && all_inline && span_w > 0.0 && span_w < cell_cb.width) {
+            const target_x = if (is_align_center)
+                (cell_cb.x + (cell_cb.width - span_w) * 0.5)
+            else
+                (cell_cb.x + (cell_cb.width - span_w));
+            dx = target_x - min_x;
+        }
+        if ((@abs(dx) <= 0.01 && @abs(dy) <= 0.01) || !std.math.isFinite(dx) || !std.math.isFinite(dy)) continue;
+
+        cid = layout_tree.boxes.items[@as(usize, cell_lbox_id)].first_child;
+        cguard = 0;
+        while (layout_tree.isValidBox(cid) && cguard < 4096) : (cguard += 1) {
+            const is_oof = layout_tree.boxes.items[@as(usize, cid)].is_out_of_flow;
+            const is_fx = layout_tree.boxes.items[@as(usize, cid)].is_fixed;
+            const next_cid = layout_tree.boxes.items[@as(usize, cid)].next_sibling;
+            if (!is_oof && !is_fx) {
+                td_shiftSubtreeXY(layout_tree, cid, dx, dy, 0);
+            }
+            if (next_cid == cid) break;
+            cid = next_cid;
+        }
+    }
+}
+
 /// CSS 2.1 §10.8.1: The baseline of an `inline-block` with no in-flow line boxes (e.g. only
 /// empty block descendants) is its bottom margin edge. Taffy's flex baseline calculation can
 /// instead report the top of the first empty child block (0.0), shifting the inline-block down
@@ -20536,6 +20696,9 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     // and recompute fragmented inline containing blocks for abspos descendants.
     td_layoutVerticalMultiLineIfc(&ctx, &layout_tree);
     td_layoutHorizontalMultiLineIfc(&ctx, &layout_tree);
+
+    // Step 4a1b: Align table-cell (`<td>`/`<th>`) in-flow children per `vertical-align` & `text-align`.
+    td_applyTableCellContentAlignment(&ctx, &layout_tree);
 
     // Step 4a2: Position CSS Multi-column container children across columns (with `break-inside: avoid`).
     if (ctx.multicol_boxes.items.len > 0) {
