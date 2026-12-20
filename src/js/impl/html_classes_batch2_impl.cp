@@ -554,6 +554,12 @@ const REFLECT_STR_ATTRS_2: [16][]const u8 = [
     const idx = @as(usize, @intCast(magic));
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     if (idx < REFLECT_STR_ATTRS.len) {
+        if (idx == 2) {
+            const usv = b2ToUSVStringVal(ctx, v);
+            if (jsIsException(usv)) return usv;
+            defer JS_FreeValue(ctx, usv);
+            return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS[idx], usv);
+        }
         return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS[idx], v);
     }
     const idx2 = idx - REFLECT_STR_ATTRS.len;
@@ -2035,14 +2041,38 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
         acc = acc * 10 + d;
         if (acc > 2147483647) return jsInt(300);
     }
-    if (neg) return jsInt(300);
+    if (neg && acc != 0) return jsInt(300);
     return jsInt(@as(i32, @intCast(acc)));
+}
+
+fn canvasReflectSetUInt(ctx: *JSContext, this_val: JSValue, attr: []const u8, val: JSValue, default_val: i32): JSValue {
+    let f: f64 = 0.0;
+    if (JS_ToFloat64(ctx, &f, val) < 0) return jsException();
+    let u_val: i32 = 0;
+    if (!std.math.isNan(f) && !std.math.isInf(f)) {
+        const trunc = @trunc(f);
+        const mod_val = @mod(trunc, 4294967296.0);
+        const norm_u: i64 = if (mod_val < 0.0) @as(i64, @intFromFloat(mod_val + 4294967296.0)) else @as(i64, @intFromFloat(mod_val));
+        if (norm_u >= 0 && norm_u <= 2147483647) {
+            u_val = @as(i32, @intCast(norm_u));
+        } else {
+            u_val = default_val;
+        }
+    }
+    let buf: [32]u8 = undefined;
+    const formatted = std.fmt.bufPrint(buf[0..], "{d}", .{u_val}) catch return jsUndefined();
+    const js_s = jsNewString(ctx, formatted);
+    defer JS_FreeValue(ctx, js_s);
+    const res = elementNativeSetAttr(ctx, this_val, attr, js_s);
+    JS_FreeValue(ctx, res);
+    return jsUndefined();
 }
 
 @c fn qjs_canvas_width_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    * = htmlReflectSetStr(ctx, this_val, "width", v);
+    const set_res = canvasReflectSetUInt(ctx, this_val, "width", v, 300);
+    if (jsIsException(set_res)) return set_res;
     const ctx2d = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
     defer JS_FreeValue(ctx, ctx2d);
     if (isObjectOrFunction(ctx2d)) {
@@ -2083,14 +2113,15 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
         acc = acc * 10 + d;
         if (acc > 2147483647) return jsInt(150);
     }
-    if (neg) return jsInt(150);
+    if (neg && acc != 0) return jsInt(150);
     return jsInt(@as(i32, @intCast(acc)));
 }
 
 @c fn qjs_canvas_height_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    * = htmlReflectSetStr(ctx, this_val, "height", v);
+    const set_res = canvasReflectSetUInt(ctx, this_val, "height", v, 150);
+    if (jsIsException(set_res)) return set_res;
     const ctx2d = unsafe { JS_GetPropertyStr(ctx, this_val, "_ctx2d") };
     defer JS_FreeValue(ctx, ctx2d);
     if (isObjectOrFunction(ctx2d)) {

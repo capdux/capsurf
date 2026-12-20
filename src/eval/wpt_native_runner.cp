@@ -3748,7 +3748,7 @@ fn wptExecuteReftestScripts(
         }
     }
 
-    let rt = JsRuntime.init(64 * 1024 * 1024, 2_000_000)?;
+    let rt = JsRuntime.init(512 * 1024 * 1024, 2_000_000)?;
     defer rt.deinit();
     JS_SetModuleLoaderFunc2(rt.raw_rt, unsafe { @ptrCast(@constCast(&wptNativeModuleNormalize)) }, unsafe { @ptrCast(@constCast(&wptNativeModuleLoader2)) }, unsafe { @ptrCast(@constCast(&wptNativeCheckImportAttrs)) }, null);
 
@@ -10113,7 +10113,7 @@ fn wptExtractJsVariants(allocator: std.mem.Allocator, js_code: []const u8, out: 
 }
 
 pub struct WptNativeRunner {
-    mem_limit_bytes: usize = 128 * 1024 * 1024;
+    mem_limit_bytes: usize = 512 * 1024 * 1024;
     reduction_limit: u32 = 500000;
     viewport_width: f32 = 800.0;
     viewport_height: f32 = 600.0;

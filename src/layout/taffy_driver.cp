@@ -4052,8 +4052,9 @@ fn td_applyReplacedMeasurement(
         if (final_h > max_h) final_h = max_h;
 
         const is_grid_check_radio = parent_in_grid && !node.style.position.isOutOfFlow()
-            && td_eqlIgnoreCaseAscii(tag, "input")
-            && (td_eqlIgnoreCaseAscii(input_type, "checkbox") || td_eqlIgnoreCaseAscii(input_type, "radio"));
+            && (td_eqlIgnoreCaseAscii(tag, "button")
+                || (td_eqlIgnoreCaseAscii(tag, "input")
+                    && (td_eqlIgnoreCaseAscii(input_type, "checkbox") || td_eqlIgnoreCaseAscii(input_type, "radio"))));
         const stretch_grid_w = is_grid_check_radio
             && !style.margin.left.isAuto() && !style.margin.right.isAuto()
             && ((style.justify_self == .Stretch)

@@ -4483,8 +4483,58 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         const g_prop = if (gi == 0) "grid-template-columns" else "grid-template-rows";
         const g_raw = p2MapGet(p, p.cmap, g_prop);
         const pct_base_raw = p2MapGet(p, p.cmap, if (gi == 0) "width" else "height");
-        const pct_base = if (pct_base_raw.len > 0 && !std.mem.eql(u8, pct_base_raw, "auto"))
+        let pct_base = if (pct_base_raw.len > 0 && !std.mem.eql(u8, pct_base_raw, "auto"))
             @max(0.0, p2EvalCssLengthExpr(p, pct_base_raw, 0.0, fs_g) ?? 0.0) else 0.0;
+        if (pct_base <= 0.0 && (pct_base_raw.len == 0 || std.mem.eql(u8, pct_base_raw, "auto")) && p2IsValidObj(p.element)) {
+            const pos_v = p2ToLowerAlloc(p.alloc, p2Trim(p2MapGet(p, p.cmap, "position")));
+            if (std.mem.eql(u8, pos_v, "absolute")) {
+                const in1_k = if (gi == 0) "left" else "top";
+                const in2_k = if (gi == 0) "right" else "bottom";
+                const in1_raw = p2Trim(p2MapGet(p, p.cmap, in1_k));
+                const in2_raw = p2Trim(p2MapGet(p, p.cmap, in2_k));
+                if (in1_raw.len > 0 && !p2EqlIC(in1_raw, "auto") && in2_raw.len > 0 && !p2EqlIC(in2_raw, "auto")) {
+                    const cb_dim_k = if (gi == 0) "width" else "height";
+                    let cur_cb = p2GetPropStr(p.ctx, p.element, "parentElement");
+                    let cb_depth: usize = 0;
+                    while (p2IsValidObj(cur_cb) && cb_depth < 32) : (cb_depth += 1) {
+                        const cb_map = p2CollectRawComputedMap(p, cur_cb, "");
+                        const cb_pos = p2ToLowerAlloc(p.alloc, p2Trim(p2MapGet(p, cb_map, "position")));
+                        const is_cb = cb_pos.len > 0 && !std.mem.eql(u8, cb_pos, "static");
+                        if (is_cb) {
+                            const cb_dim_raw = p2Trim(p2MapGet(p, cb_map, cb_dim_k));
+                            if (cb_dim_raw.len > 0 && !p2EqlIC(cb_dim_raw, "auto")) {
+                                const cb_fs_raw = p2MapGet(p, cb_map, "font-size");
+                                const cb_fs = p2EvalCssLengthExpr(p, if (cb_fs_raw.len > 0) cb_fs_raw else "16px", 16.0, 16.0) ?? 16.0;
+                                if (cb_dim := p2EvalCssLengthExpr(p, cb_dim_raw, 0.0, cb_fs)) {
+                                    const in1_px = p2EvalCssLengthExpr(p, in1_raw, cb_dim, fs_g) ?? 0.0;
+                                    const in2_px = p2EvalCssLengthExpr(p, in2_raw, cb_dim, fs_g) ?? 0.0;
+                                    const p1_k = if (gi == 0) "padding-left" else "padding-top";
+                                    const p2_k = if (gi == 0) "padding-right" else "padding-bottom";
+                                    const b1_k = if (gi == 0) "border-left-width" else "border-top-width";
+                                    const b2_k = if (gi == 0) "border-right-width" else "border-bottom-width";
+                                    const m1_k = if (gi == 0) "margin-left" else "margin-top";
+                                    const m2_k = if (gi == 0) "margin-right" else "margin-bottom";
+                                    const sub_px = (p2EvalCssLengthExpr(p, p2MapGet(p, p.cmap, p1_k), cb_dim, fs_g) ?? 0.0)
+                                        + (p2EvalCssLengthExpr(p, p2MapGet(p, p.cmap, p2_k), cb_dim, fs_g) ?? 0.0)
+                                        + (p2EvalCssLengthExpr(p, p2MapGet(p, p.cmap, b1_k), cb_dim, fs_g) ?? 0.0)
+                                        + (p2EvalCssLengthExpr(p, p2MapGet(p, p.cmap, b2_k), cb_dim, fs_g) ?? 0.0)
+                                        + (p2EvalCssLengthExpr(p, p2MapGet(p, p.cmap, m1_k), cb_dim, fs_g) ?? 0.0)
+                                        + (p2EvalCssLengthExpr(p, p2MapGet(p, p.cmap, m2_k), cb_dim, fs_g) ?? 0.0);
+                                    pct_base = @max(0.0, cb_dim - in1_px - in2_px - sub_px);
+                                }
+                            }
+                            JS_FreeValue(p.ctx, cb_map);
+                            break;
+                        }
+                        JS_FreeValue(p.ctx, cb_map);
+                        const nxt_cb = p2GetPropStr(p.ctx, cur_cb, "parentElement");
+                        JS_FreeValue(p.ctx, cur_cb);
+                        cur_cb = nxt_cb;
+                    }
+                    if (p2IsValidObj(cur_cb)) JS_FreeValue(p.ctx, cur_cb);
+                }
+            }
+        }
 
         let child_size: f64 = 0.0;
         let track_child_min_sizes: std.AutoHashMapUnmanaged(usize, f64) = .empty;

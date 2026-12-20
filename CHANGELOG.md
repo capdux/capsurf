@@ -1300,3 +1300,11 @@
 - `src/js/impl/html_media_track_impl.cp:2671`（`HTMLParamElement.type` 保留大小写）：`reflection-embedded.html` 推进至 **`8,902 / 8,922`**（仅剩 20 条 `canvas.width/height` `"-0"`）。
 - `src/js/impl/html_classes_batch2_impl.cp:1008-1071`：`qjs_hyperlink_href_set` 补齐 USVString 清洗。
 - 基线升至 **`11,151 / 11,801 = 94.5%`（`FAIL = 647`，`UPSTREAM_BUG = 3`，净增 `+50 PASS`！）**。
+
+## Phase 1979 (2026-12-20)
+- `src/js/impl/html_classes_batch1_impl.cp:1456-1479`（`setDoubleAttr` 改用 QuickJS `JS_ToString`）：拿下 **`html/dom/reflection-forms.html`（8,271 / 8,271 PASS！）**。
+- `src/eval/wpt_native_runner.cp:3751,10116`（`mem_limit_bytes` → `512MB`）+ `src/js/dom_binding.cp:6495-6560`（大数组摘要）：拿下 **`console/console-log-large-array.any.html`（1/1 PASS）**，**新达成 100.0% 目录 `/console/` (`13 / 13`)！**
+- `src/js/impl/window_css_used_p2_impl.cp:4485-4536`（`p2ProcessGridTemplateTracks` abspos inset `pct_base`）：拿下 **`css/css-grid/grid-definition/grid-auto-repeat-positioned-container-001.html`（`1658px → 0px` PASS！）**。
+- `src/js/impl/html_classes_batch2_impl.cp`：`canvas.{width,height}` `"-0"` 修复，`reflection-embedded.html` 推进至 **`8,906 / 8,922`**（仅剩最后 16 条 `>2147483647` 默认 `300/150`）。
+- `GEMINI.md`：持续固化定时审计 #28 极速冲刺规则。
+- 基线升至 **`11,154 / 11,801 = 94.5%`（`FAIL = 644`，`UPSTREAM_BUG = 3`，净增 `+53 PASS`！）**。

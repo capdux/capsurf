@@ -35,6 +35,7 @@ import {
     JS_CallConstructor,
     JS_ToCStringLen2,
     JS_FreeCString,
+    JS_ToString,
     JS_ToBool,
     JS_ToInt32,
     JS_ToFloat64,
@@ -1460,9 +1461,18 @@ fn setDoubleAttr(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValue, o
         return webidlThrowTypeError(ctx, "The provided double value is non-finite.");
     }
     if (!only_positive || n > 0.0) {
-        let buf: [64]u8 = undefined;
-        const formatted = std.fmt.bufPrint(buf[0..], "{d}", .{n}) catch return jsUndefined();
-        setElAttrStr(ctx, el, attr, formatted);
+        const fval = jsFloat(n);
+        defer JS_FreeValue(ctx, fval);
+        const sval = JS_ToString(ctx, fval);
+        defer JS_FreeValue(ctx, sval);
+        if (!jsIsException(sval)) {
+            let len: usize = 0;
+            const ptr = JS_ToCStringLen2(ctx, &len, sval, 0);
+            if (ptr != null) {
+                defer JS_FreeCString(ctx, ptr);
+                setElAttrStr(ctx, el, attr, unsafe { ptr.?[0..len] });
+            }
+        }
     }
     return jsUndefined();
 }

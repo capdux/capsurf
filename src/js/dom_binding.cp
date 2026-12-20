@@ -144,6 +144,8 @@ import {
     JS_SetPropertyUint32,
     JS_NewObject,
     JS_NewArray,
+    JS_IsArray,
+    JS_GetTypedArrayType,
     JS_GetGlobalObject,
     JS_DupValue,
     JS_FreeValue,
@@ -6492,16 +6494,68 @@ fn handleJsConsole(ctx: *JSContext, argc: i32, argv: [*]const JSValue!, level: [
     let i: usize = 0;
     const n: usize = @intCast(argc);
     while (i < n) : (i += 1) {
-        const str = jsToSlice(ctx, unsafe { argv[i] });
-        defer std.heap.page_allocator.free(str);
         if (i > 0 && offset < text_buf.len) {
             text_buf[offset] = ' ';
             offset += 1;
         }
-        const to_copy = @min(str.len, text_buf.len - offset);
-        if (to_copy > 0) {
-            @memcpy(text_buf[offset .. offset + to_copy], str[0..to_copy]);
-            offset += to_copy;
+        const arg_val = unsafe { argv[i] };
+        let summary_buf: [64]u8 = [0; 64];
+        let summary_slice: ([]const u8)? = null;
+        const is_arr = JS_IsArray(arg_val);
+        const ta_type: i32 = if (is_arr) -1 else JS_GetTypedArrayType(arg_val);
+        if (is_arr || ta_type >= 0) {
+            const len_val = JS_GetPropertyStr(ctx, arg_val, "length");
+            let arr_len: i64 = 0;
+            const len_ok = JS_ToInt64(ctx, &arr_len, len_val) == 0;
+            JS_FreeValue(ctx, len_val);
+            if (len_ok && arr_len > 1024) {
+                let type_name: []const u8 = "Array";
+                if (!is_arr) {
+                    if (ta_type == 0) {
+                        type_name = "Uint8ClampedArray";
+                    } else if (ta_type == 1) {
+                        type_name = "Int8Array";
+                    } else if (ta_type == 2) {
+                        type_name = "Uint8Array";
+                    } else if (ta_type == 3) {
+                        type_name = "Int16Array";
+                    } else if (ta_type == 4) {
+                        type_name = "Uint16Array";
+                    } else if (ta_type == 5) {
+                        type_name = "Int32Array";
+                    } else if (ta_type == 6) {
+                        type_name = "Uint32Array";
+                    } else if (ta_type == 7) {
+                        type_name = "BigInt64Array";
+                    } else if (ta_type == 8) {
+                        type_name = "BigUint64Array";
+                    } else if (ta_type == 9) {
+                        type_name = "Float16Array";
+                    } else if (ta_type == 10) {
+                        type_name = "Float32Array";
+                    } else if (ta_type == 11) {
+                        type_name = "Float64Array";
+                    } else {
+                        type_name = "TypedArray";
+                    }
+                }
+                summary_slice = std.fmt.bufPrint(&summary_buf, "{s}({d})", .{ type_name, arr_len }) catch type_name;
+            }
+        }
+        if (sum := summary_slice) {
+            const to_copy = @min(sum.len, text_buf.len - offset);
+            if (to_copy > 0) {
+                @memcpy(text_buf[offset .. offset + to_copy], sum[0..to_copy]);
+                offset += to_copy;
+            }
+        } else {
+            const str = jsToSlice(ctx, arg_val);
+            defer std.heap.page_allocator.free(str);
+            const to_copy = @min(str.len, text_buf.len - offset);
+            if (to_copy > 0) {
+                @memcpy(text_buf[offset .. offset + to_copy], str[0..to_copy]);
+                offset += to_copy;
+            }
         }
     }
     const full_text = text_buf[0..offset];
