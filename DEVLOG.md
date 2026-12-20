@@ -1117,3 +1117,4 @@
   - **Phase 2047（Subgrid 4-Kill！`standalone-axis-size-` `13/13 = 100.0%`！`11,251 / 11,801 = 95.34%`，`FAIL = 542`）**：`taffy_driver.cp` 同步 `tmp_c.min_size.width`、还原 `pass1_clamped_max` `orig_size` 并修复嵌套 `subgrid_cols` + `pin_w`；`/css/css-grid/subgrid/` 仅剩 6 项真实 FAIL！
   - **Phase 2048（`orthogonal-writing-mode-001` `13,415→10,173px`）**：`taffy_driver.cp:7397-7435` 修复嵌套 subgrid 跨方向翻转祖先的偏移映射，锁定 Case 2 位于 `:8351`。
   - **Phase 2049（6-Kill 横扫！`abspos/` `147/149`、`subgrid/` `91/98`！`11,255 / 11,801 = 95.37%`，`FAIL = 538`）**：`taffy_driver.cp` `td_maxClearedFloatBottom` 计入 float 节点（5 连杀 `grid-abspos-staticpos-*` `65/65=100%`）；subgrid 探针临时 pin 父 `auto` 宽（拿下 `sticky-subgrid-item.html` `19,620px → 0px`）。
+  - **Phase 2050（`abspos/` `148/149` + `subgrid/` `92/98`！`11,258 / 11,801 = 95.40%`，`FAIL = 535`）**：`taffy_driver.cp` 修复 `vertical-lr` abspos 约束高度重测宽（`OOF-016` `2,639→0px`）与 `cb.abs_grid_tid` 静态子网格守卫（`subgrid/abs-pos-001` `28,282→0px`）。

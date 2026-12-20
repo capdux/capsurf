@@ -8363,6 +8363,75 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
         // Set subgrid's resolved concrete tracks on `parents` entry if this subgrid is itself parent of a nested subgrid.
         for (*child_pt of parents.items) {
             if (child_pt.parent_tid == rec.tid) {
+                const probe_cn = child_pt.col_n;
+                const probe_rn = child_pt.row_n;
+                const need_col_probe = !rec.subgrid_cols && probe_cn > 0;
+                const need_row_probe = !rec.subgrid_rows && probe_rn > 0;
+                if (need_col_probe || need_row_probe) {
+                    let col_probes: [128]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 128];
+                    let row_probes: [128]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 128];
+                    if (need_col_probe) {
+                        let ci: usize = 0;
+                        while (ci < probe_cn) : (ci += 1) {
+                            let p_style = taffy.Style{};
+                            p_style.position = .Absolute;
+                            p_style.inset.left = taffy.LengthPercentageAuto.length(0.0);
+                            p_style.inset.right = taffy.LengthPercentageAuto.length(0.0);
+                            p_style.inset.top = taffy.LengthPercentageAuto.length(0.0);
+                            p_style.inset.bottom = taffy.LengthPercentageAuto.length(0.0);
+                            const c_line: i16 = @intCast(ci + 1);
+                            p_style.grid_column.start = taffy.GridPlacement.line(c_line);
+                            p_style.grid_column.end = taffy.GridPlacement.line(c_line + 1);
+                            const ptid = ctx.taffy_tree.newLeaf(p_style)?;
+                            ctx.taffy_tree.addChild(rec.tid, ptid)?;
+                            col_probes[ci] = ptid;
+                        }
+                    }
+                    if (need_row_probe) {
+                        let ri: usize = 0;
+                        while (ri < probe_rn) : (ri += 1) {
+                            let p_style = taffy.Style{};
+                            p_style.position = .Absolute;
+                            p_style.inset.left = taffy.LengthPercentageAuto.length(0.0);
+                            p_style.inset.right = taffy.LengthPercentageAuto.length(0.0);
+                            p_style.inset.top = taffy.LengthPercentageAuto.length(0.0);
+                            p_style.inset.bottom = taffy.LengthPercentageAuto.length(0.0);
+                            const r_line: i16 = @intCast(ri + 1);
+                            p_style.grid_row.start = taffy.GridPlacement.line(r_line);
+                            p_style.grid_row.end = taffy.GridPlacement.line(r_line + 1);
+                            const ptid = ctx.taffy_tree.newLeaf(p_style)?;
+                            ctx.taffy_tree.addChild(rec.tid, ptid)?;
+                            row_probes[ri] = ptid;
+                        }
+                    }
+                    const probe_avail = TSize<TAvail>{
+                        width: TAvail.definite(s_lay.size.width),
+                        height: TAvail.definite(s_lay.size.height),
+                    };
+                    ctx.taffy_tree.computeLayoutWithMeasure(rec.tid, probe_avail, td_measureTaffyNode, null) catch {};
+                    if (need_col_probe) {
+                        let ci: usize = 0;
+                        while (ci < probe_cn) : (ci += 1) {
+                            if (play := ctx.taffy_tree.layout(col_probes[ci]) catch null) {
+                                child_pt.col_x[ci] = play.location.x;
+                                child_pt.col_w[ci] = if (play.size.width > 0.0) play.size.width else 0.0;
+                            }
+                            * = ctx.taffy_tree.removeChild(rec.tid, col_probes[ci]) catch NULL_TAFFY_NODE;
+                        }
+                        child_pt.col_n = probe_cn;
+                    }
+                    if (need_row_probe) {
+                        let ri: usize = 0;
+                        while (ri < probe_rn) : (ri += 1) {
+                            if (play := ctx.taffy_tree.layout(row_probes[ri]) catch null) {
+                                child_pt.row_y[ri] = play.location.y;
+                                child_pt.row_h[ri] = if (play.size.height > 0.0) play.size.height else 0.0;
+                            }
+                            * = ctx.taffy_tree.removeChild(rec.tid, row_probes[ri]) catch NULL_TAFFY_NODE;
+                        }
+                        child_pt.row_n = probe_rn;
+                    }
+                }
                 if (rec.subgrid_cols) {
                     const cn = @min(@as(usize, rec.col_span), 128);
                     child_pt.col_n = cn;
@@ -8370,9 +8439,6 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     while (k < cn) : (k += 1) {
                         child_pt.col_w[k] = resolved_sub_cols[k];
                     }
-                } else {
-                    child_pt.col_n = 1;
-                    child_pt.col_w[0] = s_inner_w;
                 }
                 if (rec.subgrid_rows) {
                     const rn = @min(@as(usize, rec.row_span), 128);
@@ -8381,9 +8447,6 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     while (k < rn) : (k += 1) {
                         child_pt.row_h[k] = resolved_sub_rows[k];
                     }
-                } else {
-                    child_pt.row_n = 1;
-                    child_pt.row_h[0] = s_inner_h;
                 }
                 break;
             }
@@ -13693,6 +13756,28 @@ fn td_resolveOutOfFlowBox(
                     if (!is_table_box && !is_replaced_box && !is_intrinsic_h) {
                         const span_h = cb_h - t - b - t_layout.margin.top - t_layout.margin.bottom;
                         box_h = if (span_h > 0.0) span_h else 0.0;
+                        if (has_gp_oof && gp_oof.writing_mode != 0 && !has_def_w && (left_px == null || right_px == null)
+                            && !is_table_box && !is_replaced_box && !is_intrinsic_w
+                            && !node.style.display.isGridContainer() && !node.style.display.isFlexContainer()
+                            && box_h != t_layout.size.height && box_h > 0.0)
+                        {
+                            if (orig_st := ctx.taffy_tree.style(tid) catch null) {
+                                let pinned_st = orig_st;
+                                const p_pb_h = if (orig_st.box_sizing == .ContentBox)
+                                    (t_layout.padding.top + t_layout.padding.bottom + t_layout.border.top + t_layout.border.bottom)
+                                else
+                                    0.0;
+                                pinned_st.size.height = taffy.Dimension.length(@max(0.0, box_h - p_pb_h));
+                                td_setStylePreservingTracks(ctx, tid, pinned_st) catch {};
+                                const re_avail = TSize<TAvail>{ width: TAvail.maxContent(), height: TAvail.definite(box_h) };
+                                ctx.taffy_tree.computeLayoutWithMeasure(tid, re_avail, td_measureTaffyNode, null) catch {};
+                                if (re_lay := ctx.taffy_tree.layout(tid) catch null) {
+                                    t_layout.* = re_lay;
+                                    box_w = re_lay.size.width;
+                                }
+                                td_setStylePreservingTracks(ctx, tid, orig_st) catch {};
+                            }
+                        }
                     }
                 }
             }
@@ -14702,7 +14787,7 @@ fn td_projectSubtree(
             let eff_cb_y = cb.abs_origin_y;
             let eff_cb_w = cb.abs_width;
             let eff_cb_h = cb.abs_height;
-            if (cb.abs_grid_tid != NULL_TAFFY_NODE) {
+            if (cb.abs_grid_tid != NULL_TAFFY_NODE && !parent_display.isGridContainer()) {
                 if (g_style := ctx.taffy_tree.style(cb.abs_grid_tid) catch null) {
                     const c_style = ctx.taffy_tree.style(tid) catch node.style.taffy_style;
                     const g_rtl = (g_style.direction == .Rtl);

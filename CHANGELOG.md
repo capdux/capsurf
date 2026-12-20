@@ -1672,3 +1672,10 @@
   - `:14192-14198`（`td_maxClearedFloatBottom`）：放宽 `if (!node.style.out_of_flow || node.style.taffy_style.float != .None)` 让 `<br clear=both>` 正确计入 `float: left/right` 底部（排除 `abspos/fixed`）。**一举 5 连杀 `grid-abspos-staticpos-{align-self-rtl-003,align-self-rtl-004,justify-self-vertWM-003,justify-self-vertWM-004,align-self-img-002}.html`！** **`grid-abspos-staticpos-*` `65/65 = 100.0%`！** `/css/css-grid/abspos/` 跃升至 **`147 / 149`（`98.7%`）！**
   - `:8009-8031`（`td_resolveSubgridTracks`）：探针期间对 `lock_cols && size.width.isAuto()` 父网格临时 pin `size.width = p_lay.size.width`（结束后立即还原），拿下 **`css/css-grid/subgrid/sticky-subgrid-item.html`（`19,620px → 0px`）！** `/css/css-grid/subgrid/` 跃升至 **`91 / 98`（仅剩 7 项！）**
 - 回归验证：`/css/css-grid/abspos/` 全目录 `147/149`（`266/268` 子测）与 `scrollbar-gutter-001.html` 零回归；WPT 达 **`11,255 / 11,801` (`95.37%`, `FAIL = 538`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2050 (2026-12-20)
+- `src/layout/taffy_driver.cp`（`+92/-7`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK` 45s）：
+  - `:13763-13788`（`td_resolveOutOfFlowBox`）：`vertical-lr` abspos 项在 `top+bottom` 约束 `box_h` 后重测多列折行 `box_w`，拿下 **`css/css-grid/abspos/orthogonal-positioned-grid-items-016.html`（`2,639px → 0px`，`153ms`）**。
+  - `:14797`：收紧 `cb.abs_grid_tid` 守卫（`&& !parent_display.isGridContainer()`），拿下 **`css/css-grid/subgrid/abs-pos-001.html`（`28,282px → 0px`，`275ms`）**。
+  - `:8345-8432`：嵌套 subgrid standalone 轴补局部 probe 回填。
+- 回归验证：`/css/css-grid/abspos/` 全目录 **`148 / 149`（`267/268` 子测，仅剩最后 1 条！）**、`/css/css-grid/subgrid/` 跃升至 **`92 / 98`（仅剩 6 项真实 FAIL！）**、`sticky-subgrid-item.html` / `scrollbar-gutter-001.html` 零回归；WPT 达 **`11,258 / 11,801` (`95.40%`, `FAIL = 535`, `UPSTREAM_BUG = 8`)**！
