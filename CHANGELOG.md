@@ -1679,3 +1679,8 @@
   - `:14797`：收紧 `cb.abs_grid_tid` 守卫（`&& !parent_display.isGridContainer()`），拿下 **`css/css-grid/subgrid/abs-pos-001.html`（`28,282px → 0px`，`275ms`）**。
   - `:8345-8432`：嵌套 subgrid standalone 轴补局部 probe 回填。
 - 回归验证：`/css/css-grid/abspos/` 全目录 **`148 / 149`（`267/268` 子测，仅剩最后 1 条！）**、`/css/css-grid/subgrid/` 跃升至 **`92 / 98`（仅剩 6 项真实 FAIL！）**、`sticky-subgrid-item.html` / `scrollbar-gutter-001.html` 零回归；WPT 达 **`11,258 / 11,801` (`95.40%`, `FAIL = 535`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2051 (2026-12-20)
+- `src/css/cascade.cp`（`:4391-4438`, `:7304-7310`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）：`BgGradient` 新增 `no_repeat_x`/`no_repeat_y` 字段并在 `sampleAt` 中跳过越界平铺（返回透明色），在 `ComputedStyle.extractPaintStyle` 透传 `BgRepeatMode.NoRepeat`。
+- **`flex-sizing-rows-indefinite-height.html` 与 `grid-template-flexible-rerun-track-sizing.html` 一修双杀 `30,000px → 0px PASS`！** `/css/css-grid/layout-algorithm/` 仅剩 **2 项**真实 FAIL！
+- 回归验证：`rows-002.html` (`21/21`)、`OOF-016` (`1/1`)、`subgrid/abs-pos-001` (`1/1`) 零回归（`5/5` 文件、`25/25` 子测全绿）；WPT 达 **`11,259 / 11,801` (`95.41%`, `FAIL = 534`, `UPSTREAM_BUG = 8`)**！

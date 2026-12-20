@@ -4391,6 +4391,8 @@ pub struct BgGradient {
     tile_h: f32 = 0.0;
     pos_x: f32 = 0.0;
     pos_y: f32 = 0.0;
+    no_repeat_x: bool = false;
+    no_repeat_y: bool = false;
     clip_text: bool = false;
 
     fn hasGradient(): bool {
@@ -4420,10 +4422,18 @@ pub struct BgGradient {
         let lx = px - box_x - _.pos_x;
         let ly = py - box_y - _.pos_y;
         if (_.tile_w > 0.0) {
-            lx = lx - @floor(lx / tw) * tw;
+            if (_.no_repeat_x) {
+                if (lx < 0.0 || lx >= tw) return CssColor.rgba(0, 0, 0, 0);
+            } else {
+                lx = lx - @floor(lx / tw) * tw;
+            }
         }
         if (_.tile_h > 0.0) {
-            ly = ly - @floor(ly / th) * th;
+            if (_.no_repeat_y) {
+                if (ly < 0.0 || ly >= th) return CssColor.rgba(0, 0, 0, 0);
+            } else {
+                ly = ly - @floor(ly / th) * th;
+            }
         }
 
         let sample_pos: f32 = 0.0;
@@ -7294,6 +7304,10 @@ pub struct ComputedStyle {
         const op = std.math.clamp(_.opacity, 0.0, 1.0);
         let cg = _.conic_gradient;
         let bg_grad = _.bg_gradient;
+        if (bg_grad.kind != BgGradientKind.None) {
+            bg_grad.no_repeat_x = (_.bg_repeat_x == BgRepeatMode.NoRepeat);
+            bg_grad.no_repeat_y = (_.bg_repeat_y == BgRepeatMode.NoRepeat);
+        }
         if (bg_grad.kind != BgGradientKind.None && _.bg_clip_count > 0) {
             bg_grad.clip_text = _.bg_clip_is_text[_.bg_gradient_layer_idx % _.bg_clip_count];
         } else {
