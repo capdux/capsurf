@@ -4480,6 +4480,22 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
         if ((ccHasIfCall(win.value) || ccHasAttrCall(win.value) || ccHasDashedFnCall(win.value)) && !(val_is_str && (ccHasIfCall(val_s) || ccHasAttrCall(val_s) || ccHasDashedFnCall(val_s)))) {
             return JS_DupValue(ctx, val_js);
         }
+        if (std.ascii.eqlIgnoreCase(prop, "font-size") && hasVarOrEnvCall(win.value) && val_is_str && val_s.len > 0 && !hasVarOrEnvCall(val_s)) {
+            const ap = JS_GetPropertyStr(ctx, g_obj, "__capsurf_atProperties");
+            let has_reg = false;
+            if (ap.tag == JS_TAG_OBJECT) {
+                has_reg = qjsGetIntProp(ctx, ap, "size", 0) > 0;
+            }
+            JS_FreeValue(ctx, ap);
+            if (!has_reg) {
+                const rp = JS_GetPropertyStr(ctx, g_obj, "__capsurf_registeredProperties");
+                if (rp.tag == JS_TAG_OBJECT) {
+                    has_reg = qjsGetIntProp(ctx, rp, "size", 0) > 0;
+                }
+                JS_FreeValue(ctx, rp);
+            }
+            if (has_reg) return JS_DupValue(ctx, val_js);
+        }
         const wlow = ccToLowerAlloc(alloc, ccTrim(win.value));
         const should_resolve = hasVarOrEnvCall(win.value) ||
             ccHasRelativeUrlCall(win.value) ||

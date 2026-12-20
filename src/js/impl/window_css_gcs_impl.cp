@@ -1452,6 +1452,16 @@ fn gcsTryNativeComputedProp(
         }
     }
 
+    const at_props = JS_GetPropertyStr(ctx, global_obj, "__capsurf_atProperties");
+    const has_at_props = gcsIsObj(at_props) && gcsMapSize(ctx, at_props) > 0;
+    JS_FreeValue(ctx, at_props);
+    if (has_at_props) return null;
+
+    const reg_props = JS_GetPropertyStr(ctx, global_obj, "__capsurf_registeredProperties");
+    const has_reg_props = gcsIsObj(reg_props) && gcsMapSize(ctx, reg_props) > 0;
+    JS_FreeValue(ctx, reg_props);
+    if (has_reg_props) return null;
+
     let has_important_color = false;
     let has_ld_or_cc = false;
     if (gcsIsObj(live_doc)) {
@@ -1531,6 +1541,7 @@ fn gcsTryNativeComputedProp(
                     gcsContainsAsciiCI(txt, "sibling-index(") ||
                     gcsContainsAsciiCI(txt, "sibling-count(") ||
                     (std.mem.indexOf(u8, txt, "@container") != null && gcsContainsFuncAsciiCI(txt, "style(")) ||
+                    gcsContainsAsciiCI(txt, "@property") ||
                     gcsContainsAsciiCI(txt, "revert") ||
                     gcsContainsAsciiCI(txt, ":visited") ||
                     gcsContainsAsciiCI(txt, ":link"))) {

@@ -10027,6 +10027,7 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
 
             const val = rwTrim(rwToStringOrEmpty(ctx, alloc, vv));
             let prop_fs_px = fs_px;
+            let is_font_cycle = false;
             let ci: u32 = 0;
             while (ci < elen) : (ci += 1) {
                 const cpair = JS_GetPropertyUint32(ctx, entries, ci);
@@ -10039,10 +10040,18 @@ fn collectRawComputedMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.me
                 if (std.mem.eql(u8, cks, "font") || rwStartsWith(cks, "font-")) {
                     const cvs = rwToStringOrEmpty(ctx, alloc, cvv);
                     if (rwIndexOf(cvs, ks) != null && rwIndexOf(cvs, "var(") != null) {
+                        if ((std.mem.eql(u8, cks, "font") || std.mem.eql(u8, cks, "font-size")) && rwHasFontRelativeUnit(val)) {
+                            is_font_cycle = true;
+                            break;
+                        }
                         prop_fs_px = HelperFs.getParentFs(ctx, global_obj, alloc, parent_el_fs);
                         break;
                     }
                 }
+            }
+            if (is_font_cycle) {
+                rwMapDelete(ctx, computed_map, ks);
+                continue;
             }
 
             const syn = rwTrim(rwGetStrProp(ctx, alloc, reg, "syntax") ?? "*");

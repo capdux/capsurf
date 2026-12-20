@@ -11571,14 +11571,14 @@ fn wtgTdUpdateHover(
     defer wtgTdFreeChain(ctx, alloc, &new_chain);
 
     const old_connected = wtgTdIsConnected(ctx, old_target);
-    if (old_connected && (!wtgIsObj(new_target) || !wtgSameObj(old_target, new_target))) {
+    if (wtgIsObj(old_target) && (!wtgIsObj(new_target) || !wtgSameObj(old_target, new_target))) {
         * = wtgTdDispatchMouse(ctx, win, old_target, "pointerout", true, true, x, y, 0, buttons, 0, new_target, td_state);
         * = wtgTdDispatchMouse(ctx, win, old_target, "mouseout", true, true, x, y, 0, buttons, 0, new_target, td_state);
     }
 
-    // Fire mouseleave on still-connected nodes in old_chain that are not in new_chain (innermost to outermost)
+    // Fire mouseleave on nodes in old_chain that are not in new_chain (innermost to outermost)
     for (anc of old_chain.items) {
-        if (wtgTdIsConnected(ctx, anc) && !wtgTdChainContains(new_chain.items, anc)) {
+        if (!wtgTdChainContains(new_chain.items, anc)) {
             * = wtgTdDispatchMouse(ctx, win, anc, "pointerleave", false, false, x, y, 0, buttons, 0, new_target, td_state);
             * = wtgTdDispatchMouse(ctx, win, anc, "mouseleave", false, false, x, y, 0, buttons, 0, new_target, td_state);
         }

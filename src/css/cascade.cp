@@ -1762,7 +1762,7 @@ pub enum AlignSelf {
 
 @tls let g_cascade_viewport_w: f32 = 800.0;
 @tls let g_cascade_viewport_h: f32 = 600.0;
-@tls let g_cascade_root_lh_px: f32 = 19.2;
+@tls let g_cascade_root_lh_px: f32 = 22.0;
 @tls let g_cascade_current_lh_px: f32 = 0.0;
 @tls let g_resolved_cp_pool: [65536]u8 = [0; 65536];
 @tls let g_resolved_cp_pos: usize = 0;
@@ -2828,7 +2828,7 @@ struct CalcEvalParser {
         if (std.ascii.eqlIgnoreCase(unit, "ic")) return num * @as(f64, _.element_font_px);
         if (std.ascii.eqlIgnoreCase(unit, "ric")) return num * @as(f64, _.root_font_px);
         if (std.ascii.eqlIgnoreCase(unit, "lh")) {
-            const lh_base = if (g_cascade_current_lh_px > 0.0) @as(f64, g_cascade_current_lh_px) else (@as(f64, _.element_font_px) * 1.2);
+            const lh_base = if (g_cascade_current_lh_px > 0.0) @as(f64, g_cascade_current_lh_px) else (@round(@as(f64, _.element_font_px) * (17.0 / 16.0)) + @round(@as(f64, _.element_font_px) * (5.0 / 16.0)));
             return num * lh_base;
         }
         if (std.ascii.eqlIgnoreCase(unit, "rlh")) return num * @as(f64, g_cascade_root_lh_px);
@@ -5990,7 +5990,7 @@ pub struct ComputedStyle {
     // Parent values & native computed property serialization fields
     parent_display: Display = Display.inlineFlow();
     parent_font_size_px: f32 = 16.0;
-    parent_line_height_px: f32 = 19.2;
+    parent_line_height_px: f32 = 22.0;
     parent_font_weight: f32 = 400.0;
     parent_width: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
     parent_height: LengthPercentageOrAuto = LengthPercentageOrAuto.autoVal();
@@ -16847,7 +16847,7 @@ pub struct StyleSheet {
         if (std.ascii.eqlIgnoreCase(unit, "q")) return num * (96.0 / 101.6);
         if (std.ascii.eqlIgnoreCase(unit, "ch")) return num * 8.0;
         if (std.ascii.eqlIgnoreCase(unit, "ex")) return num * 8.0;
-        if (std.ascii.eqlIgnoreCase(unit, "lh") || std.ascii.eqlIgnoreCase(unit, "rlh")) return num * 19.2;
+        if (std.ascii.eqlIgnoreCase(unit, "lh") || std.ascii.eqlIgnoreCase(unit, "rlh")) return num * 22.0;
         if (vp := parseViewportLength(s)) {
             return resolveViewportUnitPx(vp.value, vp.kind, @floatCast(vw), @floatCast(vh), false);
         }
@@ -18716,7 +18716,7 @@ pub struct Cascade {
         const prev_root_lh = g_cascade_root_lh_px;
         g_cascade_viewport_w = if (std.math.isFinite(sheet.viewport_w) && sheet.viewport_w > 0.0) sheet.viewport_w else 800.0;
         g_cascade_viewport_h = if (std.math.isFinite(sheet.viewport_h) && sheet.viewport_h > 0.0) sheet.viewport_h else 600.0;
-        g_cascade_root_lh_px = root_font_px * 1.2;
+        g_cascade_root_lh_px = @round(root_font_px * (17.0 / 16.0)) + @round(root_font_px * (5.0 / 16.0));
         defer {
             g_cascade_viewport_w = prev_vw;
             g_cascade_viewport_h = prev_vh;
@@ -22391,7 +22391,7 @@ pub struct Cascade {
         const total = doc.nodes.items.len;
         const quirks_body_id = Cascade.findQuirksBodyElement(doc);
         let effective_root_font_px: f32 = root_font_px;
-        let effective_root_lh_px: f32 = root_font_px * 1.2;
+        let effective_root_lh_px: f32 = @round(root_font_px * (17.0 / 16.0)) + @round(root_font_px * (5.0 / 16.0));
         if (doc.root_element != NULL_NODE && @as(usize, doc.root_element) < out_styles.len) {
             effective_root_font_px = out_styles[@as(usize, doc.root_element)].font_size_px;
             effective_root_lh_px = out_styles[@as(usize, doc.root_element)].resolvedLineHeight();
