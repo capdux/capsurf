@@ -884,6 +884,8 @@ fn ma_computedStyleToStyloValuesWithViewportAndRoot(
         cv.visual.transform_matrix = mat;
         cv.visual.has_transform = true;
         cv.visual.establishes_transform_containing_block = true;
+    } else if (cs.has_transform_prop) {
+        cv.visual.establishes_transform_containing_block = true;
     }
 
     // Containment & aspect-ratio

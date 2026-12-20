@@ -1176,3 +1176,7 @@
 ## Phase 1939–1940 (2026-12-20)
 - `src/layout/taffy_driver.cp`：L10524–10528 / L10561–10565 排除已 subgrid 化的容器自身在对应轴上双重注册基线竞争（`subgrid-baseline-001..004` 4/4 全绿，6/6 冒烟 PASS）。
 - 落库 `subgrid-baseline-002/004`（+2 PASS），基线 **`11,117 / 11,801 = 94.2%`（`FAIL = 684`）**。
+
+## Phase 1941 (2026-12-20)
+- `src/css/cascade.cp`、`src/layout/moli_adapter.cp`、`src/render/painter.cp`：新增 `has_transform_prop` 标志，使 `transform: translateX(0px)` 等零变换遵循 CSS Transforms 1 建立 `fixed`/`absolute` 包含块，并扩展 `painterApplyStickyWalk` 的 `is_abs_cb` 纳入 `has_filter_effect || has_transform_prop`。
+- 双杀 `css/filter-effects/filtered-block-is-container.html` 与 `filtered-inline-is-container.html`（均为 `20000px → 0px` PASS），基线 **`11,119 / 11,801 = 94.2%`（`FAIL = 682`）**。

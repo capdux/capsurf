@@ -5827,6 +5827,7 @@ pub struct ComputedStyle {
     transform_sx: f32 = 1.0;
     transform_sy: f32 = 1.0;
     has_transform_scale: bool = false;
+    has_transform_prop: bool = false;
     transform_origin_x: f32 = 0.5;
     transform_origin_y: f32 = 0.5;
     transform_origin_x_is_px: bool = false;
@@ -14554,7 +14555,14 @@ pub struct ComputedStyle {
         _.transform_sx = 1.0;
         _.transform_sy = 1.0;
         _.has_transform_scale = false;
-        if (std.ascii.eqlIgnoreCase(s, "none") || s.len == 0) {
+        _.has_transform_prop = false;
+        if (s.len == 0
+            || std.ascii.eqlIgnoreCase(s, "none")
+            || std.ascii.eqlIgnoreCase(s, "initial")
+            || std.ascii.eqlIgnoreCase(s, "unset")
+            || std.ascii.eqlIgnoreCase(s, "revert")
+            || std.ascii.eqlIgnoreCase(s, "revert-layer"))
+        {
             return;
         }
         let pos: usize = 0;
@@ -14565,6 +14573,7 @@ pub struct ComputedStyle {
             const close_opt = findClipClosingParen(s, open_idx);
             if (close_opt == null) break;
             const close_idx = close_opt.?;
+            _.has_transform_prop = true;
             const fn_name = std.mem.trim(u8, s[pos..open_idx], " \t\r\n");
             const args = s[open_idx + 1 .. close_idx];
             pos = close_idx + 1;

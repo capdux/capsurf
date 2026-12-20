@@ -11711,7 +11711,7 @@ fn painterApplyStickyWalk(
 
     const next_scroll_x = eff_scroll_x + own_sl;
     const next_scroll_y = eff_scroll_y + own_st;
-    const is_abs_cb = (style.position != CssPosition.Static);
+    const is_abs_cb = (style.position != CssPosition.Static || style.has_filter_effect || style.has_transform_prop);
     const next_abs_scroll_x = if (is_abs_cb) next_scroll_x else abs_scroll_x;
     const next_abs_scroll_y = if (is_abs_cb) next_scroll_y else abs_scroll_y;
     const next_abs_sticky_x = if (is_abs_cb) total_sticky_x else abs_sticky_x;

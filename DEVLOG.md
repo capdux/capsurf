@@ -1012,3 +1012,6 @@
 
 ## Phase 1939–1940 (2026-12-20)
 - **`subgrid-baseline-001..004` 4/4 全绿**：Phase 1928 `td_findVerticalBaselineOffset` 直接带来 `subgrid-baseline-002/004` +2 PASS；Phase 1940 补齐 subgrid 自身基线排除保护（`baseline-001.html` 仍 `1084px`，需后续结合实测坐标排查）。
+
+## Phase 1941 (2026-12-20)
+- **`filtered-{block,inline}-is-container.html` 反转真凶**：`filter: blur(0px)` 已正确建立 CB，反而是 ref 的 `transform: translateX(0px)` 因 `moli_adapter.cp` 仅判非零平移未设 `establishes_transform_containing_block`。三文件协同修复后双双 0px 全绿，6/6 冒烟 723ms 全过。
