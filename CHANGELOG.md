@@ -1696,3 +1696,10 @@
   - `:5807-5818`（`td_applyIfcChildVerticalAlign`）：为单文本子节点 inline 容器补齐 `-descent/+descent` 基线偏移，拿下 **`grid-items-002.html`（`1,500px → 0px`，`113ms`）**。
   - `:16368+` & `:16797+`（`td_layout{Vertical,Horizontal}MultiLineIfc`）：跳过 `.Flex`/`.InlineFlex`/`.Grid`/`.InlineGrid` 容器避免被无 `visible` 覆写，拿下 **`grid-inline-items-002.html`（`7,000px → 0px`，`85ms`）**。
 - 回归验证：`positioned-grid-items-sizing-001.html`、`flex-sizing-rows-indefinite-height.html`、`scrollbar-gutter-001.html` 零回归；WPT 达 **`11,262 / 11,801` (`95.43%`, `FAIL = 531`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2054 (2026-12-20)
+- **Batch 2054 合批 3 文件**（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK`）— **3-Kill + `/css/CSS2/backgrounds/` `231 / 231 = 100.0%` 满贯！**：
+  - `src/css/cascade.cp`（`:12393-12405`, `:12480-12486`）：补齐 `background-image: inherit` 并在无引号 `url(...)` 后拒绝非法尾随 token（保留 `integrity(`）。**双杀 `background-image-003.xht`（`10,000px → 0px`）& `005.xht`（`16,125px → 0px`）**，**`/css/CSS2/backgrounds/` 全目录 `231 / 231 = 100.0%` 满贯！**（本轮第 **27** 个全新 100% 目录！）
+  - `cap_modules/taffy/src/grid.cp`（`:4197-4247`）：跨 `>1` 轨含 flexible 轨道的 `min-width: auto` 项自动最小尺寸归零（CSS Grid §6.6），拿下 **`flex-and-intrinsic-sizes-002.html`（`40,000px → 0px`，`67ms`）**！`/css/css-grid/layout-algorithm/` **`32 / 33`**（仅剩最后 1 条！）
+  - `src/js/impl/window_css_used_p2_impl.cp`（`:4129-5166`）：`P2GridPlacement` 补 `s_raw`、`p2DistributeSpan` 支持 flex 权重与 §11.7 迭代冻结，**`grid-flex-track-intrinsic-sizes-001.html` `22/30 → 25/30`**。
+- 回归验证：`grid-items-002.html`、`positioned-grid-items-sizing-001.html`、`scrollbar-gutter-001.html` 零回归；WPT 达 **`11,265 / 11,801` (`95.46%`, `FAIL = 528`, `UPSTREAM_BUG = 8`)**！

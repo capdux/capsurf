@@ -4128,6 +4128,7 @@ const P2GridChildInfo = struct {
 
 const P2GridPlacement = struct {
     t_idx: usize,
+    s_raw: []const u8,
     e_raw: []const u8,
     min: f64,
     max: f64,
@@ -4399,8 +4400,13 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
     let active = initial_active;
     let active_caps = initial_caps;
     while (rem > 0.001 && active.items.len > 0) {
+        let sum_fr: f64 = 0.0;
+        for (ai_ti of active.items) {
+            if (std.mem.eql(u8, tracks[ai_ti].max_type, "flex")) {
+                sum_fr += tracks[ai_ti].flex;
+            }
+        }
         const cnt_f: f64 = @floatFromInt(active.items.len);
-        const share = rem / cnt_f;
         let next_active: std.ArrayListUnmanaged(usize) = .empty;
         let next_caps: std.ArrayListUnmanaged(f64) = .empty;
         let consumed: f64 = 0.0;
@@ -4411,6 +4417,10 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
             let tr = tracks[ti];
             const cur_val = if (is_base_pass) tr.base else (if (std.math.isFinite(tr.limit)) tr.limit else (tr.intrinsic_limit ?? tr.base));
             const max_add = if (std.math.isFinite(cap_lim)) @max(0.0, cap_lim - cur_val) else std.math.inf(f64);
+            const share = if (sum_fr > 0.0)
+                (if (std.mem.eql(u8, tr.max_type, "flex")) rem * (tr.flex / sum_fr) else 0.0)
+            else
+                rem / cnt_f;
             const add = @min(share, max_add);
             if (is_base_pass) {
                 tr.base += add;
@@ -4444,17 +4454,30 @@ fn p2DistributeSpan(p: P2Ctx, tracks: []P2GridTrackItem, span_indices: []const u
         active_caps = next_caps;
     }
     if (rem > 0.001 && initial_active.items.len > 0) {
+        let flex_active: std.ArrayListUnmanaged(usize) = .empty;
         let fallback_active: std.ArrayListUnmanaged(usize) = .empty;
         for (ti of initial_active.items) {
             const tr = tracks[ti];
+            if (std.mem.eql(u8, tr.max_type, "flex")) {
+                flex_active.append(p.alloc, ti) catch {};
+            }
             const is_intrinsic_max = std.mem.eql(u8, tr.max_type, "min-content") || std.mem.eql(u8, tr.max_type, "max-content") || std.mem.eql(u8, tr.max_type, "auto");
             if (is_intrinsic_max) fallback_active.append(p.alloc, ti) catch {};
         }
-        const targets = if (fallback_active.items.len > 0) fallback_active.items else initial_active.items;
+        const targets = if (flex_active.items.len > 0) flex_active.items else (if (fallback_active.items.len > 0) fallback_active.items else initial_active.items);
+        let fb_sum_fr: f64 = 0.0;
+        for (ti of targets) {
+            if (std.mem.eql(u8, tracks[ti].max_type, "flex")) {
+                fb_sum_fr += tracks[ti].flex;
+            }
+        }
         const cnt_f: f64 = @floatFromInt(targets.len);
-        const share = rem / cnt_f;
         for (ti of targets) {
             let tr = tracks[ti];
+            const share = if (fb_sum_fr > 0.0)
+                (if (std.mem.eql(u8, tr.max_type, "flex")) rem * (tr.flex / fb_sum_fr) else 0.0)
+            else
+                rem / cnt_f;
             if (is_base_pass) {
                 tr.base += share;
                 if (tr.base > tr.used) tr.used = tr.base;
@@ -4699,7 +4722,7 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
                 }
                 if (t_idx >= 0) {
                     raw_placements.append(p.alloc, P2GridPlacement{
-                        t_idx: @intCast(t_idx), e_raw: e_raw, min: sz_min, max: sz_max,
+                        t_idx: @intCast(t_idx), s_raw: s_raw, e_raw: e_raw, min: sz_min, max: sz_max,
                     }) catch {};
                 }
             }
@@ -4838,6 +4861,11 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             let span_count: usize = 1;
             if (p2StartsWithIC(pl.e_raw, "span")) {
                 const sp_rest = p2Trim(pl.e_raw[4..]);
+                if (sp_n := p2ParseI64(sp_rest)) {
+                    if (sp_n > 1) span_count = @intCast(sp_n);
+                }
+            } else if (p2StartsWithIC(pl.s_raw, "span")) {
+                const sp_rest = p2Trim(pl.s_raw[4..]);
                 if (sp_n := p2ParseI64(sp_rest)) {
                     if (sp_n > 1) span_count = @intCast(sp_n);
                 }
@@ -5025,12 +5053,13 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
             const tr = tracks.items[tr_idx];
             if (tr.is_auto_fit && !tr.track_has_child) continue;
             total_base += tr.base;
+            const is_flex = std.mem.eql(u8, tr.max_type, "flex");
             if (tr.flex > 0.0) total_flex += tr.flex else non_flex_base += tr.base;
             const cap_lim = tr.intrinsic_limit ?? tr.limit;
-            if (tr.flex == 0.0 && std.math.isFinite(cap_lim) && cap_lim > tr.base) {
+            if (!is_flex && std.math.isFinite(cap_lim) && cap_lim > tr.base) {
                 growable.append(p.alloc, GrowTrack{ idx: tr_idx, cap: cap_lim }) catch {};
             }
-            if (tr.is_auto_max && tr.flex == 0.0) auto_tracks.append(p.alloc, tr_idx) catch {};
+            if (tr.is_auto_max && !is_flex) auto_tracks.append(p.alloc, tr_idx) catch {};
         }
 
         let avail_space: f64 = pct_base;
@@ -5098,9 +5127,46 @@ fn p2ProcessGridTemplateTracks(p: P2Ctx) {
         const jc_ac = p2ToLowerAlloc(p.alloc, jc_ac_raw);
         const can_stretch = jc_ac.len == 0 || std.mem.eql(u8, jc_ac, "normal") || std.mem.eql(u8, jc_ac, "stretch");
         if (total_flex > 0.0 && pct_base > non_flex_base) {
-            const fr_px = (pct_base - non_flex_base) / @max(1.0, total_flex);
-            for (*tr of tracks.items) {
-                if (tr.flex > 0.0) tr.used = @max(tr.base, tr.flex * fr_px);
+            let frozen: std.ArrayListUnmanaged(bool) = .empty;
+            let fi: usize = 0;
+            while (fi < tracks.items.len) : (fi += 1) {
+                frozen.append(p.alloc, (tracks.items[fi].is_auto_fit && !tracks.items[fi].track_has_child) || tracks.items[fi].flex <= 0.0) catch {};
+            }
+            let fr_px: f64 = 0.0;
+            let loop_guard: usize = 0;
+            while (loop_guard <= tracks.items.len) : (loop_guard += 1) {
+                let rem_space = pct_base - non_flex_base;
+                let rem_flex: f64 = 0.0;
+                let ti_f: usize = 0;
+                while (ti_f < tracks.items.len) : (ti_f += 1) {
+                    const tr = tracks.items[ti_f];
+                    if (tr.flex > 0.0 && !frozen.items[ti_f]) {
+                        rem_flex += tr.flex;
+                    } else if (tr.flex > 0.0 && frozen.items[ti_f]) {
+                        rem_space -= tr.base;
+                    }
+                }
+                if (rem_flex <= 0.0 || rem_space <= 0.0) {
+                    fr_px = 0.0;
+                    break;
+                }
+                fr_px = rem_space / @max(1.0, rem_flex);
+                let any_frozen = false;
+                ti_f = 0;
+                while (ti_f < tracks.items.len) : (ti_f += 1) {
+                    const tr = tracks.items[ti_f];
+                    if (tr.flex > 0.0 && !frozen.items[ti_f] && tr.base > tr.flex * fr_px) {
+                        frozen.items[ti_f] = true;
+                        any_frozen = true;
+                    }
+                }
+                if (!any_frozen) break;
+            }
+            let ti_apply: usize = 0;
+            while (ti_apply < tracks.items.len) : (ti_apply += 1) {
+                if (tracks.items[ti_apply].flex > 0.0 && !frozen.items[ti_apply]) {
+                    tracks.items[ti_apply].used = @max(tracks.items[ti_apply].base, tracks.items[ti_apply].flex * fr_px);
+                }
             }
         } else if (can_stretch && auto_tracks.items.len > 0 && pct_base > total_base) {
             const af_len: f64 = @floatFromInt(auto_tracks.items.len);

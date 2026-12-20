@@ -12390,6 +12390,19 @@ pub struct ComputedStyle {
                     _.bg_gradient = BgGradient{};
                     _.bg_gradient_layer_idx = 0;
                 }
+            } else if (std.ascii.eqlIgnoreCase(trimmed_bg, "inherit")) {
+                if (_.tryClaimSlot(PROP_BG_IMAGE, weight)) {
+                    if (_.parent_bg_image_url_len > 0) {
+                        const iclen = @min(_.parent_bg_image_url_len, _.bg_image_url_buf.len);
+                        @memcpy(_.bg_image_url_buf[0..iclen], _.parent_bg_image_url_buf[0..iclen]);
+                        _.bg_image_url_len = iclen;
+                    } else {
+                        _.bg_image_url_len = 0;
+                    }
+                    _.conic_gradient = ConicGradient{};
+                    _.bg_gradient = BgGradient{};
+                    _.bg_gradient_layer_idx = 0;
+                }
             } else {
                 // Split top-level comma-separated background-image layers
                 let layer_idx: usize = 0;
@@ -12468,7 +12481,11 @@ pub struct ComputedStyle {
                                         after_u = up;
                                     } else if (end_p := std.mem.indexOfScalarPos(u8, img_src, up, ')')) {
                                         raw_u = std.mem.trim(u8, img_src[up..end_p], " \t\r\n\"'");
-                                        after_u = end_p;
+                                        after_u = end_p + 1;
+                                        const tail = std.mem.trim(u8, img_src[after_u..], " \t\r\n");
+                                        if (tail.len > 0 && !std.mem.startsWith(u8, tail, "integrity(")) {
+                                            return;
+                                        }
                                     }
                                     if (raw_u.len > 0) {
                                         parsed_url = raw_u;
