@@ -1864,3 +1864,6 @@
   - Also added `fetch_tests_from_window` and `:tool-*-active` delegation in `wpt_native_runner.cp`.
 - **Phase 2102 (WPT dir #43 `/svg/coordinate-systems/` `15/15 = 100.0%`, `11,360/11,801 = 96.26%`)**:
   - `src/layout/taffy_driver.cp`: defer explicit content-box size pinning and set `style.aspect_ratio = svg_ratio` for `position: absolute|fixed` `<svg>` with dual insets or percentage axes so Taffy resolves against the padding box (`L4575-4595`) -> **`svg/coordinate-systems/out-of-flow-svg-root.html` `25,600px -> 0px PASS`** (`178ms`; full `/svg/coordinate-systems/` **`15/15 = 100.0%`**!).
+- **Phase 2103 (WPT `select-combobox-print.html` `142px -> 0px PASS`, `11,363/11,801 = 96.29%`)**:
+  - `src/layout/taffy_driver.cp` (`+54`): extract longest `<option>`/`<optgroup>` label for `<select>` `value_text` in `td_measureFormControl`.
+  - `src/render/painter.cp` (`+9/-1`): align borderless/paddingless `<select>` combobox `draw_y` with `inline_text.cp` normal font line height -> **`css/printing/select-combobox-print.html` `142px -> 0px PASS`** (4/4 regressions green; `css/printing/` down to `2` left).

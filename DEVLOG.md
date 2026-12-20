@@ -1171,3 +1171,4 @@
 - **P2100**: Closed 2/3 remaining `svg/coordinate-systems/` tests (`view-invalid-viewBox.html`, `view-transform-viewBox.html`, both `10,000px -> 0px PASS`) by sniffing local external `.svg` `<img>` intrinsic dimensions/viewBox in `taffy_driver.cp`. Now **`11,358/11,801 (96.25%)`**, `REAL_ACTIONABLE = 357`.
 - **P2101**: Closed **dir #42 `/fetch/api/` (`165/165 = 100.0%`)** via WebIDL fixes for `Response`, `fetch.length`, `FetchLaterResult`, and `fetchLater`. Now **`11,359/11,801 (96.25%)`**, `REAL_ACTIONABLE = 356`.
 - **P2102**: Closed **dir #43 `/svg/coordinate-systems/` (`15/15 = 100.0%`)** on the very first build by letting Taffy resolve `position: absolute|fixed` `<svg>` against the padding box (`taffy_driver.cp:4575-4595`). Now **`11,360/11,801 (96.26%)`**, `REAL_ACTIONABLE = 355`.
+- **P2103**: Closed `css/printing/select-combobox-print.html` (`142px -> 0px PASS`, 4/4 regressions green). Now **`11,363/11,801 (96.29%)`**, `REAL_ACTIONABLE = 352`.

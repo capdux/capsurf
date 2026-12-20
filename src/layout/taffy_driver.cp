@@ -4263,6 +4263,60 @@ fn td_applyReplacedMeasurement(
                 if (rows == 0 && ctx.doc.getAttribute(dom_id, "multiple") != null) {
                     rows = 4;
                 }
+                // Size `<select>` intrinsic width from its longest `<option>` label.
+                if (value_text.len == 0 && @as(usize, dom_id) < ctx.doc.nodes.items.len) {
+                    let ch_id = ctx.doc.nodes.items[@as(usize, dom_id)].first_child;
+                    while (ch_id != NULL_NODE && @as(usize, ch_id) < ctx.doc.nodes.items.len) {
+                        const ch = &ctx.doc.nodes.items[@as(usize, ch_id)];
+                        if (ch.node_type == NodeType.Element) {
+                            if (td_eqlIgnoreCaseAscii(ch.tag_name, "option")) {
+                                let opt_lbl: []const u8 = "";
+                                if (lbl := ch.getAttribute("label")) {
+                                    opt_lbl = lbl;
+                                } else {
+                                    let tc_id = ch.first_child;
+                                    while (tc_id != NULL_NODE && @as(usize, tc_id) < ctx.doc.nodes.items.len) {
+                                        const tn = &ctx.doc.nodes.items[@as(usize, tc_id)];
+                                        if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
+                                            opt_lbl = std.mem.trim(u8, tn.text_content, " \t\r\n");
+                                            break;
+                                        }
+                                        tc_id = tn.next_sibling;
+                                    }
+                                }
+                                if (opt_lbl.len > value_text.len) {
+                                    value_text = opt_lbl;
+                                }
+                            } else if (td_eqlIgnoreCaseAscii(ch.tag_name, "optgroup")) {
+                                let gch_id = ch.first_child;
+                                while (gch_id != NULL_NODE && @as(usize, gch_id) < ctx.doc.nodes.items.len) {
+                                    const gch = &ctx.doc.nodes.items[@as(usize, gch_id)];
+                                    if (gch.node_type == NodeType.Element && td_eqlIgnoreCaseAscii(gch.tag_name, "option")) {
+                                        let opt_lbl: []const u8 = "";
+                                        if (lbl := gch.getAttribute("label")) {
+                                            opt_lbl = lbl;
+                                        } else {
+                                            let tc_id = gch.first_child;
+                                            while (tc_id != NULL_NODE && @as(usize, tc_id) < ctx.doc.nodes.items.len) {
+                                                const tn = &ctx.doc.nodes.items[@as(usize, tc_id)];
+                                                if (tn.node_type == NodeType.Text && tn.text_content.len > 0) {
+                                                    opt_lbl = std.mem.trim(u8, tn.text_content, " \t\r\n");
+                                                    break;
+                                                }
+                                                tc_id = tn.next_sibling;
+                                            }
+                                        }
+                                        if (opt_lbl.len > value_text.len) {
+                                            value_text = opt_lbl;
+                                        }
+                                    }
+                                    gch_id = gch.next_sibling;
+                                }
+                            }
+                        }
+                        ch_id = ch.next_sibling;
+                    }
+                }
             } else {
                 if (c_attr := ctx.doc.getAttribute(dom_id, "cols")) {
                     cols = td_parseUintAttr(c_attr);

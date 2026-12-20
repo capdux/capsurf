@@ -10604,7 +10604,15 @@ fn paintNodeCore(
                         const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
                         if (fsz >= 14.0) {
                             const scaled_h = fsz * 0.75;
-                            const draw_y = inner_y + @max(0.0, (inner_h - scaled_h) * 0.5);
+                            let eff_lh = inner_h;
+                            if (bdr_t == 0.0 && bdr_b == 0.0 && pad_t == 0.0 && pad_b == 0.0) {
+                                const nat_lh = if (style.has_line_height && style.line_height_px > 0.0)
+                                    style.line_height_px
+                                else
+                                    (@round(fsz * (17.0 / 16.0)) + @round(fsz * (5.0 / 16.0)));
+                                if (nat_lh > eff_lh) eff_lh = nat_lh;
+                            }
+                            const draw_y = inner_y + @max(0.0, (eff_lh - scaled_h) * 0.5);
                             canvas.drawScaledTextClipped(inner_x, draw_y, draw_label, scaled_h, paint_style.text_color, select_clip);
                         } else {
                             canvas.drawTextClipped(inner_x + 1.0, inner_y + 2.0, draw_label, paint_style.text_color, select_clip);
