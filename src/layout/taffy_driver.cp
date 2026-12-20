@@ -10673,8 +10673,15 @@ fn td_buildTaffySubtree(
                         prov_c.append(ctx.allocator, taffy.TrackSizingFunction.auto())?;
                     }
                     style.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, prov_c.items)?;
-                    const self_is_rtl_sg = if (has_gp) gp_val.is_rtl else parent_is_rtl;
-                    const flip_col_axis = (!parent_is_vert_wm && !cur_grid_is_vert && self_is_rtl_sg != parent_is_rtl);
+                    let parent_x_rtl = parent_is_rtl;
+                    if (parent_is_vert_wm && node.parent != NULL_BOX_ID && @as(usize, node.parent) < ctx.box_tree.nodes.items.len) {
+                        const pbox_wm = ctx.box_tree.nodes.items[@as(usize, node.parent)];
+                        if (pbox_wm.dom_node != NULL_NODE && @as(usize, pbox_wm.dom_node) < ctx.grid_placements.len) {
+                            parent_x_rtl = (ctx.grid_placements[@as(usize, pbox_wm.dom_node)].writing_mode == 1);
+                        }
+                    }
+                    const self_x_rtl = (style.direction == .Rtl);
+                    const flip_col_axis = (self_x_rtl != parent_x_rtl);
                     let merged_c = td_parseAndMergeSubgridLineNames(
                         ctx.allocator,
                         td_subgridAfterKeyword(cols_raw),
@@ -10714,13 +10721,22 @@ fn td_buildTaffySubtree(
                         prov_r.append(ctx.allocator, taffy.TrackSizingFunction.auto())?;
                     }
                     style.grid_template_rows = ctx.owned_grid.dupeTracks(ctx.allocator, prov_r.items)?;
+                    let parent_y_rtl = false;
+                    if (parent_is_vert_wm && node.parent != NULL_BOX_ID && @as(usize, node.parent) < ctx.box_tree.nodes.items.len) {
+                        const pbox_wm = ctx.box_tree.nodes.items[@as(usize, node.parent)];
+                        if (pbox_wm.dom_node != NULL_NODE && @as(usize, pbox_wm.dom_node) < ctx.grid_placements.len) {
+                            parent_y_rtl = ctx.grid_placements[@as(usize, pbox_wm.dom_node)].is_rtl;
+                        }
+                    }
+                    const self_y_rtl = is_vert_wm && (if (has_gp) gp_val.is_rtl else false);
+                    const flip_row_axis = (self_y_rtl != parent_y_rtl);
                     let merged_r = td_parseAndMergeSubgridLineNames(
                         ctx.allocator,
                         td_subgridAfterKeyword(rows_raw),
                         row_sp.span,
                         row_sp.start_0 + 1,
                         parent_row_names,
-                        false,
+                        flip_row_axis,
                         &ctx.owned_grid,
                     )?;
                     if (style.grid_template_areas.len > 0) {

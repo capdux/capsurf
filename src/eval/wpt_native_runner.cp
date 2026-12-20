@@ -2000,6 +2000,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          }\n" ++
     "          if (!_clPreIsCtrl && !_clPreLink && !_clPreUserSelectNone && typeof root.getSelection === 'function') {\n" ++
     "            try {\n" ++
+    "              var _clPreAe = doc && doc.activeElement;\n" ++
+    "              if (_clPreAe && _clPreAe !== doc.body && _clPreAe !== doc.documentElement && _clPreAe !== target && typeof _clPreAe.blur === 'function') {\n" ++
+    "                _clPreAe.blur();\n" ++
+    "              }\n" ++
+    "            } catch (_eClBlur) {}\n" ++
+    "            try {\n" ++
     "              var _clPreSel = root.getSelection();\n" ++
     "              if (_clPreSel && typeof _clPreSel.removeAllRanges === 'function') {\n" ++
     "                _clPreSel.removeAllRanges();\n" ++
@@ -2648,23 +2654,47 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            } else if (ptrDown && ptrDownBtn === 0 && typeof root.getSelection === 'function') {\n" ++
     "              var sel = root.getSelection();\n" ++
     "              if (sel && doc && doc.body) {\n" ++
-    "                var focusTarget = curTarget || doc.body;\n" ++
-    "                var focusOff = 0;\n" ++
-    "                if (act.origin && typeof act.origin === 'object') {\n" ++
-    "                  var _fImgPt = _imgSelPt(act.origin, curX);\n" ++
-    "                  if (_fImgPt) {\n" ++
-    "                    focusTarget = _fImgPt.node;\n" ++
-    "                    focusOff = _fImgPt.off;\n" ++
-    "                  } else {\n" ++
-    "                    focusTarget = act.origin.firstChild || act.origin;\n" ++
-    "                    focusOff = 0;\n" ++
+    "                var _usEl = (act.origin && typeof act.origin === 'object') ? act.origin : curTarget;\n" ++
+    "                var _selUsNone = false;\n" ++
+    "                if (_usEl && _usEl.nodeType === 1 && typeof root.getComputedStyle === 'function') {\n" ++
+    "                  try {\n" ++
+    "                    var _selCs = root.getComputedStyle(_usEl);\n" ++
+    "                    if (_selCs && String(_selCs.userSelect || '').toLowerCase() === 'none') {\n" ++
+    "                      _selUsNone = true;\n" ++
+    "                    }\n" ++
+    "                  } catch (_eSelUs) {}\n" ++
+    "                }\n" ++
+    "                if (!_selUsNone) {\n" ++
+    "                  var focusTarget = curTarget || doc.body;\n" ++
+    "                  var focusOff = 0;\n" ++
+    "                  if (act.origin && typeof act.origin === 'object') {\n" ++
+    "                    var _fImgPt = _imgSelPt(act.origin, curX);\n" ++
+    "                    if (_fImgPt) {\n" ++
+    "                      focusTarget = _fImgPt.node;\n" ++
+    "                      focusOff = _fImgPt.off;\n" ++
+    "                    } else {\n" ++
+    "                      focusTarget = act.origin.firstChild || act.origin;\n" ++
+    "                      focusOff = 0;\n" ++
+    "                    }\n" ++
+    "                  } else if (curTarget && curTarget.firstChild && curTarget.firstChild.nodeType === 3) {\n" ++
+    "                    focusTarget = curTarget.firstChild;\n" ++
+    "                    var _ftLen = (typeof focusTarget.length === 'number') ? focusTarget.length : 0;\n" ++
+    "                    if (_ftLen > 0 && typeof curTarget.getBoundingClientRect === 'function') {\n" ++
+    "                      try {\n" ++
+    "                        var _ftRc = curTarget.getBoundingClientRect();\n" ++
+    "                        if (_ftRc && typeof _ftRc.width === 'number' && _ftRc.width > 0) {\n" ++
+    "                          var _ftRatio = Math.max(0, Math.min(1, (curX - _ftRc.left) / _ftRc.width));\n" ++
+    "                          focusOff = Math.round(_ftLen * _ftRatio);\n" ++
+    "                        }\n" ++
+    "                      } catch (_eFtRc) {}\n" ++
+    "                    }\n" ++
     "                  }\n" ++
-    "                }\n" ++
-    "                if (typeof sel.extend === 'function') {\n" ++
-    "                  try { sel.extend(focusTarget, focusOff); } catch (_e) {}\n" ++
-    "                }\n" ++
-    "                if (typeof doc.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
-    "                  doc.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
+    "                  if (typeof sel.extend === 'function') {\n" ++
+    "                    try { sel.extend(focusTarget, focusOff); } catch (_e) {}\n" ++
+    "                  }\n" ++
+    "                  if (typeof doc.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
+    "                    doc.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
+    "                  }\n" ++
     "                }\n" ++
     "                if (doc.activeElement && doc.activeElement !== startActive) {\n" ++
     "                  ptrDown = false;\n" ++
