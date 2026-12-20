@@ -644,6 +644,7 @@ fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u
     if (bytes[0] != 0x00 || bytes[1] != 0x61 || bytes[2] != 0x73 || bytes[3] != 0x6d) return null;
 
     let has_nul_custom: bool = false;
+    let has_nul_import: bool = false;
     let has_nul_export: bool = false;
     let pos: usize = 8;
     while (pos < bytes.len) {
@@ -667,6 +668,97 @@ fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u
                 if (ch == 0) {
                     has_nul_custom = true;
                     break;
+                }
+            }
+        } else if (sid == 2) {
+            const ic_res = wasmReadUleb32(bytes, pos);
+            if (!ic_res.ok) return null;
+            let ip: usize = ic_res.next;
+            let ii: u32 = 0;
+            while (ii < ic_res.val) : (ii += 1) {
+                const ml_res = wasmReadUleb32(bytes, ip);
+                if (!ml_res.ok) return null;
+                const m_start = ml_res.next;
+                const m_end = m_start + @as(usize, ml_res.val);
+                if (m_end > sec_end) return null;
+                const mod_s = bytes[m_start..m_end];
+                if (!wasmIsValidUtf8(mod_s)) return null;
+                for (ch of mod_s) {
+                    if (ch == 0) {
+                        has_nul_import = true;
+                        break;
+                    }
+                }
+                const fl_res = wasmReadUleb32(bytes, m_end);
+                if (!fl_res.ok) return null;
+                const f_start = fl_res.next;
+                const f_end = f_start + @as(usize, fl_res.val);
+                if (f_end >= sec_end) return null;
+                const field_s = bytes[f_start..f_end];
+                if (!wasmIsValidUtf8(field_s)) return null;
+                for (ch of field_s) {
+                    if (ch == 0) {
+                        has_nul_import = true;
+                        break;
+                    }
+                }
+                const kind = bytes[f_end];
+                ip = f_end + 1;
+                if (kind == 0) {
+                    const tr = wasmReadUleb32(bytes, ip);
+                    if (!tr.ok || tr.next > sec_end) return null;
+                    ip = tr.next;
+                } else if (kind == 1) {
+                    if (ip >= sec_end) return null;
+                    const et = bytes[ip];
+                    ip += 1;
+                    if (et == 0x63 || et == 0x64) {
+                        const nxt = wasmSkipSleb(bytes, ip);
+                        if (nxt == null || nxt.? > sec_end) return null;
+                        ip = nxt.?;
+                    }
+                    const fl = wasmReadUleb32(bytes, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const mn = wasmReadUleb32(bytes, ip);
+                    if (!mn.ok || mn.next > sec_end) return null;
+                    ip = mn.next;
+                    if ((fl.val & 1) != 0) {
+                        const mx = wasmReadUleb32(bytes, ip);
+                        if (!mx.ok || mx.next > sec_end) return null;
+                        ip = mx.next;
+                    }
+                } else if (kind == 2) {
+                    const fl = wasmReadUleb32(bytes, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const mn = wasmReadUleb32(bytes, ip);
+                    if (!mn.ok || mn.next > sec_end) return null;
+                    ip = mn.next;
+                    if ((fl.val & 1) != 0) {
+                        const mx = wasmReadUleb32(bytes, ip);
+                        if (!mx.ok || mx.next > sec_end) return null;
+                        ip = mx.next;
+                    }
+                } else if (kind == 3) {
+                    if (ip >= sec_end) return null;
+                    const vt = bytes[ip];
+                    ip += 1;
+                    if (vt == 0x63 || vt == 0x64) {
+                        const nxt = wasmSkipSleb(bytes, ip);
+                        if (nxt == null || nxt.? > sec_end) return null;
+                        ip = nxt.?;
+                    }
+                    if (ip >= sec_end) return null;
+                    ip += 1;
+                } else if (kind == 4) {
+                    if (ip >= sec_end) return null;
+                    ip += 1;
+                    const tr = wasmReadUleb32(bytes, ip);
+                    if (!tr.ok || tr.next > sec_end) return null;
+                    ip = tr.next;
+                } else {
+                    return null;
                 }
             }
         } else if (sid == 7) {
@@ -696,7 +788,7 @@ fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u
         pos += slen;
     }
 
-    if (!has_nul_custom && !has_nul_export) return null;
+    if (!has_nul_custom && !has_nul_import && !has_nul_export) return null;
 
     let out: std.ArrayList(u8) = .empty;
     let out_owned: bool = false;
@@ -728,6 +820,121 @@ fn wasmSanitizeCustomSections(alloc: std.mem.Allocator, bytes: []const u8): ([]u
                     }
                 }
             }
+        } else if (sid == 2 && has_nul_import) {
+            const ic_res = wasmReadUleb32(bytes, pos);
+            if (!ic_res.ok) return null;
+            let imp_out: std.ArrayList(u8) = .empty;
+            defer imp_out.deinit(alloc);
+            if (!wasmWriteUleb32(alloc, &imp_out, ic_res.val)) return null;
+            let ip: usize = ic_res.next;
+            let ii: u32 = 0;
+            while (ii < ic_res.val) : (ii += 1) {
+                const ml_res = wasmReadUleb32(bytes, ip);
+                if (!ml_res.ok) return null;
+                const m_start = ml_res.next;
+                const m_end = m_start + @as(usize, ml_res.val);
+                if (m_end > sec_end) return null;
+                let mod_has_nul: bool = false;
+                for (ch of bytes[m_start..m_end]) {
+                    if (ch == 0) {
+                        mod_has_nul = true;
+                        break;
+                    }
+                }
+                if (mod_has_nul) {
+                    let mbuf: [48]u8 = @splat(0);
+                    const ph = std.fmt.bufPrint(mbuf[0..], "__cap_wasm_nul_mod_{d}", .{ ii }) catch return null;
+                    if (!wasmWriteUleb32(alloc, &imp_out, @as(u32, @intCast(ph.len)))) return null;
+                    imp_out.appendSlice(alloc, ph) catch return null;
+                } else {
+                    imp_out.appendSlice(alloc, bytes[ip..m_end]) catch return null;
+                }
+                const fl_res = wasmReadUleb32(bytes, m_end);
+                if (!fl_res.ok) return null;
+                const f_start = fl_res.next;
+                const f_end = f_start + @as(usize, fl_res.val);
+                if (f_end >= sec_end) return null;
+                let field_has_nul: bool = false;
+                for (ch of bytes[f_start..f_end]) {
+                    if (ch == 0) {
+                        field_has_nul = true;
+                        break;
+                    }
+                }
+                if (field_has_nul) {
+                    let fbuf: [48]u8 = @splat(0);
+                    const ph = std.fmt.bufPrint(fbuf[0..], "__cap_wasm_nul_imp_{d}", .{ ii }) catch return null;
+                    if (!wasmWriteUleb32(alloc, &imp_out, @as(u32, @intCast(ph.len)))) return null;
+                    imp_out.appendSlice(alloc, ph) catch return null;
+                } else {
+                    imp_out.appendSlice(alloc, bytes[m_end..f_end]) catch return null;
+                }
+                const desc_start = f_end;
+                const kind = bytes[f_end];
+                ip = f_end + 1;
+                if (kind == 0) {
+                    const tr = wasmReadUleb32(bytes, ip);
+                    if (!tr.ok || tr.next > sec_end) return null;
+                    ip = tr.next;
+                } else if (kind == 1) {
+                    if (ip >= sec_end) return null;
+                    const et = bytes[ip];
+                    ip += 1;
+                    if (et == 0x63 || et == 0x64) {
+                        const nxt = wasmSkipSleb(bytes, ip);
+                        if (nxt == null || nxt.? > sec_end) return null;
+                        ip = nxt.?;
+                    }
+                    const fl = wasmReadUleb32(bytes, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const mn = wasmReadUleb32(bytes, ip);
+                    if (!mn.ok || mn.next > sec_end) return null;
+                    ip = mn.next;
+                    if ((fl.val & 1) != 0) {
+                        const mx = wasmReadUleb32(bytes, ip);
+                        if (!mx.ok || mx.next > sec_end) return null;
+                        ip = mx.next;
+                    }
+                } else if (kind == 2) {
+                    const fl = wasmReadUleb32(bytes, ip);
+                    if (!fl.ok) return null;
+                    ip = fl.next;
+                    const mn = wasmReadUleb32(bytes, ip);
+                    if (!mn.ok || mn.next > sec_end) return null;
+                    ip = mn.next;
+                    if ((fl.val & 1) != 0) {
+                        const mx = wasmReadUleb32(bytes, ip);
+                        if (!mx.ok || mx.next > sec_end) return null;
+                        ip = mx.next;
+                    }
+                } else if (kind == 3) {
+                    if (ip >= sec_end) return null;
+                    const vt = bytes[ip];
+                    ip += 1;
+                    if (vt == 0x63 || vt == 0x64) {
+                        const nxt = wasmSkipSleb(bytes, ip);
+                        if (nxt == null || nxt.? > sec_end) return null;
+                        ip = nxt.?;
+                    }
+                    if (ip >= sec_end) return null;
+                    ip += 1;
+                } else if (kind == 4) {
+                    if (ip >= sec_end) return null;
+                    ip += 1;
+                    const tr = wasmReadUleb32(bytes, ip);
+                    if (!tr.ok || tr.next > sec_end) return null;
+                    ip = tr.next;
+                } else {
+                    return null;
+                }
+                imp_out.appendSlice(alloc, bytes[desc_start..ip]) catch return null;
+            }
+            out.append(alloc, 2) catch return null;
+            if (!wasmWriteUleb32(alloc, &out, @as(u32, @intCast(imp_out.items.len)))) return null;
+            out.appendSlice(alloc, imp_out.items) catch return null;
+            pos = sec_end;
+            continue;
         } else if (sid == 7 && has_nul_export) {
             const ec_res = wasmReadUleb32(bytes, pos);
             if (!ec_res.ok) return null;
@@ -1816,7 +2023,17 @@ pub fn wasmInstantiateModuleWithImports(
     defer if (removed_imp_slots.len > 0) alloc.free(removed_imp_slots);
 
     if (mod.orig_bytecode.len > 0) {
-        const rw_opt = wasmRewriteForInstantiate(alloc, mod.orig_bytecode, true);
+        const san_opt = wasmSanitizeCustomSections(alloc, mod.orig_bytecode);
+        defer {
+            if (sb := san_opt) {
+                alloc.free(sb);
+            }
+        }
+        let src_bytes: []const u8 = mod.orig_bytecode;
+        if (sb := san_opt) {
+            src_bytes = sb;
+        }
+        const rw_opt = wasmRewriteForInstantiate(alloc, src_bytes, true);
         if (rw := rw_opt) {
             let rw_err: [128]u8 = @splat(0);
             const loaded = unsafe { wasm_runtime_load(rw.bytes.ptr, @as(u32, @intCast(rw.bytes.len)), @ptrCast(&rw_err[0]), 128) };

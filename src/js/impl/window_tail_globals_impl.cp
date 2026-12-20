@@ -5026,6 +5026,145 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
     return null;
 }
 
+fn wtgWasmJsStringBuiltinMagic(name: []const u8): i32 {
+    if (std.mem.eql(u8, name, "length")) return 0;
+    if (std.mem.eql(u8, name, "concat")) return 1;
+    if (std.mem.eql(u8, name, "equals")) return 2;
+    if (std.mem.eql(u8, name, "test")) return 3;
+    if (std.mem.eql(u8, name, "cast")) return 4;
+    if (std.mem.eql(u8, name, "compare")) return 5;
+    return -1;
+}
+
+@c fn wtgWasmJsStringBuiltinCall(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = func_data;
+    const alloc = std.heap.c_allocator;
+    const a = wtgGetArg(argc, argv, 0);
+    const b = wtgGetArg(argc, argv, 1);
+    if (magic == 0) {
+        // wasm:js-string.length
+        if (a.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.length: argument is not a string");
+        const lv = unsafe { JS_GetPropertyStr(ctx, a, "length") };
+        return lv;
+    }
+    if (magic == 1) {
+        // wasm:js-string.concat
+        if (a.tag != JS_TAG_STRING || b.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.concat: arguments must be strings");
+        const sa = wtgToSlice(ctx, alloc, a);
+        defer alloc.free(sa);
+        const sb = wtgToSlice(ctx, alloc, b);
+        defer alloc.free(sb);
+        const combined = alloc.alloc(u8, sa.len + sb.len) catch return webidlThrowRangeError(ctx, "Out of memory");
+        defer alloc.free(combined);
+        if (sa.len > 0) @memcpy(combined[0..sa.len], sa);
+        if (sb.len > 0) @memcpy(combined[sa.len .. sa.len + sb.len], sb);
+        return jsNewString(ctx, combined);
+    }
+    if (magic == 2) {
+        // wasm:js-string.equals
+        if (a.tag != JS_TAG_STRING || b.tag != JS_TAG_STRING) {
+            if (jsIsNull(a) && jsIsNull(b)) return jsInt(1);
+            if (jsIsNull(a) || jsIsNull(b)) return jsInt(0);
+            return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.equals: arguments must be strings or null");
+        }
+        const sa = wtgToSlice(ctx, alloc, a);
+        defer alloc.free(sa);
+        const sb = wtgToSlice(ctx, alloc, b);
+        defer alloc.free(sb);
+        return jsInt(if (std.mem.eql(u8, sa, sb)) 1 else 0);
+    }
+    if (magic == 3) {
+        // wasm:js-string.test
+        return jsInt(if (a.tag == JS_TAG_STRING) 1 else 0);
+    }
+    if (magic == 4) {
+        // wasm:js-string.cast
+        if (a.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.cast: argument is not a string");
+        return JS_DupValue(ctx, a);
+    }
+    if (magic == 5) {
+        // wasm:js-string.compare
+        if (a.tag != JS_TAG_STRING || b.tag != JS_TAG_STRING) return wtgWasmThrowRuntimeError(ctx, "wasm:js-string.compare: arguments must be strings");
+        const sa = wtgToSlice(ctx, alloc, a);
+        defer alloc.free(sa);
+        const sb = wtgToSlice(ctx, alloc, b);
+        defer alloc.free(sb);
+        const ord = std.mem.order(u8, sa, sb);
+        if (ord == .lt) return jsInt(-1);
+        if (ord == .gt) return jsInt(1);
+        return jsInt(0);
+    }
+    return jsUndefined();
+}
+
+fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const u8, fidx: u32): i32 {
+    if (bytes.len < 8) return -1;
+    const bin_imports = wasmParseBinaryImports(alloc, bytes);
+    defer if (bin_imports.len > 0) alloc.free(bin_imports);
+    let imp_func_count: u32 = 0;
+    for (bi of bin_imports) {
+        if (bi.kind == 0) imp_func_count += 1;
+    }
+    if (fidx < imp_func_count) return -1;
+    const local_idx = fidx - imp_func_count;
+
+    let pos: usize = 8;
+    let code_payload: []const u8 = [];
+    while (pos < bytes.len) {
+        const sid = bytes[pos];
+        pos += 1;
+        const slen = wasmReadUleb32(bytes, pos);
+        if (!slen.ok) return -1;
+        pos = slen.next;
+        const sec_end = pos + @as(usize, slen.val);
+        if (sec_end > bytes.len) return -1;
+        if (sid == 10) {
+            code_payload = bytes[pos..sec_end];
+            break;
+        }
+        pos = sec_end;
+    }
+    if (code_payload.len == 0) return -1;
+    const cnt = wasmReadUleb32(code_payload, 0);
+    if (!cnt.ok || local_idx >= cnt.val) return -1;
+    let cp: usize = cnt.next;
+    let ci: u32 = 0;
+    while (ci <= local_idx) : (ci += 1) {
+        const bsz = wasmReadUleb32(code_payload, cp);
+        if (!bsz.ok) return -1;
+        const b_start = bsz.next;
+        const b_end = b_start + @as(usize, bsz.val);
+        if (b_end > code_payload.len) return -1;
+        if (ci == local_idx) {
+            const body = code_payload[b_start..b_end];
+            // Match: 0 local decls, optional local.get 0 [, local.get 1 [, local.get 2]], call <imp_idx>, end
+            if (body.len < 4 || body[0] != 0) return -1;
+            let bp: usize = 1;
+            while (bp + 2 <= body.len && body[bp] == 0x20) {
+                bp += 2;
+            }
+            if (bp >= body.len || body[bp] != 0x10) return -1;
+            const target = wasmReadUleb32(body, bp + 1);
+            if (!target.ok || target.next >= body.len || body[target.next] != 0x0b || target.next + 1 != body.len) return -1;
+            let cur_fi: u32 = 0;
+            for (bi of bin_imports) {
+                if (bi.kind != 0) continue;
+                if (cur_fi == target.val) {
+                    if (std.mem.eql(u8, bi.module_name, "wasm:js-string")) {
+                        return wtgWasmJsStringBuiltinMagic(bi.name);
+                    }
+                    return -1;
+                }
+                cur_fi += 1;
+            }
+            return -1;
+        }
+        cp = b_end;
+    }
+    return -1;
+}
+
 @c fn wtgWasmImportTrampoline(env_ptr: *!?, args_vec: *const WasmValVecT, results_vec: *WasmValVecT): (*WasmTrapT)? {
     if (env_ptr == null) return null;
     const env = unsafe { @as(*WasmImportFuncEnv, @ptrCast(env_ptr.?)) };
@@ -5495,6 +5634,17 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                         break;
                     }
                 }
+                if (mod_data.builtin_js_string && imp_t.module_name != null) {
+                    const mn_js_str = unsafe { std.mem.span(@as([*:0]const u8, @ptrCast(imp_t.module_name))) };
+                    if (std.mem.eql(u8, mn_js_str, "wasm:js-string")) {
+                        const empty_f = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_FUNC) };
+                        if (empty_f != null) {
+                            unsafe { imp_data[slot_idx] = empty_f; }
+                            imp_added += 1;
+                            continue;
+                        }
+                    }
+                }
                 if (!wtgIsObj(import_obj) || imp_t.module_name == null || imp_t.name == null) {
                     wtgWasmCopyErr(err_buf[0..256], "Missing import object for imported function");
                     type_err = true;
@@ -5756,6 +5906,27 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                     break;
                 }
             } else if (imp_t.kind == WASM_KIND_GLOBAL && imp_t.type_ptr != null) {
+                if (mod_data.imported_string_constants.len > 0 && use_bin_order) {
+                    const bi_g = bin_imports[@as(usize, @intCast(ii))];
+                    if (std.mem.eql(u8, bi_g.module_name, mod_data.imported_string_constants)) {
+                        const orig_gidx: u32 = @as(u32, @intCast(imp_globals.items.len));
+                        const str_js = jsNewString(ctx, bi_g.name);
+                        pending_ref_globals.append(alloc, WasmPendingRefGlobal{
+                            orig_gidx: orig_gidx,
+                            vk: WASM_VALKIND_EXTERNREF,
+                            val: str_js,
+                        }) catch {
+                            JS_FreeValue(ctx, str_js);
+                        };
+                        imp_globals.append(alloc, jsUndefined()) catch {};
+                        const empty_g = unsafe { wasm_extern_new_empty(store, WASM_EXTERN_GLOBAL) };
+                        if (empty_g != null) {
+                            unsafe { imp_data[slot_idx] = empty_g; }
+                            imp_added += 1;
+                        }
+                        continue;
+                    }
+                }
                 if (!wtgIsObj(import_obj) || imp_t.module_name == null || imp_t.name == null) {
                     wtgWasmCopyErr(err_buf[0..256], "Missing import object for imported global");
                     type_err = true;
@@ -6328,8 +6499,12 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 }
                 let fn_name_buf: [32]u8 = @splat(0);
                 let fn_name_c: [*:0]const u8 = unsafe { @ptrCast(exp_t.name) };
+                let builtin_magic: i32 = -1;
                 if (mod_data.handle.orig_bytecode.len > 0) {
                     if (fidx := wasmFindExportFuncIndex(mod_data.handle.orig_bytecode, real_exp_name)) {
+                        if (mod_data.builtin_js_string) {
+                            builtin_magic = wtgWasmFindForwardedJsStringBuiltin(alloc, mod_data.handle.orig_bytecode, fidx);
+                        }
                         if (has_unknown_vk) {
                             const p_raw_opt: ([]u8)? = alloc.alloc(u8, p_count) catch null;
                             if (p_raw := p_raw_opt) {
@@ -6362,7 +6537,10 @@ fn wtgWasmSavePendingJsExc(ctx: *JSContext) {
                 const rk_js = jsNewString(ctx, r_buf);
                 defer JS_FreeValue(ctx, rk_js);
                 let fdata: [4]JSValue = [ inst_obj, name_js, pk_js, rk_js ];
-                const fn_obj = unsafe { JS_NewCFunctionData2(ctx, wtgWasmExportFuncCall, fn_name_c, @as(i32, @intCast(p_count)), 0, 4, @ptrCast(&fdata[0])) };
+                const fn_obj = if (builtin_magic >= 0)
+                    unsafe { JS_NewCFunctionData2(ctx, wtgWasmJsStringBuiltinCall, fn_name_c, @as(i32, @intCast(p_count)), builtin_magic, 0, @ptrCast(&fdata[0])) }
+                else
+                    unsafe { JS_NewCFunctionData2(ctx, wtgWasmExportFuncCall, fn_name_c, @as(i32, @intCast(p_count)), 0, 4, @ptrCast(&fdata[0])) };
                 if (wtgIsObj(wasm_fn_proto_val)) {
                     * = JS_SetPrototype(ctx, fn_obj, wasm_fn_proto_val);
                 }
