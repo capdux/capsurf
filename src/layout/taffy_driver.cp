@@ -5804,10 +5804,18 @@ fn td_applyIfcChildVerticalAlign(
                                     0.0;
                                 const descent = (p_strut.height - p_strut.first_baseline) + pb_bottom;
                                 if (descent > 0.0 && std.math.isFinite(descent)) {
-                                    // `display: .Block` inline containers already return `first_baseline_y`
-                                    // from Taffy's `compute_block_layout`; shifting vertical margins here
-                                    // double-counts the font descent relative to `inline-table` siblings.
-                                    if (!is_inline_container) {
+                                    // `display: .Block` inline containers that ran IFC layout on multiple children
+                                    // already have their font descent shifted on their own text leaves; however,
+                                    // a single-text-child inline container stays a plain `.Block` whose text leaf
+                                    // reports `first_baseline_y = null` (falling back to border-box height).
+                                    let inline_single_text = false;
+                                    if (is_inline_container && c_node.first_child != NULL_BOX_ID) {
+                                        const fc_in = &ctx.box_tree.nodes.items[@as(usize, c_node.first_child)];
+                                        if (fc_in.kind == .Text && fc_in.next_sibling == NULL_BOX_ID) {
+                                            inline_single_text = true;
+                                        }
+                                    }
+                                    if (!is_inline_container || inline_single_text) {
                                         let c_style = c_style_val;
                                         const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
                                         const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
@@ -16366,6 +16374,7 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
         if (b_lbox.kind == .Inline || b_lbox.kind == .TextRun || b_lbox.kind == .Replaced) continue;
         if (b_lbox.dom_node == NULL_DOM_NODE) continue;
         const bcv = td_getComputedValues(ctx.styles, b_lbox.dom_node) ?? continue;
+        if (bcv.box.display == .Flex || bcv.box.display == .InlineFlex || bcv.box.display == .Grid || bcv.box.display == .InlineGrid) continue;
         const wm = bcv.inherited_box.writing_mode;
         if (wm != .VerticalLr && wm != .VerticalRl) continue;
         const ws = bcv.inherited_text.white_space;
@@ -16794,6 +16803,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
         }
         if (style_dom == NULL_DOM_NODE) continue;
         const bcv = td_getComputedValues(ctx.styles, style_dom) ?? continue;
+        if (b_lbox.dom_node != NULL_DOM_NODE && (bcv.box.display == .Flex || bcv.box.display == .InlineFlex || bcv.box.display == .Grid || bcv.box.display == .InlineGrid)) continue;
         const wm = bcv.inherited_box.writing_mode;
         if (wm != .HorizontalTb) continue;
         const ws = bcv.inherited_text.white_space;

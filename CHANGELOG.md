@@ -1690,3 +1690,9 @@
   - `src/layout/taffy_driver.cp`（`:13598-13612`, `:13718-13756`, 4 处调用点）：`td_resolveOutOfFlowBox` 新增 `parent_is_grid`，垂直书写模式 `auto insets` 按 `definite(cb_h)` 折行且网格容器下改用 `cb_w - margin` 避免 stale `static_x`。**`positioned-grid-items-sizing-001.html` `25,720px → 0px PASS`，`/css/css-grid/abspos/` 满贯关停（`149/149`，本轮第 `26` 个全新 100% 目录！）**
   - `src/layout/box_builder.cp`（`:916-947`）：`normalizeFlexOrGridChildren` 对 flex/grid 直系 inline-flow 子节点 blockify 后同步置 `establishes_ifc = true; formatting_context = .Inline;`。**`grid-items-002.html` `5,000px → 1,500px` (-70.0%)**、**`grid-inline-items-002.html` `15,000px → 7,000px` (-53.3%)**！
 - 回归验证：`flex-sizing-rows-indefinite-height.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,260 / 11,801` (`95.42%`, `FAIL = 533`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2053 (2026-12-20)
+- `src/layout/taffy_driver.cp`（`+14/-4`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）— **双杀收尾（`5/5` 全 PASS，`604ms`）**：
+  - `:5807-5818`（`td_applyIfcChildVerticalAlign`）：为单文本子节点 inline 容器补齐 `-descent/+descent` 基线偏移，拿下 **`grid-items-002.html`（`1,500px → 0px`，`113ms`）**。
+  - `:16368+` & `:16797+`（`td_layout{Vertical,Horizontal}MultiLineIfc`）：跳过 `.Flex`/`.InlineFlex`/`.Grid`/`.InlineGrid` 容器避免被无 `visible` 覆写，拿下 **`grid-inline-items-002.html`（`7,000px → 0px`，`85ms`）**。
+- 回归验证：`positioned-grid-items-sizing-001.html`、`flex-sizing-rows-indefinite-height.html`、`scrollbar-gutter-001.html` 零回归；WPT 达 **`11,262 / 11,801` (`95.43%`, `FAIL = 531`, `UPSTREAM_BUG = 8`)**！
