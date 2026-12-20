@@ -1005,9 +1005,68 @@ const URL_DECOMP_PROPS: [10]cstring = [
     return resolveHyperlinkHrefWithCharset(ctx, this_val, raw);
 }
 
+fn b2HasCesu8Surrogate(s: []const u8): bool {
+    let i: usize = 0;
+    while (i + 2 < s.len) : (i += 1) {
+        if (s[i] == 0xED && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn b2SanitizeUSVAlloc(s: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == 0xED && i + 2 < s.len && s[i + 1] >= 0xA0 && s[i + 1] <= 0xBF && s[i + 2] >= 0x80 && s[i + 2] <= 0xBF) {
+            if (s[i + 1] <= 0xAF && i + 5 < s.len && s[i + 3] == 0xED && s[i + 4] >= 0xB0 && s[i + 4] <= 0xBF && s[i + 5] >= 0x80 && s[i + 5] <= 0xBF) {
+                out.appendSlice(alloc, s[i .. i + 6]) catch {
+                    out.deinit(alloc);
+                    return null;
+                };
+                i += 6;
+                continue;
+            }
+            out.appendSlice(alloc, "\xEF\xBF\xBD") catch {
+                out.deinit(alloc);
+                return null;
+            };
+            i += 3;
+            continue;
+        }
+        out.append(alloc, s[i]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+        i += 1;
+    }
+    return out.toOwnedSlice(alloc) catch {
+        out.deinit(alloc);
+        return null;
+    };
+}
+
+fn b2ToUSVStringVal(ctx: *JSContext, val: JSValue): JSValue {
+    let len: usize = 0;
+    const cstr = JS_ToCStringLen2(ctx, &len, val, 0);
+    if (cstr == null) return jsException();
+    defer JS_FreeCString(ctx, cstr);
+    const slice = unsafe { cstr.?[0..len] };
+    if (!b2HasCesu8Surrogate(slice)) return jsNewString(ctx, slice);
+    const alloc = std.heap.c_allocator;
+    const san = b2SanitizeUSVAlloc(slice, alloc) orelse return jsNewString(ctx, slice);
+    defer alloc.free(san);
+    return jsNewString(ctx, san);
+}
+
 @c fn qjs_hyperlink_href_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return htmlReflectSetStr(ctx, this_val, "href", v);
+    const usv = b2ToUSVStringVal(ctx, v);
+    if (jsIsException(usv)) return usv;
+    defer JS_FreeValue(ctx, usv);
+    return htmlReflectSetStr(ctx, this_val, "href", usv);
 }
 
 @c fn qjs_hyperlink_tostring(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

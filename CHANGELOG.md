@@ -1293,3 +1293,10 @@
 - `src/js/impl/html_classes_batch2_impl.cp:560`（`border` `LegacyNullToEmptyString`）：`reflection-embedded.html` **`8,888 → 8,890 / 8,922`**（仅剩 `param.type` 32 条）。
 - `src/js/impl/events_core_impl.cp:1546-1590`：对齐 `isWindowDetachedNative` 检查逻辑。
 - 基线升至 **`11,150 / 11,801 = 94.5%`（`FAIL = 648`，`UPSTREAM_BUG = 3`，净增 `+49 PASS`！）**。
+
+## Phase 1978 (2026-12-20)
+- **新达成 100.0% 目录 `/wasm/webapi/` (`16 / 16`)**：`wasm/webapi/historical.any.html`（**1/1 PASS**，`6327ms`）。
+- `src/js/impl/html_classes_batch1_impl.cp:1412-1444`（`parseValidHtmlFloat` 支持尾随字符）：`reflection-forms.html` 推进至 **`8,251 / 8,271`**（仅剩 20 条 `1e-10`/`1e+25`）。
+- `src/js/impl/html_media_track_impl.cp:2671`（`HTMLParamElement.type` 保留大小写）：`reflection-embedded.html` 推进至 **`8,902 / 8,922`**（仅剩 20 条 `canvas.width/height` `"-0"`）。
+- `src/js/impl/html_classes_batch2_impl.cp:1008-1071`：`qjs_hyperlink_href_set` 补齐 USVString 清洗。
+- 基线升至 **`11,151 / 11,801 = 94.5%`（`FAIL = 647`，`UPSTREAM_BUG = 3`，净增 `+50 PASS`！）**。

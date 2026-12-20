@@ -1053,3 +1053,4 @@
   - Phase 1974（`+2,386` 子测试）：6 文件反射属性批补使 `reflection-forms` 飙升至 `8,235/8,271`（仅剩 `select.size`）、`reflection-embedded` 飙升至 `8,876/8,922`（仅剩 `img.width/height`）。
   - Phase 1975–1976（`FAIL` 砸穿 **`649`**）：`get_computed_label` 拿下 `aria-element-reflection-labelledby` (`4/4`)；`reflection-forms` `8,244/8,271`（仅剩 `progress.max`），`reflection-embedded` `8,888/8,922`（仅剩 `border` `LegacyNullToEmptyString`）。
   - Phase 1977（11 文件大合批，`FAIL = 648`）：`recordResourceTiming` 拿下 `case-sensitivity.any.html` (`3/3`)；`html_reflect_impl.cp` 297 处 brand check；6 文件 USVString 代理项修复（`9→13/19`）；`reflection-forms` `8,249/8,271`、`reflection-embedded` `8,890/8,922`。
+  - Phase 1978（新 100% 目录 `/wasm/webapi/` `16/16`，累计 **`+50 PASS`**）：`historical.any.html` `1/1 PASS`；`reflection-forms` `8,251/8,271`（-20），`reflection-embedded` `8,902/8,922`（-20）。

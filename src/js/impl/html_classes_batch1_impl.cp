@@ -1410,33 +1410,36 @@ fn setClampedAttrInt(ctx: *JSContext, el: JSValue, attr: []const u8, val: JSValu
 // ============================================================================
 
 fn parseValidHtmlFloat(s_raw: []const u8): f64? {
-    const s = std.mem.trim(u8, s_raw, " \t\n\r\x0c");
-    if (s.len == 0) return null;
     let i: usize = 0;
-    if (s[i] == '+' || s[i] == '-') i += 1;
+    while (i < s_raw.len && (s_raw[i] == ' ' || s_raw[i] == '\t' || s_raw[i] == '\n' || s_raw[i] == '\r' || s_raw[i] == 0x0C)) : (i += 1) {}
+    if (i >= s_raw.len) return null;
+    const start = i;
+    if (s_raw[i] == '+' || s_raw[i] == '-') i += 1;
     let int_digits: usize = 0;
-    while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+    while (i < s_raw.len && s_raw[i] >= '0' && s_raw[i] <= '9') : (i += 1) {
         int_digits += 1;
     }
     let frac_digits: usize = 0;
-    if (i < s.len && s[i] == '.') {
+    if (i < s_raw.len && s_raw[i] == '.') {
         i += 1;
-        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+        while (i < s_raw.len && s_raw[i] >= '0' && s_raw[i] <= '9') : (i += 1) {
             frac_digits += 1;
         }
     }
     if (int_digits == 0 && frac_digits == 0) return null;
-    if (i < s.len && (s[i] == 'e' || s[i] == 'E')) {
-        i += 1;
-        if (i < s.len && (s[i] == '+' || s[i] == '-')) i += 1;
+    let num_end = i;
+    if (i < s_raw.len && (s_raw[i] == 'e' || s_raw[i] == 'E')) {
+        let ei = i + 1;
+        if (ei < s_raw.len && (s_raw[ei] == '+' || s_raw[ei] == '-')) ei += 1;
         let exp_digits: usize = 0;
-        while (i < s.len && s[i] >= '0' && s[i] <= '9') : (i += 1) {
+        while (ei < s_raw.len && s_raw[ei] >= '0' && s_raw[ei] <= '9') : (ei += 1) {
             exp_digits += 1;
         }
-        if (exp_digits == 0) return null;
+        if (exp_digits > 0) {
+            num_end = ei;
+        }
     }
-    if (i != s.len) return null;
-    const n = std.fmt.parseFloat(f64, s) catch return null;
+    const n = std.fmt.parseFloat(f64, s_raw[start..num_end]) catch return null;
     if (!std.math.isFinite(n)) return null;
     return n;
 }
