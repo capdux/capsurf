@@ -1376,3 +1376,6 @@
 ## Phase 1993 (2026-12-20)
 - `src/eval/wpt_native_runner.cp` + `src/js/impl/html_shim_parser_impl.cp`：`test_driver.click` 在 `contenteditable` 内折叠选区并触发 `selectionchange`，移除 `ParsedElement.prototype` 上错误的通用 `value` 属性；拿下 **`selection/fire-selectionchange-event-on-pressing-backspace.html`（`2 / 2` PASS，2.5s！）**，`/selection/` 升至 `74 / 84`；`uievents/textInput/api.html` 降至 `385ms`（仍 `8/9`）。
 - 基线升至 **`11,178 / 11,801 = 94.7%`（`FAIL = 620`，`UPSTREAM_BUG = 3`，净增 `+77 PASS`！）**。
+
+## Phase 1994 (2026-12-20)
+- `src/js/impl/css_values_valid_impl.cp`：数学函数白名单与 `MathParser.parseF()` 新增 CSS Values 5 `progress([no-clamp] a, b, c)` 合法性校验（`opacity`/`flex-grow`/`order`/`animation-*/transition-*`/`rotate`/`scale`/`column-count`），`progress-computed.html` `1/36 → 2/36`（全量表达式已通过校验，待 `wmEvalProgressCalls` 求值闭环）。

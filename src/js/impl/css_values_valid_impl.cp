@@ -627,27 +627,27 @@ const SL_92: [7][]const u8 = ["normal", "source-order", "flex-visual", "flex-flo
 const SL_93: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_94: [4][]const u8 = ["none", "trim-start", "trim-end", "trim-both"];
 const SL_95: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_96: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
+const SL_96: [8][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "progress"];
 const SL_97: [7][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem"];
 const SL_98: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_99: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
+const SL_99: [7][]const u8 = ["calc", "min", "max", "clamp", "var", "env", "progress"];
 const SL_100: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
 const SL_101: [6][]const u8 = ["content", "auto", "min-content", "max-content", "fit-content", "stretch"];
 const SL_102: [25][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env", "sibling-index", "sibling-count"];
 const SL_INTERP_SIZE: [2][]const u8 = ["numeric-only", "allow-keywords"];
 const SL_103: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_104: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
-const SL_105: [21][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign"];
-const SL_106: [6][]const u8 = ["calc", "min", "max", "clamp", "var", "env"];
+const SL_105: [22][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "progress"];
+const SL_106: [7][]const u8 = ["calc", "min", "max", "clamp", "var", "env", "progress"];
 const SL_107: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_108: [6][]const u8 = ["auto", "content", "min-content", "max-content", "fit-content", "stretch"];
 const SL_109: [4][]const u8 = ["calc", "min", "max", "clamp"];
-const SL_110: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env"];
+const SL_110: [24][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env", "progress"];
 const SL_111: [5][]const u8 = ["center", "start", "end", "flex-start", "flex-end"];
 const SL_112: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_113: [10][]const u8 = ["ray", "path", "shape", "url", "inset", "circle", "ellipse", "polygon", "xywh", "rect"];
 const SL_114: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "var", "env"];
-const SL_115: [22][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "calc-mix"];
+const SL_115: [23][]const u8 = ["calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "calc-mix", "progress"];
 const SL_116: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_117: [4][]const u8 = ["calc", "min", "max", "clamp"];
 const SL_118: [4][]const u8 = ["calc", "min", "max", "clamp"];
@@ -4586,6 +4586,17 @@ struct MathParser {
                         }
                     }
                 }
+                if (std.mem.eql(u8, fn_name, "progress")) {
+                    const nc = "no-clamp";
+                    if (_.p + nc.len < _.src.len && std.ascii.eqlIgnoreCase(_.src[_.p .. _.p + nc.len], nc)) {
+                        const after_nc = _.src[_.p + nc.len];
+                        if (isCssWs(after_nc)) {
+                            _.p += nc.len;
+                            _.skip();
+                            if (_.p >= _.src.len || _.src[_.p] == ')') return MathRes{ ok: false, dim: .unknown };
+                        }
+                    }
+                }
                 while (_.p < _.src.len) {
                     const a = _.parseE();
                     if (!a.ok) return a;
@@ -4601,6 +4612,14 @@ struct MathParser {
                     return MathRes{ ok: false, dim: .unknown };
                 }
                 const alen = args.items.len;
+                if (std.mem.eql(u8, fn_name, "progress")) {
+                    if (alen != 3) return MathRes{ ok: false, dim: .unknown };
+                    const p01 = mathCombineAdd(args.items[0], args.items[1]);
+                    if (!p01.ok) return p01;
+                    const p012 = mathCombineAdd(p01, args.items[2]);
+                    if (!p012.ok) return p012;
+                    return MathRes{ ok: true, dim: .number };
+                }
                 if (std.mem.eql(u8, fn_name, "calc") || std.mem.eql(u8, fn_name, "abs")) {
                     return if (alen == 1) args.items[0] else MathRes{ ok: false, dim: .unknown };
                 }
@@ -5585,13 +5604,20 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
     }
     if (std.mem.eql(u8, prop, "opacity")) {
         if (hasInvalidCalcUnitMix(vctx.alloc, v_lower)) return false;
-        if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_opacity", v_lower)) return r;
+        const has_prog = containsFuncIgnoreCase(v_lower, "progress");
+        if (!has_prog) {
+            if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_opacity", v_lower)) return r;
+        }
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         const t = toks[0];
         if (startsWithIgnoreCase(t, "var(") || startsWithIgnoreCase(t, "env(")) return true;
         if (startsWithAnyFuncIgnoreCase(t, SL_96[0..])) {
             if (!isValidCalcSyntax(vctx, t)) return false;
+            if (has_prog) {
+                const mres = checkMathExprDim(vctx.alloc, t);
+                return mres.ok && (mres.dim == .number || mres.dim == .pct || mres.dim == .unknown);
+            }
             if (containsNonPctUnitToken(t)) return false;
             return true;
         }
@@ -5860,13 +5886,13 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
         if (!startsWithAnyFuncIgnoreCase(t, SL_99[0..])) {
             if (!isNonNegNumber(t) || startsWith(t, "-")) return false;
         }
-        if (!containsFuncIgnoreCase(v_lower, "sign") && !containsIgnoreCase(v_lower, "sibling-")) {
+        if (!containsFuncIgnoreCase(v_lower, "sign") && !containsFuncIgnoreCase(v_lower, "progress") && !containsIgnoreCase(v_lower, "sibling-")) {
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_flex_number", v_lower)) return r;
         }
         return true;
     }
     if (std.mem.eql(u8, prop, "order")) {
-        if (!containsFuncIgnoreCase(v_lower, "sibling-index") && !containsFuncIgnoreCase(v_lower, "sibling-count")) {
+        if (!containsFuncIgnoreCase(v_lower, "sibling-index") && !containsFuncIgnoreCase(v_lower, "sibling-count") && !containsFuncIgnoreCase(v_lower, "progress")) {
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_order", v_lower)) return r;
         }
         const toks = splitCssTokens(vctx.alloc, v_lower);
@@ -6017,6 +6043,7 @@ fn isValidCssValueNative(vctx: CssValCtx, prop: []const u8, value: []const u8): 
             if (containsFuncIgnoreCase(v_lower, mf)) { has_extra_math = true; break; }
         }
         if (!has_extra_math && !containsIgnoreCase(v_lower, "cqw") && !containsIgnoreCase(v_lower, "cqh") &&
+            !containsFuncIgnoreCase(v_lower, "progress") &&
             !containsWordIgnoreCase(v_lower, "infinity") && !containsWordIgnoreCase(v_lower, "nan") && !containsStr(v_lower, "/") &&
             !(std.mem.eql(u8, prop, "transition-duration") && (containsFuncIgnoreCase(v_lower, "calc") || containsFuncIgnoreCase(v_lower, "min") || containsFuncIgnoreCase(v_lower, "max") || containsFuncIgnoreCase(v_lower, "clamp")))) {
             if (r := callGlobalBool1Bool2(vctx, "__capsurf_is_valid_css_time_list", v_lower, allow_neg, allow_auto)) return r;
@@ -6574,7 +6601,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             while (k < @as(usize, @intCast(rot_open))) : (k += 1) buf[rot_arg.len + k] = ')';
             rot_arg = buf;
         }
-        if (!containsFuncIgnoreCase(rot_arg, "sibling-index") && !containsFuncIgnoreCase(rot_arg, "sibling-count")) {
+        if (!containsFuncIgnoreCase(rot_arg, "sibling-index") && !containsFuncIgnoreCase(rot_arg, "sibling-count") && !containsFuncIgnoreCase(rot_arg, "progress")) {
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_rotate", rot_arg)) return r;
         }
         const toks = splitCssTokens(vctx.alloc, rot_arg);
@@ -6611,7 +6638,7 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             while (k < @as(usize, @intCast(sc_open))) : (k += 1) buf[sc_arg.len + k] = ')';
             sc_arg = buf;
         }
-        if (!containsWordIgnoreCase(sc_arg, "calc-mix") && !containsWordIgnoreCase(sc_arg, "infinity") && !containsWordIgnoreCase(sc_arg, "nan")) {
+        if (!containsWordIgnoreCase(sc_arg, "calc-mix") && !containsFuncIgnoreCase(sc_arg, "progress") && !containsWordIgnoreCase(sc_arg, "infinity") && !containsWordIgnoreCase(sc_arg, "nan")) {
             if (r := callGlobalBool1(vctx, "__capsurf_is_valid_css_scale", sc_arg)) return r;
         }
         const toks = splitCssTokens(vctx.alloc, sc_arg);
