@@ -7129,12 +7129,15 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
             }
         }
 
-        const mbp_l = s_style.margin.left.resolveOrZero(p_aw) + s_style.border.left.resolveOrZero(p_aw) + s_style.padding.left.resolveOrZero(p_aw);
-        const mbp_r = s_style.margin.right.resolveOrZero(p_aw) + s_style.border.right.resolveOrZero(p_aw) + s_style.padding.right.resolveOrZero(p_aw);
+        const s_sb = taffy.resolveScrollbarGutter(s_style);
+        const s_sb_left: f32 = if (s_style.direction == .Rtl && !ctx.subgrids.items[sg_i].is_vertical_wm) s_sb.width else 0.0;
+        const s_sb_right: f32 = if (s_style.direction == .Rtl && !ctx.subgrids.items[sg_i].is_vertical_wm) 0.0 else s_sb.width;
+        const mbp_l = s_style.margin.left.resolveOrZero(p_aw) + s_style.border.left.resolveOrZero(p_aw) + s_style.padding.left.resolveOrZero(p_aw) + s_sb_left;
+        const mbp_r = s_style.margin.right.resolveOrZero(p_aw) + s_style.border.right.resolveOrZero(p_aw) + s_style.padding.right.resolveOrZero(p_aw) + s_sb_right;
         const mbp_t = s_style.margin.top.resolveOrZero(p_aw) + s_style.border.top.resolveOrZero(p_aw) + s_style.padding.top.resolveOrZero(p_aw);
-        const mbp_b = s_style.margin.bottom.resolveOrZero(p_aw) + s_style.border.bottom.resolveOrZero(p_aw) + s_style.padding.bottom.resolveOrZero(p_aw);
-        const bp_w = s_style.border.left.resolveOrZero(p_aw) + s_style.border.right.resolveOrZero(p_aw) + s_style.padding.left.resolveOrZero(p_aw) + s_style.padding.right.resolveOrZero(p_aw);
-        const bp_h = s_style.border.top.resolveOrZero(p_aw) + s_style.border.bottom.resolveOrZero(p_aw) + s_style.padding.top.resolveOrZero(p_aw) + s_style.padding.bottom.resolveOrZero(p_aw);
+        const mbp_b = s_style.margin.bottom.resolveOrZero(p_aw) + s_style.border.bottom.resolveOrZero(p_aw) + s_style.padding.bottom.resolveOrZero(p_aw) + s_sb.height;
+        const bp_w = s_style.border.left.resolveOrZero(p_aw) + s_style.border.right.resolveOrZero(p_aw) + s_style.padding.left.resolveOrZero(p_aw) + s_style.padding.right.resolveOrZero(p_aw) + s_sb.width;
+        const bp_h = s_style.border.top.resolveOrZero(p_aw) + s_style.border.bottom.resolveOrZero(p_aw) + s_style.padding.top.resolveOrZero(p_aw) + s_style.padding.bottom.resolveOrZero(p_aw) + s_sb.height;
 
         const self_w_intr = ctx.subgrids.items[sg_i].self_width_intrinsic;
         const self_h_intr = ctx.subgrids.items[sg_i].self_height_intrinsic;
@@ -8031,12 +8034,15 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
 
         const p_aw = rec.parent_avail_w;
         const p_ah = rec.parent_avail_h ?? 0.0;
-        const mbp_l = s_st.margin.left.resolveOrZero(p_aw) + s_st.border.left.resolveOrZero(p_aw) + s_st.padding.left.resolveOrZero(p_aw);
-        const mbp_r = s_st.margin.right.resolveOrZero(p_aw) + s_st.border.right.resolveOrZero(p_aw) + s_st.padding.right.resolveOrZero(p_aw);
+        const s_sb = taffy.resolveScrollbarGutter(s_st);
+        const s_sb_left: f32 = if (s_st.direction == .Rtl && !rec.is_vertical_wm) s_sb.width else 0.0;
+        const s_sb_right: f32 = if (s_st.direction == .Rtl && !rec.is_vertical_wm) 0.0 else s_sb.width;
+        const mbp_l = s_st.margin.left.resolveOrZero(p_aw) + s_st.border.left.resolveOrZero(p_aw) + s_st.padding.left.resolveOrZero(p_aw) + s_sb_left;
+        const mbp_r = s_st.margin.right.resolveOrZero(p_aw) + s_st.border.right.resolveOrZero(p_aw) + s_st.padding.right.resolveOrZero(p_aw) + s_sb_right;
         const mbp_t = s_st.margin.top.resolveOrZero(p_aw) + s_st.border.top.resolveOrZero(p_aw) + s_st.padding.top.resolveOrZero(p_aw);
-        const mbp_b = s_st.margin.bottom.resolveOrZero(p_aw) + s_st.border.bottom.resolveOrZero(p_aw) + s_st.padding.bottom.resolveOrZero(p_aw);
-        const s_bp_w = s_st.border.left.resolveOrZero(p_aw) + s_st.border.right.resolveOrZero(p_aw) + s_st.padding.left.resolveOrZero(p_aw) + s_st.padding.right.resolveOrZero(p_aw);
-        const s_bp_h = s_st.border.top.resolveOrZero(p_aw) + s_st.border.bottom.resolveOrZero(p_aw) + s_st.padding.top.resolveOrZero(p_aw) + s_st.padding.bottom.resolveOrZero(p_aw);
+        const mbp_b = s_st.margin.bottom.resolveOrZero(p_aw) + s_st.border.bottom.resolveOrZero(p_aw) + s_st.padding.bottom.resolveOrZero(p_aw) + s_sb.height;
+        const s_bp_w = s_st.border.left.resolveOrZero(p_aw) + s_st.border.right.resolveOrZero(p_aw) + s_st.padding.left.resolveOrZero(p_aw) + s_st.padding.right.resolveOrZero(p_aw) + s_sb.width;
+        const s_bp_h = s_st.border.top.resolveOrZero(p_aw) + s_st.border.bottom.resolveOrZero(p_aw) + s_st.padding.top.resolveOrZero(p_aw) + s_st.padding.bottom.resolveOrZero(p_aw) + s_sb.height;
         const s_inner_w = @max(0.0, s_lay.size.width - s_bp_w);
         const s_inner_h = @max(0.0, s_lay.size.height - s_bp_h);
         const p_col_gap = p_st.gap.width.resolveOrZero(p_aw);
@@ -18615,6 +18621,33 @@ fn td_refreshAllScrollMetrics(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
                         const cid: u32 = @intCast(bi_h);
                         * = layout_tree.refreshScrollMetrics(cid);
                         td_propagateScrollbarShrink(ctx, layout_tree, cid, c_old_cb_w, c_old_cb_h, 0.0, c_dh, 0);
+                    }
+                }
+            }
+            // In vertical-rl subgrids, Taffy's grid layout places the vertical scrollbar gutter
+            // on the physical left edge because `style.direction == .Rtl` is used for column reversal.
+            // Match block/flex vertical-rl containers by reserving the gutter on the physical right edge.
+            if (sb_w > 0.0 && is_vert_rl && ctx.subgrids.items.len > 0) {
+                let is_vert_subgrid = false;
+                for (sg of ctx.subgrids.items) {
+                    if (sg.is_vertical_wm && @as(usize, sg.box_id) < ctx.box_tree.nodes.items.len) {
+                        if (ctx.box_tree.nodes.items[@as(usize, sg.box_id)].dom_node == dom_node) {
+                            is_vert_subgrid = true;
+                            break;
+                        }
+                    }
+                }
+                if (is_vert_subgrid) {
+                    let sg_child = layout_tree.boxes.items[si].first_child;
+                    let sg_guard: u32 = 0;
+                    while (layout_tree.isValidBox(sg_child) && sg_guard < 65536) : (sg_guard += 1) {
+                        const cnode = &layout_tree.boxes.items[@as(usize, sg_child)];
+                        const next_c = cnode.next_sibling;
+                        if (!cnode.is_fixed) {
+                            td_shiftSubtreeX(layout_tree, sg_child, -sb_w, 0);
+                        }
+                        if (next_c == sg_child) break;
+                        sg_child = next_c;
                     }
                 }
             }

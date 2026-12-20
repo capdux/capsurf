@@ -1486,3 +1486,9 @@
   - `:5947-6007`（`td_parseAndMergeSubgridLineNames`）：补充跨越 subgrid 边界的成对 `<area>-start` / `<area>-end` 行名钳制继承（支持 `flip_parent_axis`）。
   - `:6473-6480`（`td_clampSubgridPlacementAxis`）：修复 `a >= max_line` 遇 `span N` 时的钳制方向（遵循 CSS Grid L2 §2.1 & §9.2 退化为最后一条轨道 `[max_line - 1, max_line]`）。
 - **`css/css-grid/subgrid/line-names-005.html` 达成 `1 / 1 PASS`（`6,658px → 0px`, `1499ms`）**，`css/css-grid/subgrid/line-names-` 全家族 **`15 / 15 = 100.0%` 满分全绿**！WPT 权威统计达 **`11,201 / 11,801` (`FAIL = 596`)**！
+
+## Phase 2021 (2026-12-20)
+- `src/layout/taffy_driver.cp`：
+  - `td_prepareSubgridProxies`（`:7132-7140`）与 `td_resolveSubgridTracks`（`:8034-8042`）：将 `taffy.resolveScrollbarGutter` 计入 subgrid `mbp_l`/`mbp_r`/`mbp_b` 与 `bp_w`/`bp_h`。
+  - `td_refreshAllScrollMetrics`（`:18626-18651`）：对 `sb_w > 0.0 && is_vert_rl` 的 vertical-rl subgrid 子节点左移 `-sb_w`，使垂直滚动条预留与 block/flex 容器一致落在物理右侧。
+- **`css/css-grid/subgrid/scrollbar-gutter-001.html`（`122ms`）与 `002.html`（`110ms`）一修双杀 `4,830px → 0px PASS`**，`viewport-units-scrollbars-{dynamic-001,scroll-vw-001,scroll-vhw-001}` 与 `line-names-005.html` 全量 `6/6` 零回归！WPT 达 **`11,203 / 11,801` (`FAIL = 594`)**！
