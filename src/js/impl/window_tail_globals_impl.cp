@@ -11355,6 +11355,33 @@ fn wtgTdInsertTextIntoFormEl(
     return true;
 }
 
+fn wtgTdSelCollapse(ctx: *JSContext, sel: JSValue, node: JSValue, offset: i32) {
+    const col_fn = unsafe { JS_GetPropertyStr(ctx, sel, "collapse") };
+    defer JS_FreeValue(ctx, col_fn);
+    if (JS_IsFunction(ctx, col_fn)) {
+        const cargs: [2]JSValue = [node, jsInt(offset)];
+        const cr = unsafe { JS_Call(ctx, col_fn, sel, 2, @ptrCast(&cargs[0])) };
+        if (jsIsException(cr)) wtgClearExc(ctx) else JS_FreeValue(ctx, cr);
+    }
+}
+
+fn wtgTdCollectTextNodes(ctx: *JSContext, alloc: std.mem.Allocator, root: JSValue, out: *std.ArrayListUnmanaged(JSValue), depth: u32) {
+    if (!wtgIsObj(root) || depth > 32) return;
+    if (@as(i32, @intFromFloat(wtgTdGetNumProp(ctx, root, "nodeType", 0.0))) == 3) {
+        out.append(alloc, JS_DupValue(ctx, root)) catch return;
+        return;
+    }
+    const kids = unsafe { JS_GetPropertyStr(ctx, root, "childNodes") };
+    defer JS_FreeValue(ctx, kids);
+    const klen = wtgTdArrLen(ctx, kids);
+    let i: u32 = 0;
+    while (i < klen) : (i += 1) {
+        const child = JS_GetPropertyUint32(ctx, kids, i);
+        wtgTdCollectTextNodes(ctx, alloc, child, out, depth + 1);
+        JS_FreeValue(ctx, child);
+    }
+}
+
 fn wtgTdMutateContentEditable(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -11454,6 +11481,36 @@ fn wtgTdMutateContentEditable(
                                     out.appendSlice(alloc, cur[s_u..]) catch return false;
                                     next_o = s_u - 1;
                                     mutated = true;
+                                } else {
+                                    let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
+                                    defer {
+                                        for (tn of tnodes.items) JS_FreeValue(ctx, tn);
+                                        tnodes.deinit(alloc);
+                                    }
+                                    wtgTdCollectTextNodes(ctx, alloc, el, &tnodes, 0);
+                                    let ti: usize = 0;
+                                    while (ti < tnodes.items.len) : (ti += 1) {
+                                        if (wtgSameObj(tnodes.items[ti], sc)) {
+                                            let pj = ti;
+                                            while (pj > 0) {
+                                                pj -= 1;
+                                                const ptn = tnodes.items[pj];
+                                                const pdv = unsafe { JS_GetPropertyStr(ctx, ptn, "data") };
+                                                const pcur = wtgToSlice(ctx, alloc, pdv);
+                                                JS_FreeValue(ctx, pdv);
+                                                if (pcur.len > 0) {
+                                                    unsafe { * = JS_SetPropertyStr(ctx, ptn, "data", jsNewString(ctx, pcur[0 .. pcur.len - 1])); }
+                                                    const plen = @as(i32, @intCast(pcur.len - 1));
+                                                    alloc.free(pcur);
+                                                    wtgTdSelCollapse(ctx, sel, ptn, plen);
+                                                    return true;
+                                                }
+                                                alloc.free(pcur);
+                                            }
+                                            break;
+                                        }
+                                    }
+                                    return false;
                                 }
                             } else if (is_delete) {
                                 if (e_u > s_u) {
@@ -11487,9 +11544,20 @@ fn wtgTdMutateContentEditable(
                                 }
                                 JS_FreeValue(ctx, ss_fn);
                                 JS_FreeValue(ctx, se_fn);
+                                wtgTdSelCollapse(ctx, sel, sc, @as(i32, @intCast(next_o)));
                                 return true;
                             }
                             return false;
+                        } else if (rng_in_el && is_backspace && !wtgSameObj(sc, ec)) {
+                            const dc_fn = unsafe { JS_GetPropertyStr(ctx, rng, "deleteContents") };
+                            if (JS_IsFunction(ctx, dc_fn)) {
+                                let ea: [0]JSValue = [];
+                                const dr = unsafe { JS_Call(ctx, dc_fn, rng, 0, &ea) };
+                                if (jsIsException(dr)) wtgClearExc(ctx) else JS_FreeValue(ctx, dr);
+                            }
+                            JS_FreeValue(ctx, dc_fn);
+                            wtgTdSelCollapse(ctx, sel, sc, so_i);
+                            return true;
                         } else if (rng_in_el && !is_backspace && !is_delete && ins.len > 0) {
                             const ctn_fn = unsafe { JS_GetPropertyStr(ctx, edoc, "createTextNode") };
                             defer JS_FreeValue(ctx, ctn_fn);
@@ -13170,7 +13238,8 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
         const td_cl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_click") };
         const td_as = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_action_sequence") };
         const td_bl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_bless") };
-        if (JS_IsFunction(ctx, td_sk) || JS_IsFunction(ctx, td_cl) || JS_IsFunction(ctx, td_as) || JS_IsFunction(ctx, td_bl)) {
+        const td_gl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_test_driver_get_computed_label") };
+        if (JS_IsFunction(ctx, td_sk) || JS_IsFunction(ctx, td_cl) || JS_IsFunction(ctx, td_as) || JS_IsFunction(ctx, td_bl) || JS_IsFunction(ctx, td_gl)) {
             unsafe { * = JS_SetPropertyStr(ctx, v, "in_automation", jsBool(true)); }
         }
         if (JS_IsFunction(ctx, td_sk)) {
@@ -13192,6 +13261,11 @@ fn wtgTdHasModifierOrEmail(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValu
             unsafe { * = JS_SetPropertyStr(ctx, v, "bless", td_bl); }
         } else {
             JS_FreeValue(ctx, td_bl);
+        }
+        if (!already && JS_IsFunction(ctx, td_gl)) {
+            unsafe { * = JS_SetPropertyStr(ctx, v, "get_computed_label", td_gl); }
+        } else {
+            JS_FreeValue(ctx, td_gl);
         }
 
         const orig_click = unsafe { JS_GetPropertyStr(ctx, v, "click") };

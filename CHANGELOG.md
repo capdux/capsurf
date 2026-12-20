@@ -1278,3 +1278,9 @@
   - **`html/dom/reflection-forms.html`：`7,721 → 8,235 / 8,271`（`+514` 个子测试！仅剩 `select.size` 36 条）**
   - **`html/dom/reflection-embedded.html`：`7,004 → 8,876 / 8,922`（`+1,872` 个子测试！仅剩 `img.width/height` 46 条）**
   - 单批净增 **`+2,386` 个子测试！**
+
+## Phase 1975–1976 (2026-12-20)
+- `src/eval/wpt_native_runner.cp:1788-1834` + `src/js/impl/window_tail_globals_impl.cp:13172-13202`：补齐 `test_driver_internal.get_computed_label(element)`，拿下 **`html/dom/aria-element-reflection-labelledby.html`（4/4 PASS！）**。
+- `src/js/impl/html_forms_core_impl.cp`：`select.size` 与 `textarea.{maxLength,minLength}` 复用 `fcParseHtmlNonNegInt`，`reflection-forms.html` 推进至 **`8,244 / 8,271`**（仅剩 `progress.max` 27 条）。
+- `src/js/impl/html_classes_batch2_impl.cp`：`img.{width,height}` 补齐 `b2ParseReflectUint` + `ToUint32` clamp，`b2IsAsciiWhitespace` 修正 `0x0c`，`reflection-embedded.html` 推进至 **`8,888 / 8,922`**（仅剩 `border` `LegacyNullToEmptyString` 34 条）。
+- 基线升至 **`11,149 / 11,801 = 94.5%`（`FAIL = 649`，`UPSTREAM_BUG = 3`，净增 `+48 PASS`！）**。

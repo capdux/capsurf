@@ -1785,11 +1785,53 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        return Promise.reject(errClick);\n" ++
     "      }\n" ++
     "    };\n" ++
+    "    root.__capsurf_test_driver_get_computed_label = function(element) {\n" ++
+    "      try {\n" ++
+    "        if (!element || typeof element !== 'object' || element.nodeType !== 1 || !element.isConnected) {\n" ++
+    "          return Promise.resolve('');\n" ++
+    "        }\n" ++
+    "        var parts = [];\n" ++
+    "        var _getElText = function(el) {\n" ++
+    "          if (!el || typeof el !== 'object' || !el.isConnected) return '';\n" ++
+    "          var t = (typeof el.innerText === 'string') ? el.innerText : (el.textContent || '');\n" ++
+    "          return String(t).replace(/\\s+/g, ' ').trim();\n" ++
+    "        };\n" ++
+    "        var refs = null;\n" ++
+    "        try { refs = element.ariaLabelledByElements; } catch (_eAr) { refs = null; }\n" ++
+    "        if (Array.isArray(refs)) {\n" ++
+    "          for (var i = 0; i < refs.length; i++) {\n" ++
+    "            var txt = _getElText(refs[i]);\n" ++
+    "            if (txt) parts.push(txt);\n" ++
+    "          }\n" ++
+    "          if (parts.length > 0) return Promise.resolve(parts.join(' '));\n" ++
+    "        }\n" ++
+    "        var lbAttr = null;\n" ++
+    "        try { lbAttr = element.getAttribute && element.getAttribute('aria-labelledby'); } catch (_eLb) { lbAttr = null; }\n" ++
+    "        if (lbAttr && typeof lbAttr === 'string') {\n" ++
+    "          var rn = (typeof element.getRootNode === 'function') ? element.getRootNode() : element.ownerDocument;\n" ++
+    "          var ids = lbAttr.trim().split(/\\s+/);\n" ++
+    "          for (var j = 0; j < ids.length; j++) {\n" ++
+    "            if (!ids[j]) continue;\n" ++
+    "            var target = (rn && typeof rn.getElementById === 'function') ? rn.getElementById(ids[j]) : null;\n" ++
+    "            var t2 = _getElText(target);\n" ++
+    "            if (t2) parts.push(t2);\n" ++
+    "          }\n" ++
+    "          if (parts.length > 0) return Promise.resolve(parts.join(' '));\n" ++
+    "        }\n" ++
+    "        var al = null;\n" ++
+    "        try { al = element.getAttribute && element.getAttribute('aria-label'); } catch (_eAl) { al = null; }\n" ++
+    "        if (al && typeof al === 'string' && al.trim()) return Promise.resolve(al.trim());\n" ++
+    "        return Promise.resolve('');\n" ++
+    "      } catch (_eCl) {\n" ++
+    "        return Promise.resolve('');\n" ++
+    "      }\n" ++
+    "    };\n" ++
     "    var _tdInternal = (root.test_driver_internal && typeof root.test_driver_internal === 'object') ? root.test_driver_internal : {};\n" ++
     "    _tdInternal.in_automation = true;\n" ++
     "    _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "    _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "    _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
+    "    _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
     "    root.__capsurf_test_driver_action_sequence = function(actions) {\n" ++
     "      if (!Array.isArray(actions)) return Promise.resolve();\n" ++
     "      root.__capsurf_grant_user_activation(root);\n" ++
@@ -2257,6 +2299,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            _tdInternal.send_keys = root.__capsurf_test_driver_send_keys;\n" ++
     "            _tdInternal.click = root.__capsurf_test_driver_click;\n" ++
     "            _tdInternal.bless = root.__capsurf_test_driver_bless;\n" ++
+    "            _tdInternal.get_computed_label = root.__capsurf_test_driver_get_computed_label;\n" ++
     "            _tdInternal.action_sequence = root.__capsurf_test_driver_action_sequence;\n" ++
     "          }\n" ++
     "        }\n" ++

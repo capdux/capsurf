@@ -3285,18 +3285,19 @@ fn fcSyncOptionSelectedAttr(ctx: *JSContext, this_val: JSValue, is_set: bool) {
     if (jsIsNull(raw) || jsIsUndefined(raw)) return jsInt(0);
     const s = fcJsValToAlloc(ctx, raw) ?? return jsInt(0);
     defer std.heap.c_allocator.free(s);
-    const trimmed = fcTrimAscii(s);
-    if (trimmed.len == 0) return jsInt(0);
-    const n = std.fmt.parseInt(i32, trimmed, 10) catch return jsInt(0);
-    return jsInt(if (n >= 0) n else 0);
+    const v = fcParseHtmlNonNegInt(s);
+    if (v < 0 || v > 2147483647) return jsInt(0);
+    return jsInt(@as(i32, @intCast(v)));
 }
 
 @c fn qjs_select_set_size(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     let n: i32 = 0;
-    * = unsafe { JS_ToInt32(ctx, &n, fcArgAt(argc, argv, 0)) };
-    if (n < 0) n = 0;
+    const ret = unsafe { JS_ToInt32(ctx, &n, fcArgAt(argc, argv, 0)) };
+    if (ret < 0) return jsException();
+    const u: u32 = @bitCast(n);
+    const out_u: u32 = if (u > 2147483647) 0 else u;
     let buf: [24]u8 = [0; 24];
-    const s = std.fmt.bufPrint(buf[0..], "{d}", .{n}) catch "0";
+    const s = std.fmt.bufPrint(buf[0..], "{d}", .{out_u}) catch "0";
     fcSetAttrStr(ctx, this_val, "size", s);
     return jsUndefined();
 }
@@ -4190,9 +4191,9 @@ fn getLengthAttr(ctx: *JSContext, el: JSValue, attr: [*:0]const u8): i32 {
     if (jsIsNull(v) || jsIsUndefined(v)) return -1;
     const s = fcJsValToAlloc(ctx, v) ?? return -1;
     defer std.heap.c_allocator.free(s);
-    const t = fcTrimAscii(s);
-    const n = std.fmt.parseInt(i32, t, 10) catch return -1;
-    return if (n < 0) -1 else n;
+    const n = fcParseHtmlNonNegInt(s);
+    if (n < 0 || n > 2147483647) return -1;
+    return @as(i32, @intCast(n));
 }
 
 @c fn qjs_textarea_get_max_length(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

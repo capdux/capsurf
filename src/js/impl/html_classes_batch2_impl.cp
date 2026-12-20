@@ -678,7 +678,7 @@ const REFLECT_UINT_ATTRS: [2][]const u8 = [
 ];
 
 fn b2IsAsciiWhitespace(c: u8): bool {
-    return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
+    return c == ' ' || c == '\t' || c == '\n' || c == 0x0c || c == '\r';
 }
 
 fn b2ParseReflectUint(s: []const u8): u32 {
@@ -1686,17 +1686,29 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
     const attr = callGetAttribute(ctx, this_val, "width");
     defer JS_FreeValue(ctx, attr);
     if (!jsIsNull(attr) && !jsIsUndefined(attr)) {
-        let f: f64 = 0.0;
-        * = JS_ToFloat64(ctx, &f, attr);
-        if (std.math.isNan(f) || f == 0.0) return jsInt(0);
-        return jsFloat(f);
+        let len: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &len, attr, 0);
+        if (p == null) return jsInt(0);
+        defer unsafe { JS_FreeCString(ctx, @ptrCast(p)); }
+        return jsInt(@as(i32, @intCast(b2ParseReflectUint(unsafe { p.?[0..len] }))));
     }
     return qjs_img_natural_width_get(ctx, this_val, 0, argv);
 }
 
 @c fn qjs_img_width_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return htmlReflectSetStr(ctx, this_val, "width", v);
+    let n: i32 = 0;
+    const ret = unsafe { JS_ToInt32(ctx, &n, v) };
+    if (ret < 0) return jsException();
+    const u: u32 = @bitCast(n);
+    const out_u: u32 = if (u > 2147483647) 0 else u;
+    let buf: [24]u8 = @splat(0);
+    const s = std.fmt.bufPrint(buf[0..], "{d}", .{out_u}) catch "0";
+    const s_js = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, s_js);
+    callSetAttribute(ctx, this_val, "width", s_js);
+    return jsUndefined();
 }
 
 @c fn qjs_img_height_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -1706,17 +1718,29 @@ fn getImageResolvedDims(ctx: *JSContext, img: JSValue): struct { w: i32, h: i32 
     const attr = callGetAttribute(ctx, this_val, "height");
     defer JS_FreeValue(ctx, attr);
     if (!jsIsNull(attr) && !jsIsUndefined(attr)) {
-        let f: f64 = 0.0;
-        * = JS_ToFloat64(ctx, &f, attr);
-        if (std.math.isNan(f) || f == 0.0) return jsInt(0);
-        return jsFloat(f);
+        let len: usize = 0;
+        const p = JS_ToCStringLen2(ctx, &len, attr, 0);
+        if (p == null) return jsInt(0);
+        defer unsafe { JS_FreeCString(ctx, @ptrCast(p)); }
+        return jsInt(@as(i32, @intCast(b2ParseReflectUint(unsafe { p.?[0..len] }))));
     }
     return qjs_img_natural_height_get(ctx, this_val, 0, argv);
 }
 
 @c fn qjs_img_height_set(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    if (!isObjectOrFunction(this_val)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
-    return htmlReflectSetStr(ctx, this_val, "height", v);
+    let n: i32 = 0;
+    const ret = unsafe { JS_ToInt32(ctx, &n, v) };
+    if (ret < 0) return jsException();
+    const u: u32 = @bitCast(n);
+    const out_u: u32 = if (u > 2147483647) 0 else u;
+    let buf: [24]u8 = @splat(0);
+    const s = std.fmt.bufPrint(buf[0..], "{d}", .{out_u}) catch "0";
+    const s_js = jsNewString(ctx, s);
+    defer JS_FreeValue(ctx, s_js);
+    callSetAttribute(ctx, this_val, "height", s_js);
+    return jsUndefined();
 }
 
 @c fn qjs_img_complete_get(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
