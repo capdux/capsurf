@@ -4730,11 +4730,37 @@ pub struct BgGradient {
             if (slash := std.mem.indexOfScalar(u8, tail, '/')) {
                 const pos_part = std.mem.trim(u8, tail[0..slash], " \t\r\n");
                 let pit = std.mem.tokenizeAny(u8, pos_part, " \t\r\n");
-                if (p0 := pit.next()) {
-                    if (v := parseGradPxToken(p0)) bg.pos_x = v;
-                }
-                if (p1 := pit.next()) {
-                    if (v := parseGradPxToken(p1)) bg.pos_y = v;
+                let pos_idx: usize = 0;
+                while (tok := pit.next()) {
+                    if (std.ascii.eqlIgnoreCase(tok, "no-repeat")) {
+                        bg.no_repeat_x = true;
+                        bg.no_repeat_y = true;
+                        continue;
+                    }
+                    if (std.ascii.eqlIgnoreCase(tok, "repeat")
+                        || std.ascii.eqlIgnoreCase(tok, "repeat-x")
+                        || std.ascii.eqlIgnoreCase(tok, "repeat-y")
+                        || std.ascii.eqlIgnoreCase(tok, "space")
+                        || std.ascii.eqlIgnoreCase(tok, "round")
+                        || std.ascii.eqlIgnoreCase(tok, "scroll")
+                        || std.ascii.eqlIgnoreCase(tok, "fixed")
+                        || std.ascii.eqlIgnoreCase(tok, "local")
+                        || std.ascii.eqlIgnoreCase(tok, "border-box")
+                        || std.ascii.eqlIgnoreCase(tok, "padding-box")
+                        || std.ascii.eqlIgnoreCase(tok, "content-box"))
+                    {
+                        continue;
+                    }
+                    if (pos_idx < 2) {
+                        if (v := parseGradPxToken(tok)) {
+                            if (pos_idx == 0) {
+                                bg.pos_x = v;
+                            } else {
+                                bg.pos_y = v;
+                            }
+                            pos_idx += 1;
+                        }
+                    }
                 }
 
                 const size_part = std.mem.trim(u8, tail[slash + 1 ..], " \t\r\n");

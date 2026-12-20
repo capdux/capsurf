@@ -1744,3 +1744,5 @@
   - Reverted `src/render/painter.cp` `fillNonAsciiGlyph8x8` in `drawBidiParagraphLine` after catching regression on `bidi-breaking-001.xht` (`432 -> 1616px`; restored `432px`).
 - **Phase 2063 (`+1 PASS`, `11,277/11,801 = 95.56%`, `FAIL=512`, `UPSTREAM_BUG=12`, `REAL_ACTIONABLE=443`, `/css/css-grid/grid-definition/` `40/41`!)**:
   - `cap_modules/taffy/src/grid.cp`: stop prematurely raising `base_size` for `fit-content()` (`fit_content_limit != null`) & aggregate multi-track `span > 1` batch flushes per CSS Grid §11.5 step -> **`css/css-grid/grid-definition/grid-template-columns-fit-content-001.html` `31,393 -> 2,325 -> 1,350 -> 0px PASS` (`781ms`)** (`4/4` regressions green).
+- **Phase 2064 (`grid-gutters-013` `2,800 -> 2,000px`, `x=0..107 -> x=8..107`, `11,277/11,801 = 95.56%`)**:
+  - `src/css/cascade.cp`: `BgGradient.parse` skips non-length keywords (`no-repeat`, `repeat`, etc.) when parsing `pos_x pos_y / tile_w tile_h` (`L4731-4763`) -> eliminated the entire left-edge red bleed on `grid-gutters-013.html` (`2,800 -> 2,000px`, now a pure 10px vertical shift; `background-image-003.xht` & `flex-sizing-rows-indefinite-height.html` `1/1 PASS`).
