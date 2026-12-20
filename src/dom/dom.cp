@@ -166,6 +166,8 @@ pub struct NodeData {
     needs_layout: bool = false;
     is_display_none: bool = false;
     popover_open: bool = false;
+    manual_slot_assignment: bool = false;
+    manual_slot: NodeId = NULL_NODE;
     checked_state: bool? = null;
     selected_state: bool? = null;
     disabled_state: bool? = null;
@@ -769,12 +771,18 @@ pub struct HtmlSerializer {
     }
 }
 
+pub struct ManualSlotEntry {
+    slot_id: NodeId = NULL_NODE;
+    node_id: NodeId = NULL_NODE;
+}
+
 pub struct Document {
     allocator: std.mem.Allocator;
     str_arena: StringArena = StringArena{};
     nodes: std.ArrayListUnmanaged(NodeData) = std.ArrayListUnmanaged(NodeData).empty;
     damaged_nodes: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
     leading_comments: std.ArrayListUnmanaged(NodeId) = std.ArrayListUnmanaged(NodeId).empty;
+    manual_slot_order: std.ArrayListUnmanaged(ManualSlotEntry) = std.ArrayListUnmanaged(ManualSlotEntry).empty;
     id_map: std.StringHashMapUnmanaged(IdEntry) = std.StringHashMapUnmanaged(IdEntry).empty;
     paint_damage_marked: bool = false;
     mutation_seq: u32 = 1;
@@ -815,6 +823,7 @@ pub struct Document {
         _.nodes.deinit(_.allocator);
         _.damaged_nodes.deinit(_.allocator);
         _.leading_comments.deinit(_.allocator);
+        _.manual_slot_order.deinit(_.allocator);
         _.str_arena.deinit(_.allocator);
     }
 
@@ -965,6 +974,54 @@ pub struct Document {
         _.mutation_seq += 1;
         _.recordDamage(host_nid);
         return new_id;
+    }
+
+    fn setShadowSlotAssignment(*_, shadow_nid: NodeId, is_manual: bool) {
+        if (shadow_nid == NULL_NODE || @as(usize, shadow_nid) >= _.nodes.items.len) return;
+        _.nodes.items[@as(usize, shadow_nid)].manual_slot_assignment = is_manual;
+        _.mutation_seq += 1;
+        _.recordDamage(shadow_nid);
+    }
+
+    fn setManualSlotAssigned(*_, slot_nid: NodeId, assigned: []const NodeId) {
+        if (slot_nid == NULL_NODE || @as(usize, slot_nid) >= _.nodes.items.len) return;
+        let wi: usize = 0;
+        let ri: usize = 0;
+        while (ri < _.manual_slot_order.items.len) : (ri += 1) {
+            const entry = _.manual_slot_order.items[ri];
+            if (entry.slot_id == slot_nid) {
+                if (@as(usize, entry.node_id) < _.nodes.items.len && _.nodes.items[@as(usize, entry.node_id)].manual_slot == slot_nid) {
+                    _.nodes.items[@as(usize, entry.node_id)].manual_slot = NULL_NODE;
+                }
+                continue;
+            }
+            _.manual_slot_order.items[wi] = entry;
+            wi += 1;
+        }
+        _.manual_slot_order.items.len = wi;
+
+        let ai: usize = 0;
+        while (ai < assigned.len) : (ai += 1) {
+            const nid = assigned[ai];
+            if (nid == NULL_NODE || @as(usize, nid) >= _.nodes.items.len) continue;
+            const prev_slot = _.nodes.items[@as(usize, nid)].manual_slot;
+            if (prev_slot == slot_nid) continue;
+            if (prev_slot != NULL_NODE) {
+                let swi: usize = 0;
+                let sri: usize = 0;
+                while (sri < _.manual_slot_order.items.len) : (sri += 1) {
+                    const e = _.manual_slot_order.items[sri];
+                    if (e.slot_id == prev_slot && e.node_id == nid) continue;
+                    _.manual_slot_order.items[swi] = e;
+                    swi += 1;
+                }
+                _.manual_slot_order.items.len = swi;
+            }
+            _.nodes.items[@as(usize, nid)].manual_slot = slot_nid;
+            _.manual_slot_order.append(_.allocator, ManualSlotEntry { slot_id: slot_nid, node_id: nid }) catch {};
+        }
+        _.mutation_seq += 1;
+        _.recordDamage(slot_nid);
     }
 
     fn cloneElementNode(*_, node_id: NodeId): NodeId! {

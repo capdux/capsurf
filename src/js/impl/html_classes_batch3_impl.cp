@@ -1057,6 +1057,15 @@ fn callScheduleSlotChange(ctx: *JSContext, host: JSValue) {
 
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
+    const assign_native_fn = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_slot_assign_native") };
+    if (JS_IsFunction(ctx, assign_native_fn)) {
+        const cur_next = unsafe { JS_GetPropertyStr(ctx, this_val, "_manualAssignedNodes") };
+        let an_args: [2]JSValue = [this_val, cur_next];
+        const an_res = unsafe { JS_Call(ctx, assign_native_fn, g, 2, @ptrCast(&an_args[0])) };
+        JS_FreeValue(ctx, an_res);
+        JS_FreeValue(ctx, cur_next);
+    }
+    JS_FreeValue(ctx, assign_native_fn);
     const ep = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_domMutationEpoch") };
     let ep_n: i32 = 0;
     * = JS_ToInt32(ctx, &ep_n, ep);

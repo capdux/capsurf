@@ -1338,6 +1338,17 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     if (host_nid == NULL_NODE || @as(usize, host_nid) >= dom_ctx.doc.nodes.items.len) return jsInt(-1);
     const shadow_nid = dom_ctx.doc.attachShadowRoot(host_nid) catch return jsInt(-1);
     if (argc >= 2 && jsIsObject(unsafe { argv[1] })) {
+        const sa_val = JS_GetPropertyStr(ctx, unsafe { argv[1] }, "slotAssignment");
+        defer JS_FreeValue(ctx, sa_val);
+        let sa_len: usize = 0;
+        const sa_ptr = JS_ToCStringLen2(ctx, &sa_len, sa_val, 0);
+        if (sa_ptr != null) {
+            const sa_slice = unsafe { sa_ptr.?[0..sa_len] };
+            if (std.mem.eql(u8, sa_slice, "manual")) {
+                dom_ctx.doc.setShadowSlotAssignment(shadow_nid, true);
+            }
+            JS_FreeCString(ctx, sa_ptr);
+        }
         let key_buf: [64]u8 = undefined;
         const key = std.fmt.bufPrint(&key_buf, "w{d}:{d}", .{ unsafe { @intFromPtr(dom_ctx) }, shadow_nid }) catch "";
         if (key.len > 0) {
@@ -1358,6 +1369,39 @@ fn resolveNodeIdArg(ctx: *JSContext, val: JSValue): NodeId {
     }
     dom_ctx.layout_dirty = true;
     return jsInt(@intCast(shadow_nid));
+}
+
+@c fn js_capsurf_slot_assign_native(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = this_val;
+    if (argc < 2) return jsFalse();
+    const opaque_ptr = JS_GetContextOpaque(ctx);
+    if (opaque_ptr == null) return jsFalse();
+    const dom_ctx: *JsDomContext = unsafe { @ptrCast(@alignCast(opaque_ptr.?)) };
+    const slot_nid = resolveNodeIdArg(ctx, unsafe { argv[0] });
+    if (slot_nid == NULL_NODE || @as(usize, slot_nid) >= dom_ctx.doc.nodes.items.len) return jsFalse();
+    let list = std.ArrayListUnmanaged(NodeId).empty;
+    defer list.deinit(dom_ctx.doc.allocator);
+    if (JS_IsArray(unsafe { argv[1] })) {
+        const len_v = JS_GetPropertyStr(ctx, unsafe { argv[1] }, "length");
+        let len_i: i32 = 0;
+        * = JS_ToInt32(ctx, &len_i, len_v);
+        JS_FreeValue(ctx, len_v);
+        if (len_i > 0) {
+            let i: u32 = 0;
+            const n: u32 = @intCast(len_i);
+            while (i < n) : (i += 1) {
+                const item = JS_GetPropertyUint32(ctx, unsafe { argv[1] }, i);
+                const item_nid = resolveNodeIdArg(ctx, item);
+                JS_FreeValue(ctx, item);
+                if (item_nid != NULL_NODE) {
+                    list.append(dom_ctx.doc.allocator, item_nid) catch {};
+                }
+            }
+        }
+    }
+    dom_ctx.doc.setManualSlotAssigned(slot_nid, list.items);
+    dom_ctx.layout_dirty = true;
+    return jsTrue();
 }
 
 @c fn js_capsurf_node_append_child(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -7464,6 +7508,7 @@ pub fn mountDom(
     defineMethod(raw_ctx, global_obj, "__capsurf_set_checked_state", js_set_checked_state, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_setFocusedNode", js_capsurf_set_focused_node, 1);
     defineMethod(raw_ctx, global_obj, "__capsurf_attach_shadow_native", js_capsurf_attach_shadow_native, 1);
+    defineMethod(raw_ctx, global_obj, "__capsurf_slot_assign_native", js_capsurf_slot_assign_native, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_node_append_child", js_capsurf_node_append_child, 2);
     defineMethod(raw_ctx, global_obj, "__capsurf_node_insert_before", js_capsurf_node_insert_before, 3);
     defineMethod(raw_ctx, global_obj, "__capsurf_node_remove_child", js_capsurf_node_remove_child, 2);

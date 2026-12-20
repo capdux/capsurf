@@ -980,7 +980,13 @@ struct BoxBuilderCtx {
             formatting_context: fc,
         })?;
         if (kind == .TableCell) {
-            _.normalizeMixedBlockContainer(box_id, owner_dom, parent_cv, .TableCell, children)?;
+            // CSS 2.1 §17.2.1: orphaned internal table boxes (e.g. table-row /
+            // table-row-group) wrapped inside an anonymous table-cell still need
+            // an anonymous table parent before mixed block/inline normalization.
+            let repaired = std.ArrayListUnmanaged(u32).empty;
+            defer repaired.deinit(_.allocator);
+            _.normalizeMissingTableParents(owner_dom, parent_cv, .TableCell, children, &repaired)?;
+            _.normalizeMixedBlockContainer(box_id, owner_dom, parent_cv, .TableCell, repaired.items)?;
         } else {
             _.normalizeTableChildren(box_id, owner_dom, parent_cv, kind, children)?;
         }
@@ -1185,21 +1191,24 @@ struct BoxBuilderCtx {
         }
         const slot_node = &_.doc.nodes.items[@as(usize, slot_dom)];
         const host_id = _.findEnclosingShadowHost(slot_dom);
+        let is_manual_slot = false;
+        if (host_id != NULL_NODE && @as(usize, host_id) < _.doc.nodes.items.len) {
+            const sr_id = _.doc.nodes.items[@as(usize, host_id)].shadow_root;
+            if (sr_id != NULL_NODE && @as(usize, sr_id) < _.doc.nodes.items.len) {
+                is_manual_slot = _.doc.nodes.items[@as(usize, sr_id)].manual_slot_assignment;
+            }
+        }
         let matched: usize = 0;
         if (host_id != NULL_NODE && @as(usize, host_id) < _.doc.nodes.items.len) {
-            const slot_name = slot_node.getAttribute("name") ?? "";
-            let lc = _.doc.nodes.items[@as(usize, host_id)].first_child;
-            while (lc != NULL_NODE && @as(usize, lc) < _.doc.nodes.items.len) {
-                const lnode = &_.doc.nodes.items[@as(usize, lc)];
-                const next_lc = lnode.next_sibling;
-                let matches = false;
-                if (lnode.node_type == .Element) {
-                    const target_slot = lnode.getAttribute("slot") ?? "";
-                    matches = std.mem.eql(u8, target_slot, slot_name);
-                } else if (lnode.node_type == .Text) {
-                    matches = (slot_name.len == 0);
-                }
-                if (matches) {
+            if (is_manual_slot) {
+                let mi: usize = 0;
+                while (mi < _.doc.manual_slot_order.items.len) : (mi += 1) {
+                    const entry = _.doc.manual_slot_order.items[mi];
+                    if (entry.slot_id != slot_dom) continue;
+                    const lc = entry.node_id;
+                    if (lc == NULL_NODE || @as(usize, lc) >= _.doc.nodes.items.len) continue;
+                    const lnode = &_.doc.nodes.items[@as(usize, lc)];
+                    if (lnode.parent != host_id || lnode.manual_slot != slot_dom) continue;
                     if (lnode.node_type == .Element && lnode.hasTag("slot")) {
                         _.buildSlotNodes(lc, parent_cv, list_counter, depth + 1, out)?;
                     } else {
@@ -1207,7 +1216,29 @@ struct BoxBuilderCtx {
                     }
                     matched += 1;
                 }
-                lc = next_lc;
+            } else {
+                const slot_name = slot_node.getAttribute("name") ?? "";
+                let lc = _.doc.nodes.items[@as(usize, host_id)].first_child;
+                while (lc != NULL_NODE && @as(usize, lc) < _.doc.nodes.items.len) {
+                    const lnode = &_.doc.nodes.items[@as(usize, lc)];
+                    const next_lc = lnode.next_sibling;
+                    let matches = false;
+                    if (lnode.node_type == .Element) {
+                        const target_slot = lnode.getAttribute("slot") ?? "";
+                        matches = std.mem.eql(u8, target_slot, slot_name);
+                    } else if (lnode.node_type == .Text) {
+                        matches = (slot_name.len == 0);
+                    }
+                    if (matches) {
+                        if (lnode.node_type == .Element && lnode.hasTag("slot")) {
+                            _.buildSlotNodes(lc, parent_cv, list_counter, depth + 1, out)?;
+                        } else {
+                            _.buildDomNode(lc, parent_cv, list_counter, depth + 1, out)?;
+                        }
+                        matched += 1;
+                    }
+                    lc = next_lc;
+                }
             }
         }
         if (matched == 0) {

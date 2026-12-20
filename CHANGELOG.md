@@ -1358,3 +1358,7 @@
 
 ## Phase 1989 (2026-12-20)
 - `src/js/impl/window_hit_pointer_impl.cp:731-742`：`whpSyncNamedGlobalsImpl` 在 `globalThis.document` 被 iframe 阴影期间早退，避免误删顶层 `frames[0]`/`frames[1]` getter；`html/browsers/windows/nested-browsing-contexts/frameElement-siblings.sub.html` 推进至 **`1 / 2`（267ms，仅剩跨域 `SecurityError` vs `TypeError`）**。
+
+## Phase 1990 (2026-12-20)
+- `src/dom/dom.cp`、`src/js/dom_binding.cp`、`src/js/impl/html_classes_batch3_impl.cp`、`src/layout/box_builder.cp`、`src/layout/layout.cp`：原生完整打通 `slotAssignment: "manual"` + `slot.assign(...)`（`manual_slot_order` 顺序保真 + fallback 回退），双杀 **`shadow-dom/slot-fallback-content-006.html`（`19,860px → 0px` PASS，370ms！）** 与 **`shadow-dom/imperative-slot-layout-invalidation-001.html`（`182px → 0px` PASS，317ms！）**。
+- `/shadow-dom/` 升至 **`92 / 100`**；基线升至 **`11,172 / 11,801 = 94.7%`（`FAIL = 626`，`UPSTREAM_BUG = 3`，净增 `+71 PASS`！）**。

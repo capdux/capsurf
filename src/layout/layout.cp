@@ -1933,20 +1933,24 @@ pub struct LayoutTree {
         if (depth > 8 || slot_id == NULL_NODE || @as(usize, slot_id) >= doc.nodes.items.len) return;
         const slot_node = &doc.nodes.items[@as(usize, slot_id)];
         const host_id = LayoutTree.findShadowHostForSlot(doc, slot_id);
+        let is_manual_slot = false;
+        if (host_id != NULL_NODE && @as(usize, host_id) < doc.nodes.items.len) {
+            const sr_id = doc.nodes.items[@as(usize, host_id)].shadow_root;
+            if (sr_id != NULL_NODE && @as(usize, sr_id) < doc.nodes.items.len) {
+                is_manual_slot = doc.nodes.items[@as(usize, sr_id)].manual_slot_assignment;
+            }
+        }
         let matched: usize = 0;
         if (host_id != NULL_NODE && @as(usize, host_id) < doc.nodes.items.len) {
-            const slot_name = slot_node.getAttribute("name") orelse "";
-            let lc = doc.nodes.items[@as(usize, host_id)].first_child;
-            while (lc != NULL_NODE && @as(usize, lc) < doc.nodes.items.len) {
-                const lnode = &doc.nodes.items[@as(usize, lc)];
-                let matches = false;
-                if (lnode.node_type == NodeType.Element) {
-                    const target_slot = lnode.getAttribute("slot") orelse "";
-                    matches = std.mem.eql(u8, target_slot, slot_name);
-                } else if (lnode.node_type == NodeType.Text) {
-                    matches = (slot_name.len == 0);
-                }
-                if (matches) {
+            if (is_manual_slot) {
+                let mi: usize = 0;
+                while (mi < doc.manual_slot_order.items.len) : (mi += 1) {
+                    const entry = doc.manual_slot_order.items[mi];
+                    if (entry.slot_id != slot_id) continue;
+                    const lc = entry.node_id;
+                    if (lc == NULL_NODE || @as(usize, lc) >= doc.nodes.items.len) continue;
+                    const lnode = &doc.nodes.items[@as(usize, lc)];
+                    if (lnode.parent != host_id || lnode.manual_slot != slot_id) continue;
                     if (lnode.node_type == NodeType.Element && lnode.hasTag("slot")) {
                         LayoutTree.appendSlottedOrFallback(doc, alloc, lc, out, depth + 1);
                     } else {
@@ -1954,7 +1958,28 @@ pub struct LayoutTree {
                     }
                     matched += 1;
                 }
-                lc = lnode.next_sibling;
+            } else {
+                const slot_name = slot_node.getAttribute("name") orelse "";
+                let lc = doc.nodes.items[@as(usize, host_id)].first_child;
+                while (lc != NULL_NODE && @as(usize, lc) < doc.nodes.items.len) {
+                    const lnode = &doc.nodes.items[@as(usize, lc)];
+                    let matches = false;
+                    if (lnode.node_type == NodeType.Element) {
+                        const target_slot = lnode.getAttribute("slot") orelse "";
+                        matches = std.mem.eql(u8, target_slot, slot_name);
+                    } else if (lnode.node_type == NodeType.Text) {
+                        matches = (slot_name.len == 0);
+                    }
+                    if (matches) {
+                        if (lnode.node_type == NodeType.Element && lnode.hasTag("slot")) {
+                            LayoutTree.appendSlottedOrFallback(doc, alloc, lc, out, depth + 1);
+                        } else {
+                            out.append(alloc, lc) catch {};
+                        }
+                        matched += 1;
+                    }
+                    lc = lnode.next_sibling;
+                }
             }
         }
         if (matched == 0) {
@@ -2858,6 +2883,7 @@ pub struct LayoutTree {
         let sum_cols_w: f32 = 0.0;
         let k: usize = 0;
         while (k < max_cols) : (k += 1) {
+            col_w[k] = @round(col_w[k]);
             sum_cols_w += col_w[k];
         }
         const total_h_spacing = if (max_cols > 0) (@as(f32, @floatFromInt(max_cols + 1)) * h_spacing) else 0.0;
