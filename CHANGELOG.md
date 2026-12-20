@@ -1419,3 +1419,7 @@
 ## Phase 2003 (2026-12-20)
 - `src/js/impl/cssom_rules_impl.cp:2404-2429`：`crFpvParseOverrideColorsAlloc` 保留纯 ASCII 命名颜色关键字（如 `"green"`），拿下 **`css/css-values/tree-counting/sibling-function-descriptors.tentative.html`（`10 / 10` PASS，206ms！）**（`font-palette-values-valid.html` `36/36` 零回退）。
 - 基线升至 **`11,187 / 11,801 = 94.8%`（`FAIL = 611`，`UPSTREAM_BUG = 3`，净增 `+86 PASS`！）**。
+
+## Phase 2004 (2026-12-20)
+- `src/js/impl/cssom_cascade_impl.cp:1728`：`walkCascadeBlock` 跳过 `@starting-style` 规则块，防止未污染 `--s: "x"` 覆盖 `--s: attr(href)`，拿下 **`css/css-values/attr-security-transition.html`（`1 / 1` PASS！）**，**`attr-security*` 全族 `5 / 5（52 / 52）= 100.0%`！**
+- 基线升至 **`11,188 / 11,801 = 94.8%`（`FAIL = 610`，`UPSTREAM_BUG = 3`，净增 `+87 PASS`！）**。
