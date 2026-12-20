@@ -749,3 +749,9 @@
     - **先聚类分层再动 `.wast` / 多失败文件**：类似 `wasm/core/elem.wast.js.html`（13 项），先按 CP 层（`externref` 拆箱/跨模块表链接）与 WAMR C 层（`(ref func)` 表校验）完成聚类，优先收割纯 CP 根因，严禁盲改底层运行时。
     - **先 `rg` 核对调用面再疑心近期补丁**：怀疑新补丁（如 P2084 `force` rAF drain）导致超时时，先 `rg` 核对唯一调用点与循环上界，几秒即可排除误判。
     - **按时清理旧快照**：每次打新快照 `temp/wpt_dbg_pNNNN` 并确保无只读子智能体引用后，删除过期快照，防止磁盘堆积。
+  - **定时审计 #34 / 最小目录满贯收割与双路径路由核查固化规则（2026-12-20，Phase 2087–2111，3 小时净增 `+57 PASS` / `-58 FAIL` / **+13 个 `100.0%` 满贯目录！**，`11,379 / 11,801 = 96.42%`，`FAIL = 404` [真实非互斥 `335`]，`UPSTREAM_BUG = 18`，单日累计新增 **45 个全新 `100.0%` 满贯目录！**）**：
+    - **Small-Dir Closure Map（`1 <= fails <= 10`）精准斩首**：定期从 `test/stats.db` 拉取剩 1–2 个失败的最小目录清单，按“单杀即满贯”节奏推进，本周期连续拿下 `/css/CSS2/bidi-text/`、`/WebCryptoAPI/encap_decap/`、`/css/CSS2/syntax/`、`/css/css-fonts/matching/`、`/html/rendering/bidi-rendering/`、`/html/semantics/the-button-element/command-and-commandfor/`、`/FileAPI/`、`/uievents/interface/`、`dynamic-import/microtasks/`、`customizable-combobox/`、`/fetch/api/`、`/svg/coordinate-systems/`、`/css/css-ruby/`、`/css/css-grid/implicit-grids/` 共 **14 个 `100.0%` 满贯目录**！
+    - **活体 1 行 trace 取代静态盲猜**：遇到“静态代码看起来全对但结果仍错”的顽疾（如 `WebCryptoAPI/algorithm-discards-context`、`lh-rlh-on-root-001`、`typed_arithmetic_cycle`、`border-collapse-offset-002`），立刻加 1 行临时 stderr trace 实测抓真凶，修完即删，大幅压缩回合数与 Token 消耗。
+    - **旧快照延迟清理铁律**：确认**无在途只读子智能体**引用 `temp/wpt_dbg_pNNNN` 后再删除，防止 sweep 中途 `ENOENT`（如 Wave 11）。
+    - **原生 vs JS fallback 双路径路由必核**：测试驱动事件（`send_keys`、`pointerUp`、`hover`）同时存在原生 `window_tail_globals_impl.cp` 与 JS `wpt_native_runner.cp` 两条分支（如 `btn != 0` 走原生、`btn == 0` 走 JS `_syncRemovedTarget`），排查时必核实际命中分支。
+    - **全量验证必带 `ulimit -s 65536 WPT_THREADS=1`**：避免 Debug 二进制在多线程下触发默认栈溢出 `SIGSEGV`。
