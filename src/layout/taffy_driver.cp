@@ -13454,7 +13454,7 @@ fn td_buildTaffySubtree(
 
     // CSS Grid §10.1 / CSS Align 3: General two-pass resolution for percentage gaps on auto-sized
     // grid containers whose tracks are not all fixed lengths (e.g. `grid: auto auto / auto auto; float: left;`).
-    if (node.style.display.isGridContainer() && has_gp && child_taffy_ids.items.len > 0) {
+    if (node.style.display.isGridContainer() && has_gp && child_taffy_ids.items.len > 0 && !(is_subgrid_cols || is_subgrid_rows)) {
         const need_probe_cg = (gp_val.column_gap_pct >= 0.0 || (gp_val.column_gap_calc.has_calc && gp_val.column_gap_calc.pct_ratio != 0.0))
             && style.size.width.isAuto()
             && (node.style.display == .InlineGrid || style.float != .None);
