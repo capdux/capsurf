@@ -1431,3 +1431,7 @@
 - `src/js/impl/window_css_rawmap_impl.cp`：`overflow*` + `if(style(...))` 依赖视口单位自定义属性时判为 IACVT 回退 `visible`，拿下 **`css/css-values/viewport-units-scroll-no-cycles-001.tentative.html`（`1 / 1` PASS，990ms！）**；同时确认 **`css/css-values/viewport-units-after-font-load.html`（`1 / 1` PASS，10.3s！）**。
 - `src/js/impl/window_css_used_mid_impl.cp`：新增 `wmResolveLogicalPosEdge`（`x-start`/`x-end`/`y-start`/`y-end` 按 `writing-mode`/`direction` 映射），拿下 **`css/css-values/position/position-computed.tentative.html`（`68 / 68` PASS，+52 子测试，4.2s！）**，**新达成 100.0% 目录 `/css/css-values/position/`（`3 / 3`）！**
 - **本段累计净增 `+90 PASS`**（`11,101 → 11,191`），基线升至 **`11,191 / 11,801 = 94.8%`（`FAIL = 607`，`UPSTREAM_BUG = 3`）**！
+
+## Phase 2008 (2026-12-20)
+- `src/js/impl/window_css_used_geom_impl.cp` + `src/js/impl/css_values_valid_impl.cp`：`UgExprParser` 内置 `progress()` 与量纲 `deg/grad/rad/turn/s/ms` 转换；`css_values_valid_impl.cp` 括号深度修复嵌套 `progress(100, 0, sign(50px))`。
+- **`css/css-values/typed_arithmetic.html`**：`30/38 →` **`34 / 38`**（累计 **`+30`**，仅剩 4 条！）；**`css/css-values/progress-computed.html`**：`18/36 →` **`27 / 36`**（累计 **`+26`**，仅剩 9 条！）。

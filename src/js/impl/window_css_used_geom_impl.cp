@@ -1189,6 +1189,7 @@ const UgExprParser = struct {
     ref_px_opt: f64?,
     font_size_px: f64,
     lh_px_opt: f64?,
+    allow_typed_units: bool,
 };
 
 fn ugSkipWs(p: *UgExprParser) {
@@ -1268,6 +1269,15 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
         if (after_ws < p.s.len && p.s[after_ws] == '(') {
             p.pos = after_ws + 1;
             let round_strat: u8 = 0; // 0=nearest, 1=up, 2=down, 3=to-zero
+            let progress_no_clamp = false;
+            if (std.mem.eql(u8, fn_name, "progress")) {
+                ugSkipWs(p);
+                if (p.pos + 8 < p.s.len && std.ascii.eqlIgnoreCase(p.s[p.pos .. p.pos + 8], "no-clamp") && ugIsWs(p.s[p.pos + 8])) {
+                    progress_no_clamp = true;
+                    p.pos += 8;
+                    ugSkipWs(p);
+                }
+            }
             if (std.mem.eql(u8, fn_name, "round")) {
                 ugSkipWs(p);
                 if (p.pos < p.s.len && ugIsAlpha(p.s[p.pos])) {
@@ -1351,6 +1361,22 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
                 const mn = if (a[1] < a[2]) a[1] else a[2];
                 return if (a[0] > mn) a[0] else mn;
             }
+            if (std.mem.eql(u8, fn_name, "progress")) {
+                if (a.len != 3) return null;
+                if (std.math.isNan(a[0]) || std.math.isNan(a[1]) || std.math.isNan(a[2])) return std.math.nan(f64);
+                if (a[2] == a[1]) {
+                    if (!progress_no_clamp) return 0.0;
+                    if (a[0] > a[1]) return std.math.inf(f64);
+                    if (a[0] < a[1]) return -std.math.inf(f64);
+                    return 0.0;
+                }
+                let r = (a[0] - a[1]) / (a[2] - a[1]);
+                if (!progress_no_clamp) {
+                    if (r < 0.0) r = 0.0;
+                    if (r > 1.0) r = 1.0;
+                }
+                return r;
+            }
             if (std.mem.eql(u8, fn_name, "pow")) return if (a.len == 2) std.math.pow(f64, a[0], a[1]) else null;
             if (std.mem.eql(u8, fn_name, "sqrt")) return if (a.len == 1) std.math.sqrt(a[0]) else null;
             if (std.mem.eql(u8, fn_name, "hypot")) {
@@ -1427,6 +1453,14 @@ fn ugParsePrimary(p: *UgExprParser): f64? {
             p.pos = nu.end_pos;
             return ugResolveUnitPx(p.uctx, nu.num, nu.unit, p.ref_px_opt, p.font_size_px, p.lh_px_opt);
         }
+        if (p.allow_typed_units && nu.unit.len > 0) {
+            if (ugEqlIgnoreCase(nu.unit, "deg")) { p.pos = nu.end_pos; return nu.num; }
+            if (ugEqlIgnoreCase(nu.unit, "grad")) { p.pos = nu.end_pos; return nu.num * 0.9; }
+            if (ugEqlIgnoreCase(nu.unit, "rad")) { p.pos = nu.end_pos; return nu.num * (180.0 / std.math.pi); }
+            if (ugEqlIgnoreCase(nu.unit, "turn")) { p.pos = nu.end_pos; return nu.num * 360.0; }
+            if (ugEqlIgnoreCase(nu.unit, "s")) { p.pos = nu.end_pos; return nu.num; }
+            if (ugEqlIgnoreCase(nu.unit, "ms")) { p.pos = nu.end_pos; return nu.num * 0.001; }
+        }
         return null;
     }
     return null;
@@ -1450,7 +1484,7 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
 
     const math_fn = ugGetPropStr(uctx.ctx, uctx.global_obj, "__capsurf_eval_css_math");
     defer JS_FreeValue(uctx.ctx, math_fn);
-    if (JS_IsFunction(uctx.ctx, math_fn) && ugHasMathLevel4Keyword(s)) {
+    if (JS_IsFunction(uctx.ctx, math_fn) && ugHasMathLevel4Keyword(s) && ugIndexOfIgnoreCase(s, "progress(") == null) {
         let trimmed_semi = s;
         while (trimmed_semi.len > 0 && trimmed_semi[trimmed_semi.len - 1] == ';') {
             trimmed_semi = trimmed_semi[0 .. trimmed_semi.len - 1];
@@ -1522,6 +1556,7 @@ fn ugEvalCssLengthExpr(uctx: UgCtx, expr_raw: []const u8, ref_px_opt: f64?, font
         ref_px_opt: ref_px_opt,
         font_size_px: font_size_px,
         lh_px_opt: lh_px_opt,
+        allow_typed_units: std.mem.indexOfAny(u8, s, "*/") != null,
     };
     const res_opt = ugParseAddSub(&parser);
     if (res_opt == null) return null;

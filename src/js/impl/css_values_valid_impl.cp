@@ -1466,14 +1466,29 @@ fn hasInvalidCalcUnitMix(alloc: std.mem.Allocator, tok: []const u8): bool {
     // progress(...) bare number vs unit mix
     if (pi := std.mem.indexOf(u8, tok, "progress(")) {
         if (pi == 0 || !isIdentChar(tok[pi - 1])) {
-            if (pend := std.mem.indexOfScalarPos(u8, tok, pi + 9, ')')) {
-                const pargs = splitTopLevelComma(alloc, tok[pi + 9 .. pend]);
+            let pj = pi + 9;
+            let pdepth: i32 = 1;
+            while (pj < tok.len && pdepth > 0) : (pj += 1) {
+                if (tok[pj] == '(') pdepth += 1
+                else if (tok[pj] == ')') pdepth -= 1;
+            }
+            if (pdepth == 0) {
+                const pargs = splitTopLevelComma(alloc, tok[pi + 9 .. pj - 1]);
                 let has_bare = false;
                 let has_unit = false;
-                for (pa_raw of pargs) {
-                    const pa = trimCss(pa_raw);
+                let pai: usize = 0;
+                while (pai < pargs.len) : (pai += 1) {
+                    let pa = trimCss(pargs[pai]);
+                    if (pai == 0 && startsWithIgnoreCase(pa, "no-clamp") && pa.len > 8 && std.ascii.isWhitespace(pa[8])) {
+                        pa = trimCss(pa[8..]);
+                    }
                     if (isPlainNumber(pa)) has_bare = true
-                    else if (containsUnitToken(pa)) has_unit = true;
+                    else if (containsFuncIgnoreCase(pa, "sign") || containsFuncIgnoreCase(pa, "progress") ||
+                        containsFuncIgnoreCase(pa, "sibling-index") || containsFuncIgnoreCase(pa, "sibling-count"))
+                    {
+                        // Unitless math functions return <number>
+                        continue;
+                    } else if (containsUnitToken(pa)) has_unit = true;
                 }
                 if (has_bare && has_unit) return true;
             }
