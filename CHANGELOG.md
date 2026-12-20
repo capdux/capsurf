@@ -1898,3 +1898,7 @@
   - `src/js/impl/cssom_rules_impl.cp`: preserve raw `@function`/`@mixin` text in `cascade_css_text` without stripping via `sheetNotifyRemirror`.
   - `src/js/impl/window_css_gcs_impl.cp`: bail out of `gcsTryNativeComputedProp` on `gcsHasDashedFuncCall(res)`.
   - `src/js/impl/window_css_rawmap_impl.cp`: replace flat `funcs` with lexically scoped `func_scopes`, key `active_funcs` by `(scope_idx, name)`, load `:host`/`::slotted()` shadow roots in `rwEnsureFunctionsLoaded`, and evaluate `::part()` dashed calls against `host_st` -> **`css/css-mixins/functions/function-shadow.html` `1/11 -> 11/11 PASS`** (`1,113ms`, **dir #46 `/css/css-mixins/` `100.0%`**!; 4/4 regressions green).
+- **Phase 2113 (Cross-realm iframe top-level `class` export + `window.opener` + `@tls` viewport guards)**:
+  - `src/js/impl/html_image_iframe_impl.cp`: export top-level `class <Name>` declarations onto `win` inside `runCode` (`L3957-3960`) so popup/iframe `class Executor` runs in its own realm instead of leaking to the main page (`explicitly-closed.tentative.window.html` eliminated `cannot read property 'postMessage' of null`).
+  - `src/js/impl/window_tail_globals_impl.cp`, `src/eval/wpt_native_runner.cp`: pass `caller_win` into `__capsurf_open_popup` (`L3752-3770`, `L2832-2852`).
+  - `src/js/impl/animations_css_impl.cp`, `src/js/impl/window_css_rawmap_impl.cp`: add `@tls` re-entrancy guards in `getAnimViewportSizeForEl` (`L1493-1511`) and `rwGetElementViewDims` (`L1176-1226`).

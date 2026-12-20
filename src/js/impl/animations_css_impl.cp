@@ -1490,6 +1490,7 @@ struct AnimViewportSnapshot {
 @tls let g_anim_vp_vh: f64 = 720.0;
 @tls let g_anim_vp_vi: f64 = 1280.0;
 @tls let g_anim_vp_vb: f64 = 720.0;
+@tls let g_in_anim_vp_lookup: bool = false;
 
 fn restoreAnimViewport(prev: AnimViewportSnapshot) {
     g_anim_has_vp = prev.has_vp;
@@ -1500,6 +1501,16 @@ fn restoreAnimViewport(prev: AnimViewportSnapshot) {
 }
 
 fn getAnimViewportSizeForEl(ctx: *JSContext, el: JSValue, vw_out: *f64, vh_out: *f64, vi_out: *f64, vb_out: *f64) {
+    if (g_in_anim_vp_lookup) {
+        vw_out.* = if (g_anim_has_vp) g_anim_vp_vw else 800.0;
+        vh_out.* = if (g_anim_has_vp) g_anim_vp_vh else 600.0;
+        vi_out.* = vw_out.*;
+        vb_out.* = vh_out.*;
+        return;
+    }
+    g_in_anim_vp_lookup = true;
+    defer { g_in_anim_vp_lookup = false; }
+
     vw_out.* = 1280.0;
     vh_out.* = 720.0;
     let got_w = false;

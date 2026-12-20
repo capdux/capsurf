@@ -1173,7 +1173,20 @@ struct RwVpDims {
     vh: f64,
 }
 
+@tls let g_in_rw_view_dims: bool = false;
+@tls let g_rw_cached_vw: f64 = 0.0;
+@tls let g_rw_cached_vh: f64 = 0.0;
+
 fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue): RwVpDims {
+    if (g_in_rw_view_dims) {
+        return RwVpDims{
+            vw: if (g_rw_cached_vw > 0.0) g_rw_cached_vw else 800.0,
+            vh: if (g_rw_cached_vh > 0.0) g_rw_cached_vh else 600.0,
+        };
+    }
+    g_in_rw_view_dims = true;
+    defer { g_in_rw_view_dims = false; }
+
     let target = global_obj;
     let owned_win: JSValue = jsNull();
     let owned_doc: JSValue = jsNull();
@@ -1196,6 +1209,8 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
     defer JS_FreeValue(ctx, owned_doc);
     let vw = rwGetFloatProp(ctx, target, "innerWidth", 0.0);
     let vh = rwGetFloatProp(ctx, target, "innerHeight", 0.0);
+    if (vw > 0.0) g_rw_cached_vw = vw;
+    if (vh > 0.0) g_rw_cached_vh = vh;
     if (rwIsValidObj(owned_win) || rwIsValidObj(owned_doc)) {
         const fe = rwGetIframeElementForWin(ctx, owned_win, owned_doc);
         defer JS_FreeValue(ctx, fe);
@@ -1207,6 +1222,8 @@ fn rwGetElementViewDims(ctx: *JSContext, global_obj: JSValue, element: JSValue):
             vh = rwGetIframeDimFromEl(ctx, global_obj, tmp_alloc, fe, "height", "height", if (vh > 0.0) vh else 150.0);
         }
     }
+    if (vw > 0.0) g_rw_cached_vw = vw;
+    if (vh > 0.0) g_rw_cached_vh = vh;
     return RwVpDims{ vw: vw, vh: vh };
 }
 

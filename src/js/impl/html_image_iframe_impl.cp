@@ -3954,6 +3954,10 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\              fnNames.push(n);
             \\              return _;
             \\            });
+            \\            code.replace(/(?:^|[;\n\r])\s*class\s+([A-Za-z_$][\w$]*)\s*(?:extends\s|\{)/g, function (_, n) {
+            \\              if (fnNames.indexOf(n) === -1) fnNames.push(n);
+            \\              return _;
+            \\            });
             \\          } catch (e) {}
             \\          var bareAssigns = [];
             \\          try {
@@ -4131,7 +4135,7 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\        try { (0, eval)(code); } catch (e) { if (typeof console !== "undefined" && console.error) { try { console.error(e); } catch (_) {} } }
             \\      });
             \\    } finally {
-            \\      if (Array.isArray(stack)) stack.pop();
+            \\      if (Array.isArray(stack) && stack[stack.length - 1] === win) stack.pop();
             \\    }
             \\  }
             \\  function decodeDataUrlText(urlStr) {
@@ -7069,6 +7073,24 @@ fn iiHandleIframeNavigation(ctx: *JSContext, iframe_el: JSValue, resolved_url: J
         * = JS_SetPropertyStr(ctx, iframe_el, "_contentDocument", jsNull());
         * = JS_SetPropertyStr(ctx, iframe_el, "_hasLoadedDocument", jsBool(false));
         * = JS_SetPropertyStr(ctx, iframe_el, "_navSeq", jsInt(0));
+    }
+    // Remove detached child window from __capsurf_active_window_stack so synchronous
+    // callbacks (e.g. t.done()) after removeChild(child) run under the parent window.
+    {
+        const stk = unsafe { JS_GetPropertyStr(ctx, g, "__capsurf_active_window_stack") };
+        if (JS_IsArray(stk)) {
+            let guard: i32 = 0;
+            while (guard < 64) : (guard += 1) {
+                const idx_v = iiCallMethod1(ctx, stk, "lastIndexOf", cw);
+                let idx: i32 = -1;
+                * = JS_ToInt32(ctx, &idx, idx_v);
+                JS_FreeValue(ctx, idx_v);
+                if (idx < 0) break;
+                const sp_r = iiCallMethod2(ctx, stk, "splice", jsInt(idx), jsInt(1));
+                JS_FreeValue(ctx, sp_r);
+            }
+        }
+        JS_FreeValue(ctx, stk);
     }
     return jsUndefined();
 }

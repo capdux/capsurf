@@ -2829,11 +2829,12 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      }\n" ++
     "      return false;\n" ++
     "    }\n" ++
-    "    root.__capsurf_open_popup = function(fullUrl, isNoopener) {\n" ++
+    "    root.__capsurf_open_popup = function(fullUrl, isNoopener, explicitCallerWin) {\n" ++
     "      try {\n" ++
     "        var u = String(fullUrl || 'about:blank');\n" ++
     "        var stk = root.__capsurf_active_window_stack;\n" ++
-    "        var callerWin = (Array.isArray(stk) && stk.length > 0) ? stk[stk.length - 1] : null;\n" ++
+    "        var stackWin = (Array.isArray(stk) && stk.length > 0) ? stk[stk.length - 1] : null;\n" ++
+    "        var callerWin = (explicitCallerWin && typeof explicitCallerWin === 'object') ? explicitCallerWin : stackWin;\n" ++
     "        var callerDoc = (callerWin && callerWin.document) || null;\n" ++
     "        if (u.indexOf('download_stash.py') !== -1) {\n" ++
     "          if (callerDoc && isDownloadBlockedBySandbox(callerDoc)) return;\n" ++

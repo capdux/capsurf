@@ -3752,8 +3752,8 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
     const noop_val = jsInt(if (is_noopener) 1 else 0);
     let op_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_open_popup") };
     if (JS_IsFunction(ctx, op_fn)) {
-        const args: [2]JSValue = [ full_url, noop_val ];
-        const r = unsafe { JS_Call(ctx, op_fn, jsUndefined(), 2, @ptrCast(&args[0])) };
+        const args: [3]JSValue = [ full_url, noop_val, caller_win ];
+        const r = unsafe { JS_Call(ctx, op_fn, jsUndefined(), 3, @ptrCast(&args[0])) };
         if (jsIsException(r)) wtgClearExc(ctx);
         JS_FreeValue(ctx, r);
     } else {
@@ -3761,8 +3761,8 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         const gt = unsafe { JS_GetPropertyStr(ctx, global, "globalThis") };
         op_fn = if (wtgIsObj(gt)) unsafe { JS_GetPropertyStr(ctx, gt, "__capsurf_open_popup") } else jsUndefined();
         if (JS_IsFunction(ctx, op_fn)) {
-            const args: [2]JSValue = [ full_url, noop_val ];
-            const r = unsafe { JS_Call(ctx, op_fn, gt, 2, @ptrCast(&args[0])) };
+            const args: [3]JSValue = [ full_url, noop_val, caller_win ];
+            const r = unsafe { JS_Call(ctx, op_fn, gt, 3, @ptrCast(&args[0])) };
             if (jsIsException(r)) wtgClearExc(ctx);
             JS_FreeValue(ctx, r);
         }
