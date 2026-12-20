@@ -3670,6 +3670,84 @@ fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([
             const raw_idx = @as(usize, @intFromFloat(@floor(f * @as(f64, @floatFromInt(n)))));
             selected_idx = if (raw_idx >= n) n - 1 else raw_idx;
         }
+    } else {
+        let is_auto = false;
+        let has_element_scoped = false;
+        let has_property_scoped = false;
+        let explicit_prop_scoped = false;
+        let has_index_scoped = false;
+        let dashed_name: []const u8 = "";
+        let ua_name: []const u8 = "";
+        let ti: usize = 0;
+        let seen_any = false;
+        while (ti < opt_s.len) {
+            while (ti < opt_s.len && rwIsWs(opt_s[ti])) : (ti += 1) {}
+            if (ti >= opt_s.len) break;
+            const ts = ti;
+            while (ti < opt_s.len && !rwIsWs(opt_s[ti])) : (ti += 1) {}
+            const tok = opt_s[ts..ti];
+            seen_any = true;
+            if (rwEqlIgnoreCase(tok, "auto")) {
+                is_auto = true;
+                has_element_scoped = true;
+                has_property_scoped = true;
+                has_index_scoped = true;
+            } else if (rwEqlIgnoreCase(tok, "element-scoped")) {
+                has_element_scoped = true;
+            } else if (rwEqlIgnoreCase(tok, "property-scoped")) {
+                has_property_scoped = true;
+                explicit_prop_scoped = true;
+            } else if (rwEqlIgnoreCase(tok, "property-index-scoped")) {
+                has_property_scoped = true;
+                has_index_scoped = true;
+            } else if (tok.len >= 2 && tok[0] == '-' && tok[1] == '-') {
+                dashed_name = tok;
+            } else if (tok.len >= 3 && rwEqlIgnoreCase(tok[0..3], "ua-")) {
+                ua_name = tok;
+            } else {
+                return null;
+            }
+        }
+        if (!seen_any) return null;
+        let h: u64 = 0xcbf29ce484222325;
+        h = rwFnv1aBytes(h, "random");
+        if (dashed_name.len > 0) {
+            h = rwFnv1aBytes(h, "--");
+            h = rwFnv1aBytes(h, dashed_name);
+        }
+        if (has_element_scoped) {
+            const nid = rwGetIntProp(st.ctx, st.element, "_nid", 0);
+            h = rwFnv1aBytes(h, "el:");
+            h = rwFnv1aU64(h, @as(u64, @bitCast(@as(i64, nid))));
+        }
+        let eff_ua: []const u8 = "";
+        if (ua_name.len > 0) {
+            eff_ua = ua_name;
+        } else if (has_index_scoped || (is_auto && !explicit_prop_scoped)) {
+            const idx_1 = st.cur_random_idx + 1;
+            st.cur_random_idx += 1;
+            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}-{d}", .{ rwNormalizeRandomPropName(st.cur_prop_name), idx_1 }) catch "";
+        } else if (has_property_scoped || (!has_element_scoped && dashed_name.len == 0)) {
+            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}", .{ rwNormalizeRandomPropName(st.cur_prop_name) }) catch "";
+        }
+        if (eff_ua.len > 0) {
+            h = rwFnv1aBytes(h, "ua:");
+            h = rwFnv1aBytes(h, eff_ua);
+        }
+        h ^= h >> 30;
+        h *%= ((0xbf58476d as u64) << 32) | (0x1ce4e5b9 as u64);
+        h ^= h >> 27;
+        h *%= ((0x94d049bb as u64) << 32) | (0x133111eb as u64);
+        h ^= h >> 31;
+        const r = @as(f64, @floatFromInt(h >> 11)) / 9007199254740992.0;
+        if (r <= 0.0) {
+            selected_idx = 0;
+        } else if (r >= 1.0) {
+            selected_idx = n - 1;
+        } else {
+            const raw_idx = @as(usize, @intFromFloat(@floor(r * @as(f64, @floatFromInt(n)))));
+            selected_idx = if (raw_idx >= n) n - 1 else raw_idx;
+        }
     }
 
     let chosen = rwTrim(parts.items[1 + selected_idx]);

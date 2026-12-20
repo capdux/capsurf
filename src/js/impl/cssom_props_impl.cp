@@ -2033,7 +2033,7 @@ fn isValidCssIdentEscaped(s: []const u8): bool {
 }
 
 fn isComputationallyIndependentValue(val_str: []const u8): bool {
-    if (containsFuncIgnoreCase(val_str, "var") || containsFuncIgnoreCase(val_str, "env")) return false;
+    if (containsFuncIgnoreCase(val_str, "var") || containsFuncIgnoreCase(val_str, "env") || containsFuncIgnoreCase(val_str, "random") || containsFuncIgnoreCase(val_str, "random-item")) return false;
     if (containsWordIgnoreCase(val_str, "currentcolor")) return false;
     // Check relative length units attached to numbers
     let i: usize = 0;

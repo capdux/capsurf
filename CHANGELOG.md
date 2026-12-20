@@ -1924,3 +1924,9 @@
   - `src/cdp/session_hooks.cp:2892`: remove `ch._closed = true` inside worker `close()` so pre-existing `BroadcastChannel.postMessage()` silently ignores instead of throwing `InvalidStateError` -> **`webmessaging/broadcastchannel/workers.html` `7/10 -> 9/10`** (only `SharedWorker` remains).
   - `src/js/impl/cssom_norm_impl.cp`, `src/js/impl/css_style_decl_impl.cp:905`, `src/js/impl/css_values_valid_impl.cp`: add `normalizeRandomCallsInValue`, remove `hasRandomCall(v)` early-return bypass in `normalizeCssVal`, and move `random(` dispatch ahead of shorthand/time normalization -> **`random-serialize.tentative.html` `30/71 -> 69/71`** (`+39`).
   - `src/js/impl/window_css_rawmap_impl.cp`: unclamp `fixed_r`, handle `NaN`/`±Inf`, unify `eff_ua` hashing, preserve `random(fixed <r>, ...)` for unresolvable `%`, and add SplitMix64 finalizer after FNV-1a -> **`random-computed.tentative.html` `71 -> 145/160` (`+74`)**, **`random-in-if.tentative.html` `14/14 PASS`**.
+- **Phase 2119 (WPT `random-serialize` `71/71 PASS`, `random-alias-property` `1/1 PASS`, `11,387/11,801 = 96.49%`)**:
+  - `src/js/impl/css_values_valid_impl.cp`: skip `\`-escaped chars outside quotes in `isValidCustomDeclValueEx` -> **`css/css-values/random-serialize.tentative.html` `69/71 -> 71/71 PASS`** (`408ms`).
+  - `src/js/impl/window_css_gcs_impl.cp`: add `-webkit-animation-delay` alias in `gcsGetPropertyValue` and `gcsProxyGet` -> **`css/css-values/random-alias-property.tentative.html` `0/1 -> 1/1 PASS`** (`202ms`).
+  - `src/js/impl/window_css_rawmap_impl.cp`: align `rwEvalRandomItemFn` FNV-1a + SplitMix64 hashing with `rwEvalRandomFn`.
+  - `src/js/impl/cssom_props_impl.cp:2036`: reject `random()`/`random-item()` in `@property` `initial-value` (`isComputationallyIndependentValue`).
+  - `src/js/impl/window_css_used_mid_impl.cp:2425-2433`: add finite float rounding fallback in `math-depth: add(...)`.

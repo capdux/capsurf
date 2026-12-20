@@ -4649,6 +4649,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     if (std.mem.eql(u8, p_low, "-webkit-appearance")) {
         return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "appearance", "none"));
     }
+    if (std.mem.eql(u8, p_low, "-webkit-animation-delay")) {
+        return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "animation-delay", "0s"));
+    }
     if (std.mem.eql(u8, p_low, "font-stretch")) {
         return jsNewString(ctx, gcsMapGetOpt(ctx, alloc, cmap, "font-width") ?? gcsMapGetOpt(ctx, alloc, cmap, "font-stretch") ?? "100%");
     }
@@ -4947,6 +4950,9 @@ fn gcsGetPropertyValueCore(ctx_raw: *JSContext!, alloc: std.mem.Allocator, globa
     }
     if (std.mem.eql(u8, p, "-webkit-appearance") || std.mem.eql(u8, p, "webkitAppearance") || std.mem.eql(u8, p, "WebkitAppearance")) {
         return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "appearance", "none"));
+    }
+    if (std.mem.eql(u8, p, "-webkit-animation-delay") || std.mem.eql(u8, p, "webkitAnimationDelay") || std.mem.eql(u8, p, "WebkitAnimationDelay")) {
+        return jsNewString(ctx, gcsMapGetDef(ctx, alloc, cmap, "animation-delay", "0s"));
     }
     if (std.mem.eql(u8, p, "font-stretch") || std.mem.eql(u8, p, "fontStretch")) {
         return jsNewString(ctx, gcsMapGetOpt(ctx, alloc, cmap, "font-width") ?? gcsMapGetOpt(ctx, alloc, cmap, "font-stretch") ?? "100%");

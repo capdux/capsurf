@@ -2422,6 +2422,15 @@ fn wmApplyUsedValuesMid(wctx: WmCtx) {
                     const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
                     wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
                 }
+            } else if (fv := std.fmt.parseFloat(f64, inner) catch null) {
+                if (std.math.isFinite(fv)) {
+                    const add_v = @as(i32, @intFromFloat(@round(fv)));
+                    const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth + add_v}) catch "0";
+                    wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
+                } else {
+                    const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
+                    wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);
+                }
             } else {
                 const out_s = std.fmt.allocPrint(wctx.alloc, "{d}", .{p_depth}) catch "0";
                 wmMapSet(wctx.ctx, wctx.computed_map, "math-depth", out_s);

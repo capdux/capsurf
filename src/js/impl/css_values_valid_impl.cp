@@ -972,6 +972,7 @@ fn isValidCustomDeclValueEx(raw: []const u8, allow_empty: bool, allow_eof_open_p
             if (c == '"') in_dq = false;
             continue;
         }
+        if (c == '\\' && i + 1 < raw.len) { i += 1; continue; }
         if (c == '\'') { in_sq = true; continue; }
         if (c == '"') { in_dq = true; continue; }
         if (sp == 0 && (c == '!' || c == ';')) return false;
