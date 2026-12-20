@@ -3477,6 +3477,8 @@ const VisitedCustomProp = struct {
     val: []const u8,
 };
 
+let g_rw_func_random_invoc_counter: u64 = 0;
+
 const VarResolverState = struct {
     ctx: *JSContext,
     global_obj: JSValue,
@@ -3506,6 +3508,9 @@ const VarResolverState = struct {
     skip_own_shadow: bool,
     cur_prop_name: []const u8,
     cur_random_idx: u32,
+    defer_random: bool,
+    random_in_func_typed: bool,
+    random_invoc_id: u64,
 };
 
 fn rwResolveRegisteredInitialValue(st: *VarResolverState, var_name: []const u8): ([]const u8)? {
@@ -3724,6 +3729,10 @@ fn rwEvalRandomItemFn(st: *VarResolverState, inside: []const u8, depth: i32): ([
             const nid = rwGetIntProp(st.ctx, st.element, "_nid", 0);
             h = rwFnv1aBytes(h, "el:");
             h = rwFnv1aU64(h, @as(u64, @bitCast(@as(i64, nid))));
+            if (st.random_in_func_typed) {
+                h = rwFnv1aBytes(h, "inv:");
+                h = rwFnv1aU64(h, st.random_invoc_id);
+            }
         }
         let eff_ua: []const u8 = "";
         if (ua_name.len > 0) {
@@ -4035,6 +4044,10 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
             const nid = rwGetIntProp(st.ctx, st.element, "_nid", 0);
             h = rwFnv1aBytes(h, "el:");
             h = rwFnv1aU64(h, @as(u64, @bitCast(@as(i64, nid))));
+            if (st.random_in_func_typed) {
+                h = rwFnv1aBytes(h, "inv:");
+                h = rwFnv1aU64(h, st.random_invoc_id);
+            }
         }
         let eff_ua: []const u8 = "";
         if (ua_name.len > 0) {
@@ -6283,6 +6296,70 @@ fn rwValidateFuncTypeValue(st: *VarResolverState, raw_syntax: []const u8, raw_va
             const br = rwTrim(syn[start..i]);
             start = i + 1;
             if (br.len == 0) continue;
+            if (br.len >= 2 && (br[br.len - 1] == '+' || br[br.len - 1] == '#') && !rwIsWs(br[br.len - 2])) {
+                const is_comma = br[br.len - 1] == '#';
+                const base_br = rwTrim(br[0 .. br.len - 1]);
+                if (base_br.len == 0 || base_br[base_br.len - 1] == '+' || base_br[base_br.len - 1] == '#') continue;
+                let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+                if (is_comma) {
+                    parts = rwSplitTopLevelCommas(st.alloc, val);
+                } else {
+                    let ti: usize = 0;
+                    let in_q: u8 = 0;
+                    let pd: i32 = 0;
+                    while (ti < val.len) {
+                        while (ti < val.len && rwIsWs(val[ti])) : (ti += 1) {}
+                        if (ti >= val.len) break;
+                        const ts = ti;
+                        while (ti < val.len) : (ti += 1) {
+                            const ch = val[ti];
+                            if (in_q != 0) {
+                                if (ch == '\\' && ti + 1 < val.len) {
+                                    ti += 1;
+                                } else if (ch == in_q) {
+                                    in_q = 0;
+                                }
+                                continue;
+                            }
+                            if (ch == '"' || ch == '\'') {
+                                in_q = ch;
+                            } else if (ch == '(') {
+                                pd += 1;
+                            } else if (ch == ')') {
+                                if (pd > 0) pd -= 1;
+                            } else if (rwIsWs(ch) && pd == 0) {
+                                break;
+                            }
+                        }
+                        if (ti > ts) {
+                            parts.append(st.alloc, val[ts..ti]) catch return null;
+                        }
+                    }
+                }
+                if (parts.items.len > 0) {
+                    let out: std.ArrayListUnmanaged(u8) = .empty;
+                    let all_ok = true;
+                    let pi: usize = 0;
+                    while (pi < parts.items.len) : (pi += 1) {
+                        const part = rwTrim(parts.items[pi]);
+                        if (part.len == 0) {
+                            all_ok = false;
+                            break;
+                        }
+                        if (canon_p := rwValidateFuncTypeValue(st, base_br, part)) {
+                            if (pi > 0) {
+                                out.appendSlice(st.alloc, if (is_comma) ", " else " ") catch return null;
+                            }
+                            out.appendSlice(st.alloc, canon_p) catch return null;
+                        } else {
+                            all_ok = false;
+                            break;
+                        }
+                    }
+                    if (all_ok) return out.items;
+                }
+                continue;
+            }
             if (std.mem.eql(u8, br, "<color>")) {
                 if (rwCssSupports2(st.ctx, st.global_obj, "color", val)) {
                     const fs_px = rwGetElementFontSizePx(st);
@@ -6440,6 +6517,40 @@ fn rwRawCallsActiveFunc(st: *VarResolverState, raw: []const u8): bool {
     return false;
 }
 
+fn rwHasDeferredRandomCall(s: []const u8): bool {
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i == 0 || !rwIsIdentChar(s[i - 1])) {
+            if (i + 12 <= s.len && rwEqlIgnoreCase(s[i .. i + 12], "random-item(")) {
+                return true;
+            }
+            if (i + 7 <= s.len && rwEqlIgnoreCase(s[i .. i + 7], "random(")) {
+                let k = i + 7;
+                while (k < s.len && rwIsWs(s[k])) : (k += 1) {}
+                if (k + 6 <= s.len && rwEqlIgnoreCase(s[k .. k + 5], "fixed") && rwIsWs(s[k + 5])) {
+                    continue;
+                }
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []const u8, depth: i32, out_tainted: *bool): ([]const u8)? {
     if (depth > 32) return null;
     rwEnsureFunctionsLoaded(st);
@@ -6519,9 +6630,21 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
         return null;
     };
     const prev_limit = st.func_frame_limit;
+    const saved_prop_name = st.cur_prop_name;
+    const saved_random_idx = st.cur_random_idx;
+    const saved_defer_random = st.defer_random;
+    const saved_in_func_typed = st.random_in_func_typed;
+    const saved_invoc_id = st.random_invoc_id;
+    g_rw_func_random_invoc_counter +%= 1;
+    st.random_invoc_id = g_rw_func_random_invoc_counter;
     st.func_frame_limit = null;
     defer {
         st.func_frame_limit = prev_limit;
+        st.cur_prop_name = saved_prop_name;
+        st.cur_random_idx = saved_random_idx;
+        st.defer_random = saved_defer_random;
+        st.random_in_func_typed = saved_in_func_typed;
+        st.random_invoc_id = saved_invoc_id;
         * = st.func_frames.pop();
         * = st.active_funcs.remove(active_key);
     }
@@ -6599,11 +6722,23 @@ fn rwEvalDashedFunction(st: *VarResolverState, fn_name: []const u8, raw_args: []
     }
 
     const res_raw = st.func_frames.items[top_idx].result_raw orelse return null;
+    const is_typed_result = def.return_type.len > 0 && !std.mem.eql(u8, def.return_type, "*");
+    if (is_typed_result) {
+        st.defer_random = false;
+        st.cur_prop_name = std.fmt.allocPrint(st.alloc, "fn:{s}:result", .{ fn_name }) catch "fn:result";
+        st.cur_random_idx = 0;
+        st.random_in_func_typed = true;
+    } else {
+        st.defer_random = true;
+    }
     let res_val: []const u8 = res_raw;
     if (rwHasVarOrEnvCall(res_raw)) {
         res_val = rwSubstituteStrTainted(st, res_raw, depth + 1, out_tainted) orelse return null;
     }
-    if (def.return_type.len > 0 && !std.mem.eql(u8, def.return_type, "*")) {
+    if (is_typed_result && rwHasDeferredRandomCall(res_val)) {
+        res_val = rwSubstituteStrTainted(st, res_val, depth + 1, out_tainted) orelse return null;
+    }
+    if (is_typed_result) {
         res_val = rwValidateFuncTypeValue(st, def.return_type, res_val) orelse return null;
     }
     return res_val;
@@ -6683,13 +6818,25 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
         if (is_dashed_fn) {
             const df_res_opt = rwEvalDashedFunction(st, dashed_name, inside, depth, out_tainted);
             if (df_res_opt == null) return null;
-            out.appendSlice(st.alloc, df_res_opt.?) catch return null;
+            let df_res = df_res_opt.?;
+            if (!st.defer_random && rwHasDeferredRandomCall(df_res)) {
+                const sub_df = rwSubstituteStrTainted(st, df_res, depth + 1, out_tainted);
+                if (sub_df == null) return null;
+                df_res = sub_df.?;
+            }
+            out.appendSlice(st.alloc, df_res) catch return null;
             if (out.items.len > MAX_VAR_LEN) return null;
             i = j;
             continue;
         }
 
         if (is_random_item) {
+            if (st.defer_random) {
+                out.appendSlice(st.alloc, val[idx..j]) catch return null;
+                if (out.items.len > MAX_VAR_LEN) return null;
+                i = j;
+                continue;
+            }
             const ri_res_opt = rwEvalRandomItemFn(st, inside, depth);
             if (ri_res_opt == null) return null;
             out.appendSlice(st.alloc, ri_res_opt.?) catch return null;
@@ -6699,6 +6846,12 @@ fn rwSubstituteStrTainted(st: *VarResolverState, val: []const u8, depth: i32, ou
         }
 
         if (is_random) {
+            if (st.defer_random) {
+                out.appendSlice(st.alloc, val[idx..j]) catch return null;
+                if (out.items.len > MAX_VAR_LEN) return null;
+                i = j;
+                continue;
+            }
             const r_res_opt = rwEvalRandomFn(st, inside, depth);
             if (r_res_opt == null) return null;
             out.appendSlice(st.alloc, r_res_opt.?) catch return null;
@@ -6991,15 +7144,39 @@ fn rwResolveCustomProp(st: *VarResolverState, name: []const u8, depth: i32): ([]
                 if (ent_ptr.is_resolved) return ent_ptr.resolved;
                 const local_raw = ent_ptr.raw;
                 const local_type = ent_ptr.type_syntax;
+                const is_typed_local = local_type.len > 0 && !std.mem.eql(u8, local_type, "*");
                 ent_ptr.is_visiting = true;
                 const prev_limit = st.func_frame_limit;
+                const saved_loc_prop = st.cur_prop_name;
+                const saved_loc_idx = st.cur_random_idx;
+                const saved_loc_defer = st.defer_random;
+                const saved_loc_typed = st.random_in_func_typed;
                 st.func_frame_limit = @as(i64, @intCast(f_idx));
+                if (is_typed_local) {
+                    st.defer_random = false;
+                    st.cur_prop_name = std.fmt.allocPrint(st.alloc, "fn:{s}:{s}", .{ st.func_frames.items[f_idx].func_name, name }) catch name;
+                    st.cur_random_idx = 0;
+                    st.random_in_func_typed = true;
+                } else {
+                    st.defer_random = true;
+                }
                 let loc_tainted = false;
                 let res_opt: ([]const u8)? = if (rwHasVarOrEnvCall(local_raw))
                     rwSubstituteStrTainted(st, local_raw, depth + 1, &loc_tainted)
                 else
                     local_raw;
+                if (is_typed_local) {
+                    if (ro := res_opt) {
+                        if (rwHasDeferredRandomCall(ro)) {
+                            res_opt = rwSubstituteStrTainted(st, ro, depth + 1, &loc_tainted);
+                        }
+                    }
+                }
                 st.func_frame_limit = prev_limit;
+                st.cur_prop_name = saved_loc_prop;
+                st.cur_random_idx = saved_loc_idx;
+                st.defer_random = saved_loc_defer;
+                st.random_in_func_typed = saved_loc_typed;
                 if (ep2 := st.func_frames.items[f_idx].locals.getPtr(name)) {
                     ep2.is_visiting = false;
                     if (ep2.is_invalid) return null;
@@ -7278,6 +7455,9 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         skip_own_shadow: false,
         cur_prop_name: "",
         cur_random_idx: 0,
+        defer_random: false,
+        random_in_func_typed: false,
+        random_invoc_id: 0,
     };
     {
         const t_props = rwGetPropStr(ctx, computed_map, "_attrTaintedProps");
@@ -8525,6 +8705,9 @@ fn rwVisitScopedRulesNested(
                                 skip_own_shadow: true,
                                 cur_prop_name: "",
                                 cur_random_idx: 0,
+                                defer_random: false,
+                                random_in_func_typed: false,
+                                random_invoc_id: 0,
                             };
                             let out_d: std.ArrayListUnmanaged(u8) = .empty;
                             let di: usize = 0;

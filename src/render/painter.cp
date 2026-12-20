@@ -1965,8 +1965,8 @@ pub struct Canvas {
                         while (col < 8) : (col += 1) {
                             const shift: u3 = @intCast(7 - col);
                             if (((bits >> shift) & 1) == 1) {
-                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale_x)));
-                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale_x))));
+                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale_x + 1.0e-3)));
+                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale_x + 1.0e-3))));
                                 let py = gy0;
                                 while (py < gy1) : (py += 1) {
                                     if (c := clip) {
@@ -1997,6 +1997,85 @@ pub struct Canvas {
                 }
                 cursor_x += step_x;
             }
+        }
+    }
+
+    fn drawScaledTextSteppedWrappedClipped(
+        *_,
+        x: f32,
+        y: f32,
+        max_w: f32,
+        line_h: f32,
+        text: []const u8,
+        pixel_size: f32,
+        step_x_override: f32,
+        color: CssColor,
+        clip: ClipRect?,
+    ) {
+        if (color.a == 0 || text.len == 0 || pixel_size <= 0.0) return;
+        const scale = @max(1.0, pixel_size / 8.0);
+        const step_x = if (step_x_override > 0.0) step_x_override else (8.0 * scale);
+        const eff_lh = if (line_h > 0.0) line_h else pixel_size;
+        const half_leading = @max(0.0, (eff_lh - pixel_size) * 0.5);
+        let cur_line_w: f32 = 0.0;
+        let pending_sp_w: f32 = 0.0;
+        let line_idx: usize = 0;
+
+        let ti: usize = 0;
+        while (ti < text.len) {
+            const b0 = text[ti];
+            if (b0 == '\r') {
+                ti += 1;
+                continue;
+            }
+            if (b0 == '\n') {
+                ti += 1;
+                line_idx += 1;
+                cur_line_w = 0.0;
+                pending_sp_w = 0.0;
+                continue;
+            }
+            if (b0 == ' ' || b0 == '\t') {
+                ti += 1;
+                if (cur_line_w > 0.0 && pending_sp_w == 0.0) {
+                    pending_sp_w = step_x;
+                }
+                continue;
+            }
+            const word_start = ti;
+            let word_glyphs: usize = 0;
+            while (ti < text.len) {
+                const wb = text[ti];
+                if (wb == ' ' || wb == '\t' || wb == '\n' || wb == '\r') break;
+                let cp: u32 = @as(u32, wb);
+                let step: usize = 1;
+                if (wb >= 0x80) {
+                    if ((wb & 0xE0) == 0xC0 && ti + 1 < text.len && (text[ti + 1] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x1F) << 6) | @as(u32, text[ti + 1] & 0x3F);
+                        step = 2;
+                    } else if ((wb & 0xF0) == 0xE0 && ti + 2 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x0F) << 12) | (@as(u32, text[ti + 1] & 0x3F) << 6) | @as(u32, text[ti + 2] & 0x3F);
+                        step = 3;
+                    } else if ((wb & 0xF8) == 0xF0 && ti + 3 < text.len && (text[ti + 1] & 0xC0) == 0x80 && (text[ti + 2] & 0xC0) == 0x80 && (text[ti + 3] & 0xC0) == 0x80) {
+                        cp = (@as(u32, wb & 0x07) << 18) | (@as(u32, text[ti + 1] & 0x3F) << 12) | (@as(u32, text[ti + 2] & 0x3F) << 6) | @as(u32, text[ti + 3] & 0x3F);
+                        step = 4;
+                    }
+                }
+                ti += step;
+                if (cp == 0xFE0F || cp == 0xFE0E || isBidiFormatControl(cp)) continue;
+                word_glyphs += 1;
+            }
+            const word_w = @as(f32, @floatFromInt(word_glyphs)) * step_x;
+            if (cur_line_w > 0.0 && cur_line_w + pending_sp_w + word_w > max_w + 0.01) {
+                line_idx += 1;
+                cur_line_w = 0.0;
+                pending_sp_w = 0.0;
+            }
+            const draw_x = x + cur_line_w + pending_sp_w;
+            const draw_y = y + @as(f32, @floatFromInt(line_idx)) * eff_lh + half_leading;
+            _.drawScaledTextSteppedClipped(draw_x, draw_y, text[word_start..ti], pixel_size, step_x_override, color, clip);
+            cur_line_w += pending_sp_w + word_w;
+            pending_sp_w = 0.0;
         }
     }
 
@@ -11388,7 +11467,13 @@ fn paintNodeCore(
                                         }
                                     }
                                 }
-                                canvas.drawScaledTextSteppedClipped(eff_draw_x, draw_y, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
+                                const eff_lh_s = if (ps := p_style_opt) (if (ps.has_line_height && ps.resolvedLineHeight() > 0.0) ps.resolvedLineHeight() else fsz) else fsz;
+                                const allows_wrap_s = if (ps := p_style_opt) (ps.white_space != .NoWrap && ps.white_space != .Pre) else true;
+                                if (is_mono_txt && allows_wrap_s && r.height >= eff_lh_s * 1.5 && r.width > 0.0) {
+                                    canvas.drawScaledTextSteppedWrappedClipped(eff_draw_x, r.y, r.width, eff_lh_s, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
+                                } else {
+                                    canvas.drawScaledTextSteppedClipped(eff_draw_x, draw_y, draw_slice, scaled_h, text_step_x, txt_color, active_clip);
+                                }
                             }
                         } else {
                             if (has_fl_letter && trimmed.len > 0) {

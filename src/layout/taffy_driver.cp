@@ -11228,11 +11228,12 @@ fn td_buildTaffySubtree(
             const item_wm_cb = td_getNodeWritingMode(ctx, item_eff_dom_cb);
             const item_is_vert_cb = (item_wm_cb == .VerticalLr || item_wm_cb == .VerticalRl);
             const is_ortho_stretched_cb = (item_is_vert_cb != parent_grid_is_vert) && (style.align_self == .Stretch);
-            const already_on_axis = is_grid_baseline_item;
+            const is_ortho_cb = (item_is_vert_cb != parent_grid_is_vert);
+            const already_on_axis = if (is_ortho_cb) is_grid_justify_baseline_item else is_grid_baseline_item;
             if (!already_on_axis && !is_ortho_stretched_cb) {
                 is_grid_content_baseline_item = true;
                 is_grid_content_last_baseline = (gp_val.align_content_kind == .LastBaseline);
-                is_grid_content_row_axis = false;
+                is_grid_content_row_axis = is_ortho_cb;
             }
         }
         // CSS Align 3 §5.1 / Writing Modes §7.1: `align-self: self-start / self-end` flips when
@@ -17366,7 +17367,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 const lbox_chk = &layout_tree.boxes.items[@as(usize, lf_chk.box_id)];
                 actual_inline_w += lbox_chk.border_box.width;
             }
-            if (!any_ahem && actual_inline_w > 0.0 && actual_inline_w < total_inline_w - 0.5 && actual_inline_w <= col_inline + 0.5) {
+            if (!any_ahem && actual_inline_w > 0.0 && actual_inline_w < total_inline_w - 0.5 && (b_lbox.kind == .TableCell || actual_inline_w <= col_inline + 0.5)) {
                 continue;
             }
         }
@@ -20926,7 +20927,7 @@ fn td_applyGridBaselineAlignmentScoped(ctx: *TaffyDriverCtx, target_grid_box_id:
                 const item_dom_s = if (item_node_s.dom_node != NULL_NODE) item_node_s.dom_node else item_node_s.owner_dom_node;
                 const item_wm_s = td_getNodeWritingMode(ctx, item_dom_s);
                 const item_is_vert_s = (item_wm_s == .VerticalLr || item_wm_s == .VerticalRl);
-                const use_content_pad = rec.is_content_baseline && (item_is_vert_s == grid_is_vert);
+                const use_content_pad = rec.is_content_baseline && (item_is_vert_s == seed_eff_x_axis);
                 let mut_st = st;
                 if (use_content_pad) {
                     if (seed_eff_x_axis) {
