@@ -9938,11 +9938,7 @@ fn td_buildTaffySubtree(
                     style.size.width = taffy.Dimension.auto();
                     style.min_size.width = taffy.Dimension.auto();
                     style.max_size.width = taffy.Dimension.auto();
-                    if (parent_is_vert_wm) {
-                        style.align_self = .Stretch;
-                    } else {
-                        style.justify_self = .Stretch;
-                    }
+                    style.justify_self = .Stretch;
                     if (style.margin.left.isAuto()) style.margin.left = taffy.LengthPercentageAuto.length(0.0);
                     if (style.margin.right.isAuto()) style.margin.right = taffy.LengthPercentageAuto.length(0.0);
                     style.justify_content = .Start;
@@ -9985,11 +9981,7 @@ fn td_buildTaffySubtree(
                     style.size.height = taffy.Dimension.auto();
                     style.min_size.height = taffy.Dimension.auto();
                     style.max_size.height = taffy.Dimension.auto();
-                    if (parent_is_vert_wm) {
-                        style.justify_self = .Stretch;
-                    } else {
-                        style.align_self = .Stretch;
-                    }
+                    style.align_self = .Stretch;
                     if (style.margin.top.isAuto()) style.margin.top = taffy.LengthPercentageAuto.length(0.0);
                     if (style.margin.bottom.isAuto()) style.margin.bottom = taffy.LengthPercentageAuto.length(0.0);
                     style.align_content = .Start;
