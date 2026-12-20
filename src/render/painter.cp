@@ -6602,6 +6602,59 @@ fn drawBidiParagraphLine(
             }
             cursor_x += step_x;
         } else {
+            if (it.visible && it.color.a > 0 && (cp == 0x2022 || cp == 0x25E6 || cp == 0x25AA)) {
+                let gbuf: [8]u8 = [0, 0, 0, 0, 0, 0, 0, 0];
+                fillNonAsciiGlyph8x8(cp, &gbuf);
+                if (use_scaled) {
+                    let row: usize = 0;
+                    while (row < 8) : (row += 1) {
+                        const bits = gbuf[row];
+                        if (bits == 0) continue;
+                        const gy0 = @as(i32, @intFromFloat(@floor(draw_y + @as(f32, @floatFromInt(row)) * scale)));
+                        const gy1 = @max(gy0 + 1, @as(i32, @intFromFloat(@floor(draw_y + @as(f32, @floatFromInt(row + 1)) * scale))));
+                        let col: usize = 0;
+                        while (col < 8) : (col += 1) {
+                            const shift: u3 = @intCast(7 - col);
+                            if (((bits >> shift) & 1) == 1) {
+                                const gx0 = @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col)) * scale)));
+                                const gx1 = @max(gx0 + 1, @as(i32, @intFromFloat(@floor(cursor_x + @as(f32, @floatFromInt(col + 1)) * scale))));
+                                let py = gy0;
+                                while (py < gy1) : (py += 1) {
+                                    if (c := clip) {
+                                        if (py < c.y0 || py >= c.y1) continue;
+                                    }
+                                    let px = gx0;
+                                    while (px < gx1) : (px += 1) {
+                                        if (c := clip) {
+                                            if (px < c.x0 || px >= c.x1) continue;
+                                        }
+                                        canvas.blendPixel(px, py, it.color);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    const base_x = @as(i32, @intFromFloat(cursor_x));
+                    const base_y = @as(i32, @intFromFloat(draw_y));
+                    let row: usize = 0;
+                    while (row < 8) : (row += 1) {
+                        const bits = gbuf[row];
+                        let col: usize = 0;
+                        while (col < 8) : (col += 1) {
+                            const shift: u3 = @intCast(7 - col);
+                            if (((bits >> shift) & 1) == 1) {
+                                const px = base_x + @as(i32, @intCast(col));
+                                const py = base_y + @as(i32, @intCast(row)) + 2;
+                                if (c := clip) {
+                                    if (px < c.x0 || px >= c.x1 || py < c.y0 || py >= c.y1) continue;
+                                }
+                                canvas.blendPixel(px, py, it.color);
+                            }
+                        }
+                    }
+                }
+            }
             cursor_x += step_x;
         }
     }

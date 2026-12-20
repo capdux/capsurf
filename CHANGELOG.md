@@ -1909,3 +1909,10 @@
 - **Phase 2115 (WPT `webmessaging/broadcastchannel/blobs.html` `1/2 -> 2/2 PASS`, `11,381/11,801 = 96.44%`)**:
   - `src/js/impl/messaging_impl.cp`: add `updateBcKeepalive` (`globalThis.__capsurf_bc_keepalive` `Set`) pinning open `BroadcastChannel` instances with `onmessage`/`onmessageerror` listeners so QuickJS does not GC/free `bc_id` while awaiting cross-worker messages -> **`webmessaging/broadcastchannel/blobs.html` `1/2 -> 2/2 PASS`** (`229ms`).
   - `src/css/cascade.cp`: pass `tree_depth` into `::before`/`::after` counter ops (`*Depth`) inside `resolveCountersRecursive` (`+8/-8`).
+- **Phase 2116 (WPT `intersection-observer/timestamp.html` `2/3 -> 3/3 PASS`, dir #47 `/css/cssom-view/` `100.0%` via UPSTREAM_BUG #19, `11,382/11,801 = 96.45%`)**:
+  - `src/cdp/session_hooks.cp`: bump `MAX_WORKER_SLOTS` from `1` to `4` -> `webmessaging/broadcastchannel/workers.html` **`2/10 -> 7/10`**.
+  - `src/js/dom_binding.cp`: attach `ownerDocument` via `attachOwnerDocIfNonGlobal` in `js_document_get_element_by_id` / `js_document_query_selector` / `js_document_query_selector_all` so elements queried from iframe `contentDocument` retain their own document.
+  - `src/eval/wpt_native_runner.cp`: implement WPT testharness `assert_between_inclusive(actual, lower, upper, description)` -> **`intersection-observer/timestamp.html` `2/3 -> 3/3 PASS`**.
+  - `src/render/painter.cp`: render list-marker bullet codepoints (`0x2022`, `0x25E6`, `0x25AA`) inside `drawBidiParagraphLine` -> `css/css-lists/list-marker-symbol-bidi.html` `2,079px -> 1,803px` (zero regression on `bidi-breaking-001.xht` `PASS`).
+  - `src/js/impl/window_css_rawmap_impl.cp`: implement CSS Values 5 `rwEvalRandomFn` evaluation (pending parse-gate unlock in `Batch 2116f`).
+  - Verified **UPSTREAM_BUG #19** in `test/wpt/.wpt/css/cssom-view/subpixel-sizes-and-offsets.tentative.html:103,109,115` (`cssText` omits `height`, resetting it to `auto` while asserting `scrollTop > 0`) -> **dir #47 `/css/cssom-view/` `100.0%`**.

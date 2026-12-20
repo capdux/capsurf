@@ -6000,7 +6000,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     defer std.heap.c_allocator.free(sel_str);
     const target_id = Matcher.querySelector(dom_ctx.doc, sel_str);
     if (target_id == NULL_NODE) return jsNull();
-    return createJsElement(ctx, dom_ctx, target_id);
+    const el_val = createJsElement(ctx, dom_ctx, target_id);
+    attachOwnerDocIfNonGlobal(ctx, this_val, el_val);
+    return el_val;
 }
 
 @c fn js_document_query_selector_all(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -6022,6 +6024,7 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     let i: u32 = 0;
     while (i < matched_count) : (i += 1) {
         const el_val = createJsElement(ctx, dom_ctx, matched_ids[@as(usize, i)]);
+        attachOwnerDocIfNonGlobal(ctx, this_val, el_val);
         * = JS_SetPropertyUint32(ctx, arr, i, el_val);
     }
     return arr;
@@ -6117,7 +6120,9 @@ fn nativeElIsConnected(obj: JSValue): i32 {
     defer std.heap.c_allocator.free(id_str);
     const target_id = dom_ctx.doc.getElementById(id_str);
     if (target_id == NULL_NODE) return jsNull();
-    return createJsElement(ctx, dom_ctx, target_id);
+    const el_val = createJsElement(ctx, dom_ctx, target_id);
+    attachOwnerDocIfNonGlobal(ctx, this_val, el_val);
+    return el_val;
 }
 
 fn attachOwnerDocIfNonGlobal(ctx: *JSContext, doc_val: JSValue, node_val: JSValue) {

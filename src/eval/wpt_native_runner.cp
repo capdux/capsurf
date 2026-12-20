@@ -622,6 +622,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "      _fail((description ? description + ': ' : '') + 'assert_approx_equals: expected ' + _fmt(expected) + ' +/- ' + _fmt(epsilon) + ' but got ' + _fmt(actual));\n" ++
     "    }\n" ++
     "  }\n" ++
+    "  function assert_between_inclusive(actual, lower, upper, description) {\n" ++
+    "    if (!(actual >= lower && actual <= upper)) {\n" ++
+    "      _fail((description ? description + ': ' : '') + 'assert_between_inclusive: expected ' + _fmt(actual) + ' to be between ' + _fmt(lower) + ' and ' + _fmt(upper) + ' inclusive');\n" ++
+    "    }\n" ++
+    "  }\n" ++
     "  function assert_array_approx_equals(actual, expected, epsilon, description) {\n" ++
     "    if (typeof actual === 'number' && typeof expected === 'number') {\n" ++
     "      assert_approx_equals(actual, expected, epsilon, description);\n" ++
@@ -1371,6 +1376,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "  root.assert_less_than = assert_less_than;\n" ++
     "  root.assert_less_than_equal = assert_less_than_equal;\n" ++
     "  root.assert_approx_equals = assert_approx_equals;\n" ++
+    "  root.assert_between_inclusive = assert_between_inclusive;\n" ++
     "  root.assert_array_approx_equals = assert_array_approx_equals;\n" ++
     "  root.assert_array_equals = assert_array_equals;\n" ++
     "  root.assert_object_equals = assert_object_equals;\n" ++
