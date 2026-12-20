@@ -1589,3 +1589,10 @@
   - `isFitContentLikeTrack`（`:1623-1630`）：收窄为 `track.func.min_kind == .Auto`（移除误含的 `.MinContent`）。
   - `resolveFrTracks`（`:2397-2432`）：补齐 CSS Grid §11.7 `container_inner == null` 时的 indefinite `flex_fraction` 分支。
 - **`css/css-grid/grid-definition/flex-content-resolution-columns-002.html` `9/11 → 11/11 PASS`**（`grid-definition/` **`36/41`**, `399/405` subtests），`rows-001.html` / `scrollbar-gutter-001.html` 零回归；顺带抓出 `rows-002.html` 的 `.grid 7`/`.grid 11` `exp_h=40` 疑似同 class `inline style` 串扰漏洞。WPT 达 **`11,232 / 11,801` (`95.18%`, `FAIL = 563`, `UPSTREAM_BUG = 6`)**！
+
+## Phase 2036 (2026-12-20)
+- **Batch 2036 合批 5 文件 — 4-Kill / 3 个全新 `100.0%` 满贯目录（`15/15` 文件，`118/118` 子测，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）**：
+  - `src/js/impl/html_classes_batch1_impl.cp`（`:95-96`, `:471-515`, `:2117-2264`）、`src/js/impl/index_boot_impl.cp`（`:2405-2406`）、`src/js/impl/html_shim_parser_impl.cp`（`:3630-3631`）：完整注册 `HTMLGeolocationElement` 与 `HTMLUserMediaElement`（含 `InPagePermissionMixin`、`permIsTag` 品牌校验与 `autolocate`/`watch` 反射），**`/html/semantics/permission-element/geolocation-element/` `4/4 (47/47) = 100.0%`！**、**`/html/semantics/permission-element/usermedia/` `2/2 (51/51) = 100.0%`！**
+  - `src/js/impl/fonts_impl.cp`（`:1354-1386`, `:1730-1738`）：`parseAndAddFontFaces` 标记 `__cssConnected = 1`、`qjs_fontfaceset_load_then` 重同步并移除 `stand_in_faces` 伪合成，**`/css/css-font-loading/` `4/4 (3/3) = 100.0%`！**（本轮第 **19、20、21** 个全新 100% 目录！）
+  - `src/html/tree_builder.cp`（`:1395-1413`, `:1474-1492`）：`processInHead` / `processAfterHead` 剥离前导 HTML5 ASCII 空白，**`module-tla-promise.html` `0/1 → 1/1 PASS`（`168ms`）！**
+- 回归验证：`install/` (`3/3`)、`flex-content-resolution-columns-002.html` (`11/11`) 零回归；WPT 达 **`11,236 / 11,801` (`95.21%`, `FAIL = 559`, `UPSTREAM_BUG = 6`)**！

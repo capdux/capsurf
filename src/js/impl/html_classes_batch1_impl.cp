@@ -95,6 +95,8 @@ pub let g_html_ulist_element_class_id: u32 = 0;
 pub let g_html_li_element_class_id: u32 = 0;
 pub let g_html_meter_element_class_id: u32 = 0;
 pub let g_html_progress_element_class_id: u32 = 0;
+pub let g_html_geolocation_element_class_id: u32 = 0;
+pub let g_html_usermedia_element_class_id: u32 = 0;
 
 struct Batch1RealmState {
     labels_cache: JSValue,
@@ -468,10 +470,12 @@ const REFLECT_STR_ATTRS: [19][]const u8 = [
     return htmlReflectSetStr(ctx, this_val, REFLECT_STR_ATTRS[idx], v);
 }
 
-const REFLECT_BOOL_ATTRS: [3][]const u8 = [
-    "nowrap",   // 0
-    "reversed", // 1
-    "compact",  // 2
+const REFLECT_BOOL_ATTRS: [5][]const u8 = [
+    "nowrap",     // 0
+    "reversed",   // 1
+    "compact",    // 2
+    "autolocate", // 3
+    "watch",      // 4
 ];
 
 @c fn qjs_reflect_bool_get(
@@ -487,6 +491,7 @@ const REFLECT_BOOL_ATTRS: [3][]const u8 = [
     * = func_data;
     const idx = @as(usize, @intCast(magic));
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
+    if ((idx == 3 || idx == 4) && !permIsTag(ctx, this_val, false)) return webidlThrowTypeError(ctx, "Illegal invocation");
     return htmlReflectGetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx]);
 }
 
@@ -501,6 +506,7 @@ const REFLECT_BOOL_ATTRS: [3][]const u8 = [
     * = func_data;
     const idx = @as(usize, @intCast(magic));
     if (idx >= REFLECT_BOOL_ATTRS.len) return jsUndefined();
+    if ((idx == 3 || idx == 4) && !permIsTag(ctx, this_val, false)) return webidlThrowTypeError(ctx, "Illegal invocation");
     const v = if (argc >= 1) unsafe { argv[0] } else jsUndefined();
     return htmlReflectSetBool(ctx, this_val, REFLECT_BOOL_ATTRS[idx], v);
 }
@@ -2107,6 +2113,150 @@ fn registerHtmlClassesBatch1Impl(ctx: *JSContext, rt: *JSRuntime, global_obj: JS
     webidlDefineGetterSetter(ctx, prog_proto, "max", qjs_progress_get_max, qjs_progress_set_max);
     webidlDefineGetterSetter(ctx, prog_proto, "position", qjs_progress_get_position, null);
     webidlDefineGetterSetter(ctx, prog_proto, "labels", qjs_get_labels, null);
+
+    // 15. HTMLGeolocationElement
+    const geo_proto = initBatch1Class(ctx, rt, global_obj, &g_html_geolocation_element_class_id, "HTMLGeolocationElement", "HTMLGeolocationElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, geo_proto);
+    definePermConst(ctx, geo_proto, "position", 0, 0, qjs_perm_const_get);
+    definePermConst(ctx, geo_proto, "error", 0, 0, qjs_perm_const_get);
+    defineReflectBool(ctx, geo_proto, "autolocate", 3);
+    defineReflectBool(ctx, geo_proto, "watch", 4);
+    definePermEventHandler(ctx, geo_proto, "onlocation", 0);
+    // InPagePermissionMixin
+    definePermConst(ctx, geo_proto, "isValid", 0, 1, qjs_perm_const_get);
+    definePermConst(ctx, geo_proto, "invalidReason", 0, 2, qjs_perm_const_get);
+    definePermConst(ctx, geo_proto, "initialPermissionStatus", 0, 3, qjs_perm_const_get);
+    definePermConst(ctx, geo_proto, "permissionStatus", 0, 3, qjs_perm_const_get);
+    definePermEventHandler(ctx, geo_proto, "onpromptaction", 1);
+    definePermEventHandler(ctx, geo_proto, "onpromptdismiss", 2);
+    definePermEventHandler(ctx, geo_proto, "onvalidationstatuschange", 3);
+
+    // 16. HTMLUserMediaElement
+    const um_proto = initBatch1Class(ctx, rt, global_obj, &g_html_usermedia_element_class_id, "HTMLUserMediaElement", "HTMLUserMediaElement", html_el_ctor, html_el_proto);
+    defer JS_FreeValue(ctx, um_proto);
+    definePermEventHandler(ctx, um_proto, "onstream", 4);
+    definePermEventHandler(ctx, um_proto, "oncancel", 5);
+    definePermEventHandler(ctx, um_proto, "onerror", 6);
+    definePermConst(ctx, um_proto, "stream", 1, 0, qjs_perm_const_get);
+    definePermConst(ctx, um_proto, "error", 1, 0, qjs_perm_const_get);
+    webidlDefineMethod(ctx, um_proto, "setConstraints", qjs_perm_noop_undef, 0);
+}
+
+fn permEvKey(idx: i32): [*:0]const u8 {
+    if (idx == 0) return "__ev_onlocation";
+    if (idx == 1) return "__ev_onpromptaction";
+    if (idx == 2) return "__ev_onpromptdismiss";
+    if (idx == 3) return "__ev_onvalidationstatuschange";
+    if (idx == 4) return "__ev_onstream";
+    if (idx == 5) return "__ev_oncancel";
+    return "__ev_onerror";
+}
+
+fn permIsTag(ctx: *JSContext, this_val: JSValue, is_usermedia: bool): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    const loc = unsafe { JS_GetPropertyStr(ctx, this_val, "localName") };
+    if (jsIsException(loc)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    defer JS_FreeValue(ctx, loc);
+    if (jsIsNull(loc) || jsIsUndefined(loc)) return false;
+    let buf: [32]u8 = undefined;
+    const s = buf[0..jsValToSlice(ctx, loc, buf[0..])];
+    const expected = if (is_usermedia) "usermedia" else "geolocation";
+    return std.ascii.eqlIgnoreCase(s, expected);
+}
+
+@c fn qjs_perm_const_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    const is_um = (magic & 16) != 0;
+    const kind = magic & 15;
+    if (!permIsTag(ctx, this_val, is_um)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (kind == 1) return jsBool(false);
+    if (kind == 2) return jsNewString(ctx, "");
+    if (kind == 3) return jsNewString(ctx, "prompt");
+    return jsNull();
+}
+
+@c fn qjs_perm_noop_undef(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
+    * = argc;
+    * = argv;
+    if (!permIsTag(ctx, this_val, true)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    return jsUndefined();
+}
+
+fn definePermConst(
+    ctx: *JSContext,
+    proto: JSValue,
+    js_name: [*:0]const u8,
+    owner_kind: i32,
+    val_kind: i32,
+    getter: *const fn (ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!) callconv(.c): JSValue,
+) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    defer JS_FreeAtom(ctx, atom);
+    const magic = (owner_kind * 16) | val_kind;
+    const g = unsafe { JS_NewCFunctionData2(ctx, getter, js_name, 0, magic, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, jsUndefined(), JS_PROP_C_W_E);
+}
+
+@c fn qjs_perm_ev_get(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = func_data;
+    if (!permIsTag(ctx, this_val, magic >= 4)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (magic < 0 || magic > 6) return jsNull();
+    const v = unsafe { JS_GetPropertyStr(ctx, this_val, permEvKey(magic)) };
+    if (jsIsUndefined(v)) return jsNull();
+    return v;
+}
+
+@c fn qjs_perm_ev_set(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = func_data;
+    if (!permIsTag(ctx, this_val, magic >= 4)) return webidlThrowTypeError(ctx, "Illegal invocation");
+    if (magic < 0 || magic > 6) return jsUndefined();
+    const key = permEvKey(magic);
+    const v = if (argc >= 1) unsafe { argv[0] } else jsNull();
+    if (JS_IsFunction(ctx, v)) {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, key, JS_DupValue(ctx, v), JS_PROP_CONFIGURABLE | JS_PROP_C_W_E); }
+    } else {
+        unsafe { * = JS_DefinePropertyValueStr(ctx, this_val, key, jsNull(), JS_PROP_CONFIGURABLE | JS_PROP_C_W_E); }
+    }
+    return jsUndefined();
+}
+
+fn definePermEventHandler(ctx: *JSContext, proto: JSValue, js_name: [*:0]const u8, ev_idx: i32) {
+    let dummy: [1]JSValue = [jsUndefined()];
+    const atom = unsafe { JS_NewAtom(ctx, js_name) };
+    defer JS_FreeAtom(ctx, atom);
+    const g = unsafe { JS_NewCFunctionData2(ctx, qjs_perm_ev_get, js_name, 0, ev_idx, 0, @ptrCast(&dummy[0])) };
+    const s = unsafe { JS_NewCFunctionData2(ctx, qjs_perm_ev_set, js_name, 1, ev_idx, 0, @ptrCast(&dummy[0])) };
+    * = JS_DefinePropertyGetSet(ctx, proto, atom, g, s, JS_PROP_C_W_E);
 }
 
 @c fn qjs_register_html_classes_batch1(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {

@@ -3627,6 +3627,8 @@ fn hasScopePseudo(s: []const u8): bool {
     if (std.mem.eql(u8, t, "output")) return jsNewString(ctx, "HTMLOutputElement");
     if (std.mem.eql(u8, t, "progress")) return jsNewString(ctx, "HTMLProgressElement");
     if (std.mem.eql(u8, t, "meter")) return jsNewString(ctx, "HTMLMeterElement");
+    if (std.mem.eql(u8, t, "geolocation")) return jsNewString(ctx, "HTMLGeolocationElement");
+    if (std.mem.eql(u8, t, "usermedia")) return jsNewString(ctx, "HTMLUserMediaElement");
     if (std.mem.eql(u8, t, "marquee")) return jsNewString(ctx, "HTMLMarqueeElement");
     if (std.mem.eql(u8, t, "param")) return jsNewString(ctx, "HTMLParamElement");
     if (std.mem.eql(u8, t, "frameset")) return jsNewString(ctx, "HTMLFrameSetElement");

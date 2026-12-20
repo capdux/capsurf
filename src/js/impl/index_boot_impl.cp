@@ -2402,6 +2402,8 @@ fn ibLookupHtmlCtor(tag: []const u8): [*:0]const u8 {
     if (std.mem.eql(u8, tag, "output")) return "HTMLOutputElement";
     if (std.mem.eql(u8, tag, "progress")) return "HTMLProgressElement";
     if (std.mem.eql(u8, tag, "meter")) return "HTMLMeterElement";
+    if (std.mem.eql(u8, tag, "geolocation")) return "HTMLGeolocationElement";
+    if (std.mem.eql(u8, tag, "usermedia")) return "HTMLUserMediaElement";
     if (std.mem.eql(u8, tag, "marquee")) return "HTMLMarqueeElement";
     if (std.mem.eql(u8, tag, "time")) return "HTMLTimeElement";
     if (std.mem.eql(u8, tag, "data")) return "HTMLDataElement";

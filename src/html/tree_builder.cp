@@ -1394,8 +1394,22 @@ pub struct TreeBuilder {
     fn processInHead(*_, tok: Token): NextTokenizerState {
         switch (tok) {
             .Characters => |text| {
-                if (TreeBuilder.isAllWhitespace(text)) {
+                let ws: usize = 0;
+                while (ws < text.len) {
+                    const c = text[ws];
+                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0c) {
+                        ws += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if (ws >= text.len) {
                     return NextTokenizerState.Data;
+                }
+                if (ws > 0) {
+                    _.popElement();
+                    _.mode = InsertionMode.AfterHead;
+                    return _.processAfterHead(Token{ Characters: text[ws..] });
                 }
             },
             .Comment => |comment| {
@@ -1460,8 +1474,22 @@ pub struct TreeBuilder {
     fn processAfterHead(*_, tok: Token): NextTokenizerState {
         switch (tok) {
             .Characters => |text| {
-                if (TreeBuilder.isAllWhitespace(text)) {
+                let ws: usize = 0;
+                while (ws < text.len) {
+                    const c = text[ws];
+                    if (c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == 0x0c) {
+                        ws += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if (ws >= text.len) {
                     return NextTokenizerState.Data;
+                }
+                if (ws > 0) {
+                    _.insertPhantomElement(HtmlTag.Body);
+                    _.mode = InsertionMode.InBody;
+                    return _.processInBody(Token{ Characters: text[ws..] });
                 }
             },
             .Comment => |comment| {

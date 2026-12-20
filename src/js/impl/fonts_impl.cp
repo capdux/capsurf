@@ -1354,6 +1354,39 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
     let set_items = jsUndefined();
     let set_len: i32 = 0;
     if (JS_IsFunction(ctx, from_fn)) {
+        // Clear stale CSS-connected faces and re-sync from current document styles
+        const del_fn = unsafe { JS_GetPropertyStr(ctx, data.set_obj, "delete") };
+        if (JS_IsFunction(ctx, del_fn)) {
+            let fargs_c: [1]JSValue = [data.set_obj];
+            const cur_items = unsafe { JS_Call(ctx, from_fn, global, 1, @ptrCast(&fargs_c[0])) };
+            if (!jsIsException(cur_items) && JS_IsArray(cur_items)) {
+                const clv = unsafe { JS_GetPropertyStr(ctx, cur_items, "length") };
+                let clen: i32 = 0;
+                * = JS_ToInt32(ctx, &clen, clv);
+                JS_FreeValue(ctx, clv);
+                let ci: i32 = 0;
+                while (ci < clen) : (ci += 1) {
+                    const cit = JS_GetPropertyUint32(ctx, cur_items, @intCast(ci));
+                    if (cit.tag == JS_TAG_OBJECT) {
+                        const cc = unsafe { JS_GetPropertyStr(ctx, cit, "__cssConnected") };
+                        const is_cc = !jsIsException(cc) && jsToBool(ctx, cc);
+                        if (jsIsException(cc)) clearPendingException(ctx) else JS_FreeValue(ctx, cc);
+                        if (is_cc) {
+                            let dargs: [1]JSValue = [cit];
+                            const dres = unsafe { JS_Call(ctx, del_fn, data.set_obj, 1, @ptrCast(&dargs[0])) };
+                            if (jsIsException(dres)) clearPendingException(ctx) else JS_FreeValue(ctx, dres);
+                        }
+                    }
+                    JS_FreeValue(ctx, cit);
+                }
+            } else if (jsIsException(cur_items)) {
+                clearPendingException(ctx);
+            }
+            JS_FreeValue(ctx, cur_items);
+        }
+        JS_FreeValue(ctx, del_fn);
+        syncFontsFromDocumentStyles(ctx, set_self);
+
         let fargs: [1]JSValue = [data.set_obj];
         set_items = unsafe { JS_Call(ctx, from_fn, global, 1, @ptrCast(&fargs[0])) };
         if (!jsIsException(set_items) && JS_IsArray(set_items)) {
@@ -1367,9 +1400,6 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
     }
     JS_FreeValue(ctx, from_fn);
     defer JS_FreeValue(ctx, set_items);
-
-    const ff_ctor = unsafe { JS_GetPropertyStr(ctx, global, "FontFace") };
-    defer JS_FreeValue(ctx, ff_ctor);
 
     const out = JS_NewArray(ctx);
     if (jsIsException(out)) return jsException();
@@ -1442,32 +1472,6 @@ fn extractFontFamiliesFromShorthand(str: []const u8): []const u8 {
                 }
                 JS_FreeValue(ctx, item);
             }
-        }
-
-        if (jsIsNull(matched)) {
-            const lower_c = alloc.allocSentinel(u8, lower.len, 0) catch return jsException();
-            @memcpy(lower_c[0..lower.len], lower);
-            const existing = unsafe { JS_GetPropertyStr(ctx, data.stand_in_faces, lower_c.ptr) };
-            if (existing.tag == JS_TAG_OBJECT) {
-                matched = existing;
-            } else {
-                JS_FreeValue(ctx, existing);
-                if (JS_IsFunction(ctx, ff_ctor)) {
-                    const fam_js = newJsStr(ctx, fam);
-                    const empty_js = newJsStr(ctx, "");
-                    let cargs: [2]JSValue = [fam_js, empty_js];
-                    matched = unsafe { JS_CallConstructor(ctx, ff_ctor, 2, @ptrCast(&cargs[0])) };
-                    JS_FreeValue(ctx, fam_js);
-                    JS_FreeValue(ctx, empty_js);
-                    if (jsIsException(matched)) {
-                        alloc.free(lower_c);
-                        JS_FreeValue(ctx, out);
-                        return jsException();
-                    }
-                    unsafe { * = JS_SetPropertyStr(ctx, data.stand_in_faces, lower_c.ptr, JS_DupValue(ctx, matched)); }
-                }
-            }
-            alloc.free(lower_c);
         }
 
         if (!jsIsNull(matched)) {
@@ -1722,6 +1726,15 @@ fn parseAndAddFontFaces(ctx: *JSContext, css: []const u8, font_face_set: JSValue
                     if (jsIsException(ff)) {
                         clearPendingException(ctx);
                     } else {
+                        unsafe {
+                            * = JS_DefinePropertyValueStr(
+                                ctx,
+                                ff,
+                                "__cssConnected",
+                                jsInt(1),
+                                JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE,
+                            );
+                        }
                         let aargs: [1]JSValue = [ff];
                         const ares = unsafe { JS_Call(ctx, add_fn, font_face_set, 1, @ptrCast(&aargs[0])) };
                         if (jsIsException(ares)) clearPendingException(ctx) else JS_FreeValue(ctx, ares);
