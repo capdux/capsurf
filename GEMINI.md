@@ -732,3 +732,9 @@
     - **逐层 GDB 剥洋葱式性能优化**：在 `editing/run/undo-redo.html` 等卡死用例上连续执行「修 1 层热点 → 重编 → 3s GDB `bt` 复采样」，已先后彻底消灭 `mmap64`（`jsToSlice` + 75 处配对 `free` 迁至 `c_allocator`）、`ownerDocument` JS 上溯、`gcsIsSvgElement` 线性扫描与 `nodeIsConnected` wrapper 分配。
     - **先核规范与互斥边界再动手**：① `WAMR_BUILD_MULTI_MEMORY`/`MEMORY64`/`EXCE_HANDLING` 与 `FAST_INTERP=1`+`SIMD=1` 硬性互斥（69 条），严禁盲切开关打挂 `simd`（58/59）；② `wasm/core/imports.wast` 的 `TypeError` 符合 WebAssembly JS API 规范，绝不为迎合级联报错破坏契约。
     - **Wasm NUL 导出名标准解法**：`sid == 7` 导出段若含合法 UTF-8 的 `0x00` 字节，清洗为无碰撞占位名供 WAMR 加载，同时在 JS 端按索引从原始字节以 `JS_NewAtomLen` 还原真实键名（一发 `names.wast` `14/496 → 496/496`）。
+  - **定时审计 #31 / 陈旧记录分波回收与双通道对齐固化规则（2026-12-20，Phase 2025–2047，`11,249 / 11,801 = 95.32%`，`FAIL = 544` [真实非互斥 `475`]，`UPSTREAM_BUG = 8`，单日累计新增 **25 个全新 `100.0%` 满贯目录！**）**：
+    - **`FreePassReSweep` 分波扫旧库高回报策略**：引擎经连续全局修复后，用隔离快照按 `COALESCE(phase,0) ASC` 分 30–60 条/批扫陈旧 `FAIL`（Waves 1–4 仅耗时数分钟即白捡 **+14 FREE PASS 与 5 个 100.0% 满贯目录**，含 `global-attributes/` `146/146`！）。
+    - **`cap_modules/taffy/` 修改必 `touch` 入口**：`cap build -m` 不会自动感知软链包 `cap_modules/taffy/src/*.cp` 的改动，修改后**必须先执行 `touch test/wpt/wpt_native_cli.cp && rm -f bin_wpt_dbg/...`** 再跑 `fast_build.sh`，确保 `cpc-modular` 真正重转译。
+    - **先核原生 `wtgTd*` 再改 JS fallback**：`test_driver.send_keys` / `click` / `Actions` 优先命中原生 `window_tail_globals_impl.cp`（`wtgTdInsertTextIntoFormEl` / `wtgTdClick` / `wtgTdActionSequenceRun`），切勿只改 `wpt_native_runner.cp` JS fallback。
+    - **上游 WPT 缺陷必直接读原文实锤再标 `UPSTREAM_BUG`**：确认漏逗号（`non-ascii-codepoints.html:73`）、笔误（`cursor-computed.html:52,54`）、漏断言字段（`post-patch.any.js:21-43`）或参考页文案不一致（`subgrid-item-with-margin-left-auto.html:25`），绝不为迎合错误用例破坏规范实现。
+    - **先核 `BEFORE` 状态再入账**：批量更新 `test/stats.db` 前先打印原 `status`，并在发现大 diff 反常（如 `position-absolute-in-inline` `visible:false` 或 `table.cp`）时先跑前后基线对比确认零回归再提交。
