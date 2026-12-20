@@ -992,3 +992,6 @@
 
 ## Phase 1927 (2026-12-20)
 - **布局桥接原子落盘**：将已通过 `cpc brief` 与 6/6 核心冒烟（`855ms`）的 `moli_adapter.cp`、`box_builder.cp`、`taffy_driver.cp` 一并提交，为后续 `grid-item-content-baseline-*`、`grid-item-mixed-baseline-001` 与 `css-lists` 迭代建立干净基线。
+
+## Phase 1928 (2026-12-20)
+- **`td_findVerticalBaselineOffset`**：移除按 DOM 顺序的早退 `if (!is_last) return offset_x;`，改用 `want_rightmost = (is_vrl != is_last)` 依据物理横坐标选首/末行，兼容 `.Row` 与 `.RowReverse`。

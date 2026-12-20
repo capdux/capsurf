@@ -18857,6 +18857,7 @@ fn td_findVerticalBaselineOffset(
         return if (is_vrl) lay.size.width else 0.0;
     }
 
+    const want_rightmost = (is_vrl != is_last);
     let child_id = node.first_child;
     let found: f32? = null;
     while (child_id != NULL_BOX_ID && @as(usize, child_id) < ctx.box_tree.nodes.items.len) {
@@ -18876,8 +18877,15 @@ fn td_findVerticalBaselineOffset(
                             offset_x += rw_lay.location.x;
                         }
                     }
-                    found = offset_x;
-                    if (!is_last) return offset_x;
+                    if (prev := found) {
+                        if (want_rightmost) {
+                            if (offset_x > prev) found = offset_x;
+                        } else {
+                            if (offset_x < prev) found = offset_x;
+                        }
+                    } else {
+                        found = offset_x;
+                    }
                 }
             }
         }

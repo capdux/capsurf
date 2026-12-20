@@ -1152,3 +1152,6 @@
   - 新增 `list_item_flags` 从 `moli_adapter.cp` -> `taffy_driver.cp` -> `box_builder.cp` 透传，识别 `inline list-item` / `inline flow-root list-item`；
   - `td_applyIfcChildVerticalAlign` 跳过对 `.Block` inline 容器重复扣除 `descent`；
   - `td_prepareSubgridProxies` 放宽隐式单列/单行父网格条件（`|| p_inner_w_opt != null` / `|| p_inner_h_opt != null`）。
+
+## Phase 1928 (2026-12-20)
+- `src/layout/taffy_driver.cp`：`td_findVerticalBaselineOffset`（L18860–18894）修复 `vertical-rl` 多行文本首/末行选择顺序（`want_rightmost = (is_vrl != is_last)`）。`grid-item-content-baseline-001..004` 与 `grid-item-mixed-baseline-001` 全部收敛（`mixed-baseline-001`: `599→379px`，`content-baseline-002`: `2528→1955px`），6/6 冒烟 PASS。
