@@ -1478,7 +1478,7 @@ fn td_resolveIndefiniteFlexAxis(
                 break;
             }
         }
-        let out_tracks: [64]taffy.TrackSizingFunction = undefined;
+        let out_tracks: [128]taffy.TrackSizingFunction = undefined;
         let ti_o: usize = 0;
         while (ti_o < flat_len) : (ti_o += 1) {
             if (td_trackFlexFactor(flat[ti_o]) != null) {
@@ -2019,7 +2019,7 @@ fn td_expandRepeatTracksStr(
                     const cnt_s = td_trimAscii(raw[rep_pos + 7 .. comma_pos]);
                     const body_s = td_trimAscii(raw[comma_pos + 1 .. p]);
                     if (n := std.fmt.parseInt(usize, cnt_s, 10) catch null) {
-                        const reps_n = @min(@max(n, 1), 64);
+                        const reps_n = @min(@max(n, 1), 128);
                         let rn: usize = 0;
                         while (rn < reps_n) : (rn += 1) {
                             non_rep.appendSlice(allocator, body_s)?;
@@ -2073,7 +2073,7 @@ fn td_expandRepeatTracksStr(
                 let reps: usize = 0;
                 let do_expand: bool = false;
                 if (n := std.fmt.parseInt(usize, cnt_str, 10) catch null) {
-                    reps = @min(@max(n, 1), 64);
+                    reps = @min(@max(n, 1), 128);
                     do_expand = true;
                 } else if (std.ascii.eqlIgnoreCase(cnt_str, "auto-fill") || (has_bracket && std.ascii.eqlIgnoreCase(cnt_str, "auto-fit"))) {
                     if (avail_inner := avail_inner_opt) {
@@ -2091,7 +2091,7 @@ fn td_expandRepeatTracksStr(
                                 const step = unit_sum + (@as(f32, @floatFromInt(parsed_body.track_len)) * gap_px);
                                 if (step > 0.0 && rem >= unit_sum) {
                                     const raw_reps: usize = @intFromFloat(@floor((rem + gap_px) / step));
-                                    reps = @min(@max(raw_reps, 1), 64);
+                                    reps = @min(@max(raw_reps, 1), 128);
                                 } else {
                                     reps = 1;
                                 }
@@ -7840,11 +7840,11 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
 
 struct ProbedParentTracks {
     parent_tid: taffy.NodeId,
-    col_x: [64]f32 = [0.0; 64],
-    col_w: [64]f32 = [0.0; 64],
+    col_x: [128]f32 = [0.0; 128],
+    col_w: [128]f32 = [0.0; 128],
     col_n: usize = 0,
-    row_y: [64]f32 = [0.0; 64],
-    row_h: [64]f32 = [0.0; 64],
+    row_y: [128]f32 = [0.0; 128],
+    row_h: [128]f32 = [0.0; 128],
     row_n: usize = 0,
     lock_cols: bool = false,
     lock_rows: bool = false,
@@ -7878,8 +7878,8 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             if (rec.subgrid_rows) parents.items[fi].lock_rows = true;
             const need_c = @as(usize, rec.col_start_0 + rec.col_span);
             const need_r = @as(usize, rec.row_start_0 + rec.row_span);
-            if (need_c > parents.items[fi].col_n) parents.items[fi].col_n = @min(need_c, 64);
-            if (need_r > parents.items[fi].row_n) parents.items[fi].row_n = @min(need_r, 64);
+            if (need_c > parents.items[fi].col_n) parents.items[fi].col_n = @min(need_c, 128);
+            if (need_r > parents.items[fi].row_n) parents.items[fi].row_n = @min(need_r, 128);
         } else {
             const p_st = ctx.taffy_tree.style(rec.parent_tid) catch continue;
             let area_col_n: usize = 0;
@@ -7917,8 +7917,8 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             if (rn == 0) rn = 1;
             parents.append(ctx.allocator, ProbedParentTracks{
                 parent_tid: rec.parent_tid,
-                col_n: @min(cn, 64),
-                row_n: @min(rn, 64),
+                col_n: @min(cn, 128),
+                row_n: @min(rn, 128),
                 lock_cols: rec.subgrid_cols,
                 lock_rows: rec.subgrid_rows,
             })?;
@@ -7929,8 +7929,8 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
     for (*pt of parents.items) {
         if (td_isSubgridTid(ctx, pt.parent_tid)) continue;
         const p_lay = ctx.taffy_tree.layout(pt.parent_tid) catch continue;
-        let col_probes: [64]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 64];
-        let row_probes: [64]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 64];
+        let col_probes: [128]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 128];
+        let row_probes: [128]taffy.NodeId = [@as(taffy.NodeId, NULL_TAFFY_NODE); 128];
 
         let ci: usize = 0;
         while (ci < pt.col_n) : (ci += 1) {
@@ -8135,8 +8135,8 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
         }
         let col_gap_folded_into_tracks = false;
         let row_gap_folded_into_tracks = false;
-        let resolved_sub_cols: [64]f32 = [0.0; 64];
-        let resolved_sub_rows: [64]f32 = [0.0; 64];
+        let resolved_sub_cols: [128]f32 = [0.0; 128];
+        let resolved_sub_rows: [128]f32 = [0.0; 128];
         if (rec.subgrid_cols) {
             s_st.size.width = taffy.Dimension.auto();
             s_st.min_size.width = taffy.Dimension.length(0.0);
@@ -8163,9 +8163,9 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     }
                 }
             }
-            let sub_col_arr: [64]f32 = [0.0; 64];
+            let sub_col_arr: [128]f32 = [0.0; 128];
             let k: u32 = 0;
-            while (k < rec.col_span && k < 64) : (k += 1) {
+            while (k < rec.col_span && k < 128) : (k += 1) {
                 const p_idx: usize = if (flip_c)
                     @as(usize, rec.col_start_0 + (rec.col_span - 1 - k))
                 else
@@ -8175,7 +8175,7 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                 if (k + 1 == rec.col_span) tw -= end_mbp_c else if (can_fold_col_gap) tw -= half_diff_col;
                 sub_col_arr[k] = tw;
             }
-            const sc_n: usize = @min(@as(usize, rec.col_span), 64);
+            const sc_n: usize = @min(@as(usize, rec.col_span), 128);
             let ki: usize = 0;
             while (ki + 1 < sc_n) : (ki += 1) {
                 if (sub_col_arr[ki] < 0.0) {
@@ -8193,8 +8193,8 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             }
             k = 0;
             while (k < rec.col_span) : (k += 1) {
-                const tw: f32 = if (k < 64) @max(0.0, sub_col_arr[k]) else 0.0;
-                if (k < 64) resolved_sub_cols[k] = tw;
+                const tw: f32 = if (k < 128) @max(0.0, sub_col_arr[k]) else 0.0;
+                if (k < 128) resolved_sub_cols[k] = tw;
                 sub_cols.append(ctx.allocator, taffy.TrackSizingFunction.length(tw))?;
             }
             s_st.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, sub_cols.items)?;
@@ -8228,9 +8228,9 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     }
                 }
             }
-            let sub_row_arr: [64]f32 = [0.0; 64];
+            let sub_row_arr: [128]f32 = [0.0; 128];
             let k: u32 = 0;
-            while (k < rec.row_span && k < 64) : (k += 1) {
+            while (k < rec.row_span && k < 128) : (k += 1) {
                 const p_idx: usize = if (flip_r)
                     @as(usize, rec.row_start_0 + (rec.row_span - 1 - k))
                 else
@@ -8240,7 +8240,7 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                 if (k + 1 == rec.row_span) th -= end_mbp_r else if (can_fold_row_gap) th -= half_diff_row;
                 sub_row_arr[k] = th;
             }
-            const sr_n: usize = @min(@as(usize, rec.row_span), 64);
+            const sr_n: usize = @min(@as(usize, rec.row_span), 128);
             let ki: usize = 0;
             while (ki + 1 < sr_n) : (ki += 1) {
                 if (sub_row_arr[ki] < 0.0) {
@@ -8258,8 +8258,8 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
             }
             k = 0;
             while (k < rec.row_span) : (k += 1) {
-                const th: f32 = if (k < 64) @max(0.0, sub_row_arr[k]) else 0.0;
-                if (k < 64) resolved_sub_rows[k] = th;
+                const th: f32 = if (k < 128) @max(0.0, sub_row_arr[k]) else 0.0;
+                if (k < 128) resolved_sub_rows[k] = th;
                 sub_rows.append(ctx.allocator, taffy.TrackSizingFunction.length(th))?;
             }
             s_st.grid_template_rows = ctx.owned_grid.dupeTracks(ctx.allocator, sub_rows.items)?;
@@ -8275,7 +8275,7 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
         for (*child_pt of parents.items) {
             if (child_pt.parent_tid == rec.tid) {
                 if (rec.subgrid_cols) {
-                    const cn = @min(@as(usize, rec.col_span), 64);
+                    const cn = @min(@as(usize, rec.col_span), 128);
                     child_pt.col_n = cn;
                     let k: usize = 0;
                     while (k < cn) : (k += 1) {
@@ -8286,7 +8286,7 @@ fn td_resolveSubgridTracks(ctx: *TaffyDriverCtx): bool! {
                     child_pt.col_w[0] = s_inner_w;
                 }
                 if (rec.subgrid_rows) {
-                    const rn = @min(@as(usize, rec.row_span), 64);
+                    const rn = @min(@as(usize, rec.row_span), 128);
                     child_pt.row_n = rn;
                     let k: usize = 0;
                     while (k < rn) : (k += 1) {

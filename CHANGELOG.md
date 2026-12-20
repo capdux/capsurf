@@ -1636,3 +1636,8 @@
   - `src/js/impl/window_tail_globals_impl.cp`（`:9509-9558`, `:9757`, `:9764`, `:11626-11628`）：新增 `wtgFlushPendingChange` / `wtgTdFocusAndFlushPendingChange`，在 `wtgTdInsertTextIntoFormEl` 记录 `global._capsurfPendingChangeEl` 并在 `wtgTdClick` 失焦时派发 `change`。**`html/semantics/forms/input-change-event-properties.html` `2/11 → 11/11 PASS`，`/html/semantics/forms/` 达成 `3 / 3 = 100.0%` 满贯！**（本轮第 **23** 个全新 100% 目录！）
   - `src/js/impl/css_style_decl_impl.cp`（`:982`, `:1055-1060`）：仅当顶层为纯 `hsl`/`hsla`/`hwb` 且不含 `color-mix(`/`from ` 时跳过改写，`color-valid-{hsl,hwb,color-mix-function,relative-color}.html` **4/4 全绿！**
 - 回归验证：`multi-line-row-flex-fragmentation-064-print.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,243 / 11,801` (`95.27%`, `FAIL = 551`, `UPSTREAM_BUG = 7`)**！
+
+## Phase 2044 (2026-12-20)
+- `cap_modules/taffy/src/style_parse.cp`（`:2041-2110`）+ `src/layout/taffy_driver.cp`（`:1481`, `:2022-2094`, `:7843-8289`）（双文件过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 36s）：同步将 grid/subgrid 轨道及命名线容量上限从 `64` 放宽至 `128`。
+- **`css/css-grid/subgrid/parent-repeat-auto-fit-001.html`（`4,608px → 0px`）与 `002.html`（`1,290px → 0px`）一修双杀！**（`/css/css-grid/subgrid/` 跃升至 **`88/98`**，仅剩 10 项真实 FAIL！）；另确认 `subgrid-item-with-margin-left-auto.html:25` 为上游 `<p>` 文案缺陷（第 8 个 `UPSTREAM_BUG`）。
+- 回归验证：`line-names-005.html`、`scrollbar-gutter-001.html`、`flex-content-resolution-rows-002.html` (`21/21`) 全绿零回归；WPT 达 **`11,245 / 11,801` (`95.29%`, `FAIL = 548`, `UPSTREAM_BUG = 8`)**！

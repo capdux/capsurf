@@ -1111,3 +1111,4 @@
   - **Phase 2041（`color-valid-hsl/hwb` 双 PASS + `fit-content` 降至 `2,325px [-92.6%]`）**：`css_style_decl_impl.cp` 跳过 `hsl`/`hwb` 改写；`wpt_native_runner.cp` 补 `<select>` 方向键；`grid.cp` 批末清零 `infinitely_growable`。
   - **Phase 2042（`/css/css-break/flexbox/` `39/39 = 100.0%`！`11,242 / 11,801 = 95.26%`，`FAIL = 552`）**：`wpt_native_runner.cp` 按 `@page` 内容宽设置 `layout_vw` 拿下 `multi-line-row-flex-fragmentation-064-print.html`（`8,944px → 0px`），全目录 `39/39` 满贯！
   - **Phase 2043（`/html/semantics/forms/` `3/3 = 100.0%`！`11,243 / 11,801 = 95.27%`，`FAIL = 551`）**：`window_tail_globals_impl.cp` 在原生 `wtgTdInsertTextIntoFormEl`/`wtgTdClick` 补齐失焦 `change` 派发；`css_style_decl_impl.cp` 精准放过顶层 `hsl`/`hwb`，`color-valid-*` `4/4` 全绿！
+  - **Phase 2044（`subgrid` `auto-fit` 双杀！`11,245 / 11,801 = 95.29%`，`FAIL = 548`）**：`style_parse.cp` + `taffy_driver.cp` 同步放宽轨道容量 `64 → 128`，拿下 `parent-repeat-auto-fit-001/002.html`；`/css/css-grid/subgrid/` 仅剩 10 项真实 FAIL！
