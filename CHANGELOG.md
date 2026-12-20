@@ -1655,3 +1655,10 @@
   - `src/js/impl/cssom_cascade_impl.cp`（`:4454-4459`）：在 `res_has_pct_or_calc` 保护中追加 `math-depth`，防止纯整数 `"12"` 被回写为 `"calc(3/2 + 10)"`。
 - **`/css/css-fonts/math-script-level-and-math-style/` 全目录达成 `3 / 3 (10/10) = 100.0%` 满贯！**（本轮第 **25** 个全新 100% 目录！）
 - 回归验证：`document-write/` (`3/3`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,247 / 11,801` (`95.31%`, `FAIL = 546`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2047 (2026-12-20)
+- `src/layout/taffy_driver.cp`（`cpc brief -n 8` 全绿，`FAST_BUILD_OK`）— **Subgrid 4-Kill（`17/17` 文件全 PASS！）**：
+  - `:5183-5186`（`td_measureContentSize`）：为 `flex-wrap: wrap; width: auto` 子容器同步设置 `tmp_c.min_size.width`，拿下 **`standalone-axis-size-005.html`（`10,000px → 0px`）**。
+  - `:8160-8193`（`td_resolveSubgridTracks`）：在 `pass1_clamped_max_{w,h}` 分支按父轨道跨度还原 `rec.orig_size_{w,h}`，双杀 **`standalone-axis-size-004.html` & `009.html`（`10,000px → 0px`）**，**`standalone-axis-size-` `13/13 = 100.0%`！**
+  - `:7219-7220` & `:7532-7572`（`td_prepareSubgridProxies`）：嵌套 `subgrid_cols` 回退 `eff_standalone_w` 并在 `row_proxy_h` 预测量时临时锁定 `pin_w`，拿下 **`auto-track-sizing-002.html`（`7,324px → 0px`，`168ms`）**。
+- 回归验证：`line-names-005.html`、`parent-repeat-auto-fit-002.html`、`scrollbar-gutter-001.html` 零回归；`/css/css-grid/subgrid/` 跃升至 **`92 / 98`（仅剩 6 项真实 FAIL！）**；WPT 达 **`11,251 / 11,801` (`95.34%`, `FAIL = 542`, `UPSTREAM_BUG = 8`)**！
