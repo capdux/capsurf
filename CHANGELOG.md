@@ -1722,3 +1722,8 @@
   - `src/css/cascade.cp`, `src/render/painter.cp`: add `has_marker_color`/`marker_color` plumbing + `<slot>` flat-tree recursion in bidi direct-child helpers.
   - `src/js/impl/window_css_gcs_impl.cp`: default `outline-width` fallback `"0px" -> "3px"`. (Reverted `cssom_norm_impl.cp:8761` & `html_forms_core_impl.cp:3942` after catching regressions on `outline-valid` & `stringifier_editable_element`; both confirmed restored `20/20` & `7/12`).
   - `GEMINI.md`: persisted **Audit #32** (per-file `timeout 12` verification rule, disjoint multi-batch editing, `invoke_subagent` turn pairing).
+- **Phase 2057 (`+1 PASS`, `11,269/11,801 = 95.49%`, `FAIL=520`, `UPSTREAM_BUG=12`, `REAL_ACTIONABLE=451`)**:
+  - `src/js/impl/html_image_iframe_impl.cp`: guard `ownerDocument.defaultView` in `iiGetOrCreateIframeWindow` & top-level guard in `iiIsOwnerWindowDetached` -> **`html/webappapis/scripting/events/eventhandler-cancellation.html` `14/15 -> 15/15 PASS` (`196ms`)**!
+  - `src/js/impl/window_css_typed_om_impl.cp`: normalize `calc-size(` units & multiplication parens -> `calc-size-typed-om.html` `0/19 -> 15/19`.
+  - `src/js/impl/window_tail_globals_impl.cp`: set `relatedTarget` in `wtgTdDispatchWheel` -> `wheel-event-related-target.html` `null -> <div id="host">`.
+  - `src/layout/taffy_driver.cp`: `TdFitContentParseResult` + `td_parseFitContentTracks` (fixed `repeat(N, ...)`) and drop extra `@min(avail, ...)` clamp on single-track `fit-content()`.

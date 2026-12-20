@@ -1062,6 +1062,139 @@ fn wctStripBgSizeSingleAuto(s: []const u8): []const u8 {
     return first;
 }
 
+fn wctResolveSimpleLenPx(s: []const u8, font_size_px: f64): f64? {
+    const t = wctTrim(s);
+    if (t.len < 3) return null;
+    const num = wctParseFloatPrefix(t) ?? return null;
+    let i: usize = 0;
+    if (i < t.len && (t[i] == '+' || t[i] == '-')) i += 1;
+    let saw_digit = false;
+    while (i < t.len && t[i] >= '0' && t[i] <= '9') : (i += 1) {
+        saw_digit = true;
+    }
+    if (i < t.len && t[i] == '.') {
+        i += 1;
+        while (i < t.len && t[i] >= '0' && t[i] <= '9') : (i += 1) {
+            saw_digit = true;
+        }
+    }
+    if (!saw_digit) return null;
+    if (i < t.len && (t[i] == 'e' || t[i] == 'E')) {
+        let j = i + 1;
+        if (j < t.len && (t[j] == '+' || t[j] == '-')) j += 1;
+        let saw_exp = false;
+        while (j < t.len && t[j] >= '0' && t[j] <= '9') : (j += 1) {
+            saw_exp = true;
+        }
+        if (saw_exp) i = j;
+    }
+    const unit = t[i..];
+    if (unit.len == 0) return null;
+    if (std.ascii.eqlIgnoreCase(unit, "px")) return num;
+    if (std.ascii.eqlIgnoreCase(unit, "em") || std.ascii.eqlIgnoreCase(unit, "rem")) return num * font_size_px;
+    if (std.ascii.eqlIgnoreCase(unit, "in")) return num * 96.0;
+    if (std.ascii.eqlIgnoreCase(unit, "cm")) return num * (96.0 / 2.54);
+    if (std.ascii.eqlIgnoreCase(unit, "mm")) return num * (96.0 / 25.4);
+    if (std.ascii.eqlIgnoreCase(unit, "q")) return num * (96.0 / 101.6);
+    if (std.ascii.eqlIgnoreCase(unit, "pt")) return num * (96.0 / 72.0);
+    if (std.ascii.eqlIgnoreCase(unit, "pc")) return num * 16.0;
+    return null;
+}
+
+fn wctGetFontSizePx(ctx: *JSContext, alloc: std.mem.Allocator, cs: JSValue): f64 {
+    const cs_gp = unsafe { JS_GetPropertyStr(ctx, cs, "getPropertyValue") };
+    defer JS_FreeValue(ctx, cs_gp);
+    if (!JS_IsFunction(ctx, cs_gp)) return 16.0;
+    const fs_key = jsNewString(ctx, "font-size");
+    defer JS_FreeValue(ctx, fs_key);
+    const args: [1]JSValue = [ fs_key ];
+    const fs_val = unsafe { JS_Call(ctx, cs_gp, cs, 1, @ptrCast(&args[0])) };
+    defer JS_FreeValue(ctx, fs_val);
+    if (jsIsException(fs_val) || jsIsUndefined(fs_val) || jsIsNull(fs_val)) return 16.0;
+    const fs_s = wctToSlice(ctx, alloc, fs_val);
+    defer alloc.free(fs_s);
+    if (n := wctParseFloatPrefix(wctTrim(fs_s))) {
+        if (n > 0.0 && std.math.isFinite(n)) return n;
+    }
+    return 16.0;
+}
+
+fn wctFormatCalcSizePx(alloc: std.mem.Allocator, val: f64): []u8 {
+    let v = val;
+    if (v == 0.0) v = 0.0;
+    const rounded = @round(v);
+    if (@abs(v - rounded) < 1.0e-6 && @abs(rounded) < 1.0e15) {
+        const out_int = std.fmt.allocPrint(alloc, "{d:.0}px", .{ rounded }) catch alloc.dupe(u8, "0px") catch unreachable;
+        return out_int;
+    }
+    const raw = std.fmt.allocPrint(alloc, "{d:.6}", .{ v }) catch alloc.dupe(u8, "0") catch unreachable;
+    defer alloc.free(raw);
+    let end = raw.len;
+    if (std.mem.indexOfScalar(u8, raw, '.') != null) {
+        while (end > 0 && raw[end - 1] == '0') : (end -= 1) {}
+        if (end > 0 && raw[end - 1] == '.') end -= 1;
+    }
+    return std.fmt.allocPrint(alloc, "{s}px", .{ raw[0..end] }) catch alloc.dupe(u8, "0px") catch unreachable;
+}
+
+fn wctHasTopLevelAddSub(s: []const u8): bool {
+    let pd: i32 = 0;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        const c = s[i];
+        if (c == '(') pd += 1
+        else if (c == ')' && pd > 0) pd -= 1
+        else if (pd == 0 && (c == '+' || c == '-')) {
+            if (i > 0 && i + 1 < s.len && s[i - 1] == ' ' && s[i + 1] == ' ') return true;
+        }
+    }
+    return false;
+}
+
+fn wctNormalizeCalcSizeForTypedOm(alloc: std.mem.Allocator, raw: []const u8, font_size_px: f64): []u8 {
+    const s = wctTrim(raw);
+    if (!wctStartsWithCaseInsensitive(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') {
+        return alloc.dupe(u8, s) catch unreachable;
+    }
+    const inner = wctTrim(s[10 .. s.len - 1]);
+    let pd: i32 = 0;
+    let comma_idx: usize? = null;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '(') pd += 1
+        else if (inner[i] == ')' && pd > 0) pd -= 1
+        else if (inner[i] == ',' && pd == 0) {
+            comma_idx = i;
+            break;
+        }
+    }
+    const ci = comma_idx ?? return alloc.dupe(u8, s) catch unreachable;
+    const raw_basis = wctTrim(inner[0..ci]);
+    const raw_expr = wctTrim(inner[(ci + 1)..]);
+
+    let norm_basis: []u8 = undefined;
+    if (wctStartsWithCaseInsensitive(raw_basis, "calc-size(")) {
+        norm_basis = wctNormalizeCalcSizeForTypedOm(alloc, raw_basis, font_size_px);
+    } else if (px := wctResolveSimpleLenPx(raw_basis, font_size_px)) {
+        norm_basis = wctFormatCalcSizePx(alloc, px);
+    } else {
+        norm_basis = wctToLowerDup(alloc, raw_basis);
+    }
+    defer alloc.free(norm_basis);
+
+    let norm_expr: []u8 = undefined;
+    if (px := wctResolveSimpleLenPx(raw_expr, font_size_px)) {
+        norm_expr = wctFormatCalcSizePx(alloc, px);
+    } else if (raw_expr.len >= 3 && raw_expr[0] != '(' && !wctHasTopLevelAddSub(raw_expr) && std.mem.indexOf(u8, raw_expr, " * ") != null) {
+        norm_expr = std.fmt.allocPrint(alloc, "({s})", .{ raw_expr }) catch alloc.dupe(u8, raw_expr) catch unreachable;
+    } else {
+        norm_expr = alloc.dupe(u8, raw_expr) catch unreachable;
+    }
+    defer alloc.free(norm_expr);
+
+    return std.fmt.allocPrint(alloc, "calc-size({s}, {s})", .{ norm_basis, norm_expr }) catch alloc.dupe(u8, s) catch unreachable;
+}
+
 @c fn qjs_wct_typed_cs_get_prop(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
@@ -1165,7 +1298,10 @@ fn wctStripBgSizeSingleAuto(s: []const u8): []const u8 {
                 }
 
                 if (wctStartsWithCaseInsensitive(raw_trim, "calc-size(")) {
-                    return jsNewString(ctx, raw_trim);
+                    const fs_px = wctGetFontSizePx(ctx, alloc, cs);
+                    const norm_cs = wctNormalizeCalcSizeForTypedOm(alloc, raw_trim, fs_px);
+                    defer alloc.free(norm_cs);
+                    return jsNewString(ctx, norm_cs);
                 }
             }
         }

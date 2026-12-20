@@ -10801,6 +10801,7 @@ fn wtgTdDispatchWheel(
         * = JS_SetPropertyStr(ctx, init_obj, "shiftKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "shiftKey")));
         * = JS_SetPropertyStr(ctx, init_obj, "altKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "altKey")));
         * = JS_SetPropertyStr(ctx, init_obj, "metaKey", jsBool(wtgTdGetBoolProp(ctx, td_state, "metaKey")));
+        * = JS_SetPropertyStr(ctx, init_obj, "relatedTarget", JS_DupValue(ctx, target));
     }
 
     const type_js = jsNewString(ctx, "wheel");

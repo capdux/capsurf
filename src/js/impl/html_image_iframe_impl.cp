@@ -5360,10 +5360,13 @@ fn iiGetOrCreateIframeWindow(ctx: *JSContext, iframe_el: JSValue, opts: JSValue)
 
     if (iiIsObjectOrFunction(initial_doc)) {
         const g_doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
-        const is_gdoc = iiIsObjectOrFunction(g_doc) && initial_doc.tag == g_doc.tag && initial_doc.u.uint64 == g_doc.u.uint64;
+        const is_gdoc = iiIsObjectOrFunction(g_doc) && initial_doc.tag == g_doc.tag && unsafe { initial_doc.u.uint64 == g_doc.u.uint64 };
         JS_FreeValue(ctx, g_doc);
-        if (!is_gdoc) {
-            * = JS_DefinePropertyValueStr(ctx, initial_doc, "defaultView", JS_DupValue(ctx, content_win), JS_PROP_CONFIGURABLE);
+        const owner_doc = unsafe { JS_GetPropertyStr(ctx, iframe_el, "ownerDocument") };
+        const is_odoc = iiIsObjectOrFunction(owner_doc) && initial_doc.tag == owner_doc.tag && unsafe { initial_doc.u.uint64 == owner_doc.u.uint64 };
+        JS_FreeValue(ctx, owner_doc);
+        if (!is_gdoc && !is_odoc) {
+            unsafe { * = JS_DefinePropertyValueStr(ctx, initial_doc, "defaultView", JS_DupValue(ctx, content_win), JS_PROP_CONFIGURABLE); }
         }
     }
 
@@ -7369,9 +7372,17 @@ fn iiIsOwnerWindowDetached(ctx: *JSContext, el: JSValue): bool {
     const od = unsafe { JS_GetPropertyStr(ctx, el, "ownerDocument") };
     defer JS_FreeValue(ctx, od);
     if (!iiIsObjectOrFunction(od)) return false;
+    const g = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, g);
+    const g_doc = unsafe { JS_GetPropertyStr(ctx, g, "document") };
+    const is_top_doc = iiIsObjectOrFunction(g_doc) && od.tag == g_doc.tag && unsafe { od.u.uint64 == g_doc.u.uint64 };
+    JS_FreeValue(ctx, g_doc);
+    if (is_top_doc) return false;
     const dv = unsafe { JS_GetPropertyStr(ctx, od, "defaultView") };
     defer JS_FreeValue(ctx, dv);
     if (!iiIsObjectOrFunction(dv)) return false;
+    const is_top_win = dv.tag == g.tag && unsafe { dv.u.uint64 == g.u.uint64 };
+    if (is_top_win) return false;
     const det = unsafe { JS_GetPropertyStr(ctx, dv, "_detached") };
     const is_det = iiIsTruthy(ctx, det);
     JS_FreeValue(ctx, det);

@@ -665,7 +665,17 @@ fn td_getComputedValues(styles: []const stylo.ComputedValues, dom_node: u32): (*
 // ============================================================================
 
 /// Parses a single fallback grid track token (`auto`, `min-content`, `max-content`, `Nfr`, `Npx`, `N%`).
-fn td_parseFitContentSingleTrack(raw: []const u8, avail_inner: f32?, font_px: f32): f32? {
+struct TdFitContentParseResult {
+    count: usize = 0,
+    fc_count: usize = 0,
+    has_auto_repeat: bool = false,
+    valid: bool = true,
+    has_limit: [32]bool = [false; 32],
+    limits: [32]f32 = [@as(f32, 0.0); 32],
+}
+
+/// Parses the length/percentage argument of a single `fit-content(<arg>)` token.
+fn td_parseFitContentArg(raw: []const u8, avail_inner: f32?, font_px: f32): f32? {
     const s = td_trimAscii(raw);
     if (s.len <= 13) return null;
     if (!std.ascii.startsWithIgnoreCase(s, "fit-content(") || s[s.len - 1] != ')') return null;
@@ -697,6 +707,110 @@ fn td_parseFitContentSingleTrack(raw: []const u8, avail_inner: f32?, font_px: f3
         return null;
     }
     return null;
+}
+
+/// Parses a grid template track list into `out`, recording every `fit-content(<limit>)` track
+/// while expanding fixed `repeat(N, ...)` groups and skipping `[line-name]` blocks.
+fn td_parseFitContentTracksInto(
+    raw: []const u8,
+    avail_inner: f32?,
+    font_px: f32,
+    out: *TdFitContentParseResult,
+    depth: u32,
+) {
+    if (!out.valid || out.has_auto_repeat || depth > 4) return;
+    const s = td_trimAscii(raw);
+    if (s.len == 0 || td_eqlIgnoreCaseAscii(s, "none")) return;
+    let i: usize = 0;
+    while (i < s.len) {
+        while (i < s.len && td_isAsciiSpace(s[i])) : (i += 1) {}
+        if (i >= s.len) break;
+        if (s[i] == '[') {
+            i += 1;
+            while (i < s.len && s[i] != ']') : (i += 1) {}
+            if (i < s.len) i += 1;
+            continue;
+        }
+        const tok_start = i;
+        let paren_depth: i32 = 0;
+        let bracket_depth: i32 = 0;
+        while (i < s.len) : (i += 1) {
+            const c = s[i];
+            if (c == '(') {
+                paren_depth += 1;
+            } else if (c == ')') {
+                if (paren_depth > 0) paren_depth -= 1;
+            } else if (c == '[') {
+                if (paren_depth == 0) break;
+                bracket_depth += 1;
+            } else if (c == ']') {
+                if (bracket_depth > 0) bracket_depth -= 1;
+            } else if (paren_depth == 0 && bracket_depth == 0 && td_isAsciiSpace(c)) {
+                break;
+            }
+        }
+        const tok = td_trimAscii(s[tok_start..i]);
+        if (tok.len == 0) continue;
+        if (tok.len > 8 && std.ascii.startsWithIgnoreCase(tok, "repeat(") && tok[tok.len - 1] == ')') {
+            const inner = td_trimAscii(tok[7 .. tok.len - 1]);
+            const comma_opt = std.mem.indexOfScalar(u8, inner, ',');
+            if (comma_opt == null) {
+                out.valid = false;
+                return;
+            }
+            const comma_idx = comma_opt.?;
+            const count_str = td_trimAscii(inner[0..comma_idx]);
+            const body_str = td_trimAscii(inner[comma_idx + 1 .. inner.len]);
+            if (td_eqlIgnoreCaseAscii(count_str, "auto-fill") || td_eqlIgnoreCaseAscii(count_str, "auto-fit")) {
+                out.has_auto_repeat = true;
+                return;
+            }
+            const rep_n = std.fmt.parseUnsigned(usize, count_str, 10) catch {
+                out.valid = false;
+                return;
+            };
+            if (rep_n == 0 || rep_n > 32) {
+                out.valid = false;
+                return;
+            }
+            let r: usize = 0;
+            while (r < rep_n) : (r += 1) {
+                td_parseFitContentTracksInto(body_str, avail_inner, font_px, out, depth + 1);
+                if (!out.valid || out.has_auto_repeat) return;
+            }
+            continue;
+        }
+        if (out.count >= 32) {
+            out.valid = false;
+            return;
+        }
+        const idx = out.count;
+        out.count += 1;
+        if (std.ascii.startsWithIgnoreCase(tok, "fit-content(")) {
+            if (lim := td_parseFitContentArg(tok, avail_inner, font_px)) {
+                out.has_limit[idx] = true;
+                out.limits[idx] = lim;
+                out.fc_count += 1;
+            } else {
+                // Indefinite percentage or unsupported unit in fit-content(): leave track untouched.
+                out.has_limit[idx] = false;
+            }
+        }
+    }
+}
+
+fn td_parseFitContentTracks(raw: []const u8, avail_inner: f32?, font_px: f32): TdFitContentParseResult {
+    let res = TdFitContentParseResult{};
+    td_parseFitContentTracksInto(raw, avail_inner, font_px, *res, 0);
+    return res;
+}
+
+fn td_parseFitContentSingleTrack(raw: []const u8, avail_inner: f32?, font_px: f32): f32? {
+    const res = td_parseFitContentTracks(raw, avail_inner, font_px);
+    if (!res.valid || res.has_auto_repeat || res.count != 1 || res.fc_count != 1 || !res.has_limit[0]) {
+        return null;
+    }
+    return res.limits[0];
 }
 
 fn td_parseSingleTrackToken(token: []const u8): taffy.TrackSizingFunction? {
@@ -12760,8 +12874,9 @@ fn td_buildTaffySubtree(
         }
 
         // CSS Grid §7.2 / §11.8: Resolve single `fit-content(<limit>)` tracks to their exact
-        // clamped content size `min(max-content, max(min-content, min(avail, limit)))` so they
-        // shrink to content and never stretch under `place-content: normal | stretch`.
+        // clamped content size `min(max-content, max(min-content, limit))` so they shrink to
+        // content, respect limits larger than available space, and never stretch under
+        // `place-content: normal | stretch`.
         if (cv_fc := td_getComputedValues(ctx.styles, node.dom_node)) {
             const fc_font_px: f32 = if (std.math.isFinite(cv_fc.inherited_font.font_size_px) && cv_fc.inherited_font.font_size_px > 0.0) cv_fc.inherited_font.font_size_px else 16.0;
             const fc_avail_w: f32? = if (std.math.isFinite(cur_avail_w)) cur_avail_w else null;
@@ -12798,13 +12913,7 @@ fn td_buildTaffySubtree(
                     const min_lay = ctx.taffy_tree.layout(tid)?;
                     const min_c = @max(0.0, min_lay.size.width - pb_w);
 
-                    const avail_c: f32 = if (style.size.width.kind == .Length && std.math.isFinite(style.size.width.value))
-                        (if (style.box_sizing == .BorderBox) @max(0.0, style.size.width.value - pb_w) else style.size.width.value)
-                    else if (std.math.isFinite(cur_avail_w))
-                        cur_avail_w
-                    else
-                        col_lim;
-                    const resolved_col = @min(max_c, @max(min_c, @min(avail_c, col_lim)));
+                    const resolved_col = @min(max_c, @max(min_c, col_lim));
                     const res_col_arr: [1]taffy.TrackSizingFunction = [taffy.TrackSizingFunction.length(resolved_col)];
                     style.grid_template_columns = ctx.owned_grid.dupeTracks(ctx.allocator, res_col_arr[0..])?;
                     fc_changed = true;
@@ -12836,13 +12945,7 @@ fn td_buildTaffySubtree(
                     const min_lay_r = ctx.taffy_tree.layout(tid)?;
                     const min_r = @max(0.0, min_lay_r.size.height - pb_h);
 
-                    let avail_r: f32 = row_lim;
-                    if (style.size.height.kind == .Length && std.math.isFinite(style.size.height.value)) {
-                        avail_r = if (style.box_sizing == .BorderBox) @max(0.0, style.size.height.value - pb_h) else style.size.height.value;
-                    } else if (ah := cur_avail_h) {
-                        avail_r = ah;
-                    }
-                    const resolved_row = @min(max_r, @max(min_r, @min(avail_r, row_lim)));
+                    const resolved_row = @min(max_r, @max(min_r, row_lim));
                     const res_row_arr: [1]taffy.TrackSizingFunction = [taffy.TrackSizingFunction.length(resolved_row)];
                     style.grid_template_rows = ctx.owned_grid.dupeTracks(ctx.allocator, res_row_arr[0..])?;
                     fc_changed = true;
