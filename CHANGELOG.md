@@ -1624,3 +1624,9 @@
   - `src/eval/wpt_native_runner.cp`（`:1693`, `:1725-1741`, `:1814-1819`）：补 `<select>` `ArrowDown`/`ArrowUp` 与 `_capsurfPendingChange`，`input-change-event-properties.html` `2/11 → 4/11`。
   - `cap_modules/taffy/src/grid.cp`（`:4183-4187`, `:4553-4557`）：批末清零 `infinitely_growable = false`，`grid-template-columns-fit-content-001.html` `2,865px → 2,325px`（累计 **-92.6%**！）。
 - 回归验证：`fr-unit.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归。
+
+## Phase 2042 (2026-12-20)
+- **Batch 2042 合批 2 文件**（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 34s）：
+  - `src/eval/wpt_native_runner.cp`（`:4661-4766`）：新增 `wptParseCssLenPx` 与 `wptParseAtPageContentWidth`，为 `-print.html`/`-print-ref.html` 按 `@page` 内容宽设置 `layout_vw`（保持光栅宽 `vw` 不变）。**`multi-line-row-flex-fragmentation-064-print.html` `8,944px → 0px PASS`，`/css/css-break/flexbox/` 全目录达成 `39 / 39 (27/27) = 100.0%` 满贯！**（本轮第 **22** 个全新 100% 目录！）
+  - `src/eval/wpt_native_runner.cp`（`:1705`, `:1814-1818`）与 `src/js/impl/css_style_decl_impl.cp`（`:1054-1056`）：移除 `:1057` 跳过并切换 `root._capsurfPendingChangeEl`；同时锁定 `input-change-event-properties` 需走原生 `wtgTdInsertTextIntoFormEl`、`color-valid-color-mix`/`relative-color` 需在 L982 仅跳过顶层 `hsl`/`hwb`。
+- 回归验证：`scrollbar-gutter-001.html` (`1/1`)、`color-valid-hsl`/`hwb` 零回归；WPT 达 **`11,242 / 11,801` (`95.26%`, `FAIL = 552`, `UPSTREAM_BUG = 7`)**！

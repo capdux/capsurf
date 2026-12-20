@@ -1705,7 +1705,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "                  element._selectionEnd = nextPos;\n" ++
     "                }\n" ++
     "                disp(element, new IE('input', { bubbles: true, cancelable: false, composed: true, data: inputEvData, inputType: inputEvType }));\n" ++
-    "                element._capsurfPendingChange = true;\n" ++
+    "                root._capsurfPendingChangeEl = element;\n" ++
     "              } else if (moveCaretOnly) {\n" ++
     "                try {\n" ++
     "                  if (typeof element.setSelectionRange === 'function') element.setSelectionRange(nextPos, nextPos);\n" ++
@@ -1807,11 +1807,11 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "          var hit = doc.elementFromPoint(cx, cy);\n" ++
     "          if (hit) target = hit;\n" ++
     "        }\n" ++
-    "        var _prevActive = doc ? doc.activeElement : null;\n" ++
     "        if (target && typeof target.focus === 'function') target.focus();\n" ++
-    "        if (_prevActive && _prevActive !== target && _prevActive._capsurfPendingChange) {\n" ++
-    "          _prevActive._capsurfPendingChange = false;\n" ++
-    "          disp(_prevActive, new root.Event('change', { bubbles: true, cancelable: false, composed: false }));\n" ++
+    "        if (root._capsurfPendingChangeEl && root._capsurfPendingChangeEl !== target) {\n" ++
+    "          var _pendingChgEl = root._capsurfPendingChangeEl;\n" ++
+    "          root._capsurfPendingChangeEl = null;\n" ++
+    "          disp(_pendingChgEl, new root.Event('change', { bubbles: true, cancelable: false, composed: false }));\n" ++
     "        }\n" ++
     "        var _clPreTag = (target && target.tagName) ? String(target.tagName).toUpperCase() : '';\n" ++
     "        var _clPreIsCtrl = (_clPreTag === 'INPUT' || _clPreTag === 'TEXTAREA' || _clPreTag === 'SELECT' || _clPreTag === 'BUTTON');\n" ++
@@ -4660,6 +4660,104 @@ fn wptHeadersHasOpaqueSandbox(
     return false;
 }
 
+fn wptParseCssLenPx(raw_tok: []const u8): f32? {
+    const tok = std.mem.trim(u8, raw_tok, " \t\r\n");
+    if (tok.len == 0) return null;
+    if (std.mem.eql(u8, tok, "0")) return 0.0;
+    let num_end = tok.len;
+    while (num_end > 0) {
+        const c = tok[num_end - 1];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+            num_end -= 1;
+        } else {
+            break;
+        }
+    }
+    if (num_end == 0) return null;
+    const val = std.fmt.parseFloat(f32, tok[0..num_end]) catch return null;
+    const unit = tok[num_end..];
+    if (unit.len == 0) {
+        return if (val == 0.0) 0.0 else null;
+    }
+    if (std.ascii.eqlIgnoreCase(unit, "px")) return val;
+    if (std.ascii.eqlIgnoreCase(unit, "in")) return val * 96.0;
+    if (std.ascii.eqlIgnoreCase(unit, "cm")) return val * (96.0 / 2.54);
+    if (std.ascii.eqlIgnoreCase(unit, "mm")) return val * (96.0 / 25.4);
+    if (std.ascii.eqlIgnoreCase(unit, "pt")) return val * (96.0 / 72.0);
+    if (std.ascii.eqlIgnoreCase(unit, "pc")) return val * 16.0;
+    if (std.ascii.eqlIgnoreCase(unit, "q")) return val * (96.0 / 101.6);
+    return null;
+}
+
+fn wptParseAtPageContentWidth(css: []const u8): f32 {
+    let i: usize = 0;
+    let has_size = false;
+    let page_w: f32 = 0.0;
+    let ml: f32 = 0.0;
+    let mr: f32 = 0.0;
+    while (i + 5 <= css.len) {
+        if (css[i] == '@' && std.ascii.eqlIgnoreCase(css[i .. i + 5], "@page")) {
+            let j = i + 5;
+            while (j < css.len && (css[j] == ' ' || css[j] == '\t' || css[j] == '\r' || css[j] == '\n')) : (j += 1) {}
+            if (j < css.len && css[j] == '{') {
+                const body_start = j + 1;
+                let k = body_start;
+                while (k < css.len && css[k] != '}') : (k += 1) {}
+                const body = css[body_start..k];
+                let dit = std.mem.splitScalar(u8, body, ';');
+                while (decl_raw := dit.next()) {
+                    const decl = std.mem.trim(u8, decl_raw, " \t\r\n");
+                    if (colon := std.mem.indexOfScalar(u8, decl, ':')) {
+                        const prop = std.mem.trim(u8, decl[0..colon], " \t\r\n");
+                        const val = std.mem.trim(u8, decl[colon + 1 ..], " \t\r\n");
+                        if (std.ascii.eqlIgnoreCase(prop, "size")) {
+                            let tit = std.mem.tokenizeAny(u8, val, " \t\r\n");
+                            if (first := tit.next()) {
+                                if (pw := wptParseCssLenPx(first)) {
+                                    page_w = pw;
+                                    has_size = true;
+                                }
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(prop, "margin")) {
+                            let lens: [4]f32 = [0.0, 0.0, 0.0, 0.0];
+                            let cnt: usize = 0;
+                            let tit = std.mem.tokenizeAny(u8, val, " \t\r\n");
+                            while (tok := tit.next()) {
+                                if (cnt >= 4) break;
+                                if (lv := wptParseCssLenPx(tok)) {
+                                    lens[cnt] = lv;
+                                    cnt += 1;
+                                }
+                            }
+                            if (cnt == 1) {
+                                ml = lens[0];
+                                mr = lens[0];
+                            } else if (cnt == 2 || cnt == 3) {
+                                ml = lens[1];
+                                mr = lens[1];
+                            } else if (cnt == 4) {
+                                mr = lens[1];
+                                ml = lens[3];
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(prop, "margin-left")) {
+                            if (lv := wptParseCssLenPx(val)) ml = lv;
+                        } else if (std.ascii.eqlIgnoreCase(prop, "margin-right")) {
+                            if (lv := wptParseCssLenPx(val)) mr = lv;
+                        }
+                    }
+                }
+                i = if (k < css.len) k + 1 else css.len;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    if (has_size && page_w > ml + mr) {
+        return page_w - ml - mr;
+    }
+    return 0.0;
+}
+
 fn wptRenderHtmlToRgba(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
@@ -4684,10 +4782,14 @@ fn wptRenderHtmlToRgba(
     }
     wptCollectCssFromDoc(&doc, allocator, wpt_root, rel_path, &css_buf)?;
 
+    const is_print = std.mem.indexOf(u8, rel_path, "-print.html") != null || std.mem.indexOf(u8, rel_path, "-print-ref.html") != null;
+    const pw: f32 = if (is_print) wptParseAtPageContentWidth(css_buf.items) else 0.0;
+    const layout_vw: f32 = if (pw > 1.0) pw else vw;
+
     let sheet_ptr = allocator.create(StyleSheet)?;
     defer allocator.destroy(sheet_ptr);
-    StyleSheet.parseInto(sheet_ptr, css_buf.items, vw, false);
-    wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, vw, false, &shadow_css_bufs)?;
+    StyleSheet.parseInto(sheet_ptr, css_buf.items, layout_vw, false);
+    wptAppendShadowCssToSheet(&doc, allocator, sheet_ptr, layout_vw, false, &shadow_css_bufs)?;
 
     let doc_url_buf = std.ArrayListUnmanaged(u8).empty;
     defer doc_url_buf.deinit(allocator);
@@ -4705,7 +4807,7 @@ fn wptRenderHtmlToRgba(
         }
     }
 
-    let layout = LayoutTree.init(allocator, vw, vh)?;
+    let layout = LayoutTree.init(allocator, layout_vw, vh)?;
     defer layout.deinit();
     layout.doc_url = doc_url;
 

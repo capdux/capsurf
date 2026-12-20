@@ -1053,7 +1053,6 @@ fn convertSingleLegacyNoneColor(alloc: std.mem.Allocator, fn_name: []const u8, i
 
 fn rewriteLegacyNoneColors(alloc: std.mem.Allocator, v: []const u8): []const u8 {
     if (!containsIgnoreCase(v, "none")) return v;
-    if (containsIgnoreCase(v, "color-mix(") || containsIgnoreCase(v, "from ")) return v;
     let out: std.ArrayListUnmanaged(u8) = .empty;
     let changed = false;
     let i: usize = 0;
