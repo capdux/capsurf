@@ -1600,3 +1600,10 @@
 ## Phase 2037 (2026-12-20)
 - `src/layout/taffy_driver.cp`（`:1419-1430`，`td_resolveIndefiniteFlexAxis`）：扫描存在非 flex 的 `MinMax` 且 `max_kind == .Length` 轨道时，改为替换 flex 轨道为 `TrackSizingFunction.length(sz[ti_o])` 而保持容器 `style.size.height`/`width` 为 `auto`，交给 Taffy 按 growth limit 最大化 `minmax(min-content, 50px)`。
 - **`css/css-grid/grid-definition/flex-content-resolution-rows-002.html` `19/21 → 21/21 = 100.0%` PASS（`1113ms`）**，`grid-definition/` **`37/41`（`401/405` 子测）**，`scrollbar-gutter-001.html` (`97ms`) 零回归；WPT 达 **`11,237 / 11,801` (`95.22%`, `FAIL = 558`, `UPSTREAM_BUG = 6`)**！
+
+## Phase 2038 (2026-12-20)
+- **Batch 2038 合批 3 文件 — 4/4 文件 PASS、`76/76` 子测 = `100.0%`（`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）**：
+  - `src/js/impl/cssom_color_impl.cp`（`:3194-3197`，工作树含既有未提交改动未混提交）：`resolveRelativeColorImpl` `hsl`/`hsla` 分支补 4 行负饱和度翻正。**`css/css-color/parsing/relative-color-out-of-gamut.html` `25/27 → 27/27 PASS`（`1421ms`）！**
+  - `src/js/impl/element_core_impl.cp`（`:819`, `:1196`）：移除只读路径 `qjs_element_get_attribute` 与 `qjs_element_has_attribute` 中误调的 `clearAriaOrPopoverExplicit`。
+  - `src/js/impl/shim_boot_bridges_impl.cp`（`:399`）：将内部 `global.errorMessage` 重命名为 `__capsurf_errorMessage`，消除对 `<span id="errorMessage">` 的遮蔽。**`html/dom/aria-element-reflection.html` `25/27 → 27/27 PASS`（`1337ms`）！**
+- 回归验证：`flex-content-resolution-rows-002.html` (`21/21`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,239 / 11,801` (`95.24%`, `FAIL = 556`, `UPSTREAM_BUG = 6`)**！

@@ -816,7 +816,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const key = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsNull()) else (alloc.dupe(u8, raw_name) catch return jsNull());
     defer alloc.free(key);
 
-    clearAriaOrPopoverExplicit(ctx, this_val, key);
     ensureAttrsSynced(ctx, this_val);
 
     const attr_list = JS_GetPropertyStr(ctx, this_val, "_attrList");
@@ -1193,7 +1192,6 @@ fn isElementConnected(ctx: *JSContext, el: JSValue): bool {
     const key = if (is_html) (asciiLowerAlloc(alloc, raw_name) orelse return jsBool(false)) else (alloc.dupe(u8, raw_name) catch return jsBool(false));
     defer alloc.free(key);
 
-    clearAriaOrPopoverExplicit(ctx, this_val, key);
     ensureAttrsSynced(ctx, this_val);
 
     const attr_list = JS_GetPropertyStr(ctx, this_val, "_attrList");

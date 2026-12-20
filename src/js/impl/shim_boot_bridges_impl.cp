@@ -396,7 +396,7 @@ pub fn registerShimBootBridges(ctx: *JSContext, global: JSValue) {
     sbAliasGlobal(ctx, global, "__capsurf_normalizeAttributeName", "normalizeAttributeName");
     sbAliasGlobal(ctx, global, "__capsurf_normalizeErrorMessage", "normalizeErrorMessage");
     const err_msg_fn = JS_NewCFunction2(ctx, qjs_sb_error_message, "errorMessage", 1, JS_CFUNC_generic, 0);
-    * = unsafe { JS_DefinePropertyValueStr(ctx, global, "errorMessage", err_msg_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
+    * = unsafe { JS_DefinePropertyValueStr(ctx, global, "__capsurf_errorMessage", err_msg_fn, JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) };
     sbCallGlobalFn0(ctx, global, "__capsurf_install_error_tostr");
 
     // 2. util/validation.js
