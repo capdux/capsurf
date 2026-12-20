@@ -3282,6 +3282,80 @@ fn rwHasFontRelativeUnit(s: []const u8): bool {
     return false;
 }
 
+fn rwIsOverflowProp(name: []const u8): bool {
+    return rwEqlIgnoreCase(name, "overflow") ||
+        rwEqlIgnoreCase(name, "overflow-x") ||
+        rwEqlIgnoreCase(name, "overflow-y") ||
+        rwEqlIgnoreCase(name, "overflow-inline") ||
+        rwEqlIgnoreCase(name, "overflow-block");
+}
+
+fn rwHasViewportUnit(s: []const u8): bool {
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    while (i < s.len) : (i += 1) {
+        const ch = s[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            continue;
+        }
+        if (i > 0 && rwIsDigit(s[i - 1])) {
+            if (i + 5 <= s.len && (rwEqlIgnoreCase(s[i .. i + 5], "svmin") || rwEqlIgnoreCase(s[i .. i + 5], "svmax") ||
+                rwEqlIgnoreCase(s[i .. i + 5], "lvmin") || rwEqlIgnoreCase(s[i .. i + 5], "lvmax") ||
+                rwEqlIgnoreCase(s[i .. i + 5], "dvmin") || rwEqlIgnoreCase(s[i .. i + 5], "dvmax"))) {
+                if (i + 5 == s.len || !rwIsIdentChar(s[i + 5])) return true;
+            }
+            if (i + 4 <= s.len && (rwEqlIgnoreCase(s[i .. i + 4], "vmin") || rwEqlIgnoreCase(s[i .. i + 4], "vmax"))) {
+                if (i + 4 == s.len || !rwIsIdentChar(s[i + 4])) return true;
+            }
+            if (i + 3 <= s.len && (rwEqlIgnoreCase(s[i .. i + 3], "svw") || rwEqlIgnoreCase(s[i .. i + 3], "svh") ||
+                rwEqlIgnoreCase(s[i .. i + 3], "svi") || rwEqlIgnoreCase(s[i .. i + 3], "svb") ||
+                rwEqlIgnoreCase(s[i .. i + 3], "lvw") || rwEqlIgnoreCase(s[i .. i + 3], "lvh") ||
+                rwEqlIgnoreCase(s[i .. i + 3], "lvi") || rwEqlIgnoreCase(s[i .. i + 3], "lvb") ||
+                rwEqlIgnoreCase(s[i .. i + 3], "dvw") || rwEqlIgnoreCase(s[i .. i + 3], "dvh") ||
+                rwEqlIgnoreCase(s[i .. i + 3], "dvi") || rwEqlIgnoreCase(s[i .. i + 3], "dvb"))) {
+                if (i + 3 == s.len || !rwIsIdentChar(s[i + 3])) return true;
+            }
+            if (i + 2 <= s.len && (rwEqlIgnoreCase(s[i .. i + 2], "vw") || rwEqlIgnoreCase(s[i .. i + 2], "vh") ||
+                rwEqlIgnoreCase(s[i .. i + 2], "vi") || rwEqlIgnoreCase(s[i .. i + 2], "vb"))) {
+                if (i + 2 == s.len || !rwIsIdentChar(s[i + 2])) return true;
+            }
+        }
+    }
+    return false;
+}
+
+fn rwCustomPropDependsOnViewport(st: *VarResolverState, name: []const u8, depth: i32): bool {
+    if (depth > 8) return false;
+    const raw_opt = st.custom_raw.get(name);
+    if (raw_opt == null) return false;
+    const raw = raw_opt.?;
+    if (rwHasViewportUnit(raw)) return true;
+    let i: usize = 0;
+    while (i + 4 <= raw.len) : (i += 1) {
+        if (rwEqlIgnoreCase(raw[i .. i + 4], "var(")) {
+            let j = i + 4;
+            while (j < raw.len && rwIsWs(raw[j])) : (j += 1) {}
+            const n_start = j;
+            while (j < raw.len && (rwIsIdentChar(raw[j]) || raw[j] == '-')) : (j += 1) {}
+            const ref_name = raw[n_start..j];
+            if (rwIsValidCustomPropName(ref_name) && rwCustomPropDependsOnViewport(st, ref_name, depth + 1)) {
+                return true;
+            }
+            i = j;
+        }
+    }
+    return false;
+}
+
 fn rwStripLeadingWsAndComments(s: []const u8): []const u8 {
     let i: usize = 0;
     while (i < s.len) {
@@ -4343,6 +4417,9 @@ fn rwGetElementFontSizePx(st: *VarResolverState): f64 {
 
 fn rwResolveStyleCustomPropVal(st: *VarResolverState, name: []const u8, depth: i32): ([]const u8)? {
     let v_opt = rwResolveCustomProp(st, name, depth);
+    if (st.track_visited) {
+        st.visited_custom_for_prop.append(st.alloc, VisitedCustomProp{ name: name, val: v_opt ?? "" }) catch {};
+    }
     if (st.attr_tainted_custom.contains(name)) {
         // caller also checks attr_tainted_custom
     }
@@ -6686,7 +6763,8 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
         if (!rwStartsWith(item.key, "--") && item.is_str && rwHasVarOrEnvCall(item.str_val)) {
             if (restored_from_shorthand.contains(item.key)) continue;
             const is_font_size = rwEqlIgnoreCase(item.key, "font-size");
-            if (is_font_size) {
+            const is_overflow = rwIsOverflowProp(item.key);
+            if (is_font_size || is_overflow) {
                 st.visited_custom_for_prop.items.len = 0;
                 st.track_visited = true;
             }
@@ -6717,6 +6795,14 @@ fn resolveVarsInMapImpl(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.All
                                     break;
                                 }
                             }
+                        }
+                    }
+                }
+                if (is_overflow && !invalid && rwIndexOfIgnoreCase(item.str_val, "if(") != null) {
+                    for (vc of st.visited_custom_for_prop.items) {
+                        if (rwHasViewportUnit(vc.val) || rwCustomPropDependsOnViewport(&st, vc.name, 0)) {
+                            invalid = true;
+                            break;
                         }
                     }
                 }

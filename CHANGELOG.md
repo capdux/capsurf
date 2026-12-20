@@ -1426,3 +1426,8 @@
 
 ## Phase 2005 (2026-12-20)
 - `src/js/impl/animations_css_impl.cp` + `node_core_impl.cp` + `node_dom_core_impl.cp`：`qjs_sync_at_properties` 缓存 `(at_prop_sync_epoch, doc_ptr)`、`collectTextContent` 直读自有 `_data` 绕开 `qjs_element_get_data`、`<style>.textContent`/`.innerHTML` 补递增 `__capsurf_cssom_epoch`；`viewport-relative-lengths-scaled-viewport.html` 消除超时（Debug 16.6s 完成全部 200 轮循环），`attr-security-transition.html` 保持 `1/1 PASS`（239ms）。
+
+## Phase 2006 (2026-12-20)
+- `src/js/impl/window_css_rawmap_impl.cp`：`overflow*` + `if(style(...))` 依赖视口单位自定义属性时判为 IACVT 回退 `visible`，拿下 **`css/css-values/viewport-units-scroll-no-cycles-001.tentative.html`（`1 / 1` PASS，990ms！）**；同时确认 **`css/css-values/viewport-units-after-font-load.html`（`1 / 1` PASS，10.3s！）**。
+- `src/js/impl/window_css_used_mid_impl.cp`：新增 `wmResolveLogicalPosEdge`（`x-start`/`x-end`/`y-start`/`y-end` 按 `writing-mode`/`direction` 映射），拿下 **`css/css-values/position/position-computed.tentative.html`（`68 / 68` PASS，+52 子测试，4.2s！）**，**新达成 100.0% 目录 `/css/css-values/position/`（`3 / 3`）！**
+- **本段累计净增 `+90 PASS`**（`11,101 → 11,191`），基线升至 **`11,191 / 11,801 = 94.8%`（`FAIL = 607`，`UPSTREAM_BUG = 3`）**！

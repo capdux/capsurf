@@ -2044,39 +2044,84 @@ fn wmNormOpAxis(wctx: WmCtx, font_size: f64, edge: []const u8, off: ([]const u8)
     return ol;
 }
 
+fn wmResolveLogicalPosEdge(wctx: WmCtx, tok: []const u8): []const u8 {
+    const t = wmToLowerAlloc(wctx.alloc, tok);
+    const is_xs = std.mem.eql(u8, t, "x-start");
+    const is_xe = std.mem.eql(u8, t, "x-end");
+    const is_ys = std.mem.eql(u8, t, "y-start");
+    const is_ye = std.mem.eql(u8, t, "y-end");
+    if (!is_xs && !is_xe && !is_ys && !is_ye) return t;
+
+    const wm_raw = wmToLowerAlloc(wctx.alloc, wmTrim(wmMapGet(wctx, wctx.computed_map, "writing-mode")));
+    const dir_raw = wmToLowerAlloc(wctx.alloc, wmTrim(wmMapGet(wctx, wctx.computed_map, "direction")));
+    const is_rtl = std.mem.eql(u8, dir_raw, "rtl");
+    const is_vrl = std.mem.eql(u8, wm_raw, "vertical-rl") || std.mem.eql(u8, wm_raw, "sideways-rl");
+    const is_vlr = std.mem.eql(u8, wm_raw, "vertical-lr");
+    const is_slr = std.mem.eql(u8, wm_raw, "sideways-lr");
+
+    if (is_xs || is_xe) {
+        let start_is_right = false;
+        if (is_vrl) {
+            start_is_right = true;
+        } else if (is_vlr || is_slr) {
+            start_is_right = false;
+        } else {
+            start_is_right = is_rtl;
+        }
+        let use_right = start_is_right;
+        if (is_xe) use_right = !start_is_right;
+        if (use_right) return "right";
+        return "left";
+    }
+
+    let start_is_bottom = false;
+    if (is_slr) {
+        start_is_bottom = !is_rtl;
+    } else if (is_vrl || is_vlr) {
+        start_is_bottom = is_rtl;
+    } else {
+        start_is_bottom = false;
+    }
+    let use_bottom = start_is_bottom;
+    if (is_ye) use_bottom = !start_is_bottom;
+    if (use_bottom) return "bottom";
+    return "top";
+}
+
 fn wmResolvePosComputed(wctx: WmCtx, font_size: f64, raw_pos: []const u8): []const u8 {
     const op_toks = wmSplitCssTokens(wctx, raw_pos);
     let ox: []const u8 = "50%";
     let oy: []const u8 = "50%";
     if (op_toks.len == 1) {
-        const t0 = wmToLowerAlloc(wctx.alloc, op_toks[0]);
+        const t0 = wmResolveLogicalPosEdge(wctx, op_toks[0]);
         if (std.mem.eql(u8, t0, "top") || std.mem.eql(u8, t0, "bottom")) {
             ox = "50%";
-            oy = wmNormOpAxis(wctx, font_size, op_toks[0], null);
+            oy = wmNormOpAxis(wctx, font_size, t0, null);
         } else {
-            ox = wmNormOpAxis(wctx, font_size, op_toks[0], null);
+            ox = wmNormOpAxis(wctx, font_size, t0, null);
             oy = "50%";
         }
     } else if (op_toks.len == 2) {
-        const a = wmToLowerAlloc(wctx.alloc, op_toks[0]);
-        const b = wmToLowerAlloc(wctx.alloc, op_toks[1]);
+        const a = wmResolveLogicalPosEdge(wctx, op_toks[0]);
+        const b = wmResolveLogicalPosEdge(wctx, op_toks[1]);
         if (std.mem.eql(u8, a, "top") || std.mem.eql(u8, a, "bottom") ||
             (std.mem.eql(u8, a, "center") && (std.mem.eql(u8, b, "left") || std.mem.eql(u8, b, "right"))))
         {
-            oy = wmNormOpAxis(wctx, font_size, op_toks[0], null);
-            ox = wmNormOpAxis(wctx, font_size, op_toks[1], null);
+            oy = wmNormOpAxis(wctx, font_size, a, null);
+            ox = wmNormOpAxis(wctx, font_size, b, null);
         } else {
-            ox = wmNormOpAxis(wctx, font_size, op_toks[0], null);
-            oy = wmNormOpAxis(wctx, font_size, op_toks[1], null);
+            ox = wmNormOpAxis(wctx, font_size, a, null);
+            oy = wmNormOpAxis(wctx, font_size, b, null);
         }
     } else if (op_toks.len == 4) {
-        const e0 = wmToLowerAlloc(wctx.alloc, op_toks[0]);
+        const e0 = wmResolveLogicalPosEdge(wctx, op_toks[0]);
+        const e2 = wmResolveLogicalPosEdge(wctx, op_toks[2]);
         if (std.mem.eql(u8, e0, "left") || std.mem.eql(u8, e0, "right")) {
-            ox = wmNormOpAxis(wctx, font_size, op_toks[0], op_toks[1]);
-            oy = wmNormOpAxis(wctx, font_size, op_toks[2], op_toks[3]);
+            ox = wmNormOpAxis(wctx, font_size, e0, op_toks[1]);
+            oy = wmNormOpAxis(wctx, font_size, e2, op_toks[3]);
         } else {
-            oy = wmNormOpAxis(wctx, font_size, op_toks[0], op_toks[1]);
-            ox = wmNormOpAxis(wctx, font_size, op_toks[2], op_toks[3]);
+            oy = wmNormOpAxis(wctx, font_size, e0, op_toks[1]);
+            ox = wmNormOpAxis(wctx, font_size, e2, op_toks[3]);
         }
     }
     return std.fmt.allocPrint(wctx.alloc, "{s} {s}", .{ ox, oy }) catch "50% 50%";

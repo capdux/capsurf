@@ -1080,3 +1080,4 @@
   - Phase 2003（累计 **`+86 PASS`**，`FAIL = 611`）：`cssom_rules_impl.cp` 保留纯 ASCII 命名颜色关键字，拿下 `sibling-function-descriptors.tentative.html` (`10/10`，`font-palette-values-valid` `36/36` 零回退)。
   - Phase 2004（**`attr-security*` 全族 `5/5 = 100.0%`**，累计 **`+87 PASS`**，`FAIL = 610`）：`cssom_cascade_impl.cp` 1 行跳过 `@starting-style`，拿下 `attr-security-transition.html` (`1/1`)。
   - Phase 2005（全引擎 `getBoundingClientRect` 循环提速）：`animations_css_impl.cp` 缓存 `at_prop_sync_epoch` + `node_core_impl.cp` `collectTextContent` 直读 `_data` + `node_dom_core_impl.cp` 补递增 epoch，`viewport-relative-lengths-scaled-viewport.html` 消除超时（Debug 16.6s 跑完 200 轮）。
+  - Phase 2006（**三连全绿 + `+90 PASS` 里程碑**，`FAIL = 607`）：`viewport-units-after-font-load.html` (`1/1`)、`viewport-units-scroll-no-cycles-001.tentative.html` (`1/1`)、`position-computed.tentative.html` (`16/68 → 68/68`，**新 100% 目录 `/css/css-values/position/` `3/3`**)。
