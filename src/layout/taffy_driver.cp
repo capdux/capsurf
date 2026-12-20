@@ -20898,10 +20898,16 @@ fn td_applyGridBaselineAlignmentScoped(ctx: *TaffyDriverCtx, target_grid_box_id:
                 if (!ov_suppress && item_node.kind != .Replaced && is_vert) {
                     bl_x = td_findVerticalBaselineOffset(ctx, rec.item_box_id, is_vrl, rec.is_last_baseline, 0) ?? synth_bl_x;
                 }
+                // CSS Align 3 §9.1 / §9.2: Measure baseline offset from the item's alignment edge
+                // (`seed_align_to_right`), and add the margin on the grid container's alignment side
+                // (`grid_align_to_right`) so opposite-flow items (`vl` in `vr`, `vr` in `hl`/`vl`)
+                // match WPT `grid-item-content-baseline-{001,002,004}`.
+                const grid_align_to_right = if (grid_is_vrl) !rec.is_last_baseline else rec.is_last_baseline;
+                const bl_margin = if (grid_align_to_right) lay.margin.right else lay.margin.left;
                 metric = if (seed_align_to_right)
-                    (@max(0.0, lay.size.width - bl_x) + lay.margin.right)
+                    (@max(0.0, lay.size.width - bl_x) + bl_margin)
                 else
-                    (lay.margin.left + bl_x);
+                    (bl_x + bl_margin);
             } else {
                 // CSS Align 3 §9.1: Synthesized baseline for grid items uses border-box bottom edge.
                 const synth_bl = lay.size.height;
