@@ -1662,3 +1662,7 @@
   - `:8160-8193`（`td_resolveSubgridTracks`）：在 `pass1_clamped_max_{w,h}` 分支按父轨道跨度还原 `rec.orig_size_{w,h}`，双杀 **`standalone-axis-size-004.html` & `009.html`（`10,000px → 0px`）**，**`standalone-axis-size-` `13/13 = 100.0%`！**
   - `:7219-7220` & `:7532-7572`（`td_prepareSubgridProxies`）：嵌套 `subgrid_cols` 回退 `eff_standalone_w` 并在 `row_proxy_h` 预测量时临时锁定 `pin_w`，拿下 **`auto-track-sizing-002.html`（`7,324px → 0px`，`168ms`）**。
 - 回归验证：`line-names-005.html`、`parent-repeat-auto-fit-002.html`、`scrollbar-gutter-001.html` 零回归；`/css/css-grid/subgrid/` 跃升至 **`92 / 98`（仅剩 6 项真实 FAIL！）**；WPT 达 **`11,251 / 11,801` (`95.34%`, `FAIL = 542`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2048 (2026-12-20)
+- `src/layout/taffy_driver.cp`（`:7397-7435`，`+19/-6`，`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK`）：`td_prepareSubgridProxies` 向上穿越方向翻转祖先 subgrid 时对 `col_start_0`/`row_start_0` 执行翻转映射。
+- **`orthogonal-writing-mode-001.html` `13,415px → 10,173px`（-3,242px / -24.2%）**，Case 1 零差异，精准锁定 Case 2 位于 `:8351`；4 条回归用例全绿。

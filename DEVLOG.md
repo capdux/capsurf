@@ -1115,3 +1115,4 @@
   - **Phase 2045（`document-write/` `3/3 = 100.0%`！`11,246 / 11,801 = 95.30%`，`FAIL = 547`）**：`session_hooks.cp` + `html_image_iframe_impl.cp` + `wpt_native_runner.cp` 在 module script 期间统一屏蔽 `document.open/write/writeln/close`，达成第 **24** 个全新 100% 目录！
   - **Phase 2046（`math-script-level-and-math-style/` `3/3 = 100.0%`！第 25 个 100% 目录！`11,247 / 11,801 = 95.31%`，`FAIL = 546`）**：`window_css_used_mid_impl.cp` + `css_values_valid_impl.cp` + `cssom_cascade_impl.cp` 修复 `math-depth` `auto-add`/无效回退/`calc()` 并保护计算结果不被覆盖。
   - **Phase 2047（Subgrid 4-Kill！`standalone-axis-size-` `13/13 = 100.0%`！`11,251 / 11,801 = 95.34%`，`FAIL = 542`）**：`taffy_driver.cp` 同步 `tmp_c.min_size.width`、还原 `pass1_clamped_max` `orig_size` 并修复嵌套 `subgrid_cols` + `pin_w`；`/css/css-grid/subgrid/` 仅剩 6 项真实 FAIL！
+  - **Phase 2048（`orthogonal-writing-mode-001` `13,415→10,173px`）**：`taffy_driver.cp:7397-7435` 修复嵌套 subgrid 跨方向翻转祖先的偏移映射，锁定 Case 2 位于 `:8351`。

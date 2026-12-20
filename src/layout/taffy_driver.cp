@@ -7392,30 +7392,43 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                     const anc_st = ctx.taffy_tree.style(anc.tid) catch taffy.Style{};
                     const anc_aw = anc.parent_avail_w;
                     if (rec_subgrid_cols && anc.subgrid_cols) {
-                        if (col_off_total == 0) {
+                        const anc_p_st_dir = (ctx.taffy_tree.style(anc.parent_tid) catch taffy.Style{}).direction;
+                        const flip_anc_c = (anc_st.direction != anc_p_st_dir);
+                        const eff_c_off = if (flip_anc_c && col_off_total + rec_col_span <= anc.col_span)
+                            (anc.col_span - (col_off_total + rec_col_span))
+                        else
+                            col_off_total;
+                        if (eff_c_off == 0) {
                             mbp_l_total += anc_st.margin.left.resolveOrZero(anc_aw) + anc_st.border.left.resolveOrZero(anc_aw) + anc_st.padding.left.resolveOrZero(anc_aw);
                         } else if (anc.half_diff_col > 0.0) {
                             mbp_l_total += anc.half_diff_col;
                         }
-                        if (col_off_total + rec_col_span >= anc.col_span) {
+                        if (eff_c_off + rec_col_span >= anc.col_span) {
                             mbp_r_total += anc_st.margin.right.resolveOrZero(anc_aw) + anc_st.border.right.resolveOrZero(anc_aw) + anc_st.padding.right.resolveOrZero(anc_aw);
                         } else if (anc.half_diff_col > 0.0) {
                             mbp_r_total += anc.half_diff_col;
                         }
-                        col_off_total += anc.col_start_0;
+                        col_off_total = eff_c_off + anc.col_start_0;
                     }
                     if (rec_subgrid_rows && anc.subgrid_rows) {
-                        if (row_off_total == 0) {
+                        const anc_is_rtl_r = anc.is_vertical_wm && anc.is_rtl;
+                        const anc_p_is_rtl_r = td_isVertRtlTid(ctx, anc.parent_tid);
+                        const flip_anc_r = (anc_is_rtl_r != anc_p_is_rtl_r);
+                        const eff_r_off = if (flip_anc_r && row_off_total + rec_row_span <= anc.row_span)
+                            (anc.row_span - (row_off_total + rec_row_span))
+                        else
+                            row_off_total;
+                        if (eff_r_off == 0) {
                             mbp_t_total += anc_st.margin.top.resolveOrZero(anc_aw) + anc_st.border.top.resolveOrZero(anc_aw) + anc_st.padding.top.resolveOrZero(anc_aw);
                         } else if (anc.half_diff_row > 0.0) {
                             mbp_t_total += anc.half_diff_row;
                         }
-                        if (row_off_total + rec_row_span >= anc.row_span) {
+                        if (eff_r_off + rec_row_span >= anc.row_span) {
                             mbp_b_total += anc_st.margin.bottom.resolveOrZero(anc_aw) + anc_st.border.bottom.resolveOrZero(anc_aw) + anc_st.padding.bottom.resolveOrZero(anc_aw);
                         } else if (anc.half_diff_row > 0.0) {
                             mbp_b_total += anc.half_diff_row;
                         }
-                        row_off_total += anc.row_start_0;
+                        row_off_total = eff_r_off + anc.row_start_0;
                     }
                     target_parent_tid = anc.parent_tid;
                     target_sg_idx = anc_idx;
