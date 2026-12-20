@@ -4038,6 +4038,12 @@ fn wptExecuteReftestScripts(
             }
         }
         if (is_module) {
+            const mp = ctx.eval("globalThis.__capsurf_in_module_script = (globalThis.__capsurf_in_module_script || 0) + 1; if (typeof document !== 'undefined' && document) { var _ms = globalThis.__capsurf_mod_doc_stack || (globalThis.__capsurf_mod_doc_stack = []); var _d = document; _ms.push({ doc: _d, ow: Object.prototype.hasOwnProperty.call(_d, 'write'), w: _d.write, owl: Object.prototype.hasOwnProperty.call(_d, 'writeln'), wl: _d.writeln, oo: Object.prototype.hasOwnProperty.call(_d, 'open'), o: _d.open, oc: Object.prototype.hasOwnProperty.call(_d, 'close'), c: _d.close }); try { _d.write = function() {}; } catch (e) {} try { _d.writeln = function() {}; } catch (e) {} try { _d.open = function() { return _d; }; } catch (e) {} try { _d.close = function() {}; } catch (e) {} }");
+            ctx.freeValue(mp);
+            defer {
+                const mr = ctx.eval("globalThis.__capsurf_in_module_script = Math.max(0, (globalThis.__capsurf_in_module_script || 1) - 1); var _ms = globalThis.__capsurf_mod_doc_stack; if (Array.isArray(_ms) && _ms.length > 0) { var _st = _ms.pop(); var _d = _st.doc; if (_d) { try { if (_st.ow) _d.write = _st.w; else delete _d.write; } catch (e) {} try { if (_st.owl) _d.writeln = _st.wl; else delete _d.writeln; } catch (e) {} try { if (_st.oo) _d.open = _st.o; else delete _d.open; } catch (e) {} try { if (_st.oc) _d.close = _st.c; else delete _d.close; } catch (e) {} } }");
+                ctx.freeValue(mr);
+            }
             let mod_fname = rel_path;
             if (rp := rel_src_path) {
                 mod_fname = rp;
@@ -11538,6 +11544,12 @@ pub struct WptNativeRunner {
             defer if (rs := rw_script) allocator.free(rs);
 
             if (is_module) {
+                const mp = ctx.eval("globalThis.__capsurf_in_module_script = (globalThis.__capsurf_in_module_script || 0) + 1; if (typeof document !== 'undefined' && document) { var _ms = globalThis.__capsurf_mod_doc_stack || (globalThis.__capsurf_mod_doc_stack = []); var _d = document; _ms.push({ doc: _d, ow: Object.prototype.hasOwnProperty.call(_d, 'write'), w: _d.write, owl: Object.prototype.hasOwnProperty.call(_d, 'writeln'), wl: _d.writeln, oo: Object.prototype.hasOwnProperty.call(_d, 'open'), o: _d.open, oc: Object.prototype.hasOwnProperty.call(_d, 'close'), c: _d.close }); try { _d.write = function() {}; } catch (e) {} try { _d.writeln = function() {}; } catch (e) {} try { _d.open = function() { return _d; }; } catch (e) {} try { _d.close = function() {}; } catch (e) {} }");
+                ctx.freeValue(mp);
+                defer {
+                    const mr = ctx.eval("globalThis.__capsurf_in_module_script = Math.max(0, (globalThis.__capsurf_in_module_script || 1) - 1); var _ms = globalThis.__capsurf_mod_doc_stack; if (Array.isArray(_ms) && _ms.length > 0) { var _st = _ms.pop(); var _d = _st.doc; if (_d) { try { if (_st.ow) _d.write = _st.w; else delete _d.write; } catch (e) {} try { if (_st.owl) _d.writeln = _st.wl; else delete _d.writeln; } catch (e) {} try { if (_st.oo) _d.open = _st.o; else delete _d.open; } catch (e) {} try { if (_st.oc) _d.close = _st.c; else delete _d.close; } catch (e) {} } }");
+                    ctx.freeValue(mr);
+                }
                 let mod_fname = wptDocBaseUrl();
                 if (rp := rel_src_path) {
                     mod_fname = rp;

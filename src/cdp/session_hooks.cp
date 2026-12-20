@@ -3985,11 +3985,13 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "    var reopenActive = false;\n" ++
     "    var origWrite = g.document.write;\n" ++
     "    g.document.open = function() {\n" ++
+    "      if (g.__capsurf_in_module_script > 0) return g.document;\n" ++
     "      reopenActive = true;\n" ++
     "      reopenBuf = '';\n" ++
     "      return g.document;\n" ++
     "    };\n" ++
     "    g.document.write = function() {\n" ++
+    "      if (g.__capsurf_in_module_script > 0) return;\n" ++
     "      var chunk = '';\n" ++
     "      for (var i = 0; i < arguments.length; i++) chunk += String(arguments[i]);\n" ++
     "      if (reopenActive) {\n" ++
@@ -3999,11 +4001,13 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      }\n" ++
     "    };\n" ++
     "    g.document.writeln = function() {\n" ++
+    "      if (g.__capsurf_in_module_script > 0) return;\n" ++
     "      var chunk = '';\n" ++
     "      for (var i = 0; i < arguments.length; i++) chunk += String(arguments[i]);\n" ++
     "      return g.document.write(chunk + '\\n');\n" ++
     "    };\n" ++
     "    g.document.close = function() {\n" ++
+    "      if (g.__capsurf_in_module_script > 0) return;\n" ++
     "      if (reopenActive) {\n" ++
     "        reopenActive = false;\n" ++
     "        try {\n" ++
@@ -4137,7 +4141,14 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "    var __skipWinProps = { window:1, document:1, location:1, self:1, parent:1, top:1, frames:1, frameElement:1, name:1, addEventListener:1, removeEventListener:1, dispatchEvent:1, postMessage:1, origin:1, localStorage:1, sessionStorage:1, innerWidth:1, innerHeight:1, outerWidth:1, outerHeight:1, __capsurf_iframe_vars:1, __capsurf_is_oopif:1, _opaqueSandbox:1 };\n" ++
     "    var __wrappedModEval = function(code, url) {\n" ++
     "      var w = (g.self && g.self !== g) ? g.self : null;\n" ++
-    "      if (!w) return __origModEval(code, url);\n" ++
+    "      if (!w) {\n" ++
+    "        try {\n" ++
+    "          g.__capsurf_in_module_script = (g.__capsurf_in_module_script || 0) + 1;\n" ++
+    "          return __origModEval(code, url);\n" ++
+    "        } finally {\n" ++
+    "          g.__capsurf_in_module_script--;\n" ++
+    "        }\n" ++
+    "      }\n" ++
     "      var savedProps = {};\n" ++
     "      var hadProps = {};\n" ++
     "      var wKeys = Object.keys(w);\n" ++
@@ -4154,8 +4165,10 @@ pub const PAGE_RUNTIME_HOOKS_JS: []const u8 =
     "      var preGSet = {};\n" ++
     "      for (var gi = 0; gi < preGKeys.length; gi++) preGSet[preGKeys[gi]] = true;\n" ++
     "      try {\n" ++
+    "        g.__capsurf_in_module_script = (g.__capsurf_in_module_script || 0) + 1;\n" ++
     "        return __origModEval(code, url);\n" ++
     "      } finally {\n" ++
+    "        g.__capsurf_in_module_script--;\n" ++
     "        var postGKeys = Object.keys(g);\n" ++
     "        for (var pi = 0; pi < postGKeys.length; pi++) {\n" ++
     "          var pk = postGKeys[pi];\n" ++

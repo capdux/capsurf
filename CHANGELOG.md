@@ -1641,3 +1641,9 @@
 - `cap_modules/taffy/src/style_parse.cp`（`:2041-2110`）+ `src/layout/taffy_driver.cp`（`:1481`, `:2022-2094`, `:7843-8289`）（双文件过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 36s）：同步将 grid/subgrid 轨道及命名线容量上限从 `64` 放宽至 `128`。
 - **`css/css-grid/subgrid/parent-repeat-auto-fit-001.html`（`4,608px → 0px`）与 `002.html`（`1,290px → 0px`）一修双杀！**（`/css/css-grid/subgrid/` 跃升至 **`88/98`**，仅剩 10 项真实 FAIL！）；另确认 `subgrid-item-with-margin-left-auto.html:25` 为上游 `<p>` 文案缺陷（第 8 个 `UPSTREAM_BUG`）。
 - 回归验证：`line-names-005.html`、`scrollbar-gutter-001.html`、`flex-content-resolution-rows-002.html` (`21/21`) 全绿零回归；WPT 达 **`11,245 / 11,801` (`95.29%`, `FAIL = 548`, `UPSTREAM_BUG = 8`)**！
+
+## Phase 2045 (2026-12-20)
+- **Batch 2045 合批 3 文件 — `5/5` 文件、`15/15` 子测 = `100.0%`（`cpc fix` + `cpc brief -n 8` 全绿，`FAST_BUILD_OK` 33s）**：
+  - `src/cdp/session_hooks.cp`（`:3987-4012`, `:4146-4169`）、`src/js/impl/html_image_iframe_impl.cp`（`:4097-4130`）、`src/eval/wpt_native_runner.cp`（`:4040-4046`, `:11546-11552`）：在主文档、iframe 与 `wpt_native_cli` 模块脚本求值期间统一维护 `__capsurf_in_module_script` 并屏蔽 `document.open/write/writeln/close`。
+- **`/html/webappapis/dynamic-markup-insertion/document-write/` 全目录达成 `3 / 3 (3/3) = 100.0%` 满贯！**（本轮第 **24** 个全新 100% 目录！）
+- 回归验证：`input-change-event-properties.html` (`11/11`)、`parent-repeat-auto-fit-002.html` (`1/1`) 零回归；WPT 达 **`11,246 / 11,801` (`95.30%`, `FAIL = 547`, `UPSTREAM_BUG = 8`)**！

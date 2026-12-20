@@ -4094,9 +4094,38 @@ fn iiExecuteIframeInlineScripts(ctx: *JSContext, win: JSValue, doc: JSValue, opt
             \\        }
             \\      }
             \\      withIframeGlobals(function () {
-            \\        if (isModule && modEvalFn) {
-            \\          var errMsg = modEvalFn(code, scriptUrl || docUrl);
-            \\          if (errMsg && typeof console !== "undefined" && console.error) { try { console.error(errMsg); } catch (_) {} }
+            \\        if (isModule) {
+            \\          var _docOwnWrite = doc && Object.prototype.hasOwnProperty.call(doc, "write");
+            \\          var _docOwnWriteln = doc && Object.prototype.hasOwnProperty.call(doc, "writeln");
+            \\          var _docOwnOpen = doc && Object.prototype.hasOwnProperty.call(doc, "open");
+            \\          var _docOwnClose = doc && Object.prototype.hasOwnProperty.call(doc, "close");
+            \\          var _savedDocWrite = _docOwnWrite ? doc.write : undefined;
+            \\          var _savedDocWriteln = _docOwnWriteln ? doc.writeln : undefined;
+            \\          var _savedDocOpen = _docOwnOpen ? doc.open : undefined;
+            \\          var _savedDocClose = _docOwnClose ? doc.close : undefined;
+            \\          if (doc) {
+            \\            try { doc.write = function () {}; } catch (e) {}
+            \\            try { doc.writeln = function () {}; } catch (e) {}
+            \\            try { doc.open = function () { return doc; }; } catch (e) {}
+            \\            try { doc.close = function () {}; } catch (e) {}
+            \\          }
+            \\          globalThis.__capsurf_in_module_script = (globalThis.__capsurf_in_module_script || 0) + 1;
+            \\          try {
+            \\            if (modEvalFn) {
+            \\              var errMsg = modEvalFn(code, scriptUrl || docUrl);
+            \\              if (errMsg && typeof console !== "undefined" && console.error) { try { console.error(errMsg); } catch (_) {} }
+            \\            } else {
+            \\              try { (0, eval)(code); } catch (e) { if (typeof console !== "undefined" && console.error) { try { console.error(e); } catch (_) {} } }
+            \\            }
+            \\          } finally {
+            \\            globalThis.__capsurf_in_module_script = Math.max(0, (globalThis.__capsurf_in_module_script || 1) - 1);
+            \\            if (doc) {
+            \\              try { if (_docOwnWrite) doc.write = _savedDocWrite; else delete doc.write; } catch (e) {}
+            \\              try { if (_docOwnWriteln) doc.writeln = _savedDocWriteln; else delete doc.writeln; } catch (e) {}
+            \\              try { if (_docOwnOpen) doc.open = _savedDocOpen; else delete doc.open; } catch (e) {}
+            \\              try { if (_docOwnClose) doc.close = _savedDocClose; else delete doc.close; } catch (e) {}
+            \\            }
+            \\          }
             \\          return;
             \\        }
             \\        try { (0, eval)(code); } catch (e) { if (typeof console !== "undefined" && console.error) { try { console.error(e); } catch (_) {} } }
