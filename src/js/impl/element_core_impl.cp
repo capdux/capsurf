@@ -319,6 +319,7 @@ fn bumpGlobalEpoch(ctx: *JSContext, name: [*:0]const u8) {
 fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
     if (el.tag != JS_TAG_OBJECT) return true;
     const alloc = std.heap.c_allocator;
+    let is_html_doc_known = false;
     const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
     if (od.tag == JS_TAG_OBJECT) {
         const ct = JS_GetPropertyStr(ctx, od, "_contentType");
@@ -333,6 +334,7 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
                     JS_FreeValue(ctx, od);
                     return false;
                 }
+                is_html_doc_known = true;
             }
             JS_FreeValue(ctx, ct);
         } else {
@@ -349,6 +351,7 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
                         JS_FreeValue(ctx, od);
                         return false;
                     }
+                    is_html_doc_known = true;
                 }
             }
             JS_FreeValue(ctx, ct_get);
@@ -367,6 +370,26 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
         return false;
     }
     JS_FreeValue(ctx, ns_prop);
+
+    if (is_html_doc_known) {
+        const raw_tag = JS_GetPropertyStr(ctx, el, "_tagName");
+        if (raw_tag.tag == JS_TAG_STRING) {
+            let rt_len: usize = 0;
+            const rt_ptr = JS_ToCStringLen2(ctx, &rt_len, raw_tag, 0);
+            if (rt_ptr != null) {
+                const rt_slice = unsafe { rt_ptr.?[0..rt_len] };
+                const has_colon = std.mem.indexOfScalar(u8, rt_slice, ':') != null;
+                const is_foreign_self = std.ascii.eqlIgnoreCase(rt_slice, "svg") || std.ascii.eqlIgnoreCase(rt_slice, "math");
+                JS_FreeCString(ctx, rt_ptr.?);
+                JS_FreeValue(ctx, raw_tag);
+                if (!has_colon && !is_foreign_self) return true;
+            } else {
+                JS_FreeValue(ctx, raw_tag);
+            }
+        } else {
+            JS_FreeValue(ctx, raw_tag);
+        }
+    }
 
     let curr = JS_DupValue(ctx, el);
     let depth: usize = 0;

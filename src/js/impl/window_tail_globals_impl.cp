@@ -11481,10 +11481,16 @@ fn wtgTdInsertTextIntoFormEl(
 
     if (!mutated) return false;
 
+    const ssr = unsafe { JS_GetPropertyStr(ctx, el, "setSelectionRange") };
+    if (JS_IsFunction(ctx, ssr) && next_pos < cur.len && (next_pos != sel_s || next_pos != sel_e)) {
+        const sargs_pre: [2]JSValue = [jsInt(@as(i32, @intCast(next_pos))), jsInt(@as(i32, @intCast(next_pos)))];
+        const sr_pre = unsafe { JS_Call(ctx, ssr, el, 2, @ptrCast(&sargs_pre[0])) };
+        if (jsIsException(sr_pre)) wtgClearExc(ctx) else JS_FreeValue(ctx, sr_pre);
+    }
+
     const nv_js = jsNewString(ctx, out.items);
     unsafe { * = JS_SetPropertyStr(ctx, el, "value", nv_js); }
 
-    const ssr = unsafe { JS_GetPropertyStr(ctx, el, "setSelectionRange") };
     if (JS_IsFunction(ctx, ssr)) {
         const sargs: [2]JSValue = [jsInt(@as(i32, @intCast(next_pos))), jsInt(@as(i32, @intCast(next_pos)))];
         const sr = unsafe { JS_Call(ctx, ssr, el, 2, @ptrCast(&sargs[0])) };

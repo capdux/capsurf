@@ -16181,6 +16181,23 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
         const b_cb = b_lbox.content_box;
         if (b_cb.height <= 0.0 || b_cb.width <= 0.0) continue;
 
+        let is_multicol_v = false;
+        let mcol_count_v: u32 = 1;
+        let mcol_gap_v: f32 = 0.0;
+        if (@as(usize, b_lbox.dom_node) < ctx.grid_placements.len) {
+            const gp_v = ctx.grid_placements[@as(usize, b_lbox.dom_node)];
+            if (gp_v.multicol_count >= 2) {
+                is_multicol_v = true;
+                mcol_count_v = gp_v.multicol_count;
+                mcol_gap_v = @max(0.0, gp_v.multicol_gap_px);
+            }
+        }
+        const col_inline_v: f32 = if (is_multicol_v)
+            @max(0.0, (b_cb.height - @as(f32, @floatFromInt(mcol_count_v - 1)) * mcol_gap_v) / @as(f32, @floatFromInt(mcol_count_v)))
+        else
+            b_cb.height;
+        const col_stride_v: f32 = col_inline_v + mcol_gap_v;
+
         let leaves: [256]VertIfcLeaf = undefined;
         let leaf_count: usize = 0;
         let inlines: [64]VertIfcInlineSpan = undefined;
@@ -16210,9 +16227,9 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 break;
             }
         }
-        if (!has_inline_el || leaf_count == 0 || (!has_br_leaf && total_inline_h <= b_cb.height + 0.5)) continue;
+        if (!has_inline_el || leaf_count == 0 || (!has_br_leaf && total_inline_h <= col_inline_v + 0.5)) continue;
 
-        const avail_inline = b_cb.height;
+        const avail_inline = col_inline_v;
         const is_vrl = (wm == .VerticalRl);
         const block_is_rtl = (bcv.inherited_box.direction == .Rtl);
         const block_ta = bcv.inherited_text.text_align;
@@ -16222,6 +16239,11 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
             16.0;
         if (!bcv.inherited_font.line_height_is_normal && std.math.isFinite(bcv.inherited_font.line_height_px) && bcv.inherited_font.line_height_px > 0.0) {
             base_lw = bcv.inherited_font.line_height_px;
+        }
+        let lines_per_col_v: u32 = 0;
+        if (is_multicol_v && b_cb.width > 0.0 && base_lw > 0.0) {
+            const raw_lpc_v = @floor((b_cb.width + 0.5) / base_lw);
+            lines_per_col_v = if (raw_lpc_v >= 1.0) @as(u32, @intFromFloat(raw_lpc_v)) else 1;
         }
 
         let line_idx: u32 = 0;
@@ -16346,10 +16368,6 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
         const total_lines: u32 = line_idx + 1;
         let eff_cw: f32 = b_cb.width;
         if (bcv.box.width.kind == .Auto) {
-            let is_multicol_v = false;
-            if (@as(usize, b_lbox.dom_node) < ctx.grid_placements.len) {
-                is_multicol_v = (ctx.grid_placements[@as(usize, b_lbox.dom_node)].multicol_count >= 2);
-            }
             if (!is_multicol_v) {
                 const new_cw = @as(f32, @floatFromInt(total_lines)) * base_lw;
                 const dw = new_cw - b_cb.width;
@@ -16385,16 +16403,22 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
             if (!leaves[li].placed) continue;
             const lf = leaves[li];
             const lw = if (lf.line_w > 0.0) lf.line_w else base_lw;
+            const start_c_idx: u32 = if (is_multicol_v && lines_per_col_v > 0) (lf.start_line / lines_per_col_v) else 0;
+            const start_r_idx: u32 = if (is_multicol_v && lines_per_col_v > 0) (lf.start_line % lines_per_col_v) else lf.start_line;
+            const end_c_idx: u32 = if (is_multicol_v && lines_per_col_v > 0) (lf.end_line / lines_per_col_v) else 0;
+            const end_r_idx: u32 = if (is_multicol_v && lines_per_col_v > 0) (lf.end_line % lines_per_col_v) else lf.end_line;
+            const start_col_y: f32 = b_cb.y + @as(f32, @floatFromInt(start_c_idx)) * col_stride_v;
+            const end_col_y: f32 = b_cb.y + @as(f32, @floatFromInt(end_c_idx)) * col_stride_v;
             const start_lx = if (is_vrl)
-                (b_cb.x + eff_cw - @as(f32, @floatFromInt(lf.start_line + 1)) * lw)
+                (b_cb.x + eff_cw - @as(f32, @floatFromInt(start_r_idx + 1)) * lw)
             else
-                (b_cb.x + @as(f32, @floatFromInt(lf.start_line)) * lw);
+                (b_cb.x + @as(f32, @floatFromInt(start_r_idx)) * lw);
             const end_lx = if (is_vrl)
-                (b_cb.x + eff_cw - @as(f32, @floatFromInt(lf.end_line + 1)) * lw)
+                (b_cb.x + eff_cw - @as(f32, @floatFromInt(end_r_idx + 1)) * lw)
             else
-                (b_cb.x + @as(f32, @floatFromInt(lf.end_line)) * lw);
+                (b_cb.x + @as(f32, @floatFromInt(end_r_idx)) * lw);
 
-            let leaf_rect = LayoutRect{ x: start_lx, y: b_cb.y, width: lw, height: 0.0 };
+            let leaf_rect = LayoutRect{ x: start_lx, y: start_col_y, width: lw, height: 0.0 };
             let f_frag = leaf_rect;
             let l_frag = leaf_rect;
 
@@ -16402,13 +16426,13 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 const used_l = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
                 const seg_h = @max(0.0, lf.end_inline - lf.start_inline);
                 const ly: f32 = if (block_is_rtl)
-                    (b_cb.y + avail_inline - lf.end_inline)
+                    (start_col_y + avail_inline - lf.end_inline)
                 else if (align_bottom)
-                    (b_cb.y + lf.start_inline + @max(0.0, avail_inline - used_l))
+                    (start_col_y + lf.start_inline + @max(0.0, avail_inline - used_l))
                 else if (align_center)
-                    (b_cb.y + lf.start_inline + @max(0.0, avail_inline - used_l) * 0.5)
+                    (start_col_y + lf.start_inline + @max(0.0, avail_inline - used_l) * 0.5)
                 else
-                    (b_cb.y + lf.start_inline);
+                    (start_col_y + lf.start_inline);
                 leaf_rect = LayoutRect{
                     x: start_lx,
                     y: ly,
@@ -16418,27 +16442,36 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 f_frag = leaf_rect;
                 l_frag = leaf_rect;
             } else {
-                const span_lines = @as(f32, @floatFromInt(lf.end_line - lf.start_line + 1));
-                leaf_rect = LayoutRect{
-                    x: if (is_vrl) end_lx else start_lx,
-                    y: b_cb.y,
-                    width: span_lines * lw,
-                    height: avail_inline,
-                };
                 const fh = @max(0.0, lf.first_inline_end - lf.start_inline);
                 const lh_frag = @max(0.0, lf.last_inline_end);
                 f_frag = LayoutRect{
                     x: start_lx,
-                    y: if (block_is_rtl) (b_cb.y + avail_inline - lf.first_inline_end) else (b_cb.y + lf.start_inline),
+                    y: if (block_is_rtl) (start_col_y + avail_inline - lf.first_inline_end) else (start_col_y + lf.start_inline),
                     width: lw,
                     height: fh,
                 };
                 l_frag = LayoutRect{
                     x: end_lx,
-                    y: if (block_is_rtl) (b_cb.y + avail_inline - lf.last_inline_end) else b_cb.y,
+                    y: if (block_is_rtl) (end_col_y + avail_inline - lf.last_inline_end) else end_col_y,
                     width: lw,
                     height: lh_frag,
                 };
+                if (start_c_idx == end_c_idx) {
+                    const span_lines = @as(f32, @floatFromInt(lf.end_line - lf.start_line + 1));
+                    leaf_rect = LayoutRect{
+                        x: if (is_vrl) end_lx else start_lx,
+                        y: start_col_y,
+                        width: span_lines * lw,
+                        height: avail_inline,
+                    };
+                } else {
+                    leaf_rect = LayoutRect{
+                        x: b_cb.x,
+                        y: start_col_y,
+                        width: eff_cw,
+                        height: @max(0.0, (end_col_y + avail_inline) - start_col_y),
+                    };
+                }
             }
 
             {
@@ -16572,12 +16605,26 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
         if (wm != .HorizontalTb) continue;
         const ws = bcv.inherited_text.white_space;
         if (ws == .NoWrap || ws == .Pre) continue;
+        let is_multicol = false;
+        let mcol_count: u32 = 1;
+        let mcol_gap: f32 = 0.0;
         if (b_lbox.dom_node != NULL_DOM_NODE && @as(usize, b_lbox.dom_node) < ctx.grid_placements.len) {
-            if (ctx.grid_placements[@as(usize, b_lbox.dom_node)].multicol_count >= 2) continue;
+            const gp = ctx.grid_placements[@as(usize, b_lbox.dom_node)];
+            if (gp.multicol_count >= 2) {
+                is_multicol = true;
+                mcol_count = gp.multicol_count;
+                mcol_gap = @max(0.0, gp.multicol_gap_px);
+            }
         }
 
         const b_cb = b_lbox.content_box;
         if (b_cb.width <= 0.0) continue;
+
+        const col_inline: f32 = if (is_multicol)
+            @max(0.0, (b_cb.width - @as(f32, @floatFromInt(mcol_count - 1)) * mcol_gap) / @as(f32, @floatFromInt(mcol_count)))
+        else
+            b_cb.width;
+        const col_stride: f32 = col_inline + mcol_gap;
 
         let leaves: [256]VertIfcLeaf = undefined;
         let leaf_count: usize = 0;
@@ -16608,9 +16655,9 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 break;
             }
         }
-        if (!has_inline_el || leaf_count == 0 || (!has_br_leaf && total_inline_w <= b_cb.width + 0.5)) continue;
+        if (!has_inline_el || leaf_count == 0 || (!has_br_leaf && total_inline_w <= col_inline + 0.5)) continue;
 
-        const avail_inline = b_cb.width;
+        const avail_inline = col_inline;
         const block_is_rtl = (bcv.inherited_box.direction == .Rtl);
         const block_ta = bcv.inherited_text.text_align;
         let base_lh: f32 = if (std.math.isFinite(bcv.inherited_font.font_size_px) && bcv.inherited_font.font_size_px > 0.0)
@@ -16619,6 +16666,11 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             16.0;
         if (!bcv.inherited_font.line_height_is_normal && std.math.isFinite(bcv.inherited_font.line_height_px) && bcv.inherited_font.line_height_px > 0.0) {
             base_lh = bcv.inherited_font.line_height_px;
+        }
+        let lines_per_col: u32 = 0;
+        if (is_multicol && b_cb.height > 0.0 && base_lh > 0.0) {
+            const raw_lpc = @floor((b_cb.height + 0.5) / base_lh);
+            lines_per_col = if (raw_lpc >= 1.0) @as(u32, @intFromFloat(raw_lpc)) else 1;
         }
 
         let line_idx: u32 = 0;
@@ -16630,8 +16682,11 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
         while (li < leaf_count) : (li += 1) {
             if (leaves[li].is_br) {
                 if (leaves[li].parent_inline_idx >= 0) {
-                    const seed_x = if (block_is_rtl) (b_cb.x + avail_inline - cur_inline) else (b_cb.x + cur_inline);
-                    const seed_y = b_cb.y + @as(f32, @floatFromInt(line_idx)) * base_lh;
+                    const seed_c_idx: u32 = if (is_multicol && lines_per_col > 0) (line_idx / lines_per_col) else 0;
+                    const seed_r_idx: u32 = if (is_multicol && lines_per_col > 0) (line_idx % lines_per_col) else line_idx;
+                    const seed_col_x: f32 = b_cb.x + @as(f32, @floatFromInt(seed_c_idx)) * col_stride;
+                    const seed_x = if (block_is_rtl) (seed_col_x + avail_inline - cur_inline) else (seed_col_x + cur_inline);
+                    const seed_y = b_cb.y + @as(f32, @floatFromInt(seed_r_idx)) * base_lh;
                     td_hifcSeedInlineStartFrag(
                         inlines[0..64],
                         inline_count,
@@ -16676,8 +16731,11 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 }
                 if (cur_inline > 0.0 && cur_inline + sp_w + atomic_w > avail_inline + 0.5) {
                     if (leaves[li].parent_inline_idx >= 0) {
-                        const seed_x = if (block_is_rtl) (b_cb.x + avail_inline - cur_inline) else (b_cb.x + cur_inline);
-                        const seed_y = b_cb.y + @as(f32, @floatFromInt(line_idx)) * lh;
+                        const seed_c_idx: u32 = if (is_multicol && lines_per_col > 0) (line_idx / lines_per_col) else 0;
+                        const seed_r_idx: u32 = if (is_multicol && lines_per_col > 0) (line_idx % lines_per_col) else line_idx;
+                        const seed_col_x: f32 = b_cb.x + @as(f32, @floatFromInt(seed_c_idx)) * col_stride;
+                        const seed_x = if (block_is_rtl) (seed_col_x + avail_inline - cur_inline) else (seed_col_x + cur_inline);
+                        const seed_y = b_cb.y + @as(f32, @floatFromInt(seed_r_idx)) * lh;
                         td_hifcSeedInlineStartFrag(
                             inlines[0..64],
                             inline_count,
@@ -16712,8 +16770,11 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 let sp_w: f32 = if (cur_inline > 0.0 && (pending_space || leaves[li].has_leading_ws)) fsz else 0.0;
                 if (cur_inline > 0.0 && cur_inline + sp_w + leaves[li].first_word_h > avail_inline + 0.5) {
                     if (leaves[li].parent_inline_idx >= 0) {
-                        const seed_x = if (block_is_rtl) (b_cb.x + avail_inline - cur_inline) else (b_cb.x + cur_inline);
-                        const seed_y = b_cb.y + @as(f32, @floatFromInt(line_idx)) * lh;
+                        const seed_c_idx: u32 = if (is_multicol && lines_per_col > 0) (line_idx / lines_per_col) else 0;
+                        const seed_r_idx: u32 = if (is_multicol && lines_per_col > 0) (line_idx % lines_per_col) else line_idx;
+                        const seed_col_x: f32 = b_cb.x + @as(f32, @floatFromInt(seed_c_idx)) * col_stride;
+                        const seed_x = if (block_is_rtl) (seed_col_x + avail_inline - cur_inline) else (seed_col_x + cur_inline);
+                        const seed_y = b_cb.y + @as(f32, @floatFromInt(seed_r_idx)) * lh;
                         td_hifcSeedInlineStartFrag(
                             inlines[0..64],
                             inline_count,
@@ -16775,7 +16836,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
         }
 
         const total_lines: u32 = line_idx + 1;
-        if (b_lbox.dom_node != NULL_DOM_NODE && bcv.box.height.kind == .Auto) {
+        if (!is_multicol && b_lbox.dom_node != NULL_DOM_NODE && bcv.box.height.kind == .Auto) {
             const new_ch = @as(f32, @floatFromInt(total_lines)) * base_lh;
             const dh = new_ch - b_cb.height;
             if (@abs(dh) > 0.5 && new_ch > 0.0) {
@@ -16814,10 +16875,16 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             if (!leaves[li].placed) continue;
             const lf = leaves[li];
             const lh = if (lf.line_w > 0.0) lf.line_w else base_lh;
-            const start_ly = b_cb.y + @as(f32, @floatFromInt(lf.start_line)) * lh;
-            const end_ly = b_cb.y + @as(f32, @floatFromInt(lf.end_line)) * lh;
+            const start_c_idx: u32 = if (is_multicol && lines_per_col > 0) (lf.start_line / lines_per_col) else 0;
+            const start_r_idx: u32 = if (is_multicol && lines_per_col > 0) (lf.start_line % lines_per_col) else lf.start_line;
+            const end_c_idx: u32 = if (is_multicol && lines_per_col > 0) (lf.end_line / lines_per_col) else 0;
+            const end_r_idx: u32 = if (is_multicol && lines_per_col > 0) (lf.end_line % lines_per_col) else lf.end_line;
+            const start_col_x: f32 = b_cb.x + @as(f32, @floatFromInt(start_c_idx)) * col_stride;
+            const end_col_x: f32 = b_cb.x + @as(f32, @floatFromInt(end_c_idx)) * col_stride;
+            const start_ly = b_cb.y + @as(f32, @floatFromInt(start_r_idx)) * lh;
+            const end_ly = b_cb.y + @as(f32, @floatFromInt(end_r_idx)) * lh;
 
-            let leaf_rect = LayoutRect{ x: b_cb.x, y: start_ly, width: 0.0, height: lh };
+            let leaf_rect = LayoutRect{ x: start_col_x, y: start_ly, width: 0.0, height: lh };
             let f_frag = leaf_rect;
             let l_frag = leaf_rect;
 
@@ -16825,13 +16892,13 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 const used_l = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
                 const seg_w = @max(0.0, lf.end_inline - lf.start_inline);
                 const lx: f32 = if (block_is_rtl)
-                    (b_cb.x + avail_inline - lf.end_inline)
+                    (start_col_x + avail_inline - lf.end_inline)
                 else if (align_right)
-                    (b_cb.x + lf.start_inline + @max(0.0, avail_inline - used_l))
+                    (start_col_x + lf.start_inline + @max(0.0, avail_inline - used_l))
                 else if (align_center)
-                    (b_cb.x + lf.start_inline + @max(0.0, avail_inline - used_l) * 0.5)
+                    (start_col_x + lf.start_inline + @max(0.0, avail_inline - used_l) * 0.5)
                 else
-                    (b_cb.x + lf.start_inline);
+                    (start_col_x + lf.start_inline);
                 leaf_rect = LayoutRect{
                     x: lx,
                     y: start_ly,
@@ -16841,27 +16908,36 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 f_frag = leaf_rect;
                 l_frag = leaf_rect;
             } else {
-                const span_lines = @as(f32, @floatFromInt(lf.end_line - lf.start_line + 1));
-                leaf_rect = LayoutRect{
-                    x: b_cb.x,
-                    y: start_ly,
-                    width: avail_inline,
-                    height: span_lines * lh,
-                };
                 const fw = @max(0.0, lf.first_inline_end - lf.start_inline);
                 const lw = @max(0.0, lf.last_inline_end);
                 f_frag = LayoutRect{
-                    x: if (block_is_rtl) (b_cb.x + avail_inline - lf.first_inline_end) else (b_cb.x + lf.start_inline),
+                    x: if (block_is_rtl) (start_col_x + avail_inline - lf.first_inline_end) else (start_col_x + lf.start_inline),
                     y: start_ly,
                     width: fw,
                     height: lh,
                 };
                 l_frag = LayoutRect{
-                    x: if (block_is_rtl) (b_cb.x + avail_inline - lf.last_inline_end) else b_cb.x,
+                    x: if (block_is_rtl) (end_col_x + avail_inline - lf.last_inline_end) else end_col_x,
                     y: end_ly,
                     width: lw,
                     height: lh,
                 };
+                if (start_c_idx == end_c_idx) {
+                    const span_lines = @as(f32, @floatFromInt(lf.end_line - lf.start_line + 1));
+                    leaf_rect = LayoutRect{
+                        x: start_col_x,
+                        y: start_ly,
+                        width: avail_inline,
+                        height: span_lines * lh,
+                    };
+                } else {
+                    leaf_rect = LayoutRect{
+                        x: start_col_x,
+                        y: b_cb.y,
+                        width: @max(0.0, (end_col_x + avail_inline) - start_col_x),
+                        height: b_cb.height,
+                    };
+                }
             }
 
             {

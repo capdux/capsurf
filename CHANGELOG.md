@@ -1542,3 +1542,10 @@
   - `src/js/impl/element_core_impl.cp`（`:319-360`）：`isHtmlElementJs` 直读 `od._contentType` 零堆分配比较。
   - `src/js/impl/window_css_used_p1_impl.cp`（`:3599-3600`）：放宽 `fixed` 后空白检测（兼容 tab/newline）。
 - 回归验证：`calc-sibling-function-in-shadow-dom.html` (`3/3`)、`deleteFromDocument.html` (`60/60`)、`names.wast.js.html` (`496/496`)、`scrollbar-gutter-001.html` (`1/1`) 全绿零回归；WPT 达 **`11,207 / 11,801` (`94.97%`, `FAIL = 590`)**！
+
+## Phase 2028 (2026-12-20)
+- **Batch 2028 合批 3 点**（3 文件全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK` 38s）：
+  - `src/js/impl/window_tail_globals_impl.cp`（`:11484-11507`）：`wtgTdInsertTextIntoFormEl` 在设置 `el.value` 前调用 `setSelectionRange(next_pos, next_pos)`，**`selection/fire-selectionchange-event-on-textcontrol-element-on-pressing-backspace.html` `0/1 → 1/1 PASS`（`1316ms`）**，`/selection/` 跃升至 **`77/84`**！
+  - `src/layout/taffy_driver.cp`（`:16180-16520`, `:16575-16950`）：水平/垂直 IFC 支持 Multicol `lines_per_col` 跨列分片，**`position-absolute-in-inline-*` 差异暴降**（`007a/011: 35660→9600 [-73.1%]`、`009: 33420→3200 [-90.4%]`、`010: 3600→3200`、`007b: 44040→29600`），水平与垂直完全对称（`007a==008a==011==012==9600 = 2×4800[005]`）！
+  - `src/js/impl/element_core_impl.cp`（`:319-391`）：`isHtmlElementJs` 直读 `_tagName` 绕开 `localName`/`tagName` getter 链；GDB 新热点迁至 `canonicalizeComplexSelector`。
+- 回归验证：`trig-functions-with-runtime-angle-arguments.html` (`4/4`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；WPT 达 **`11,208 / 11,801` (`94.97%`, `FAIL = 589`)**！
