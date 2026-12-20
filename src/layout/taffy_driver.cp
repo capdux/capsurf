@@ -1976,6 +1976,20 @@ fn td_resolveGridTrackUnits(allocator: std.mem.Allocator, raw: []const u8, font_
                             folded_px = 0.0;
                         }
                     }
+                    if (folded_px == null && std.mem.indexOfScalar(u8, inner, '%') == null) {
+                        let ep = TdCsMathParser{
+                            s: inner,
+                            size_px: 0.0,
+                            pct_base: 0.0,
+                            font_px: @as(f64, font_px),
+                            root_font_px: 16.0,
+                        };
+                        if (res := td_csParseExpr(&ep)) {
+                            if (std.math.isFinite(res)) {
+                                folded_px = @floatCast(if (res < 0.0) @as(f64, 0.0) else res);
+                            }
+                        }
+                    }
                     if (px_val := folded_px) {
                         let buf: [48]u8 = [0; 48];
                         if (fmt_s := std.fmt.bufPrint(&buf, "{d}px", .{ @max(@as(f32, 0.0), px_val) }) catch null) {
@@ -11547,13 +11561,14 @@ fn td_buildTaffySubtree(
                 if (!is_oof) {
                     inflow_child_count += 1;
                 }
-                const is_box_only = !is_oof && !is_br && (c_node.kind == .Replaced
+                const is_button_ctrl = td_eqlIgnoreCaseAscii(c_node.tag_name, "button") && c_node.style.display.isInlineLevel();
+                const is_box_only = !is_oof && !is_br && !is_button_ctrl && (c_node.kind == .Replaced
                     || c_node.style.display == .InlineBlock
                     || c_node.style.display == .InlineFlex
                     || c_node.style.display == .InlineGrid
                     || c_node.style.display == .InlineTable);
                 const is_text_like = !is_oof && !is_br && !is_box_only
-                    && (c_node.kind == .Text || c_node.kind == .GeneratedContent || c_node.style.display == .Inline);
+                    && (c_node.kind == .Text || c_node.kind == .GeneratedContent || c_node.style.display == .Inline || is_button_ctrl);
                 const c_ord: i32 = if (is_flex_or_grid && !c_node.style.position.isOutOfFlow()) c_node.style.order else 0;
                 child_taffy_ids.append(ctx.allocator, c_tid)?;
                 child_box_ids.append(ctx.allocator, child_id)?;
@@ -19087,6 +19102,13 @@ fn td_findFirstInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: us
     }
 
     if (node.kind == .Replaced) {
+        if (td_eqlIgnoreCaseAscii(node.tag_name, "button")) {
+            const m = td_measureLeafText(ctx, node.dom_node, node, " ", null);
+            const text_h = if (m.line_count > 0 && m.height > 0.0) m.height else node.style.font_size;
+            const text_bl = if (m.line_count > 0 && m.first_baseline > 0.0) m.first_baseline else text_h * 0.8;
+            const top = @max(0.0, (lay.size.height - text_h) * 0.5);
+            return top + text_bl;
+        }
         return lay.size.height;
     }
 
@@ -19619,6 +19641,13 @@ fn td_findLastInFlowBaselineOffset(ctx: *TaffyDriverCtx, box_id: u32, depth: usi
     }
 
     if (node.kind == .Replaced) {
+        if (td_eqlIgnoreCaseAscii(node.tag_name, "button")) {
+            const m = td_measureLeafText(ctx, node.dom_node, node, " ", null);
+            const text_h = if (m.line_count > 0 && m.height > 0.0) m.height else node.style.font_size;
+            const text_bl = if (m.line_count > 0 && m.first_baseline > 0.0) m.first_baseline else text_h * 0.8;
+            const top = @max(0.0, (lay.size.height - text_h) * 0.5);
+            return top + text_bl;
+        }
         return lay.size.height;
     }
 
