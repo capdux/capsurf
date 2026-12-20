@@ -1180,3 +1180,8 @@
 ## Phase 1941 (2026-12-20)
 - `src/css/cascade.cp`、`src/layout/moli_adapter.cp`、`src/render/painter.cp`：新增 `has_transform_prop` 标志，使 `transform: translateX(0px)` 等零变换遵循 CSS Transforms 1 建立 `fixed`/`absolute` 包含块，并扩展 `painterApplyStickyWalk` 的 `is_abs_cb` 纳入 `has_filter_effect || has_transform_prop`。
 - 双杀 `css/filter-effects/filtered-block-is-container.html` 与 `filtered-inline-is-container.html`（均为 `20000px → 0px` PASS），基线 **`11,119 / 11,801 = 94.2%`（`FAIL = 682`）**。
+
+## Phase 1947 (2026-12-20)
+- `src/layout/taffy_driver.cp:9816`：`vertical-lr`（`writing_mode == 2`）下强制重置 `style.direction = .Ltr`（1 行修复：`style.direction = if (gp_val.writing_mode == 1) .Rtl else .Ltr;`）。
+- 拿下 `css/css-grid/grid-items/grid-item-margins-and-writing-modes-001.html`（`865px → 0px` PASS），连带使 `grid-positioned-children-writing-modes-001.html` 由 `6000px` 降至 `4800px`。
+- 基线：`test/stats.db` **`11,120 / 11,801 = 94.2%`（`FAIL = 681`）**。

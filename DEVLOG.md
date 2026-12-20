@@ -1015,3 +1015,6 @@
 
 ## Phase 1941 (2026-12-20)
 - **`filtered-{block,inline}-is-container.html` 反转真凶**：`filter: blur(0px)` 已正确建立 CB，反而是 ref 的 `transform: translateX(0px)` 因 `moli_adapter.cp` 仅判非零平移未设 `establishes_transform_containing_block`。三文件协同修复后双双 0px 全绿，6/6 冒烟 723ms 全过。
+
+## Phase 1947 (2026-12-20)
+- **`grid-item-margins-and-writing-modes-001.html`**：`vertical-lr` + `direction: rtl` 下未重置 `style.direction = .Ltr` 导致物理 X 轴被误反转；1 行修复后直接全绿（`865→0px`），并顺带修复 `grid-positioned-children-writing-modes-001.html` 中 2 个 `vertical-lr` 网格（`6000→4800px`）。

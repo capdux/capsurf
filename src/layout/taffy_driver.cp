@@ -9813,9 +9813,7 @@ fn td_buildTaffySubtree(
         } else {
             style.align_content = .Stretch;
         }
-        if (gp_val.writing_mode == 1) {
-            style.direction = .Rtl;
-        }
+        style.direction = if (gp_val.writing_mode == 1) .Rtl else .Ltr;
     }
 
     // Clamp placements of in-flow items inside a subgridded axis so no implicit tracks are created.
