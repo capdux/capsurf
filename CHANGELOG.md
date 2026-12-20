@@ -1461,3 +1461,7 @@
 ## Phase 2014 (2026-12-20)
 - `src/layout/taffy_driver.cp`：新增 `td_resolveStandaloneAxisTrackSizeEx` 支持含 `auto` 轨道的独立轴 `subgrid` 尺寸解析，`auto-track-sizing-001.html` `38,032 → 36,202px`（`-1,830px`，`grid-gap-007`/`008` 与 `item-percentage-height-001` 保持 PASS）。
 - 叠加 `5b6a60c4` 实测收割 +3 subgrid PASS，**`FAIL` 正式砸穿 600 大关：`11,198 / 11,801 = 94.9%`（`FAIL = 599`，`UPSTREAM_BUG = 4`，净增 `+97 PASS`！）**。
+
+## Phase 2015 (2026-12-20)
+- `src/js/impl/window_css_gcs_impl.cp:2346-2357`：`gcsFixSubgridComputedAxes` 改用 `__capsurf_win_collectRawComputedMap` 消除递归 `getComputedStyle(parent_el)` $O(2^N)$ 爆炸，拿下 **`css/css-grid/subgrid/repeat-auto-fill-006.html`（`TIMEOUT >20s → 1 / 1 PASS`，1.26s！）**，`line-names-005.html` 降至 `2.4s`（`21,696px`）。
+- `/css/css-grid/subgrid/` 升至 **`82 / 99`**；基线升至 **`11,199 / 11,801 = 94.9%`（`FAIL = 598`，`UPSTREAM_BUG = 4`，距 `11,200` 仅差 1 项！）**。

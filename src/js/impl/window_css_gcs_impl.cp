@@ -2344,30 +2344,18 @@ fn gcsFixSubgridComputedAxes(
         const parent_el = JS_GetPropertyStr(ctx, element, "parentElement");
         defer JS_FreeValue(ctx, parent_el);
         if (gcsIsObj(parent_el)) {
-            const gcs_fn = JS_GetPropertyStr(ctx, global_obj, "getComputedStyle");
-            defer JS_FreeValue(ctx, gcs_fn);
-            if (JS_IsFunction(ctx, gcs_fn)) {
-                let args: [1]JSValue = [parent_el];
-                const pcs = JS_Call(ctx, gcs_fn, global_obj, 1, unsafe { @ptrCast(&args[0]) });
-                if (!jsIsException(pcs)) {
-                    defer JS_FreeValue(ctx, pcs);
-                    if (gcsIsObj(pcs)) {
-                        const pd_v = JS_GetPropertyStr(ctx, pcs, "display");
-                        defer JS_FreeValue(ctx, pd_v);
-                        if (pd_s := gcsToStrOpt(ctx, alloc, pd_v)) {
-                            const pd = gcsTrim(pd_s);
-                            if (std.mem.eql(u8, pd, "grid") || std.mem.eql(u8, pd, "inline-grid")) {
-                                parent_is_grid = true;
-                            }
-                        }
-                        const pwm_v = JS_GetPropertyStr(ctx, pcs, "writingMode");
-                        defer JS_FreeValue(ctx, pwm_v);
-                        if (pwm_s := gcsToStrOpt(ctx, alloc, pwm_v)) {
-                            parent_is_vert = gcsIsVerticalWritingMode(pwm_s);
-                        }
-                    }
-                } else {
-                    gcsClearEx(ctx);
+            const empty_p = jsNewString(ctx, "");
+            defer JS_FreeValue(ctx, empty_p);
+            let prc_args: [2]JSValue = [parent_el, empty_p];
+            const p_raw = gcsCallWinHelper(ctx, global_obj, "__capsurf_win_collectRawComputedMap", "collectRawComputedMap", 2, unsafe { @ptrCast(&prc_args[0]) });
+            defer JS_FreeValue(ctx, p_raw);
+            if (gcsIsObj(p_raw)) {
+                const pd = gcsTrim(gcsMapGetOpt(ctx, alloc, p_raw, "display") ?? "");
+                if (std.mem.eql(u8, pd, "grid") || std.mem.eql(u8, pd, "inline-grid")) {
+                    parent_is_grid = true;
+                }
+                if (pwm := gcsMapGetOpt(ctx, alloc, p_raw, "writing-mode")) {
+                    parent_is_vert = gcsIsVerticalWritingMode(pwm);
                 }
             }
         }
