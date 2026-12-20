@@ -5331,7 +5331,7 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
     const node = &doc.nodes.items[@as(usize, el.node_id)];
     let is_html_ns = true;
     let explicit_ns = false;
-    const ns_prop = JS_GetPropertyStr(ctx, this_val, "_namespaceURI");
+    const ns_prop = getOwnDataPropStr(ctx, this_val, "_namespaceURI");
     if (ns_prop.tag == -7) {
         explicit_ns = true;
         let ns_len: usize = 0;
@@ -5348,10 +5348,20 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
         is_html_ns = false;
     }
     JS_FreeValue(ctx, ns_prop);
-    if (is_html_ns) {
-        const owner_doc = JS_GetPropertyStr(ctx, this_val, "ownerDocument");
+    if (is_html_ns && !explicit_ns) {
+        let owner_doc = getOwnDataPropStr(ctx, this_val, "_ownerDocument");
+        let used_main_doc = false;
+        let main_doc = jsUndefined();
+        if (owner_doc.tag != JS_TAG_OBJECT) {
+            JS_FreeValue(ctx, owner_doc);
+            const g = JS_GetGlobalObject(ctx);
+            owner_doc = JS_GetPropertyStr(ctx, g, "document");
+            JS_FreeValue(ctx, g);
+            main_doc = owner_doc;
+            used_main_doc = true;
+        }
         if (owner_doc.tag == JS_TAG_OBJECT) {
-            const ct = JS_GetPropertyStr(ctx, owner_doc, "contentType");
+            const ct = getOwnDataPropStr(ctx, owner_doc, "_contentType");
             if (ct.tag == -7) {
                 let ct_len: usize = 0;
                 const ct_cstr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
@@ -5362,10 +5372,35 @@ fn pointInsideNodeClipPath(st: ComputedStyle, r: Rect, px: f32, py: f32, vw: f32
                     }
                     JS_FreeCString(ctx, ct_cstr.?);
                 }
+                JS_FreeValue(ctx, ct);
+            } else {
+                JS_FreeValue(ctx, ct);
+                if (!used_main_doc) {
+                    const g = JS_GetGlobalObject(ctx);
+                    const g_doc = JS_GetPropertyStr(ctx, g, "document");
+                    JS_FreeValue(ctx, g);
+                    const is_main = (g_doc.tag == JS_TAG_OBJECT && unsafe { owner_doc.u.uint64 == g_doc.u.uint64 });
+                    JS_FreeValue(ctx, g_doc);
+                    if (!is_main) {
+                        const ct_get = JS_GetPropertyStr(ctx, owner_doc, "contentType");
+                        if (ct_get.tag == -7) {
+                            let ct_len: usize = 0;
+                            const ct_cstr = JS_ToCStringLen2(ctx, &ct_len, ct_get, 0);
+                            if (ct_cstr != null) {
+                                const ct_slice = unsafe { ct_cstr.?[0..ct_len] };
+                                if (ct_slice.len > 0 && !std.mem.eql(u8, ct_slice, "text/html")) {
+                                    is_html_ns = false;
+                                }
+                                JS_FreeCString(ctx, ct_cstr.?);
+                            }
+                        }
+                        JS_FreeValue(ctx, ct_get);
+                    }
+                }
             }
-            JS_FreeValue(ctx, ct);
         }
         JS_FreeValue(ctx, owner_doc);
+        * = main_doc;
     }
     if (is_html_ns) {
         let cur_id = el.node_id;

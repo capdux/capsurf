@@ -3596,8 +3596,8 @@ fn wpResolveRandomItemInStr(wctx: WpCtx, raw: []const u8, depth: i32): ([]const 
                     const opt_s = wpTrim(parts[0]);
                     const n_items = parts.len - 1;
                     let pick_idx: usize = 0;
-                    if (wpStartsWithIgnoreCase(opt_s, "fixed ")) {
-                        const num_s = wpTrim(opt_s[6..]);
+                    if (opt_s.len > 6 && wpStartsWithIgnoreCase(opt_s, "fixed") && wpIsWs(opt_s[5])) {
+                        const num_s = wpTrim(opt_s[5..]);
                         let pv_opt: f64? = std.fmt.parseFloat(f64, num_s) catch null;
                         if (pv_opt == null && num_s.len > 6 && wpStartsWithIgnoreCase(num_s, "calc(") && num_s[num_s.len - 1] == ')') {
                             const calc_inner = wpTrim(num_s[5 .. num_s.len - 1]);

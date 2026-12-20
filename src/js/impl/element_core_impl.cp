@@ -321,17 +321,38 @@ fn isHtmlElementJs(ctx: *JSContext, el: JSValue): bool {
     const alloc = std.heap.c_allocator;
     const od = JS_GetPropertyStr(ctx, el, "ownerDocument");
     if (od.tag == JS_TAG_OBJECT) {
-        const ct = JS_GetPropertyStr(ctx, od, "contentType");
-        if (ct_s := jsValToAllocSlice(ctx, ct, alloc)) {
-            const is_html_doc = std.mem.eql(u8, ct_s, "text/html");
-            alloc.free(ct_s);
-            if (!is_html_doc) {
-                JS_FreeValue(ctx, ct);
-                JS_FreeValue(ctx, od);
-                return false;
+        const ct = JS_GetPropertyStr(ctx, od, "_contentType");
+        if (ct.tag == JS_TAG_STRING) {
+            let ct_len: usize = 0;
+            const ct_ptr = JS_ToCStringLen2(ctx, &ct_len, ct, 0);
+            if (ct_ptr != null) {
+                const is_html_doc = std.mem.eql(u8, unsafe { ct_ptr.?[0..ct_len] }, "text/html");
+                JS_FreeCString(ctx, ct_ptr.?);
+                if (!is_html_doc) {
+                    JS_FreeValue(ctx, ct);
+                    JS_FreeValue(ctx, od);
+                    return false;
+                }
             }
+            JS_FreeValue(ctx, ct);
+        } else {
+            JS_FreeValue(ctx, ct);
+            const ct_get = JS_GetPropertyStr(ctx, od, "contentType");
+            if (ct_get.tag == JS_TAG_STRING) {
+                let ct_len: usize = 0;
+                const ct_ptr = JS_ToCStringLen2(ctx, &ct_len, ct_get, 0);
+                if (ct_ptr != null) {
+                    const is_html_doc = std.mem.eql(u8, unsafe { ct_ptr.?[0..ct_len] }, "text/html");
+                    JS_FreeCString(ctx, ct_ptr.?);
+                    if (!is_html_doc) {
+                        JS_FreeValue(ctx, ct_get);
+                        JS_FreeValue(ctx, od);
+                        return false;
+                    }
+                }
+            }
+            JS_FreeValue(ctx, ct_get);
         }
-        JS_FreeValue(ctx, ct);
     }
     JS_FreeValue(ctx, od);
 

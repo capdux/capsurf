@@ -3306,7 +3306,22 @@ fn ccEvalRandomItemFn(
     if (opt_s.len > 6 && ccStartsWithIgnoreCase(opt_s, "fixed") && ccIsWs(opt_s[5])) {
         const num_s = ccTrim(opt_s[5..]);
         if (num_s.len == 0) return null;
-        const f = std.fmt.parseFloat(f64, num_s) catch return null;
+        const parsed_opt: f64? = std.fmt.parseFloat(f64, num_s) catch null;
+        let f: f64 = 0.0;
+        if (pv := parsed_opt) {
+            f = pv;
+        } else if (num_s.len >= 5 && ccStartsWithIgnoreCase(num_s, "calc(") && num_s[num_s.len - 1] == ')') {
+            const inner_s = ccTrim(num_s[5 .. num_s.len - 1]);
+            if (iv := std.fmt.parseFloat(f64, inner_s) catch null) {
+                f = iv;
+            } else if (mv := ccEvalLengthExpr(cctx, inner_s, 16.0)) {
+                f = mv;
+            } else {
+                return null;
+            }
+        } else {
+            return null;
+        }
         if (std.math.isNan(f) || std.math.isInf(f)) return null;
         if (f <= 0.0) {
             selected_idx = 0;
@@ -4438,7 +4453,7 @@ fn cascadeDataToJs(cctx: CascadeCtx, data: *const CascadeData): JSValue {
                 const res_has_pct_or_calc = std.mem.indexOfScalar(u8, resolved, '%') != null || hasCalcCall(resolved);
                 if (res_has_pct_or_calc && val_is_str && val_s.len > 0 &&
                     !hasVarOrEnvCall(val_s) && !hasCalcCall(val_s) &&
-                    std.mem.indexOf(u8, val_s, "px") != null &&
+                    (std.mem.indexOf(u8, val_s, "px") != null || std.mem.indexOf(u8, val_s, "deg") != null) &&
                     qjsCallGlobalBoolStr2(ctx, g_obj, "__capsurf_isValidCssValue", prop, val_s)) {
                     return JS_DupValue(ctx, val_js);
                 }

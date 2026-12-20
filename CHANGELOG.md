@@ -1534,3 +1534,11 @@
   - `src/js/impl/window_css_rawmap_impl.cp`（`:3625-3642`）：`rwEvalRandomItemFn` 回退调用 `rwEvalCssMathFull`。
   - `src/eval/wpt_native_runner.cp`（`:2157-2158`）：`_imgSelPt` 移除 `rr.width > 0` 门槛。
 - 回归验证：`deleteFromDocument.html` (`60/60`)、`names.wast.js.html` (`496/496`)、`scrollbar-gutter-001.html` (`1/1`, `96ms`) 零回归；WPT 达 **`11,206 / 11,801` (`94.96%`, `FAIL = 591`)**！
+
+## Phase 2027 (2026-12-20)
+- **Batch 2027 合批 4 点**（全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK`）：
+  - `src/js/impl/cssom_cascade_impl.cp`（`:3314-3323`, `:4408-4448`）：`qjs_resolveWithCascadeIfNeeded` 保留已简化 `"deg"` 角度值，**`trig-functions-with-runtime-angle-arguments.html` `1/4 → 4/4` PASS（`287ms`）**，**`/css/css-values/tree-counting/` 全目录达成 `23 / 23` 文件、`145 / 145` 子测试 = `100.0%` 满贯关停！**（本轮第 8 个全新 100% 目录！）；同时 `ccEvalRandomItemFn` 补 `fixed calc(...)` 兜底，**`random-item-computed.html` `30/37 → 32/37`**。
+  - `src/js/dom_binding.cp`（`:5332-5405`）：`js_element_get_tag_name` 直读 `_namespaceURI`/`_ownerDocument._contentType` 自有数据属性，`qjs_wld_doc_contenttype_get` 从 GDB 彻底消失。
+  - `src/js/impl/element_core_impl.cp`（`:319-360`）：`isHtmlElementJs` 直读 `od._contentType` 零堆分配比较。
+  - `src/js/impl/window_css_used_p1_impl.cp`（`:3599-3600`）：放宽 `fixed` 后空白检测（兼容 tab/newline）。
+- 回归验证：`calc-sibling-function-in-shadow-dom.html` (`3/3`)、`deleteFromDocument.html` (`60/60`)、`names.wast.js.html` (`496/496`)、`scrollbar-gutter-001.html` (`1/1`) 全绿零回归；WPT 达 **`11,207 / 11,801` (`94.97%`, `FAIL = 590`)**！
