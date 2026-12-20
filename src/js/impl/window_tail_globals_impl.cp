@@ -11660,21 +11660,42 @@ fn wtgTdIsIframeWithDoc(ctx: *JSContext, el: JSValue): bool {
     return ok;
 }
 
-fn wtgTdFindDraggableAncestor(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): JSValue {
+fn wtgTdHasDragHandler(ctx: *JSContext, el: JSValue): bool {
+    const onds = unsafe { JS_GetPropertyStr(ctx, el, "ondragstart") };
+    const has_onds = JS_IsFunction(ctx, onds);
+    JS_FreeValue(ctx, onds);
+    if (has_onds) return true;
+    const ond = unsafe { JS_GetPropertyStr(ctx, el, "ondrag") };
+    const has_ond = JS_IsFunction(ctx, ond);
+    JS_FreeValue(ctx, ond);
+    if (has_ond) return true;
+    if (wtgTdHasAttr(ctx, el, "ondragstart") || wtgTdHasAttr(ctx, el, "ondrag")) return true;
+    return false;
+}
+
+fn wtgTdFindDraggableAncestorEx(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue, explicit_img: bool): JSValue {
     let cur = JS_DupValue(ctx, el);
     let depth: usize = 0;
     while (wtgIsObj(cur) && depth < 64) : (depth += 1) {
-        if (wtgTdGetBoolProp(ctx, cur, "draggable")) return cur;
         const da = wtgTdGetAttrSlice(ctx, alloc, cur, "draggable");
         const is_d = std.ascii.eqlIgnoreCase(da, "true");
         alloc.free(da);
         if (is_d) return cur;
+        if (wtgTdGetBoolProp(ctx, cur, "draggable")) {
+            if (!explicit_img || !wtgTdTagIs(ctx, cur, "IMG") || wtgTdHasDragHandler(ctx, cur)) {
+                return cur;
+            }
+        }
         const p = unsafe { JS_GetPropertyStr(ctx, cur, "parentElement") };
         JS_FreeValue(ctx, cur);
         cur = p;
     }
     JS_FreeValue(ctx, cur);
     return jsNull();
+}
+
+fn wtgTdFindDraggableAncestor(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): JSValue {
+    return wtgTdFindDraggableAncestorEx(ctx, alloc, el, false);
 }
 
 fn wtgTdCreateDataTransfer(ctx: *JSContext, win: JSValue): JSValue {
@@ -12684,7 +12705,7 @@ fn wtgTdShouldHandleLocally(ctx: *JSContext, alloc: std.mem.Allocator, doc: JSVa
                     if (wtgIsObj(orig)) {
                         if (wtgTdIsIframeWithDoc(ctx, orig) || wtgTdHasShadowRoot(ctx, orig)) return true;
                         if (wtgTdTagIs(ctx, orig, "IMG") && wtgTdHasAttr(ctx, orig, "usemap")) return true;
-                        const drg = wtgTdFindDraggableAncestor(ctx, alloc, orig);
+                        const drg = wtgTdFindDraggableAncestorEx(ctx, alloc, orig, true);
                         const is_drg = wtgIsObj(drg);
                         JS_FreeValue(ctx, drg);
                         if (is_drg) return true;
