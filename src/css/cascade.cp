@@ -20619,8 +20619,9 @@ pub struct Cascade {
 
     static fn styleGetCounterInc(st: *const ComputedStyle, cname: []const u8): i32? {
         if (!st.has_counter_inc) return null;
-        let i: usize = 0;
-        while (i < st.counter_inc_count) : (i += 1) {
+        let i: usize = st.counter_inc_count;
+        while (i > 0) {
+            i -= 1;
             const op = &st.counter_incs[i];
             if (std.mem.eql(u8, op.name[0..op.name_len], cname)) return op.val;
         }
@@ -20629,8 +20630,9 @@ pub struct Cascade {
 
     static fn styleGetCounterSet(st: *const ComputedStyle, cname: []const u8): i32? {
         if (!st.has_counter_set) return null;
-        let i: usize = 0;
-        while (i < st.counter_set_count) : (i += 1) {
+        let i: usize = st.counter_set_count;
+        while (i > 0) {
+            i -= 1;
             const op = &st.counter_sets[i];
             if (std.mem.eql(u8, op.name[0..op.name_len], cname)) return op.val;
         }

@@ -2798,7 +2798,11 @@ fn ugShapeEvalTok(
     if (ugIndexOfIgnoreCase(expr, "sibling-index()") != null) {
         let si: usize = 1;
         if (ugIsValidObj(element)) {
-            const pe = ugGetPropStr(uctx.ctx, element, "parentElement");
+            let pe = ugGetPropStr(uctx.ctx, element, "parentElement");
+            if (!ugIsValidObj(pe)) {
+                JS_FreeValue(uctx.ctx, pe);
+                pe = ugGetPropStr(uctx.ctx, element, "parentNode");
+            }
             defer JS_FreeValue(uctx.ctx, pe);
             if (ugIsValidObj(pe)) {
                 const ch = ugGetPropStr(uctx.ctx, pe, "children");

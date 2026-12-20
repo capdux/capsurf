@@ -1501,3 +1501,12 @@
   - `src/js/impl/node_core_impl.cp`（`qjs_node_get_owner_document`）：增加 `_ownerDocument` / `_parentNode === undefined` O(1) 快路径，避免原生节点逐层 `createJsElement`。
   - `src/js/impl/selector_impl.cp`（`needsNativeFallbackOverride`）：单遍字节扫描快路径。
 - 回归验证：`scrollbar-gutter-001.html` (`121ms`)、`Node-appendChild-script-and-style.html` (`5/5`, `185ms`) 零回归；GDB 新热点切换至 `gcsIsSvgElement`。
+
+## Phase 2023 (2026-12-20)
+- **Batch 2023 合批 5 点规范与性能修复**（5 文件全过 `cpc fix` + `cpc brief -n 8`，`FAST_BUILD_OK`）：
+  - `src/js/impl/window_css_gcs_impl.cp`（`:3981-4010`, `:4336-4338`）：`gcsIsSvgElement` O(1) 长度/首字符快路径，并将 `gcsIsSvgPresentationProp` 提前避免非 presentation 属性触发 DOM 读取。
+  - `src/js/impl/animations_css_impl.cp`（`:6606-6622`）：`kfResolveRandomItem` 接入 `animCsParseAtom` 支持 `fixed calc(...)`。
+  - `src/js/impl/window_css_used_geom_impl.cp`（`:2800-2807`）：`ugShapeEvalTok` 对 shadow root 直接子节点回退 `parentNode.children`。
+  - `src/js/impl/window_kbd_focus_impl.cp`（`:6622`）：`wkfDispatchWheelEventFn` 为 `WheelEvent` 补齐 `relatedTarget`。
+  - `src/css/cascade.cp`（`:20620-20641`）：`styleGetCounterInc` / `styleGetCounterSet` 改为反向遍历返回最后一个匹配项。
+- 回归验证：`counter-set-002.html` (`1/1`)、`scrollbar-gutter-001.html` (`1/1`) 零回归；新 GDB 热点收敛至 `nodeIsConnected -> createJsElement -> fmt.bufPrint`。

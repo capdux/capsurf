@@ -3982,16 +3982,31 @@ fn gcsIsSvgElement(ctx: *JSContext, alloc: std.mem.Allocator, element: JSValue):
     if (!gcsIsObj(element)) return false;
     let tag = gcsGetStrProp(ctx, alloc, element, "localName");
     if (tag.len == 0) tag = gcsGetStrProp(ctx, alloc, element, "tagName");
-    const low = gcsToLowerAlloc(alloc, tag);
-    const svg_tags: [24][]const u8 = [
-        "svg", "rect", "circle", "ellipse", "line", "polyline", "polygon", "path",
-        "text", "tspan", "g", "use", "symbol", "defs", "lineargradient", "radialgradient",
-        "stop", "marker", "pattern", "mask", "clippath", "image", "switch", "foreignobject",
-    ];
-    for (st_tag of svg_tags) {
-        if (std.mem.eql(u8, low, st_tag)) return true;
+    const tlen = tag.len;
+    if (tlen == 0 || tlen > 14) return false;
+    const c0 = std.ascii.toLower(tag[0]);
+    switch (c0) {
+        'c', 'd', 'e', 'f', 'g', 'i', 'l', 'm', 'p', 'r', 's', 't', 'u' => {},
+        * => return false,
     }
-    return false;
+    if (tlen == 1) return c0 == 'g';
+    if (tlen == 2) return false;
+    const low = gcsToLowerAlloc(alloc, tag);
+    return switch (c0) {
+        'c' => std.mem.eql(u8, low, "circle") || std.mem.eql(u8, low, "clippath"),
+        'd' => std.mem.eql(u8, low, "defs"),
+        'e' => std.mem.eql(u8, low, "ellipse"),
+        'f' => std.mem.eql(u8, low, "foreignobject"),
+        'i' => std.mem.eql(u8, low, "image"),
+        'l' => std.mem.eql(u8, low, "line") || std.mem.eql(u8, low, "lineargradient"),
+        'm' => std.mem.eql(u8, low, "marker") || std.mem.eql(u8, low, "mask"),
+        'p' => std.mem.eql(u8, low, "path") || std.mem.eql(u8, low, "polygon") || std.mem.eql(u8, low, "polyline") || std.mem.eql(u8, low, "pattern"),
+        'r' => std.mem.eql(u8, low, "rect") || std.mem.eql(u8, low, "radialgradient"),
+        's' => std.mem.eql(u8, low, "svg") || std.mem.eql(u8, low, "stop") || std.mem.eql(u8, low, "symbol") || std.mem.eql(u8, low, "switch"),
+        't' => std.mem.eql(u8, low, "text") || std.mem.eql(u8, low, "tspan"),
+        'u' => std.mem.eql(u8, low, "use"),
+        * => false,
+    };
 }
 
 fn gcsIsSvgPresentationProp(lower: []const u8): bool {
@@ -4335,8 +4350,8 @@ fn gcsIsSvgPresentationDefaultOverride(
     cv: []const u8,
 ): bool {
     if (normalized_pseudo.len != 0) return false;
-    if (!gcsIsSvgElement(ctx, alloc, element)) return false;
     if (!gcsIsSvgPresentationProp(prop_low)) return false;
+    if (!gcsIsSvgElement(ctx, alloc, element)) return false;
     const attr_v = gcsTrim(gcsGetAttrStr(ctx, alloc, element, prop_low));
     if (attr_v.len == 0) return false;
     if (gcsContainsAsciiCI(attr_v, "var(")) return true;

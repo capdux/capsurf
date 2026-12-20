@@ -6603,10 +6603,22 @@ fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): (
                     out.deinit(alloc);
                     return null;
                 }
-                const f = std.fmt.parseFloat(f64, num_s) catch {
+                let f: f64 = 0.0;
+                let parsed_ok = false;
+                if (pv := std.fmt.parseFloat(f64, num_s) catch null) {
+                    f = pv;
+                    parsed_ok = true;
+                } else if (startsWithIgnoreCase(num_s, "calc(")) {
+                    const cv = animCsParseAtom(num_s);
+                    if (cv.ok && cv.is_num) {
+                        f = cv.num;
+                        parsed_ok = true;
+                    }
+                }
+                if (!parsed_ok) {
                     out.deinit(alloc);
                     return null;
-                };
+                }
                 if (std.math.isNan(f) || std.math.isInf(f)) {
                     out.deinit(alloc);
                     return null;

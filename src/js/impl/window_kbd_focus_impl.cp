@@ -1454,7 +1454,15 @@ fn wkfDispatchTextInputEvent(ctx: *JSContext, global: JSValue, target: JSValue, 
 
 fn wkfFindFirstTextNode(ctx: *JSContext, node: JSValue): JSValue {
     if (!wkfIsObj(node)) return jsNull();
-    if (wkfGetNodeType(ctx, node) == 3) return JS_DupValue(ctx, node);
+    const nt = wkfGetNodeType(ctx, node);
+    if (nt == 3) return JS_DupValue(ctx, node);
+    if (nt == 1) {
+        const alloc = std.heap.page_allocator;
+        const tag = wkfGetTagLower(ctx, alloc, node);
+        const skip = wkfEql(tag, "head") || wkfEql(tag, "style") || wkfEql(tag, "script") || wkfEql(tag, "template") || wkfEql(tag, "title") || wkfEql(tag, "meta") || wkfEql(tag, "link");
+        alloc.free(tag);
+        if (skip) return jsNull();
+    }
     const cs = wkfGetStrProp(ctx, node, "childNodes");
     defer JS_FreeValue(ctx, cs);
     const len = wkfGetArrayLen(ctx, cs);
@@ -6611,6 +6619,7 @@ fn wkfSnapWheelDelta(before: f64, delta: f64, max_scroll: f64?, cell: f64): f64 
         * = JS_SetPropertyStr(ctx, opts, "ctrlKey", jsBool((mods & 2) != 0));
         * = JS_SetPropertyStr(ctx, opts, "metaKey", jsBool((mods & 4) != 0));
         * = JS_SetPropertyStr(ctx, opts, "shiftKey", jsBool((mods & 8) != 0));
+        * = JS_SetPropertyStr(ctx, opts, "relatedTarget", JS_DupValue(ctx, target));
     }
     const ev = wkfNewEvent2(ctx, wheel_ctor, "wheel", opts);
     JS_FreeValue(ctx, opts);
