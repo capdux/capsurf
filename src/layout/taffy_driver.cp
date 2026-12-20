@@ -4572,6 +4572,28 @@ fn td_applyReplacedMeasurement(
             }
         }
 
+        if (style.position == .Absolute || style.position == .Fixed) {
+            const has_horiz_inset = !style.inset.left.isAuto() && !style.inset.right.isAuto();
+            const has_vert_inset = !style.inset.top.isAuto() && !style.inset.bottom.isAuto();
+            const w_pct = style.size.width.kind == .Percent;
+            const h_pct = style.size.height.kind == .Percent;
+            const has_ratio = svg_ratio != null;
+            const defer_w = style.size.width.isAuto() && (has_horiz_inset || (h_pct && has_ratio));
+            const defer_h = style.size.height.isAuto() && (has_vert_inset || (w_pct && has_ratio));
+            if (defer_w || defer_h) {
+                if (has_ratio && style.aspect_ratio == null) {
+                    style.aspect_ratio = svg_ratio;
+                }
+                if (style.size.width.isAuto() && !defer_w && !(defer_h && has_ratio)) {
+                    style.size.width = taffy.Dimension.length(w);
+                }
+                if (style.size.height.isAuto() && !defer_h && !(defer_w && has_ratio)) {
+                    style.size.height = taffy.Dimension.length(h);
+                }
+                return null;
+            }
+        }
+
         if (style.size.width.isAuto()) {
             style.size.width = taffy.Dimension.length(w);
         }
