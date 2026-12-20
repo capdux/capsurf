@@ -593,11 +593,17 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
     const lo = readDescStringOrDefault(ctx, desc, "lineGapOverride", "normal");
 
     let status_str: []const u8 = "loaded";
+    let is_ahem_src = false;
     if (argc >= 2 && jsToBool(ctx, unsafe { argv[1] })) {
         let src_ok = true;
         const src_slice = toJsStringSlice(ctx, unsafe { argv[1] }, alloc, &src_ok);
-        if (src_ok && isFontSrcCorsBlocked(src_slice)) {
-            status_str = "error";
+        if (src_ok) {
+            if (isFontSrcCorsBlocked(src_slice)) {
+                status_str = "error";
+            }
+            if (containsIgnoreCaseAscii(src_slice, "ahem")) {
+                is_ahem_src = true;
+            }
         }
         if (src_slice.len > 0) alloc.free(src_slice);
     }
@@ -613,6 +619,9 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
         * = JS_DefinePropertyValueStr(ctx, obj, "lineGapOverride", lo, JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, obj, "status", newJsStr(ctx, status_str), JS_PROP_C_W_E);
         * = JS_DefinePropertyValueStr(ctx, obj, "loaded", resolvePromiseWithValue(ctx, obj), JS_PROP_C_W_E);
+        if (is_ahem_src) {
+            * = JS_DefinePropertyValueStr(ctx, obj, "_capsurfIsAhem", jsTrue(), JS_PROP_CONFIGURABLE);
+        }
     }
     return obj;
 }
@@ -680,10 +689,75 @@ fn readDescStringOrDefault(ctx: *JSContext, desc: JSValue, prop: [*c]const u8, d
     return jsUndefined();
 }
 
+fn containsIgnoreCaseAscii(haystack: []const u8, needle: []const u8): bool {
+    if (needle.len == 0) return true;
+    if (haystack.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= haystack.len) : (i += 1) {
+        if (eqlIgnoreCaseAscii(haystack[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
+fn recordLoadedAhemFontFace(ctx: *JSContext, ff_obj: JSValue) {
+    const is_ahem_v = unsafe { JS_GetPropertyStr(ctx, ff_obj, "_capsurfIsAhem") };
+    const is_ahem = jsToBool(ctx, is_ahem_v);
+    JS_FreeValue(ctx, is_ahem_v);
+    if (!is_ahem) return;
+
+    const alloc = std.heap.c_allocator;
+    const fam_v = unsafe { JS_GetPropertyStr(ctx, ff_obj, "family") };
+    defer JS_FreeValue(ctx, fam_v);
+    let fam_ok = true;
+    const fam_raw = toJsStringSlice(ctx, fam_v, alloc, &fam_ok);
+    defer if (fam_raw.len > 0) alloc.free(fam_raw);
+    if (!fam_ok || fam_raw.len == 0) return;
+
+    let fam = fam_raw;
+    while (fam.len > 0 && (fam[0] == ' ' || fam[0] == '\t' || fam[0] == '\n' || fam[0] == '\r')) {
+        fam = fam[1..];
+    }
+    while (fam.len > 0 && (fam[fam.len - 1] == ' ' || fam[fam.len - 1] == '\t' || fam[fam.len - 1] == '\n' || fam[fam.len - 1] == '\r')) {
+        fam = fam[0 .. fam.len - 1];
+    }
+    if (fam.len >= 2 && ((fam[0] == '"' && fam[fam.len - 1] == '"') || (fam[0] == '\'' && fam[fam.len - 1] == '\''))) {
+        fam = fam[1 .. fam.len - 1];
+    }
+    if (fam.len == 0) return;
+
+    let low = alloc.allocSentinel(u8, fam.len, 0) catch return;
+    defer alloc.free(low);
+    let li: usize = 0;
+    while (li < fam.len) : (li += 1) {
+        const c = fam[li];
+        low[li] = if (c >= 'A' && c <= 'Z') (c + 32) else c;
+    }
+
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    let tbl = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_loaded_ahem_families") };
+    if (tbl.tag != JS_TAG_OBJECT || jsIsNull(tbl)) {
+        JS_FreeValue(ctx, tbl);
+        tbl = JS_NewObject(ctx);
+        * = JS_SetPrototype(ctx, tbl, jsNull());
+        unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_loaded_ahem_families", JS_DupValue(ctx, tbl)); }
+    }
+    unsafe { * = JS_SetPropertyStr(ctx, tbl, @ptrCast(low.ptr), jsTrue()); }
+    JS_FreeValue(ctx, tbl);
+
+    const ep_v = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_cssom_epoch") };
+    let ep: i32 = 0;
+    * = JS_ToInt32(ctx, &ep, ep_v);
+    JS_FreeValue(ctx, ep_v);
+    unsafe { * = JS_SetPropertyStr(ctx, global, "__capsurf_cssom_epoch", jsInt(ep + 1)); }
+}
+
 @c fn qjs_fontface_load(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
     * = argc;
     * = argv;
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "status", newJsStr(ctx, "loaded")); }
+    recordLoadedAhemFontFace(ctx, this_val);
     return resolvePromiseWithValue(ctx, this_val);
 }
 

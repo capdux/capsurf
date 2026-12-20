@@ -1385,3 +1385,7 @@
 - `src/js/impl/html_input_impl.cp` + `src/js/impl/html_forms_core_impl.cp`：同步维护 `_capsurfLastSelControl`，`selection/stringifier_editable_element.tentative.html` 升至 **`7 / 12`（`+3`）**。
 - `src/js/impl/window_css_used_mid_impl.cp` + `window_css_used_geom_impl.cp` + `window_css_used_p1_impl.cp`：新增 `wmEvalProgressCalls` 与 `ugNormalLineHeightPx`（`16px → 22.0`）。
 - `/selection/` 升至 **`75 / 84`**；基线升至 **`11,179 / 11,801 = 94.7%`（`FAIL = 619`，`UPSTREAM_BUG = 3`，净增 `+78 PASS`！）**。
+
+## Phase 1996 (2026-12-20)
+- `src/js/impl/fonts_impl.cp` + `src/js/impl/window_css_used_p2_impl.cp`：记录已加载 Ahem `FontFace` 并递增 `__capsurf_cssom_epoch`，`Part1` 早退时补解析 `background-size` 中的 `ch` 单位，拿下 **`css/css-values/ch-empty-pseudo-recalc-on-font-load.html`（`3 / 3` PASS，254ms！）**。
+- 基线升至 **`11,180 / 11,801 = 94.7%`（`FAIL = 618`，`UPSTREAM_BUG = 3`，净增 `+79 PASS`！）**。

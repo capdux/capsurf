@@ -695,7 +695,7 @@ fn p2GetRootLineHeightPx(p: P2Ctx, fallback_fs: f64): f64 {
             }
         }
     }
-    return root_fs * 1.2;
+    return @round(root_fs * (17.0 / 16.0)) + @round(root_fs * (5.0 / 16.0));
 }
 
 fn p2ReplaceRlhUnits(p: P2Ctx, expr: []const u8, root_lh: f64): []const u8 {
@@ -2342,9 +2342,7 @@ fn p2ProcessColorAndTextProps(p: *P2Ctx) {
         p2MapSet(p.*, p.cmap, "text-justify", "inter-character");
     }
 
-    let ff_for_ahem = p2MapGet(p.*, p.cmap, "font-family");
-    if (ff_for_ahem.len == 0) ff_for_ahem = p2MapGet(p.*, p.cmap, "font");
-    const is_ahem = p2IndexOfIC(ff_for_ahem, "ahem") != null;
+    const is_ahem = p2MapFontIsAhem(p.ctx, p.global_obj, p.alloc, p.cmap, true);
     if (is_ahem) {
         p.ch_unit = p.font_size;
         p.ex_unit = p.font_size * 0.8;
@@ -5546,6 +5544,265 @@ fn p2ProcessFinalProps(p: P2Ctx) {
     return jsUndefined();
 }
 
+fn p2MapFontIsAhem(ctx: *JSContext, global_obj: JSValue, alloc: std.mem.Allocator, map_obj: JSValue, check_literal_ahem: bool): bool {
+    if (!p2IsValidObj(map_obj)) return false;
+    let ff_raw: []const u8 = "";
+    const gfn = p2GetPropStr(ctx, map_obj, "get");
+    if (JS_IsFunction(ctx, gfn)) {
+        const jk1 = jsNewString(ctx, "font-family");
+        let a1: [1]JSValue = [jk1];
+        const rv1 = JS_Call(ctx, gfn, map_obj, 1, unsafe { @ptrCast(&a1[0]) });
+        JS_FreeValue(ctx, jk1);
+        if (jsIsException(rv1)) {
+            p2ClearEx(ctx);
+        } else {
+            if (!p2IsNullOrUndef(rv1)) {
+                let s_len: usize = 0;
+                const s_ptr = JS_ToCStringLen2(ctx, &s_len, rv1, 0);
+                if (s_ptr != null) {
+                    if (s_len > 0) ff_raw = alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+                    JS_FreeCString(ctx, s_ptr);
+                }
+            }
+            JS_FreeValue(ctx, rv1);
+        }
+        if (ff_raw.len == 0) {
+            const jk2 = jsNewString(ctx, "font");
+            let a2: [1]JSValue = [jk2];
+            const rv2 = JS_Call(ctx, gfn, map_obj, 1, unsafe { @ptrCast(&a2[0]) });
+            JS_FreeValue(ctx, jk2);
+            if (jsIsException(rv2)) {
+                p2ClearEx(ctx);
+            } else {
+                if (!p2IsNullOrUndef(rv2)) {
+                    let s_len: usize = 0;
+                    const s_ptr = JS_ToCStringLen2(ctx, &s_len, rv2, 0);
+                    if (s_ptr != null) {
+                        if (s_len > 0) ff_raw = alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+                        JS_FreeCString(ctx, s_ptr);
+                    }
+                }
+                JS_FreeValue(ctx, rv2);
+            }
+        }
+    }
+    JS_FreeValue(ctx, gfn);
+    if (ff_raw.len == 0) return false;
+    if (check_literal_ahem && p2IndexOfIC(ff_raw, "ahem") != null) return true;
+
+    const tbl = p2GetPropStr(ctx, global_obj, "__capsurf_loaded_ahem_families");
+    if (!p2IsValidObj(tbl)) {
+        JS_FreeValue(ctx, tbl);
+        return false;
+    }
+    let matched = false;
+    const parts = p2SplitTopLevelComma(alloc, ff_raw, false);
+    for (part of parts) {
+        let fam = p2Trim(part);
+        if (fam.len >= 2 && ((fam[0] == '"' && fam[fam.len - 1] == '"') || (fam[0] == '\'' && fam[fam.len - 1] == '\''))) {
+            fam = fam[1 .. fam.len - 1];
+        }
+        fam = p2Trim(fam);
+        if (fam.len == 0) continue;
+        const low = p2ToLowerAlloc(alloc, fam);
+        let z = alloc.allocSentinel(u8, low.len, 0) catch continue;
+        unsafe { @memcpy(z[0..low.len], low); }
+        const v = unsafe { JS_GetPropertyStr(ctx, tbl, @ptrCast(z.ptr)) };
+        const is_hit = JS_ToBool(ctx, v) != 0;
+        JS_FreeValue(ctx, v);
+        if (is_hit) {
+            matched = true;
+            break;
+        }
+    }
+    JS_FreeValue(ctx, tbl);
+    return matched;
+}
+
+fn p2ExtractFontSizeFromShorthand(font_raw: []const u8): f64? {
+    const s = p2Trim(font_raw);
+    let i: usize = 0;
+    while (i < s.len) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            const start = i;
+            while (i < s.len && ((s[i] >= '0' && s[i] <= '9') || s[i] == '.')) : (i += 1) {}
+            const num_s = s[start..i];
+            if (i + 2 <= s.len && p2EqlIC(s[i .. i + 2], "px")) {
+                const f = std.fmt.parseFloat(f64, num_s) catch continue;
+                if (std.math.isFinite(f) && f > 0.0) return f;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    return null;
+}
+
+fn p2RewriteChTokenToPx(alloc: std.mem.Allocator, tok: []const u8, ch_px: f64): ([]const u8)? {
+    const t = p2Trim(tok);
+    if (t.len < 3) return null;
+    if (nu := p2ParseNumberAndUnit(t)) {
+        if (p2EqlIC(nu.unit, "ch")) {
+            const px = nu.num * ch_px;
+            const num_s = p2FmtNum6(alloc, px);
+            return std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch null;
+        }
+    }
+    return null;
+}
+
+fn p2GetMapStrSimple(ctx: *JSContext, alloc: std.mem.Allocator, map_obj: JSValue, key: []const u8): []const u8 {
+    if (!p2IsValidObj(map_obj)) return "";
+    const gfn = p2GetPropStr(ctx, map_obj, "get");
+    defer JS_FreeValue(ctx, gfn);
+    if (!JS_IsFunction(ctx, gfn)) return "";
+    const jk = jsNewString(ctx, key);
+    defer JS_FreeValue(ctx, jk);
+    let args: [1]JSValue = [jk];
+    const rv = JS_Call(ctx, gfn, map_obj, 1, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(rv)) {
+        p2ClearEx(ctx);
+        return "";
+    }
+    defer JS_FreeValue(ctx, rv);
+    if (p2IsNullOrUndef(rv)) return "";
+    let s_len: usize = 0;
+    const s_ptr = JS_ToCStringLen2(ctx, &s_len, rv, 0);
+    if (s_ptr != null) {
+        defer JS_FreeCString(ctx, s_ptr);
+        if (s_len > 0) return alloc.dupe(u8, unsafe { s_ptr.?[0..s_len] }) catch "";
+    }
+    return "";
+}
+
+fn p2SetMapStrSimple(ctx: *JSContext, map_obj: JSValue, key: []const u8, val: []const u8) {
+    if (!p2IsValidObj(map_obj)) return;
+    const sfn = p2GetPropStr(ctx, map_obj, "set");
+    defer JS_FreeValue(ctx, sfn);
+    if (!JS_IsFunction(ctx, sfn)) return;
+    const jk = jsNewString(ctx, key);
+    defer JS_FreeValue(ctx, jk);
+    const jv = jsNewString(ctx, val);
+    defer JS_FreeValue(ctx, jv);
+    let args: [2]JSValue = [jk, jv];
+    const rv = JS_Call(ctx, sfn, map_obj, 2, unsafe { @ptrCast(&args[0]) });
+    if (jsIsException(rv)) {
+        p2ClearEx(ctx);
+    } else {
+        JS_FreeValue(ctx, rv);
+    }
+}
+
+fn p2ResolveChInBgSize(ctx: *JSContext, alloc: std.mem.Allocator, cmap: JSValue, ch_px: f64) {
+    const raw = p2Trim(p2GetMapStrSimple(ctx, alloc, cmap, "background-size"));
+    if (raw.len == 0 || p2IndexOfIC(raw, "ch") == null) return;
+    const layers = p2SplitTopLevelComma(alloc, raw, false);
+    let out_layers: std.ArrayListUnmanaged([]const u8) = .empty;
+    let changed = false;
+    for (layer of layers) {
+        const toks = p2SplitTopLevelWs(alloc, layer);
+        let mapped: std.ArrayListUnmanaged([]const u8) = .empty;
+        for (tk of toks) {
+            if (rep := p2RewriteChTokenToPx(alloc, tk, ch_px)) {
+                mapped.append(alloc, rep) catch {};
+                changed = true;
+            } else {
+                mapped.append(alloc, tk) catch {};
+            }
+        }
+        out_layers.append(alloc, p2JoinSlices(alloc, mapped.items, " ")) catch {};
+    }
+    if (changed) {
+        p2SetMapStrSimple(ctx, cmap, "background-size", p2JoinSlices(alloc, out_layers.items, ", "));
+    }
+}
+
+fn p2GetFontPxFromMap(ctx: *JSContext, alloc: std.mem.Allocator, map_obj: JSValue): f64 {
+    const fs_s = p2GetMapStrSimple(ctx, alloc, map_obj, "font-size");
+    if (fs_s.len > 0) {
+        if (nu := p2ParseNumberAndUnit(fs_s)) {
+            if (p2EqlIC(nu.unit, "px") && nu.num > 0.0) return nu.num;
+        }
+    }
+    const f_sh = p2GetMapStrSimple(ctx, alloc, map_obj, "font");
+    if (f_sh.len > 0) {
+        if (fpx := p2ExtractFontSizeFromShorthand(f_sh)) return fpx;
+    }
+    return 16.0;
+}
+
+fn p2ApplyLoadedAhemChRewrite(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    alloc: std.mem.Allocator,
+    element: JSValue,
+    cmap: JSValue,
+    norm_pseudo_s: []const u8,
+) {
+    const tbl = p2GetPropStr(ctx, global_obj, "__capsurf_loaded_ahem_families");
+    const has_tbl = p2IsValidObj(tbl);
+    JS_FreeValue(ctx, tbl);
+    if (!has_tbl) return;
+
+    const self_is_ahem = p2MapFontIsAhem(ctx, global_obj, alloc, cmap, false);
+    const self_fs = p2GetFontPxFromMap(ctx, alloc, cmap);
+
+    if (self_is_ahem) {
+        const len_props: [6][]const u8 = ["width", "height", "min-width", "max-width", "min-height", "max-height"];
+        for (kp of len_props) {
+            let ch_count: f64 = -1.0;
+            {
+                const raw = p2GetMapStrSimple(ctx, alloc, cmap, kp);
+                if (raw.len > 0) {
+                    if (nu := p2ParseNumberAndUnit(p2Trim(raw))) {
+                        if (p2EqlIC(nu.unit, "ch")) ch_count = nu.num;
+                    }
+                }
+            }
+            if (ch_count >= 0.0) {
+                const num_s = p2FmtNum6(alloc, ch_count * self_fs);
+                const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
+                if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, kp, rep);
+            }
+        }
+        p2ResolveChInBgSize(ctx, alloc, cmap, self_fs);
+    }
+
+    if (norm_pseudo_s.len > 0) {
+        let fs_ch_count: f64 = -1.0;
+        {
+            const raw_fs = p2GetMapStrSimple(ctx, alloc, cmap, "font-size");
+            if (raw_fs.len > 0) {
+                if (nu := p2ParseNumberAndUnit(p2Trim(raw_fs))) {
+                    if (p2EqlIC(nu.unit, "ch")) fs_ch_count = nu.num;
+                }
+            }
+        }
+        if (fs_ch_count >= 0.0) {
+            const rc_fn = p2GetPropStr(ctx, global_obj, "__capsurf_win_collectRawComputedMapReadonly");
+            if (JS_IsFunction(ctx, rc_fn)) {
+                const j_empty = jsNewString(ctx, "");
+                let rc_args: [2]JSValue = [element, j_empty];
+                const orig_map = JS_Call(ctx, rc_fn, global_obj, 2, unsafe { @ptrCast(&rc_args[0]) });
+                JS_FreeValue(ctx, j_empty);
+                if (jsIsException(orig_map)) {
+                    p2ClearEx(ctx);
+                } else {
+                    const orig_is_ahem = p2MapFontIsAhem(ctx, global_obj, alloc, orig_map, false);
+                    if (orig_is_ahem) {
+                        const orig_fs = p2GetFontPxFromMap(ctx, alloc, orig_map);
+                        const num_s = p2FmtNum6(alloc, fs_ch_count * orig_fs);
+                        const rep = std.fmt.allocPrint(alloc, "{s}px", .{ num_s }) catch "";
+                        if (rep.len > 0) p2SetMapStrSimple(ctx, cmap, "font-size", rep);
+                    }
+                    JS_FreeValue(ctx, orig_map);
+                }
+            }
+            JS_FreeValue(ctx, rc_fn);
+        }
+    }
+}
+
 @c fn qjs_win_applyUsedValuesToComputedMap(
     ctx: *JSContext,
     _: JSValue,
@@ -5561,6 +5818,12 @@ fn p2ProcessFinalProps(p: P2Ctx) {
 
     const global_obj = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global_obj);
+
+    let rw_arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
+    defer rw_arena.deinit();
+    const rw_alloc = rw_arena.allocator();
+    const norm_pseudo_s = if (!p2IsNullOrUndef(norm_pseudo)) p2JsToStr(ctx, rw_alloc, norm_pseudo) else "";
+    p2ApplyLoadedAhemChRewrite(ctx, global_obj, rw_alloc, element, cmap, norm_pseudo_s);
 
     const prev_active = JS_GetPropertyStr(ctx, global_obj, "__capsurf_activeComputedEl");
     * = JS_SetPropertyStr(ctx, global_obj, "__capsurf_activeComputedEl", JS_DupValue(ctx, element));
@@ -5600,6 +5863,11 @@ fn p2ProcessFinalProps(p: P2Ctx) {
             JS_FreeValue(ctx, ex);
         }
         JS_FreeValue(ctx, r2);
+    } else {
+        const fs_after = p2GetFontPxFromMap(ctx, rw_alloc, cmap);
+        const after_is_ahem = p2MapFontIsAhem(ctx, global_obj, rw_alloc, cmap, true);
+        const ch_after = if (after_is_ahem) fs_after else (fs_after * 0.5);
+        p2ResolveChInBgSize(ctx, rw_alloc, cmap, ch_after);
     }
 
     JS_FreeValue(ctx, state_obj);
