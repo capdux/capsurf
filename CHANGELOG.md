@@ -1472,3 +1472,7 @@
 
 ## Phase 2017 (2026-12-20)
 - `src/layout/taffy_driver.cp:16747`：`td_layoutHorizontalMultiLineIfc` 增长 `<p>` 高度 `dh` 后同步移位静态定位 `position: absolute; top: auto; bottom: auto;` 兄弟框，**一举恢复 `grid-self-baseline-changes-grid-area-size-001..006.html`（6/6 全绿 `0px PASS`！）并将 `007..012.html` 从 `1,245..1,330px` 狂压至 `130..240px`（-81%~-90%！）**。
+
+## Phase 2018 (2026-12-20)
+- `src/layout/taffy_driver.cp:19327`：移除 `text-orientation: mixed` (`to == 0`) 下误调的 `td_textIsVerticalSidewaysOnly` 回退（严格遵循 CSS Writing Modes §4.2，仅 `to == 2` 使用 `0.2em` 字母基线，其余用 `0.5em` 中心基线）。
+- **`grid-self-baseline-changes-grid-area-size-001..012.html` 达成 `12 / 12 = 100.0%` 满分全绿（`743ms`！）**，完整恢复 `self-baseline/` 全部 12 项回归（`12/42 → 24/42`，+12 真实实时 PASS！）！

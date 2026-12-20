@@ -19327,14 +19327,9 @@ fn td_findVerticalBaselineOffset(
         let is_sideways = false;
         const eff_dom_v = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
         if (eff_dom_v != NULL_NODE && @as(usize, eff_dom_v) < ctx.grid_placements.len) {
-            const to = ctx.grid_placements[@as(usize, eff_dom_v)].text_orientation;
-            if (to == 2) {
-                is_sideways = true;
-            } else if (to == 0 && td_textIsVerticalSidewaysOnly(node.text_slice)) {
+            if (ctx.grid_placements[@as(usize, eff_dom_v)].text_orientation == 2) {
                 is_sideways = true;
             }
-        } else if (td_textIsVerticalSidewaysOnly(node.text_slice)) {
-            is_sideways = true;
         }
         if (is_sideways) {
             const bl_m = ctx.box_baseline.items[@as(usize, box_id)];
