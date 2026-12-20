@@ -743,3 +743,9 @@
     - **零文件冲突双/三路代码批改（不争用构建）**：当 1 路子智能体独占 `bin_wpt_dbg` 执行 `fast_build.sh` 与实测时，其他并行子智能体按**严格 disjoint 文件集**仅做源码修改 + `cpc fix` + `cpc brief -n 8`（禁跑 `fast_build.sh`），待构建锁释放后一次性合批验证 10+ 文件改动（如 2056b/c/d 各在 1~2 分钟内过门禁）。
     - **汇报必与 `invoke_subagent` 同回合配对**：每次在屏幕输出「已派发子智能体」状态前必须核对本回合确实发出了 `invoke_subagent` 调用；定时审计时同步核查 `manage_task list` 与 `manage_subagents list`，杜绝空等或遗漏。
     - **高频根因模式沉淀**：① 根/`body` `overflow` 传播至视口（`painter.cp:9803`，连杀 8 个 `grid-as-flex-item-should-not-shrink-to-fit`）；② `promise_test` 的 `t.step_func` 必须 `try/catch` 回写 `FAIL`（`wpt_native_runner.cp:984`，防止断言抛错被吞成 `promise did not settle`）。
+  - **定时审计 #33 / 无争用双路诊断配对与全量失败透出固化规则（2026-12-20，Phase 2057–2086，`11,322 / 11,801 = 95.94%`，`FAIL = 462` [真实非互斥 `393`]，`UPSTREAM_BUG = 17`，单日累计新增 **31 个全新 `100.0%` 满贯目录！**）**：
+    - **`WPT_SHOW_FAILS` 截断时必切 `WPT_JSONL_OUT=/dev/stderr`**：`wpt_native_runner.cp` 会截断控制台打印的子测试失败数（如 `WebCryptoAPI/algorithm-discards-context.https.window.html` 仅打印 2 条隐藏第 3 条 `digest`）；诊断时用 `WPT_JSONL_OUT=/dev/stderr` 零落盘一次性拿全量失败子测试。
+    - **零争用「1 写构建 + 1 冻结快照只读诊断」流水线**：当写子智能体独占 `bin_wpt_dbg` 执行 `fast_build.sh` 与验证时，另一路子智能体使用冻结快照 `temp/wpt_dbg_pNNNN` 只读排查下一批高 ROI 用例（如 `WebCryptoAPI` 同步 `closeChild`、`grid-item-content-baseline-001..004`、`css/css-lists/`），写手交卷即无缝接力下一轮修改，零空转零锁冲突。
+    - **先聚类分层再动 `.wast` / 多失败文件**：类似 `wasm/core/elem.wast.js.html`（13 项），先按 CP 层（`externref` 拆箱/跨模块表链接）与 WAMR C 层（`(ref func)` 表校验）完成聚类，优先收割纯 CP 根因，严禁盲改底层运行时。
+    - **先 `rg` 核对调用面再疑心近期补丁**：怀疑新补丁（如 P2084 `force` rAF drain）导致超时时，先 `rg` 核对唯一调用点与循环上界，几秒即可排除误判。
+    - **按时清理旧快照**：每次打新快照 `temp/wpt_dbg_pNNNN` 并确保无只读子智能体引用后，删除过期快照，防止磁盘堆积。
