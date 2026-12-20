@@ -3413,6 +3413,47 @@ fn wtgUpdatePopupLoc(ctx: *JSContext, global: JSValue, popup_loc: JSValue, full_
     return JS_DupValue(ctx, unsafe { func_data[1] });
 }
 
+@c fn wtgPopupOriginGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = this_val;
+    * = argc;
+    * = argv;
+    * = magic;
+    const popup_win = unsafe { func_data[0] };
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+
+    const stk = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_active_window_stack") };
+    if (JS_IsArray(stk)) {
+        const lv = unsafe { JS_GetPropertyStr(ctx, stk, "length") };
+        let slen: i32 = 0;
+        * = JS_ToInt32(ctx, &slen, lv);
+        JS_FreeValue(ctx, lv);
+        if (slen > 0) {
+            const top_w = JS_GetPropertyUint32(ctx, stk, @intCast(slen - 1));
+            const is_self = wtgSameObj(top_w, popup_win);
+            JS_FreeValue(ctx, top_w);
+            if (is_self) {
+                JS_FreeValue(ctx, stk);
+                return jsNewString(ctx, "null");
+            }
+        }
+    }
+    JS_FreeValue(ctx, stk);
+
+    const de_ctor = unsafe { JS_GetPropertyStr(ctx, global, "DOMException") };
+    defer JS_FreeValue(ctx, de_ctor);
+    if (JS_IsFunction(ctx, de_ctor)) {
+        const msg = jsNewString(ctx, "Blocked a frame with origin \"null\" from accessing a cross-origin frame.");
+        const name = jsNewString(ctx, "SecurityError");
+        const e_args: [2]JSValue = [ msg, name ];
+        const exc = unsafe { JS_CallConstructor(ctx, de_ctor, 2, @ptrCast(&e_args[0])) };
+        JS_FreeValue(ctx, msg);
+        JS_FreeValue(ctx, name);
+        return JS_Throw(ctx, exc);
+    }
+    return webidlThrowTypeError(ctx, "Blocked a frame with origin \"null\" from accessing a cross-origin frame.");
+}
+
 @c fn wtgPopupLocationSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
     * = this_val;
     * = magic;
@@ -3823,7 +3864,11 @@ fn wtgCallerSandboxAllows(ctx: *JSContext, caller_win: JSValue, token: []const u
         * = JS_SetPropertyStr(ctx, popup_win, "onerror", jsNull());
     }
     if (popup_opaque_sandbox) {
-        unsafe { * = JS_SetPropertyStr(ctx, popup_win, "origin", jsNewString(ctx, "null")); }
+        let orig_data: [1]JSValue = [ popup_win ];
+        const orig_get = unsafe { JS_NewCFunctionData2(ctx, wtgPopupOriginGet, "get origin", 0, 0, 1, @ptrCast(&orig_data[0])) };
+        const orig_atom = JS_NewAtom(ctx, "origin");
+        unsafe { * = JS_DefinePropertyGetSet(ctx, popup_win, orig_atom, orig_get, jsUndefined(), JS_PROP_CONFIGURABLE); }
+        JS_FreeAtom(ctx, orig_atom);
     } else {
         const lo = unsafe { JS_GetPropertyStr(ctx, popup_loc, "origin") };
         if (jsToBool(ctx, lo)) {

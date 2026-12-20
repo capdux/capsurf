@@ -4374,13 +4374,26 @@ fn internalDispatch(ctx: *JSContext, target: JSValue, event: JSValue, trusted: b
 
                         const open_fn = getPropStr(ctx, global, "open");
                         if (is_blank && JS_IsFunction(ctx, open_fn)) {
+                            let open_this = JS_DupValue(ctx, global);
+                            const od = getPropStr(ctx, act_el, "ownerDocument");
+                            if (od.tag == JS_TAG_OBJECT) {
+                                const dv = getPropStr(ctx, od, "defaultView");
+                                if (dv.tag == JS_TAG_OBJECT) {
+                                    JS_FreeValue(ctx, open_this);
+                                    open_this = dv;
+                                } else {
+                                    JS_FreeValue(ctx, dv);
+                                }
+                            }
+                            JS_FreeValue(ctx, od);
                             const blank_js = newJsStr(ctx, "_blank");
                             const feat_js = newJsStr(ctx, "");
                             let oargs: [3]JSValue = [href_val, blank_js, feat_js];
-                            const r = unsafe { JS_Call(ctx, open_fn, global, 3, @ptrCast(&oargs[0])) };
+                            const r = unsafe { JS_Call(ctx, open_fn, open_this, 3, @ptrCast(&oargs[0])) };
                             if (jsIsException(r)) clearPendingException(ctx) else JS_FreeValue(ctx, r);
                             JS_FreeValue(ctx, blank_js);
                             JS_FreeValue(ctx, feat_js);
+                            JS_FreeValue(ctx, open_this);
                         } else {
                             let loc = getPropStr(ctx, global, "location");
                             if (loc.tag != JS_TAG_OBJECT && win_ref.tag == JS_TAG_OBJECT) {

@@ -1446,3 +1446,9 @@
 - `src/js/impl/css_values_valid_impl.cp` + `window_css_used_mid_impl.cp` + `window_css_used_p2_impl.cp`：`hasTooManyCalcTerms`、`isValidCalcSyntax` 跳过 `no-clamp`、`isValidTransformProp` 放行 `progress(`、`scale` `±inf → ±10000000`、`p2EvalProgressCalls`。
 - **`css/css-values/progress-computed.html`**：`27/36 →` **`34 / 36`（`+33` 引擎子测试全绿！）**；剩余 2 项经探针实测均为上游 WPT `css/support/numeric-testcommon.js:186-192` 对 `"matrix(...)"` 调 `parseFloat()` 得 `NaN`，已在 `stats.db` 标注 **`UPSTREAM_BUG`**。
 - 基线更新：**`11,191 / 11,801 = 94.8%`（`FAIL = 606`，`UPSTREAM_BUG = 4`，`TIMEOUT = 0`）**。
+
+## Phase 2012 (2026-12-20)
+- `src/js/impl/css_values_valid_impl.cp:2212`：`isValidLenPct` 内前置 `hasTooManyCalcTerms(tok)`，拿下 **`css/css-values/typed_arithmetic.html`（`38 / 38` 满分 PASS，2.4s！）**。
+- `src/js/impl/window_tail_globals_impl.cp:3416-3871` + `src/js/impl/events_core_impl.cp:4375-4398`：新增 `wtgPopupOriginGet` 抛 `SecurityError` 并修复 `<a target="_blank">` 调用方窗口，拿下 **`html/semantics/embedded-content/the-iframe-element/sandbox-inherit-to-blank-document-unsandboxed.html`（`4 / 4` PASS，1.2s！）**。
+- `src/js/impl/css_style_decl_impl.cp`：新增 `pgSimplifyAll`，**`css/css-values/progress-serialize.html`** 从 `26/68` 狂飙至 **`64 / 68`（`+38`，仅剩最后 4 条！）**。
+- **本段累计净增 `+92 PASS`**（`11,101 → 11,193`），基线升至 **`11,193 / 11,801 = 94.8%`（`FAIL = 604`，`UPSTREAM_BUG = 4`，`TIMEOUT = 0`）**！

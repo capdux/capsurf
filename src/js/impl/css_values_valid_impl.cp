@@ -2208,6 +2208,7 @@ fn isValidLenPct(vctx: CssValCtx, raw_tok: []const u8, allow_negative: bool): bo
             while (k < @as(usize, @intCast(bal))) : (k += 1) buf[tok.len + k] = ')';
             tok = buf;
         }
+        if (hasTooManyCalcTerms(tok)) return false;
         if (containsWordIgnoreCase(tok, "none")) {
             if (cleaned := stripValidClampNone(vctx.alloc, tok, "0px")) {
                 tok = cleaned;

@@ -622,12 +622,287 @@ fn cmSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
     return out.items;
 }
 
+struct PgVal {
+    val: f64,
+    kind: u8,
+    unit: []const u8,
+}
+
+struct PgUnitInfo {
+    kind: u8,
+    factor: f64,
+}
+
+fn pgLookupUnit(u: []const u8): PgUnitInfo {
+    if (u.len == 0) return PgUnitInfo{ kind: 0, factor: 1.0 };
+    if (std.ascii.eqlIgnoreCase(u, "px")) return PgUnitInfo{ kind: 1, factor: 1.0 };
+    if (std.ascii.eqlIgnoreCase(u, "cm")) return PgUnitInfo{ kind: 1, factor: 96.0 / 2.54 };
+    if (std.ascii.eqlIgnoreCase(u, "mm")) return PgUnitInfo{ kind: 1, factor: 96.0 / 25.4 };
+    if (std.ascii.eqlIgnoreCase(u, "q")) return PgUnitInfo{ kind: 1, factor: 96.0 / 101.6 };
+    if (std.ascii.eqlIgnoreCase(u, "in")) return PgUnitInfo{ kind: 1, factor: 96.0 };
+    if (std.ascii.eqlIgnoreCase(u, "pc")) return PgUnitInfo{ kind: 1, factor: 16.0 };
+    if (std.ascii.eqlIgnoreCase(u, "pt")) return PgUnitInfo{ kind: 1, factor: 96.0 / 72.0 };
+    if (std.ascii.eqlIgnoreCase(u, "deg")) return PgUnitInfo{ kind: 2, factor: 1.0 };
+    if (std.ascii.eqlIgnoreCase(u, "rad")) return PgUnitInfo{ kind: 2, factor: 180.0 / std.math.pi };
+    if (std.ascii.eqlIgnoreCase(u, "grad")) return PgUnitInfo{ kind: 2, factor: 0.9 };
+    if (std.ascii.eqlIgnoreCase(u, "turn")) return PgUnitInfo{ kind: 2, factor: 360.0 };
+    if (std.ascii.eqlIgnoreCase(u, "s")) return PgUnitInfo{ kind: 3, factor: 1.0 };
+    if (std.ascii.eqlIgnoreCase(u, "ms")) return PgUnitInfo{ kind: 3, factor: 0.001 };
+    if (std.ascii.eqlIgnoreCase(u, "hz")) return PgUnitInfo{ kind: 4, factor: 1.0 };
+    if (std.ascii.eqlIgnoreCase(u, "khz")) return PgUnitInfo{ kind: 4, factor: 1000.0 };
+    if (std.mem.eql(u8, u, "%")) return PgUnitInfo{ kind: 5, factor: 1.0 };
+    return PgUnitInfo{ kind: 6, factor: 1.0 };
+}
+
+fn pgSameUnit(a: PgVal, b: PgVal): bool {
+    if (a.kind != b.kind) return false;
+    if (a.kind == 6) return std.ascii.eqlIgnoreCase(a.unit, b.unit);
+    return true;
+}
+
+struct PgParser {
+    s: []const u8,
+    pos: usize,
+
+    fn skipWs(*_) {
+        while (_.pos < _.s.len && isWs(_.s[_.pos])) : (_.pos += 1) {}
+    }
+
+    fn parseExpr(*_): PgVal? {
+        let left = _.parseTerm() ?? return null;
+        while (true) {
+            _.skipWs();
+            if (_.pos >= _.s.len) break;
+            const op = _.s[_.pos];
+            if (op != '+' && op != '-') break;
+            _.pos += 1;
+            const right = _.parseTerm() ?? return null;
+            if (!pgSameUnit(left, right)) return null;
+            left.val = if (op == '+') left.val + right.val else left.val - right.val;
+        }
+        return left;
+    }
+
+    fn parseTerm(*_): PgVal? {
+        let left = _.parseUnary() ?? return null;
+        while (true) {
+            _.skipWs();
+            if (_.pos >= _.s.len) break;
+            const op = _.s[_.pos];
+            if (op != '*' && op != '/') break;
+            _.pos += 1;
+            const right = _.parseUnary() ?? return null;
+            if (op == '*') {
+                if (left.kind == 0) {
+                    left = PgVal{ val: left.val * right.val, kind: right.kind, unit: right.unit };
+                } else if (right.kind == 0) {
+                    left.val = left.val * right.val;
+                } else {
+                    return null;
+                }
+            } else {
+                if (right.kind == 0) {
+                    left.val = left.val / right.val;
+                } else if (pgSameUnit(left, right)) {
+                    left = PgVal{ val: left.val / right.val, kind: 0, unit: "" };
+                } else {
+                    return null;
+                }
+            }
+        }
+        return left;
+    }
+
+    fn parseUnary(*_): PgVal? {
+        _.skipWs();
+        if (_.pos >= _.s.len) return null;
+        if (_.s[_.pos] == '+') {
+            _.pos += 1;
+            return _.parseUnary();
+        }
+        if (_.s[_.pos] == '-') {
+            _.pos += 1;
+            if (v := _.parseUnary()) {
+                return PgVal{ val: -v.val, kind: v.kind, unit: v.unit };
+            }
+            return null;
+        }
+        return _.parsePrimary();
+    }
+
+    fn parsePrimary(*_): PgVal? {
+        _.skipWs();
+        if (_.pos >= _.s.len) return null;
+        if (_.s[_.pos] == '(') {
+            _.pos += 1;
+            const v = _.parseExpr() ?? return null;
+            _.skipWs();
+            if (_.pos >= _.s.len || _.s[_.pos] != ')') return null;
+            _.pos += 1;
+            return v;
+        }
+        if (_.pos + 8 <= _.s.len && std.ascii.eqlIgnoreCase(_.s[_.pos .. _.pos + 8], "infinity") &&
+            (_.pos + 8 == _.s.len || !cmIsIdentCh(_.s[_.pos + 8]))) {
+            _.pos += 8;
+            return PgVal{ val: std.math.inf(f64), kind: 0, unit: "" };
+        }
+        if (_.pos + 3 <= _.s.len && std.ascii.eqlIgnoreCase(_.s[_.pos .. _.pos + 3], "nan") &&
+            (_.pos + 3 == _.s.len || !cmIsIdentCh(_.s[_.pos + 3]))) {
+            _.pos += 3;
+            return PgVal{ val: std.math.nan(f64), kind: 0, unit: "" };
+        }
+        const start = _.pos;
+        let has_digit = false;
+        while (_.pos < _.s.len && _.s[_.pos] >= '0' && _.s[_.pos] <= '9') : (_.pos += 1) has_digit = true;
+        if (_.pos < _.s.len && _.s[_.pos] == '.') {
+            _.pos += 1;
+            while (_.pos < _.s.len && _.s[_.pos] >= '0' && _.s[_.pos] <= '9') : (_.pos += 1) has_digit = true;
+        }
+        if (!has_digit) return null;
+        if (_.pos < _.s.len && (_.s[_.pos] == 'e' || _.s[_.pos] == 'E')) {
+            let ep = _.pos + 1;
+            if (ep < _.s.len && (_.s[ep] == '+' || _.s[ep] == '-')) ep += 1;
+            let ed = false;
+            while (ep < _.s.len && _.s[ep] >= '0' && _.s[ep] <= '9') : (ep += 1) ed = true;
+            if (ed) _.pos = ep;
+        }
+        const num = std.fmt.parseFloat(f64, _.s[start.._.pos]) catch return null;
+        const u_start = _.pos;
+        if (_.pos < _.s.len && _.s[_.pos] == '%') {
+            _.pos += 1;
+        } else {
+            while (_.pos < _.s.len && cmIsIdentCh(_.s[_.pos])) : (_.pos += 1) {}
+        }
+        const unit = _.s[u_start.._.pos];
+        const info = pgLookupUnit(unit);
+        return PgVal{ val: num * info.factor, kind: info.kind, unit: unit };
+    }
+}
+
+fn pgEvalArg(raw: []const u8): PgVal? {
+    let p = PgParser{ s: cmTrim(raw), pos: 0 };
+    const v = p.parseExpr() ?? return null;
+    p.skipWs();
+    if (p.pos != p.s.len) return null;
+    return v;
+}
+
+fn pgFmtNum(alloc: std.mem.Allocator, v_in: f64): []const u8 {
+    if (std.math.isNan(v_in)) return "NaN";
+    if (std.math.isPositiveInf(v_in)) return "infinity";
+    if (std.math.isNegativeInf(v_in)) return "-infinity";
+    let v = v_in;
+    if (v == 0.0 || @abs(v) < 1.0e-12) return "0";
+    const buf = std.fmt.allocPrint(alloc, "{d:.6}", .{ v }) catch return "0";
+    let end = buf.len;
+    if (std.mem.indexOfScalar(u8, buf, '.') != null) {
+        while (end > 0 && buf[end - 1] == '0') : (end -= 1) {}
+        if (end > 0 && buf[end - 1] == '.') end -= 1;
+    }
+    const res = buf[0..end];
+    if (std.mem.eql(u8, res, "-0")) return "0";
+    return res;
+}
+
+fn pgIsMathFnPrefix(s: []const u8, end_paren: usize): bool {
+    let start = end_paren;
+    while (start > 0 && cmIsIdentCh(s[start - 1])) : (start -= 1) {}
+    const name = s[start..end_paren];
+    const m: [23][]const u8 = [
+        "calc", "min", "max", "clamp", "round", "mod", "rem",
+        "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+        "pow", "sqrt", "hypot", "log", "exp", "abs", "sign",
+        "progress", "calc-mix",
+    ];
+    for (kw of m) {
+        if (std.ascii.eqlIgnoreCase(name, kw)) return true;
+    }
+    return false;
+}
+
+fn pgSimplifySingle(alloc: std.mem.Allocator, inner: []const u8, in_math_ctx: bool): ([]const u8)? {
+    const args = cmSplitComma(alloc, inner);
+    if (args.len != 3) return null;
+    let arg0 = cmTrim(args[0]);
+    let no_clamp = false;
+    if (arg0.len > 8 && std.ascii.eqlIgnoreCase(arg0[0..8], "no-clamp") && isWs(arg0[8])) {
+        no_clamp = true;
+        arg0 = cmTrim(arg0[8..]);
+    }
+    const v = pgEvalArg(arg0) ?? return null;
+    const st = pgEvalArg(args[1]) ?? return null;
+    const en = pgEvalArg(args[2]) ?? return null;
+    if (!pgSameUnit(v, st) || !pgSameUnit(st, en)) return null;
+    let r: f64 = 0.0;
+    if (en.val == st.val) {
+        if (!no_clamp) {
+            r = 0.0;
+        } else if (v.val > st.val) {
+            r = std.math.inf(f64);
+        } else if (v.val < st.val) {
+            r = -std.math.inf(f64);
+        } else {
+            r = 0.0;
+        }
+    } else {
+        r = (v.val - st.val) / (en.val - st.val);
+        if (!no_clamp) {
+            if (r < 0.0) r = 0.0;
+            if (r > 1.0) r = 1.0;
+        }
+    }
+    const num_str = pgFmtNum(alloc, r);
+    if (in_math_ctx) return num_str;
+    return std.fmt.allocPrint(alloc, "calc({s})", .{ num_str }) catch null;
+}
+
+fn pgSimplifyAll(alloc: std.mem.Allocator, raw: []const u8): []const u8 {
+    if (!containsIgnoreCase(raw, "progress(")) return raw;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let math_stack: [64]bool = [false; 64];
+    let sp: usize = 0;
+    let math_depth: i32 = 0;
+    let i: usize = 0;
+    while (i < raw.len) {
+        if (i + 9 <= raw.len && std.ascii.eqlIgnoreCase(raw[i .. i + 9], "progress(") &&
+            (i == 0 || !cmIsIdentCh(raw[i - 1]))) {
+            let pd: i32 = 1;
+            let j: usize = i + 9;
+            while (j < raw.len && pd > 0) : (j += 1) {
+                if (raw[j] == '(') pd += 1
+                else if (raw[j] == ')') pd -= 1;
+            }
+            if (pd == 0) {
+                const inner_simp = pgSimplifyAll(alloc, raw[i + 9 .. j - 1]);
+                if (simp := pgSimplifySingle(alloc, inner_simp, math_depth > 0)) {
+                    out.appendSlice(alloc, simp) catch return raw;
+                    i = j;
+                    continue;
+                }
+            }
+        }
+        if (raw[i] == '(') {
+            const is_m = pgIsMathFnPrefix(raw, i);
+            if (sp < 64) math_stack[sp] = is_m;
+            sp += 1;
+            if (is_m) math_depth += 1;
+        } else if (raw[i] == ')' && sp > 0) {
+            sp -= 1;
+            if (sp < 64 && math_stack[sp] && math_depth > 0) math_depth -= 1;
+        }
+        out.append(alloc, raw[i]) catch return raw;
+        i += 1;
+    }
+    return out.items;
+}
+
 fn normalizeCssVal(ctx: *JSContext, alloc: std.mem.Allocator, global_obj: JSValue, key: []const u8, v: []const u8, out: *([]const u8)) {
     if (std.mem.startsWith(u8, key, "--") || hasVarCall(v) || hasAttrCall(v) || hasRandomItemCall(v)) {
         out.* = alloc.dupe(u8, v) catch "";
         return;
     }
-    const pre = if (containsIgnoreCase(v, "calc-mix(")) cmSimplifyAll(alloc, v) else v;
+    let pre = if (containsIgnoreCase(v, "calc-mix(")) cmSimplifyAll(alloc, v) else v;
+    if (containsIgnoreCase(pre, "progress(")) pre = pgSimplifyAll(alloc, pre);
     if (res := callGlobalStr2(ctx, alloc, global_obj, "__capsurf_normalizeCssValue", key, pre)) {
         if (containsIgnoreCase(res, "url(\"\"") || containsIgnoreCase(res, "url(\"'")) {
             if (unwrapped := callGlobalStr1(ctx, alloc, global_obj, "__capsurf_normalizeCssUrlCalls", res)) {
@@ -833,7 +1108,12 @@ fn serializeInlineSpecifiedValue(ctx: *JSContext, alloc: std.mem.Allocator, glob
         return alloc.dupe(u8, rewriteLegacyNoneColors(alloc, v)) catch v;
     }
     if (containsIgnoreCase(v, "calc-mix(")) {
-        const simp = cmSimplifyAll(alloc, v);
+        let simp = cmSimplifyAll(alloc, v);
+        if (containsIgnoreCase(simp, "progress(")) simp = pgSimplifyAll(alloc, simp);
+        return alloc.dupe(u8, simp) catch "";
+    }
+    if (containsIgnoreCase(v, "progress(")) {
+        const simp = pgSimplifyAll(alloc, v);
         return alloc.dupe(u8, simp) catch "";
     }
     return std.mem.trim(u8, val, " \t\n\r\x0c");
