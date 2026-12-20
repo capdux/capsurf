@@ -1145,3 +1145,10 @@
 - `src/js/impl/window_tail_globals_impl.cp`：`wtgTdActionSequenceRun` 左键 `pointerDown` 调用 `__capsurf_place_caret_at_point` 后若无选区且非表单控件/非 `user-select: none`，补建立折叠选区，拿下 `selection/extend-selection-in-shadow-tree.html`（1/1 PASS）。
 - `src/js/impl/cssom_cascade_impl.cp`：`qjs_resolveWithCascadeIfNeeded` L4414 增加 `!has_sheet_href` 防外链样式表提前早退（`resolve-relative-to-base.sub.html` 回归 PASS）。
 - 基线：`test/stats.db` **`11,104 / 11,801 = 94.1%`（`FAIL = 697`）**。
+
+## Phase 1927 (2026-12-20)
+- `src/layout/moli_adapter.cp`、`src/layout/box_builder.cp`、`src/layout/taffy_driver.cp`：
+  - `MoliContentAlignKind` 扩展 `.Baseline` / `.LastBaseline`，完成 `is_grid_content_baseline_item` 到 Pass 2 padding shim 的桥接；
+  - 新增 `list_item_flags` 从 `moli_adapter.cp` -> `taffy_driver.cp` -> `box_builder.cp` 透传，识别 `inline list-item` / `inline flow-root list-item`；
+  - `td_applyIfcChildVerticalAlign` 跳过对 `.Block` inline 容器重复扣除 `descent`；
+  - `td_prepareSubgridProxies` 放宽隐式单列/单行父网格条件（`|| p_inner_w_opt != null` / `|| p_inner_h_opt != null`）。

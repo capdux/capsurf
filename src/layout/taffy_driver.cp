@@ -25,6 +25,7 @@ import {
     buildBoxTree,
     buildBoxTreeWithCaptionFlags,
     buildBoxTreeWithAllFlags,
+    buildBoxTreeWithAllFlagsAndListItems,
 } from "./box_builder.cp";
 import { normalizeBlockInInlineTree } from "./box_retained.cp";
 import { PassDiagnostics, roundLayoutToCssSubpixels } from "./taffy_pass.cp";
@@ -191,6 +192,8 @@ pub enum MoliContentAlignKind {
     SpaceEvenly,
     Left,
     Right,
+    Baseline,
+    LastBaseline,
 }
 
 /// Dynamic `calc()` / `min()` / `max()` / `clamp()` representation for mixed percentage+pixel dimensions.
@@ -299,6 +302,7 @@ pub struct MoliGridItemPlacement {
     is_monospace: bool = false,
     x_height_ratio: f32 = 0.50,
     is_flow_root: bool = false,
+    is_list_item: bool = false,
     is_table_caption: bool = false,
     table_row_group_kind: u8 = 0,
     tab_size: f32 = 8.0,
@@ -5592,6 +5596,8 @@ fn td_resolveContentAlign(k: MoliContentAlignKind, container_is_rtl: bool): taff
         .SpaceEvenly => return .SpaceEvenly,
         .Left => return if (container_is_rtl) .End else .Start,
         .Right => return if (container_is_rtl) .Start else .End,
+        .Baseline => return .Start,
+        .LastBaseline => return .End,
     }
 }
 
@@ -5609,6 +5615,8 @@ fn td_resolveJustifyContent(k: MoliContentAlignKind, container_is_rtl: bool): ta
         .SpaceEvenly => return .SpaceEvenly,
         .Left => return if (container_is_rtl) .End else .Start,
         .Right => return if (container_is_rtl) .Start else .End,
+        .Baseline => return .Start,
+        .LastBaseline => return .End,
     }
 }
 
@@ -5782,14 +5790,19 @@ fn td_applyIfcChildVerticalAlign(
                                     0.0;
                                 const descent = (p_strut.height - p_strut.first_baseline) + pb_bottom;
                                 if (descent > 0.0 && std.math.isFinite(descent)) {
-                                    let c_style = c_style_val;
-                                    const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
-                                    const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
-                                    c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
-                                    c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
-                                    td_setStylePreservingTracks(ctx, c_tid, c_style)?;
-                                    if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
-                                        ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
+                                    // `display: .Block` inline containers already return `first_baseline_y`
+                                    // from Taffy's `compute_block_layout`; shifting vertical margins here
+                                    // double-counts the font descent relative to `inline-table` siblings.
+                                    if (!is_inline_container) {
+                                        let c_style = c_style_val;
+                                        const mt = c_style.margin.top.resolveOrZero(parent_avail_w);
+                                        const mb = c_style.margin.bottom.resolveOrZero(parent_avail_w);
+                                        c_style.margin.top = taffy.LengthPercentageAuto.length(mt - descent);
+                                        c_style.margin.bottom = taffy.LengthPercentageAuto.length(mb + descent);
+                                        td_setStylePreservingTracks(ctx, c_tid, c_style)?;
+                                        if (@as(usize, cb_id) < ctx.box_va_shift.items.len) {
+                                            ctx.box_va_shift.items[@as(usize, cb_id)] = 0.0 - descent;
+                                        }
                                     }
                                     if (@as(usize, cb_id) < ctx.box_baseline.items.len && ctx.box_baseline.items[@as(usize, cb_id)] < 0.0) {
                                         const pt_top = c_style_val.padding.top.resolveOrZero(parent_avail_w)
@@ -7101,7 +7114,7 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                 }
             } else if (sw := s_style.size.width.resolve(p_aw)) {
                 sub_inner_w = @max(0.0, if (s_style.box_sizing == .BorderBox) (sw - bp_w) else sw);
-            } else if (p_style.grid_template_columns.len > 0) {
+            } else if (p_style.grid_template_columns.len > 0 || p_inner_w_opt != null) {
                 if (dw := td_resolveStandaloneAxisTrackSize(
                     p_style.grid_template_columns,
                     p_inner_w_opt,
@@ -7159,7 +7172,7 @@ fn td_prepareSubgridProxies(ctx: *TaffyDriverCtx)! {
                 }
             } else if (sh := s_style.size.height.resolve(rec_p_ah_opt)) {
                 sub_inner_h = @max(0.0, if (s_style.box_sizing == .BorderBox) (sh - bp_h) else sh);
-            } else if (p_style.grid_template_rows.len > 0) {
+            } else if (p_style.grid_template_rows.len > 0 || p_inner_h_opt != null) {
                 if (dh := td_resolveStandaloneAxisTrackSize(
                     p_style.grid_template_rows,
                     p_inner_h_opt,
@@ -10557,8 +10570,24 @@ fn td_buildTaffySubtree(
                 style.justify_self = if (eff_j_last_bl) .End else .Start;
             }
         }
-        // CSS Align 3 §5.3 / §9.2: Block-container grid items with `align-content: baseline`
-        // (bridged via MoliGridItemPlacement in a follow-up phase).
+        // CSS Align 3 §5.3 / §9.2: Block-container grid items with `align-content: baseline` / `last baseline`.
+        if (has_gp
+            && (gp_val.align_content_kind == .Baseline || gp_val.align_content_kind == .LastBaseline)
+            && node.kind != .Replaced
+            && !node.style.display.isFlexContainer()
+            && !node.style.display.isGridContainer())
+        {
+            const item_eff_dom_cb = if (node.dom_node != NULL_NODE) node.dom_node else node.owner_dom_node;
+            const item_wm_cb = td_getNodeWritingMode(ctx, item_eff_dom_cb);
+            const item_is_vert_cb = (item_wm_cb == .VerticalLr || item_wm_cb == .VerticalRl);
+            const cb_row_axis = (item_is_vert_cb != parent_grid_is_vert);
+            const already_on_axis = if (cb_row_axis) is_grid_justify_baseline_item else is_grid_baseline_item;
+            if (!already_on_axis) {
+                is_grid_content_baseline_item = true;
+                is_grid_content_last_baseline = (gp_val.align_content_kind == .LastBaseline);
+                is_grid_content_row_axis = cb_row_axis;
+            }
+        }
         if (parent_grid_is_vert) {
             if (!has_gp) {
                 const tmp_gcol = style.grid_column;
@@ -13125,7 +13154,7 @@ fn td_applyGridSafeContentAlignment(
         return;
     }
     const gp = ctx.grid_placements[@as(usize, node.dom_node)];
-    const is_align_end_or_center = (gp.align_content_kind == .End || gp.align_content_kind == .FlexEnd || gp.align_content_kind == .Center);
+    const is_align_end_or_center = (gp.align_content_kind == .End || gp.align_content_kind == .FlexEnd || gp.align_content_kind == .Center || gp.align_content_kind == .LastBaseline);
     if (!gp.justify_content_safe && !gp.align_content_safe && !(!gp.is_vertical_wm && is_align_end_or_center)) {
         return;
     }
@@ -19982,18 +20011,22 @@ pub fn computeMoliLayoutWithGridTracksAndSticky(
     defer replaced_content_flags.deinit(allocator);
     let row_group_flags = std.ArrayListUnmanaged(u8).empty;
     defer row_group_flags.deinit(allocator);
+    let list_item_flags = std.ArrayListUnmanaged(bool).empty;
+    defer list_item_flags.deinit(allocator);
     if (grid_placements.len > 0) {
         caption_flags.resize(allocator, grid_placements.len)?;
         replaced_content_flags.resize(allocator, grid_placements.len)?;
         row_group_flags.resize(allocator, grid_placements.len)?;
+        list_item_flags.resize(allocator, grid_placements.len)?;
         let cfi: usize = 0;
         while (cfi < grid_placements.len) : (cfi += 1) {
             caption_flags.items[cfi] = grid_placements[cfi].is_table_caption;
             replaced_content_flags.items[cfi] = grid_placements[cfi].content_url.len > 0;
             row_group_flags.items[cfi] = grid_placements[cfi].table_row_group_kind;
+            list_item_flags.items[cfi] = grid_placements[cfi].is_list_item;
         }
     }
-    let box_tree = buildBoxTreeWithAllFlags(allocator, doc, styles, caption_flags.items, replaced_content_flags.items, row_group_flags.items)?;
+    let box_tree = buildBoxTreeWithAllFlagsAndListItems(allocator, doc, styles, caption_flags.items, replaced_content_flags.items, row_group_flags.items, list_item_flags.items)?;
     defer box_tree.deinit();
     * = normalizeBlockInInlineTree(allocator, &box_tree)?;
 

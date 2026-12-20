@@ -401,8 +401,10 @@ fn ma_parseContentAlignKind(raw: []const u8): MoliContentAlignKind {
     const s = ma_stripSafePrefix(raw);
     if (s.len == 0 || std.ascii.eqlIgnoreCase(s, "normal")) return .Normal;
     if (std.ascii.eqlIgnoreCase(s, "stretch")) return .Stretch;
-    if (std.ascii.eqlIgnoreCase(s, "start") || std.ascii.eqlIgnoreCase(s, "baseline") || std.ascii.eqlIgnoreCase(s, "first baseline")) return .Start;
-    if (std.ascii.eqlIgnoreCase(s, "end") || std.ascii.eqlIgnoreCase(s, "last baseline")) return .End;
+    if (std.ascii.eqlIgnoreCase(s, "start")) return .Start;
+    if (std.ascii.eqlIgnoreCase(s, "baseline") || std.ascii.eqlIgnoreCase(s, "first baseline")) return .Baseline;
+    if (std.ascii.eqlIgnoreCase(s, "end")) return .End;
+    if (std.ascii.eqlIgnoreCase(s, "last baseline")) return .LastBaseline;
     if (std.ascii.eqlIgnoreCase(s, "flex-start")) return .FlexStart;
     if (std.ascii.eqlIgnoreCase(s, "flex-end")) return .FlexEnd;
     if (std.ascii.eqlIgnoreCase(s, "center")) return .Center;
@@ -1160,6 +1162,7 @@ pub fn computeMoliProjectedBoxesWithSticky(
             is_monospace: cs.hasFontFamily("monospace"),
             x_height_ratio: cs.xHeightRatio(),
             is_flow_root: cs.display.isFlowRoot() || cs.column_count > 0,
+            is_list_item: !cs.display.is_keyword && cs.display.pair.is_list_item,
             is_table_caption: cs.display.isTableCaption(),
             table_row_group_kind: if (cs.display.isTableHeaderGroup()) @as(u8, 2) else if (cs.display.isTableFooterGroup()) @as(u8, 3) else if (cs.display.isTableRowGroup()) @as(u8, 1) else @as(u8, 0),
             tab_size: cs.tab_size,

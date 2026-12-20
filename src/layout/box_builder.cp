@@ -690,6 +690,7 @@ struct BoxBuilderCtx {
     table_caption_flags: []const bool = [],
     replaced_content_flags: []const bool = [],
     table_row_group_flags: []const u8 = [],
+    list_item_flags: []const bool = [],
     tree: BoxTree,
 
     fn flushInlineRun(
@@ -1370,7 +1371,8 @@ struct BoxBuilderCtx {
             resolved_style.taffy_style.display = toTaffyDisplay(.Inline);
         }
         let item_list_index: i32 = 0;
-        if (resolved_style.display.isListItem()) {
+        const is_li = resolved_style.display.isListItem() || (dom_idx < _.list_item_flags.len && _.list_item_flags[dom_idx]);
+        if (is_li) {
             if (val_str := node_data.getAttribute("value")) {
                 if (parsed_val := bb_parseIntAttr(val_str)) {
                     list_counter.value = parsed_val;
@@ -1405,8 +1407,8 @@ struct BoxBuilderCtx {
         let children = std.ArrayListUnmanaged(u32).empty;
         defer children.deinit(_.allocator);
 
-        if (resolved_style.display.isListItem() && resolved_style.list_marker_type != .None) {
-            const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow();
+        if (is_li && resolved_style.list_marker_type != .None) {
+            const is_outside_marker = resolved_style.list_marker_position == .Outside && !resolved_style.display.isInlineFlow() && resolved_style.display != .InlineBlock;
             let marker_style = anonymousInlineStyle(cv);
             if (is_outside_marker) {
                 marker_style.out_of_flow = true;
@@ -1510,6 +1512,26 @@ pub fn buildBoxTreeWithAllFlags(
     replaced_content_flags: []const bool,
     table_row_group_flags: []const u8,
 ): BoxTree! {
+    return buildBoxTreeWithAllFlagsAndListItems(
+        allocator,
+        doc,
+        styles,
+        table_caption_flags,
+        replaced_content_flags,
+        table_row_group_flags,
+        [],
+    );
+}
+
+pub fn buildBoxTreeWithAllFlagsAndListItems(
+    allocator: std.mem.Allocator,
+    doc: *const Document,
+    styles: []const stylo.ComputedValues,
+    table_caption_flags: []const bool,
+    replaced_content_flags: []const bool,
+    table_row_group_flags: []const u8,
+    list_item_flags: []const bool,
+): BoxTree! {
     let ctx = BoxBuilderCtx{
         allocator: allocator,
         doc: doc,
@@ -1517,6 +1539,7 @@ pub fn buildBoxTreeWithAllFlags(
         table_caption_flags: table_caption_flags,
         replaced_content_flags: replaced_content_flags,
         table_row_group_flags: table_row_group_flags,
+        list_item_flags: list_item_flags,
         tree: BoxTree.init(allocator)?,
     };
     errdefer ctx.tree.deinit();

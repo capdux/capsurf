@@ -989,3 +989,6 @@
 ## Phase 1924–1926 (2026-12-20)
 - **`selection/extend-selection-in-shadow-tree.html`**：真实根因在 `window_tail_globals_impl.cp:11015` 含 `shadowRoot` 时绕过 JS shim 走原生 `wtgTdActionSequenceRun`，而 `wkfPlaceCaretAtPointFn` 对非 `contenteditable` 早退。在原生 `pointerDown` 补初始折叠选区后 1/1 PASS，且 `details-ancestor.html` 回归全绿。
 - **`css/css-grid/alignment/`**：已完成 `MoliContentAlignKind.Baseline`/`LastBaseline` 与 `is_grid_content_baseline_item` 桥接（随 `taffy_driver.cp` 下一批原子提交）。
+
+## Phase 1927 (2026-12-20)
+- **布局桥接原子落盘**：将已通过 `cpc brief` 与 6/6 核心冒烟（`855ms`）的 `moli_adapter.cp`、`box_builder.cp`、`taffy_driver.cp` 一并提交，为后续 `grid-item-content-baseline-*`、`grid-item-mixed-baseline-001` 与 `css-lists` 迭代建立干净基线。
