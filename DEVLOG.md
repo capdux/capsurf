@@ -1009,3 +1009,6 @@
   - `is_ifc_float` 游标与 `clear` 行底推进一次性打穿 7 个 `grid-abspos-staticpos-*`；
   - 水平 Grid CB 正交子项补齐 `td_resolveOutOfFlowBox` + `td_alignAbsposInAxis`，一次双杀 `orthogonal-positioned-grid-items-014/015.html`；
   - 固化 `-fstrip` 至 `temp/fast_build.sh`，彻底绕过 Zig 0.17 `-fno-llvm` DWARF panic。
+
+## Phase 1939–1940 (2026-12-20)
+- **`subgrid-baseline-001..004` 4/4 全绿**：Phase 1928 `td_findVerticalBaselineOffset` 直接带来 `subgrid-baseline-002/004` +2 PASS；Phase 1940 补齐 subgrid 自身基线排除保护（`baseline-001.html` 仍 `1084px`，需后续结合实测坐标排查）。

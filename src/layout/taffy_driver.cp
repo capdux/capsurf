@@ -10521,7 +10521,8 @@ fn td_buildTaffySubtree(
                 (!def_col && (style.size.width.kind == .Percent || grid_pct_rec.pct_w != null))
             else
                 (!def_row && (style.size.height.kind == .Percent || grid_pct_rec.pct_h != null));
-            if (!has_cyclic_pct_align) {
+            const is_subgrid_on_align_axis = if (parent_grid_is_vert) is_subgrid_cols else is_subgrid_rows;
+            if (!has_cyclic_pct_align && !is_subgrid_on_align_axis) {
                 is_grid_baseline_item = true;
                 is_grid_last_baseline = eff_is_last_bl;
             }
@@ -10557,7 +10558,8 @@ fn td_buildTaffySubtree(
                 (!def_row && (style.size.height.kind == .Percent || grid_pct_rec.pct_h != null))
             else
                 (!def_col && (style.size.width.kind == .Percent || grid_pct_rec.pct_w != null));
-            if (!has_cyclic_pct_justify) {
+            const is_subgrid_on_justify_axis = if (parent_grid_is_vert) is_subgrid_rows else is_subgrid_cols;
+            if (!has_cyclic_pct_justify && !is_subgrid_on_justify_axis) {
                 is_grid_justify_baseline_item = true;
                 is_grid_justify_last_baseline = eff_j_last_bl;
             }

@@ -1172,3 +1172,7 @@
 - `src/layout/box_builder.cp`：提取 `allocListMarker` 并在 `box_kind == .Replaced` 提前返回前补生成 `.ListMarker`。
 - `src/eval/wpt_native_runner.cp`：L10939 改用 `JS_DefinePropertyValueStr(..., 7)` 设置 `doc.contentType`，消除 getter-only `TypeError` 异常污染。
 - 基线：`test/stats.db` **`11,115 / 11,801 = 94.2%`（`FAIL = 686`）**。
+
+## Phase 1939–1940 (2026-12-20)
+- `src/layout/taffy_driver.cp`：L10524–10528 / L10561–10565 排除已 subgrid 化的容器自身在对应轴上双重注册基线竞争（`subgrid-baseline-001..004` 4/4 全绿，6/6 冒烟 PASS）。
+- 落库 `subgrid-baseline-002/004`（+2 PASS），基线 **`11,117 / 11,801 = 94.2%`（`FAIL = 684`）**。
