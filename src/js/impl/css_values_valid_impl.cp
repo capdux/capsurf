@@ -1929,6 +1929,10 @@ fn isValidRandomItemCall(alloc: std.mem.Allocator, raw_tok: []const u8): bool {
             }
             continue;
         }
+        if (ch == '\\' && i + 1 < t.len) {
+            i += 1;
+            continue;
+        }
         if (ch == '"' || ch == '\'') {
             in_q = ch;
         } else if (ch == '(') {
@@ -1986,6 +1990,10 @@ fn isValidRandomCall(raw_tok: []const u8): bool {
             } else if (ch == in_q) {
                 in_q = 0;
             }
+            continue;
+        }
+        if (ch == '\\' && i + 1 < t.len) {
+            i += 1;
             continue;
         }
         if (ch == '"' || ch == '\'') {

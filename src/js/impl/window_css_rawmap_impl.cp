@@ -3740,6 +3740,19 @@ fn rwIsRandomOptionsToken(raw: []const u8): bool {
     return false;
 }
 
+fn rwIsPctResolvableRandomProp(prop: []const u8): bool {
+    if (prop.len == 0) return false;
+    if (prop.len >= 2 && prop[0] == '-' && prop[1] == '-') return true;
+    return rwEqlIgnoreCase(prop, "font-size") ||
+        rwEqlIgnoreCase(prop, "color") ||
+        rwEqlIgnoreCase(prop, "background-color") ||
+        rwEqlIgnoreCase(prop, "border-color") ||
+        rwEqlIgnoreCase(prop, "outline-color") ||
+        rwEqlIgnoreCase(prop, "fill") ||
+        rwEqlIgnoreCase(prop, "stroke") ||
+        rwEqlIgnoreCase(prop, "font-palette");
+}
+
 fn rwFormatRandomNumber(alloc: std.mem.Allocator, val: f64, unit: RwCssMathUnit): ([]const u8)? {
     if (std.math.isNan(val) || std.math.isInf(val)) return null;
     const clean_v = if (val == 0.0) 0.0 else val;
@@ -3858,8 +3871,6 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
                 return null;
             }
             if (std.math.isNan(fixed_r) || std.math.isInf(fixed_r)) return null;
-            if (fixed_r < 0.0) fixed_r = 0.0;
-            if (fixed_r > 1.0) fixed_r = 1.0;
         } else {
             let ti: usize = 0;
             let seen_any = false;
@@ -3904,18 +3915,29 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
 
     const min_mv = rwEvalCssMathFull(st.alloc, min_s, fs_px, 0.0, 1.0) ?? return null;
     const max_mv = rwEvalCssMathFull(st.alloc, max_s, fs_px, 0.0, 1.0) ?? return null;
-    if (std.math.isNan(min_mv.val) || std.math.isInf(min_mv.val)) return null;
-    if (std.math.isNan(max_mv.val) || std.math.isInf(max_mv.val)) return null;
 
     let step_v: f64 = 0.0;
+    let step_unit: RwCssMathUnit = .none;
+    let step_has_pct = false;
     if (has_step) {
         const step_sub: ([]const u8)? = if (rwHasVarOrEnvCall(step_raw)) rwSubstituteStr(st, step_raw, depth + 1) else step_raw;
         if (step_sub == null) return null;
         const step_s = rwTrim(step_sub.?);
         if (step_s.len == 0) return null;
         const step_mv = rwEvalCssMathFull(st.alloc, step_s, fs_px, 0.0, 1.0) ?? return null;
-        if (std.math.isNan(step_mv.val) || std.math.isInf(step_mv.val)) return null;
         step_v = step_mv.val;
+        step_unit = step_mv.unit;
+        step_has_pct = step_mv.has_pct || step_mv.unit == .pct;
+    }
+
+    if (std.math.isNan(min_mv.val) || std.math.isNan(max_mv.val) || (has_step && std.math.isNan(step_v))) {
+        return "calc(NaN)";
+    }
+    if (std.math.isInf(min_mv.val)) {
+        return if (min_mv.val > 0.0) "calc(infinity)" else "calc(-infinity)";
+    }
+    if (std.math.isInf(max_mv.val)) {
+        return "calc(NaN)";
     }
 
     let r: f64 = fixed_r;
@@ -3926,37 +3948,65 @@ fn rwEvalRandomFn(st: *VarResolverState, inside: []const u8, depth: i32): ([]con
             h = rwFnv1aBytes(h, "--");
             h = rwFnv1aBytes(h, dashed_name);
         }
-        if (ua_name.len > 0) {
-            h = rwFnv1aBytes(h, "ua:");
-            h = rwFnv1aBytes(h, ua_name);
-        }
         if (has_element_scoped) {
             const nid = rwGetIntProp(st.ctx, st.element, "_nid", 0);
             h = rwFnv1aBytes(h, "el:");
             h = rwFnv1aU64(h, @as(u64, @bitCast(@as(i64, nid))));
         }
-        if (has_property_scoped || (!has_element_scoped && dashed_name.len == 0 && ua_name.len == 0)) {
-            h = rwFnv1aBytes(h, "prop:");
-            h = rwFnv1aBytes(h, rwNormalizeRandomPropName(st.cur_prop_name));
-        }
-        if (has_index_scoped || (is_auto && !explicit_prop_scoped)) {
-            h = rwFnv1aBytes(h, "idx:");
-            h = rwFnv1aU64(h, @as(u64, st.cur_random_idx));
+        let eff_ua: []const u8 = "";
+        if (ua_name.len > 0) {
+            eff_ua = ua_name;
+        } else if (has_index_scoped || (is_auto && !explicit_prop_scoped)) {
+            const idx_1 = st.cur_random_idx + 1;
             st.cur_random_idx += 1;
+            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}-{d}", .{ rwNormalizeRandomPropName(st.cur_prop_name), idx_1 }) catch "";
+        } else if (has_property_scoped || (!has_element_scoped && dashed_name.len == 0)) {
+            eff_ua = std.fmt.allocPrint(st.alloc, "ua-{s}", .{ rwNormalizeRandomPropName(st.cur_prop_name) }) catch "";
         }
+        if (eff_ua.len > 0) {
+            h = rwFnv1aBytes(h, "ua:");
+            h = rwFnv1aBytes(h, eff_ua);
+        }
+        // SplitMix64 finalizer so 1-byte suffix differences (e.g. "ua-prop-1" vs
+        // "ua-prop-2") avalanche across all 64 bits instead of differing by ~1e-7.
+        h ^= h >> 30;
+        h *%= ((0xbf58476d as u64) << 32) | (0x1ce4e5b9 as u64);
+        h ^= h >> 27;
+        h *%= ((0x94d049bb as u64) << 32) | (0x133111eb as u64);
+        h ^= h >> 31;
         r = @as(f64, @floatFromInt(h >> 11)) / 9007199254740992.0;
+    }
+
+    const has_unresolvable_pct = (min_mv.has_pct || max_mv.has_pct || min_mv.unit == .pct || max_mv.unit == .pct || step_has_pct) &&
+        !rwIsPctResolvableRandomProp(st.cur_prop_name);
+    if (has_unresolvable_pct) {
+        let r_ser = r;
+        if (r_ser < 0.0) r_ser = 0.0;
+        if (r_ser > 1.0) r_ser = 1.0;
+        const r_fmt = rwFormatRandomNumber(st.alloc, r_ser, .none) ?? return null;
+        const min_fmt = rwFormatRandomNumber(st.alloc, min_mv.val, min_mv.unit) ?? return null;
+        const max_fmt = rwFormatRandomNumber(st.alloc, max_mv.val, max_mv.unit) ?? return null;
+        if (has_step) {
+            const step_fmt = rwFormatRandomNumber(st.alloc, step_v, step_unit) ?? return null;
+            return std.fmt.allocPrint(st.alloc, "random(fixed {s}, {s}, {s}, {s})", .{ r_fmt, min_fmt, max_fmt, step_fmt }) catch null;
+        }
+        return std.fmt.allocPrint(st.alloc, "random(fixed {s}, {s}, {s})", .{ r_fmt, min_fmt, max_fmt }) catch null;
     }
 
     const eff_min = min_mv.val;
     const eff_max = if (max_mv.val < eff_min) eff_min else max_mv.val;
     let res_val: f64 = eff_min;
     if (has_step && step_v > 0.0) {
-        const raw_steps = @floor((eff_max - eff_min) / step_v);
-        const step_count = if (raw_steps < 0.0) 0.0 else raw_steps;
-        if (r >= 1.0) {
-            res_val = eff_min + step_count * step_v;
+        if (std.math.isInf(step_v)) {
+            res_val = eff_min;
         } else {
-            res_val = eff_min + @floor(r * (step_count + 1.0)) * step_v;
+            const raw_steps = @floor((eff_max - eff_min) / step_v);
+            const step_count = if (raw_steps < 0.0) 0.0 else raw_steps;
+            if (r >= 1.0) {
+                res_val = eff_min + step_count * step_v;
+            } else {
+                res_val = eff_min + @floor(r * (step_count + 1.0)) * step_v;
+            }
         }
     } else {
         res_val = eff_min + r * (eff_max - eff_min);

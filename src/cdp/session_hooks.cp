@@ -2889,7 +2889,7 @@ const WORKER_BOOTSTRAP_JS: []const u8 =
     "  g.close = function() {\n" ++
     "    if (_closing) return;\n" ++
     "    _closing = true;\n" ++
-    "    _workerBcMap.forEach(function(ch) { ch._closed = true; if (ch._bcId > 0 && typeof g.__capsurf_bc_close === 'function') g.__capsurf_bc_close(ch._bcId); ch._bcId = 0; });\n" ++
+    "    _workerBcMap.forEach(function(ch) { if (ch._bcId > 0 && typeof g.__capsurf_bc_close === 'function') g.__capsurf_bc_close(ch._bcId); ch._bcId = 0; });\n" ++
     "    _workerBcMap.clear();\n" ++
     "    g.__capsurf_worker_close(_workerId);\n" ++
     "    Promise.resolve().then(function() { g.__capsurf_worker_emit(_workerId, 'worker.closed', '{}'); });\n" ++

@@ -1280,6 +1280,238 @@ fn simplifyCalcProduct(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)?
     return buf.items;
 }
 
+fn isRandomOptToken(raw_tok: []const u8): bool {
+    const t = trimCss(raw_tok);
+    if (t.len == 0) return false;
+    if (startsWithIgnoreCase(t, "fixed") && t.len > 5 && isCssWs(t[5])) return true;
+    let i: usize = 0;
+    while (i < t.len && !isCssWs(t[i])) : (i += 1) {
+        if (t[i] == '\\' && i + 1 < t.len) i += 1;
+    }
+    const first = t[0..i];
+    if (first.len >= 2 && first[0] == '-' && first[1] == '-') return true;
+    if (first.len >= 3 && startsWithIgnoreCase(first, "ua-")) return true;
+    return eqlIgnoreCase(first, "auto") ||
+        eqlIgnoreCase(first, "element-scoped") ||
+        eqlIgnoreCase(first, "property-scoped") ||
+        eqlIgnoreCase(first, "property-index-scoped");
+}
+
+fn normRandomArgExpr(alloc: std.mem.Allocator, raw_arg: []const u8): []const u8 {
+    const s = trimCss(raw_arg);
+    if (s.len == 0) return s;
+    if (hasWordPrefixCI(s, "random(") || hasWordPrefixCI(s, "var(") || hasWordPrefixCI(s, "inherit(")) {
+        return s;
+    }
+    let has_op = false;
+    let has_angle_or_time = false;
+    let i: usize = 0;
+    while (i < s.len) : (i += 1) {
+        if (s[i] == '*' || s[i] == '/' || (s[i] == '+' && i > 0) || (s[i] == '-' && i > 0 && isCssWs(s[i - 1]))) {
+            has_op = true;
+            break;
+        }
+    }
+    const sl = toLowerAlloc(alloc, s);
+    if (std.mem.endsWith(u8, sl, "turn") || std.mem.endsWith(u8, sl, "grad") || std.mem.endsWith(u8, sl, "rad") || std.mem.endsWith(u8, sl, "ms")) {
+        has_angle_or_time = true;
+    }
+    if (!has_op && !has_angle_or_time) return s;
+    const wrapped = std.fmt.allocPrint(alloc, "calc({s})", .{s}) catch return s;
+    const norm = canonicalizeCalcToken(alloc, wrapped);
+    if (startsWithIgnoreCase(norm, "calc(") && norm.len > 6 && norm[norm.len - 1] == ')') {
+        const inner = trimCss(norm[5 .. norm.len - 1]);
+        if (inner.len > 0) return inner;
+    }
+    return s;
+}
+
+fn normalizeSingleRandomCall(alloc: std.mem.Allocator, prop: []const u8, inside: []const u8, rand_idx: *usize): []const u8 {
+    let parts: std.ArrayListUnmanaged([]const u8) = .empty;
+    let p_depth: i32 = 0;
+    let b_depth: i32 = 0;
+    let in_q: u8 = 0;
+    let seg_start: usize = 0;
+    let i: usize = 0;
+    while (i < inside.len) : (i += 1) {
+        const ch = inside[i];
+        if (in_q != 0) {
+            if (ch == '\\' && i + 1 < inside.len) { i += 1; } else if (ch == in_q) { in_q = 0; }
+            continue;
+        }
+        if (ch == '\\' && i + 1 < inside.len) { i += 1; continue; }
+        if (ch == '"' || ch == '\'') { in_q = ch; }
+        else if (ch == '(') { p_depth += 1; }
+        else if (ch == ')') { if (p_depth > 0) p_depth -= 1; }
+        else if (ch == '{') { b_depth += 1; }
+        else if (ch == '}') { if (b_depth > 0) b_depth -= 1; }
+        else if (ch == ',' && p_depth == 0 && b_depth == 0) {
+            parts.append(alloc, inside[seg_start..i]) catch {};
+            seg_start = i + 1;
+        }
+    }
+    parts.append(alloc, inside[seg_start..]) catch {};
+    if (parts.items.len < 2 || parts.items.len > 4) {
+        return std.fmt.allocPrint(alloc, "random({s})", .{inside}) catch inside;
+    }
+
+    let has_opt = false;
+    let opt_raw: []const u8 = "";
+    let min_raw: []const u8 = "";
+    let max_raw: []const u8 = "";
+    let has_step = false;
+    let step_raw: []const u8 = "";
+    if (parts.items.len == 2) {
+        min_raw = trimCss(parts.items[0]);
+        max_raw = trimCss(parts.items[1]);
+    } else if (parts.items.len == 4) {
+        has_opt = true;
+        opt_raw = trimCss(parts.items[0]);
+        min_raw = trimCss(parts.items[1]);
+        max_raw = trimCss(parts.items[2]);
+        has_step = true;
+        step_raw = trimCss(parts.items[3]);
+    } else {
+        if (isRandomOptToken(parts.items[0])) {
+            has_opt = true;
+            opt_raw = trimCss(parts.items[0]);
+            min_raw = trimCss(parts.items[1]);
+            max_raw = trimCss(parts.items[2]);
+        } else {
+            min_raw = trimCss(parts.items[0]);
+            max_raw = trimCss(parts.items[1]);
+            has_step = true;
+            step_raw = trimCss(parts.items[2]);
+        }
+    }
+
+    let opt_out: []const u8 = "";
+    if (!has_opt) {
+        rand_idx.* += 1;
+        opt_out = std.fmt.allocPrint(alloc, "element-scoped ua-{s}-{d}", .{ prop, rand_idx.* }) catch "element-scoped";
+    } else if (opt_raw.len > 6 && startsWithIgnoreCase(opt_raw, "fixed") && isCssWs(opt_raw[5])) {
+        const fx = trimCss(opt_raw[5..]);
+        const fx_norm = if (startsWithIgnoreCase(fx, "calc(")) canonicalizeCalcToken(alloc, fx) else fx;
+        opt_out = std.fmt.allocPrint(alloc, "fixed {s}", .{fx_norm}) catch opt_raw;
+    } else {
+        let dashed: []const u8 = "";
+        let ua: []const u8 = "";
+        let has_el = false;
+        let has_prop = false;
+        let has_idx = false;
+        let ti: usize = 0;
+        while (ti < opt_raw.len) {
+            while (ti < opt_raw.len && isCssWs(opt_raw[ti])) : (ti += 1) {}
+            if (ti >= opt_raw.len) break;
+            const ts = ti;
+            while (ti < opt_raw.len && !isCssWs(opt_raw[ti])) : (ti += 1) {
+                if (opt_raw[ti] == '\\' && ti + 1 < opt_raw.len) ti += 1;
+            }
+            const tok = opt_raw[ts..ti];
+            if (eqlIgnoreCase(tok, "auto")) {
+                has_el = true; has_prop = true; has_idx = true;
+            } else if (eqlIgnoreCase(tok, "element-scoped")) {
+                has_el = true;
+            } else if (eqlIgnoreCase(tok, "property-scoped")) {
+                has_prop = true;
+            } else if (eqlIgnoreCase(tok, "property-index-scoped")) {
+                has_prop = true; has_idx = true;
+            } else if (tok.len >= 2 && tok[0] == '-' && tok[1] == '-') {
+                dashed = tok;
+            } else if (tok.len >= 3 && startsWithIgnoreCase(tok, "ua-")) {
+                ua = tok;
+            }
+        }
+        let ob: std.ArrayListUnmanaged(u8) = .empty;
+        if (dashed.len > 0) {
+            ob.appendSlice(alloc, dashed) catch {};
+        }
+        if (has_el) {
+            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
+            ob.appendSlice(alloc, "element-scoped") catch {};
+        }
+        if (ua.len > 0) {
+            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
+            ob.appendSlice(alloc, ua) catch {};
+        } else if (has_idx) {
+            rand_idx.* += 1;
+            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
+            ob.appendSlice(alloc, std.fmt.allocPrint(alloc, "ua-{s}-{d}", .{ prop, rand_idx.* }) catch "") catch {};
+        } else if (has_prop) {
+            if (ob.items.len > 0) ob.append(alloc, ' ') catch {};
+            ob.appendSlice(alloc, std.fmt.allocPrint(alloc, "ua-{s}", .{prop}) catch "") catch {};
+        }
+        opt_out = ob.items;
+    }
+
+    const min_n = normRandomArgExpr(alloc, min_raw);
+    const max_n = normRandomArgExpr(alloc, max_raw);
+    if (has_step) {
+        const step_n = normRandomArgExpr(alloc, step_raw);
+        return std.fmt.allocPrint(alloc, "random({s}, {s}, {s}, {s})", .{ opt_out, min_n, max_n, step_n }) catch inside;
+    }
+    return std.fmt.allocPrint(alloc, "random({s}, {s}, {s})", .{ opt_out, min_n, max_n }) catch inside;
+}
+
+fn normalizeRandomCallsInValue(alloc: std.mem.Allocator, prop: []const u8, s: []const u8): []const u8 {
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let rand_idx: usize = 0;
+    let i: usize = 0;
+    let in_q: u8 = 0;
+    while (i < s.len) {
+        const ch = s[i];
+        if (in_q != 0) {
+            out.append(alloc, ch) catch {};
+            if (ch == '\\' && i + 1 < s.len) {
+                i += 1;
+                out.append(alloc, s[i]) catch {};
+            } else if (ch == in_q) {
+                in_q = 0;
+            }
+            i += 1;
+            continue;
+        }
+        if (ch == '\\' && i + 1 < s.len) {
+            out.append(alloc, ch) catch {};
+            out.append(alloc, s[i + 1]) catch {};
+            i += 2;
+            continue;
+        }
+        if (ch == '"' || ch == '\'') {
+            in_q = ch;
+            out.append(alloc, ch) catch {};
+            i += 1;
+            continue;
+        }
+        const at_word_start = (i == 0) || (!std.ascii.isAlphanumeric(s[i - 1]) && s[i - 1] != '-' && s[i - 1] != '_');
+        if (at_word_start && i + 7 <= s.len && eqlIgnoreCase(s[i .. i + 7], "random(")) {
+            let d: i32 = 1;
+            let q2: u8 = 0;
+            let j: usize = i + 7;
+            while (j < s.len && d > 0) : (j += 1) {
+                const c2 = s[j];
+                if (q2 != 0) {
+                    if (c2 == '\\' && j + 1 < s.len) { j += 1; } else if (c2 == q2) { q2 = 0; }
+                    continue;
+                }
+                if (c2 == '\\' && j + 1 < s.len) { j += 1; continue; }
+                if (c2 == '"' || c2 == '\'') { q2 = c2; }
+                else if (c2 == '(') { d += 1; }
+                else if (c2 == ')') { d -= 1; }
+            }
+            if (d == 0) {
+                const inner = s[i + 7 .. j - 1];
+                out.appendSlice(alloc, normalizeSingleRandomCall(alloc, prop, inner, &rand_idx)) catch {};
+                i = j;
+                continue;
+            }
+        }
+        out.append(alloc, ch) catch {};
+        i += 1;
+    }
+    return out.items;
+}
+
 fn canonicalizeCalcToken(alloc: std.mem.Allocator, raw_t: []const u8): []const u8 {
     const clean_t = stripComments(alloc, raw_t);
     if (hasWordPrefixCI(clean_t, "inherit(") || hasWordPrefixCI(clean_t, "random-item(") || hasWordPrefixCI(clean_t, "random(")) return clean_t;
@@ -5837,6 +6069,9 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
     if (std.mem.eql(u8, key, "overscroll-behavior")) {
         return normOverscrollToks(nctx.alloc, splitCssTokens(nctx.alloc, toLowerAlloc(nctx.alloc, s)));
     }
+    if (hasWordPrefixCI(s, "random(") && !hasWordPrefixCI(s, "var(") && !hasWordPrefixCI(s, "inherit(") && !hasWordPrefixCI(s, "random-item(")) {
+        return normalizeRandomCallsInValue(nctx.alloc, key, s);
+    }
     if (std.mem.eql(u8, key, "animation-duration") || std.mem.eql(u8, key, "transition-duration") || std.mem.eql(u8, key, "animation-delay") || std.mem.eql(u8, key, "transition-delay")) {
         const layers = splitTopLevelComma(nctx.alloc, s);
         let out: std.ArrayListUnmanaged([]const u8) = .empty;
@@ -5862,7 +6097,7 @@ fn normalizeCssSpecifiedValue(nctx: NormCtx, key: []const u8, raw: []const u8): 
         const gr_p = parseGridShorthand(nctx, s);
         return if (pv := gr_p) pv.canonical else s;
     }
-    if (hasWordPrefixCI(s, "var(") || hasWordPrefixCI(s, "inherit(") || hasWordPrefixCI(s, "random-item(") || hasWordPrefixCI(s, "random(")) return s;
+    if (hasWordPrefixCI(s, "var(") || hasWordPrefixCI(s, "inherit(") || hasWordPrefixCI(s, "random-item(")) return s;
 
     if (std.mem.eql(u8, key, "font-weight") || std.mem.eql(u8, key, "font-width") || std.mem.eql(u8, key, "font-stretch")) {
         if (startsWithIgnoreCase(s, "calc(")) {
