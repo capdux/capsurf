@@ -1867,3 +1867,6 @@
 - **Phase 2103 (WPT `select-combobox-print.html` `142px -> 0px PASS`, `11,363/11,801 = 96.29%`)**:
   - `src/layout/taffy_driver.cp` (`+54`): extract longest `<option>`/`<optgroup>` label for `<select>` `value_text` in `td_measureFormControl`.
   - `src/render/painter.cp` (`+9/-1`): align borderless/paddingless `<select>` combobox `draw_y` with `inline_text.cp` normal font line height -> **`css/printing/select-combobox-print.html` `142px -> 0px PASS`** (4/4 regressions green; `css/printing/` down to `2` left).
+- **Phase 2104 (WPT `css/css-ruby/` 3-kill `11/12`, `11,366/11,801 = 96.31%`)**:
+  - `src/layout/taffy_driver.cp`: add `td_effectiveBrClear` for `<br clear="all|both|left|right">`, extend `td_maxClearedFloatBottom` to preceding sibling floats, fix `<rt>` double-counting and `padding_box` overflow in `td_layoutRubyBoxes`, and add `td_rubyAnnotationHeight` -> **`css/css-ruby/br-clear-all-{000,001,002}.html` 3/3 PASS** (`150/150/170`; `select-combobox-print`, `out-of-flow-svg-root` green).
+  - `src/js/impl/animations_css_impl.cp`: add recursive Shadow DOM `<style>` / element collection and `extractShadowKeyframesMap` for shadow-root `@keyframes`.

@@ -14676,6 +14676,18 @@ fn td_recordFloatBottom(
     }
 }
 
+fn td_effectiveBrClear(ctx: *const TaffyDriverCtx, bnode: *const BoxNode): taffy.Clear {
+    if (bnode.style.taffy_style.clear != .None) return bnode.style.taffy_style.clear;
+    if (bnode.dom_node != NULL_NODE && @as(usize, bnode.dom_node) < ctx.doc.nodes.items.len) {
+        if (raw := ctx.doc.nodes.items[@as(usize, bnode.dom_node)].getAttribute("clear")) {
+            if (td_eqlIgnoreCaseAscii(raw, "all") || td_eqlIgnoreCaseAscii(raw, "both")) return .Both;
+            if (td_eqlIgnoreCaseAscii(raw, "left")) return .Left;
+            if (td_eqlIgnoreCaseAscii(raw, "right")) return .Right;
+        }
+    }
+    return .None;
+}
+
 fn td_maxClearedFloatBottom(
     ctx: *const TaffyDriverCtx,
     layout_tree: *const MoliLayoutTree,
@@ -14687,6 +14699,8 @@ fn td_maxClearedFloatBottom(
     let max_left_b: f32 = 0.0;
     let max_right_b: f32 = 0.0;
     let max_cleared_b: f32 = 0.0;
+    let has_clear_left = false;
+    let has_clear_right = false;
     let cid = ctx.box_tree.nodes.items[@as(usize, box_id)].first_child;
     let guard: u32 = 0;
     while (cid != NULL_BOX_ID && @as(usize, cid) < ctx.box_tree.nodes.items.len && guard < 4096) : (guard += 1) {
@@ -14699,7 +14713,10 @@ fn td_maxClearedFloatBottom(
                     const gnode = &ctx.box_tree.nodes.items[@as(usize, gcid)];
                     if (!gnode.style.out_of_flow || gnode.style.taffy_style.float != .None) {
                         if (gnode.kind == .Replaced && td_eqlIgnoreCaseAscii(gnode.tag_name, "br")) {
-                            td_applyClearToMax(gnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
+                            const gcl = td_effectiveBrClear(ctx, gnode);
+                            if (gcl == .Both || gcl == .Left) has_clear_left = true;
+                            if (gcl == .Both || gcl == .Right) has_clear_right = true;
+                            td_applyClearToMax(gcl, max_left_b, max_right_b, &max_cleared_b);
                         } else if (gnode.style.taffy_style.float != .None) {
                             td_recordFloatBottom(layout_tree, gnode, &max_left_b, &max_right_b);
                         }
@@ -14707,12 +14724,47 @@ fn td_maxClearedFloatBottom(
                     gcid = gnode.next_sibling;
                 }
             } else if (cnode.kind == .Replaced && td_eqlIgnoreCaseAscii(cnode.tag_name, "br")) {
-                td_applyClearToMax(cnode.style.taffy_style.clear, max_left_b, max_right_b, &max_cleared_b);
+                const ccl = td_effectiveBrClear(ctx, cnode);
+                if (ccl == .Both || ccl == .Left) has_clear_left = true;
+                if (ccl == .Both || ccl == .Right) has_clear_right = true;
+                td_applyClearToMax(ccl, max_left_b, max_right_b, &max_cleared_b);
             } else if (cnode.style.taffy_style.float != .None) {
                 td_recordFloatBottom(layout_tree, cnode, &max_left_b, &max_right_b);
             }
         }
         cid = cnode.next_sibling;
+    }
+    if ((has_clear_left && max_left_b == 0.0) || (has_clear_right && max_right_b == 0.0)) {
+        const pid = ctx.box_tree.nodes.items[@as(usize, box_id)].parent;
+        if (pid != NULL_BOX_ID && @as(usize, pid) < ctx.box_tree.nodes.items.len) {
+            let sib_left_b: f32 = 0.0;
+            let sib_right_b: f32 = 0.0;
+            let scid = ctx.box_tree.nodes.items[@as(usize, pid)].first_child;
+            let sguard: u32 = 0;
+            while (scid != NULL_BOX_ID && scid != box_id && @as(usize, scid) < ctx.box_tree.nodes.items.len && sguard < 4096) : (sguard += 1) {
+                const snode = &ctx.box_tree.nodes.items[@as(usize, scid)];
+                if (snode.style.taffy_style.float != .None) {
+                    td_recordFloatBottom(layout_tree, snode, &sib_left_b, &sib_right_b);
+                } else if (snode.kind == .AnonymousBlock) {
+                    let gsid = snode.first_child;
+                    let gguard: u32 = 0;
+                    while (gsid != NULL_BOX_ID && @as(usize, gsid) < ctx.box_tree.nodes.items.len && gguard < 4096) : (gguard += 1) {
+                        const gsnode = &ctx.box_tree.nodes.items[@as(usize, gsid)];
+                        if (gsnode.style.taffy_style.float != .None) {
+                            td_recordFloatBottom(layout_tree, gsnode, &sib_left_b, &sib_right_b);
+                        }
+                        gsid = gsnode.next_sibling;
+                    }
+                }
+                scid = snode.next_sibling;
+            }
+            if (has_clear_left && max_left_b == 0.0 && sib_left_b > max_cleared_b) {
+                max_cleared_b = sib_left_b;
+            }
+            if (has_clear_right && max_right_b == 0.0 && sib_right_b > max_cleared_b) {
+                max_cleared_b = sib_right_b;
+            }
+        }
     }
     return max_cleared_b;
 }
@@ -18122,6 +18174,45 @@ fn td_layoutPagedRowFlexboxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayo
     }
 }
 
+fn td_rubyAnnotationHeight(ctx: *const TaffyDriverCtx, layout_tree: *const MoliLayoutTree, rt_box_id: u32): f32 {
+    const rt_lb = layout_tree.boxes.items[@as(usize, rt_box_id)];
+    const fallback_h: f32 = if (rt_lb.border_box.height > 0.0) rt_lb.border_box.height else 8.0;
+    let has_visible_text = false;
+    let has_elem = false;
+    let max_elem_h: f32 = 0.0;
+    let ch = rt_lb.first_child;
+    while (ch != NULL_BOX) {
+        const cbox = layout_tree.boxes.items[@as(usize, ch)];
+        if (cbox.kind == .TextRun) {
+            if (cbox.dom_node != NULL_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+                const tnode = &ctx.doc.nodes.items[@as(usize, cbox.dom_node)];
+                if (tnode.node_type == NodeType.Text) {
+                    const txt = tnode.text_content;
+                    for (b of txt) {
+                        if (b != ' ' && b != '\t' && b != '\n' && b != '\r' && b != 0x0c) {
+                            has_visible_text = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        } else if (!cbox.is_out_of_flow && cbox.dom_node != NULL_NODE && @as(usize, cbox.dom_node) < ctx.doc.nodes.items.len) {
+            const cnode = &ctx.doc.nodes.items[@as(usize, cbox.dom_node)];
+            if (cnode.node_type == NodeType.Element) {
+                has_elem = true;
+                if (cbox.border_box.height > max_elem_h) {
+                    max_elem_h = cbox.border_box.height;
+                }
+            }
+        }
+        ch = cbox.next_sibling;
+    }
+    if (!has_visible_text && has_elem && max_elem_h > 0.0 && max_elem_h < fallback_h) {
+        return max_elem_h;
+    }
+    return fallback_h;
+}
+
 fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) {
     const n_boxes = layout_tree.boxes.items.len;
     let bi: usize = 1;
@@ -18139,7 +18230,70 @@ fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) 
         // Collect annotation containers (direct `<rtc>` or direct `<rt>` children, skipping out-of-flow).
         let ruby_box = layout_tree.boxes.items[bi];
         let over_cursor_y: f32 = ruby_box.border_box.y;
-        let under_cursor_y: f32 = ruby_box.border_box.y + ruby_box.border_box.height;
+        let max_base_h: f32 = 0.0;
+        let has_ruby_base = false;
+        let bcid = ruby_box.first_child;
+        while (bcid != NULL_BOX) {
+            const b_next = layout_tree.boxes.items[@as(usize, bcid)].next_sibling;
+            const b_box = layout_tree.boxes.items[@as(usize, bcid)];
+            let b_is_annot = false;
+            let b_skip = b_box.is_out_of_flow;
+            if (b_box.dom_node != NULL_NODE && @as(usize, b_box.dom_node) < ctx.doc.nodes.items.len) {
+                const b_dnode = &ctx.doc.nodes.items[@as(usize, b_box.dom_node)];
+                if (b_dnode.node_type == NodeType.Element && (b_dnode.hasTag("rt") || b_dnode.hasTag("rtc"))) {
+                    b_is_annot = true;
+                }
+                if (!b_skip) {
+                    if (bcv := td_getComputedValues(ctx.styles, b_box.dom_node)) {
+                        if (bcv.position.position == .Absolute || bcv.position.position == .Fixed || bcv.box.float_mode != .None) {
+                            b_skip = true;
+                        }
+                    }
+                }
+            }
+            if (!b_is_annot && !b_skip) {
+                if (b_box.border_box.height > max_base_h) {
+                    max_base_h = b_box.border_box.height;
+                    has_ruby_base = true;
+                }
+            }
+            bcid = b_next;
+        }
+        const ruby_old_h: f32 = ruby_box.border_box.height;
+        const ruby_inflate: f32 = if (has_ruby_base && max_base_h > 0.0 && ruby_old_h > max_base_h) (ruby_old_h - max_base_h) else 0.0;
+        if (ruby_inflate > 0.0) {
+            let bcid2 = ruby_box.first_child;
+            while (bcid2 != NULL_BOX) {
+                const b_next2 = layout_tree.boxes.items[@as(usize, bcid2)].next_sibling;
+                const b_box2 = layout_tree.boxes.items[@as(usize, bcid2)];
+                let b_is_annot2 = false;
+                let b_skip2 = b_box2.is_out_of_flow;
+                if (b_box2.dom_node != NULL_NODE && @as(usize, b_box2.dom_node) < ctx.doc.nodes.items.len) {
+                    const b_dnode2 = &ctx.doc.nodes.items[@as(usize, b_box2.dom_node)];
+                    if (b_dnode2.node_type == NodeType.Element && (b_dnode2.hasTag("rt") || b_dnode2.hasTag("rtc"))) {
+                        b_is_annot2 = true;
+                    }
+                    if (!b_skip2) {
+                        if (bcv2 := td_getComputedValues(ctx.styles, b_box2.dom_node)) {
+                            if (bcv2.position.position == .Absolute || bcv2.position.position == .Fixed || bcv2.box.float_mode != .None) {
+                                b_skip2 = true;
+                            }
+                        }
+                    }
+                }
+                if (!b_is_annot2 && !b_skip2 && b_box2.border_box.y > ruby_box.border_box.y) {
+                    const max_up = b_box2.border_box.y - ruby_box.border_box.y;
+                    const dy = if (ruby_inflate < max_up) ruby_inflate else max_up;
+                    td_rubyShiftLayoutSubtree(layout_tree, bcid2, 0.0, -dy);
+                }
+                bcid2 = b_next2;
+            }
+            layout_tree.boxes.items[bi].content_box.height = @max(0.0, layout_tree.boxes.items[bi].content_box.height - ruby_inflate);
+            layout_tree.boxes.items[bi].padding_box.height = @max(0.0, layout_tree.boxes.items[bi].padding_box.height - ruby_inflate);
+            layout_tree.boxes.items[bi].border_box.height = @max(0.0, layout_tree.boxes.items[bi].border_box.height - ruby_inflate);
+            ruby_box = layout_tree.boxes.items[bi];
+        }
+        let under_cursor_y: f32 = if (has_ruby_base && max_base_h > 0.0) (ruby_box.border_box.y + max_base_h) else (ruby_box.border_box.y + ruby_box.border_box.height);
         let prev_is_over: bool? = null;
         let has_positioned_rt = false;
 
@@ -18196,7 +18350,7 @@ fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) 
                                 }
                             }
                             const rt_lb = layout_tree.boxes.items[@as(usize, cid)];
-                            const rt_h = if (rt_lb.border_box.height > 0.0) rt_lb.border_box.height else 8.0;
+                            const rt_h = td_rubyAnnotationHeight(ctx, layout_tree, cid);
                             const target_x = ruby_box.content_box.x + rel_dx;
                             let target_y: f32 = 0.0;
                             if (is_over) {
@@ -18272,8 +18426,43 @@ fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) 
                     anc_auto_h = (acv.box.height.kind == .Auto);
                 }
             }
+            if (anc_auto_h && ruby_inflate > 0.0) {
+                const cur_cb_y = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y;
+                const cur_cb_h = layout_tree.boxes.items[@as(usize, anc_id)].content_box.height;
+                let min_cb_h: f32 = @max(0.0, cur_cb_h - ruby_inflate);
+                if (anc_dom != NULL_NODE) {
+                    let anc_box_id: u32 = NULL_BOX_ID;
+                    let sbi: usize = 1;
+                    while (sbi < ctx.box_tree.nodes.items.len) : (sbi += 1) {
+                        if (ctx.box_tree.nodes.items[sbi].dom_node == anc_dom && !ctx.box_tree.nodes.items[sbi].is_anonymous) {
+                            anc_box_id = @intCast(sbi);
+                            break;
+                        }
+                    }
+                    if (anc_box_id != NULL_BOX_ID) {
+                        const cleared_b = td_maxClearedFloatBottom(ctx, layout_tree, anc_box_id);
+                        if (cleared_b > cur_cb_y) {
+                            const floor_h = cleared_b - cur_cb_y;
+                            if (floor_h > min_cb_h) min_cb_h = floor_h;
+                        }
+                    }
+                }
+                const shrink = cur_cb_h - min_cb_h;
+                if (shrink > 0.0) {
+                    layout_tree.boxes.items[@as(usize, anc_id)].content_box.height -= shrink;
+                    layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height -= shrink;
+                    layout_tree.boxes.items[@as(usize, anc_id)].border_box.height -= shrink;
+                    let fsib = layout_tree.boxes.items[@as(usize, anc_id)].next_sibling;
+                    while (fsib != NULL_BOX) {
+                        if (!layout_tree.boxes.items[@as(usize, fsib)].is_out_of_flow) {
+                            td_rubyShiftLayoutSubtree(layout_tree, fsib, 0.0, -shrink);
+                        }
+                        fsib = layout_tree.boxes.items[@as(usize, fsib)].next_sibling;
+                    }
+                }
+            }
             const anc_top = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y;
-            const anc_bot = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y + layout_tree.boxes.items[@as(usize, anc_id)].content_box.height;
+            const anc_bot = layout_tree.boxes.items[@as(usize, anc_id)].padding_box.y + layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height;
             if (over_cursor_y < anc_top) {
                 const shift_down = anc_top - over_cursor_y;
                 let ch = layout_tree.boxes.items[@as(usize, anc_id)].first_child;
@@ -18296,7 +18485,7 @@ fn td_layoutRubyBoxes(ctx: *const TaffyDriverCtx, layout_tree: *MoliLayoutTree) 
                     }
                 }
             }
-            const cur_anc_bot = layout_tree.boxes.items[@as(usize, anc_id)].content_box.y + layout_tree.boxes.items[@as(usize, anc_id)].content_box.height;
+            const cur_anc_bot = layout_tree.boxes.items[@as(usize, anc_id)].padding_box.y + layout_tree.boxes.items[@as(usize, anc_id)].padding_box.height;
             const eff_bot = if (cur_anc_bot > anc_bot) cur_anc_bot else anc_bot;
             if (under_cursor_y > eff_bot) {
                 const grow_down = under_cursor_y - eff_bot;

@@ -6946,6 +6946,157 @@ fn parseKeyframesFromCssText(ctx: *JSContext, alloc: std.mem.Allocator, css: []c
     }
 }
 
+fn collectStyleNodesRecursive(ctx: *JSContext, root: JSValue, out_arr: JSValue, out_idx: *u32, depth: u32) {
+    if (depth > 16 || root.tag != JS_TAG_OBJECT) return;
+    const qsa = unsafe { JS_GetPropertyStr(ctx, root, "querySelectorAll") };
+    if (!JS_IsFunction(ctx, qsa)) {
+        if (jsIsException(qsa)) clearPendingException(ctx) else JS_FreeValue(ctx, qsa);
+        return;
+    }
+    defer JS_FreeValue(ctx, qsa);
+
+    const style_sel = newJsStr(ctx, "style");
+    const styles = callJsOneArg(ctx, qsa, root, style_sel);
+    JS_FreeValue(ctx, style_sel);
+    if (!jsIsException(styles) && styles.tag == JS_TAG_OBJECT) {
+        const slen_v = unsafe { JS_GetPropertyStr(ctx, styles, "length") };
+        let slen_f: f64 = 0.0;
+        const ok_slen = !jsIsException(slen_v) && jsValToDouble(ctx, slen_v, &slen_f);
+        if (jsIsException(slen_v)) clearPendingException(ctx) else JS_FreeValue(ctx, slen_v);
+        if (ok_slen && slen_f > 0.0) {
+            const sn_count: u32 = @intFromFloat(slen_f);
+            let si: u32 = 0;
+            while (si < sn_count) : (si += 1) {
+                const sn = JS_GetPropertyUint32(ctx, styles, si);
+                if (!jsIsException(sn) && sn.tag == JS_TAG_OBJECT) {
+                    * = JS_SetPropertyUint32(ctx, out_arr, out_idx.*, sn);
+                    out_idx.* += 1;
+                } else if (jsIsException(sn)) {
+                    clearPendingException(ctx);
+                } else {
+                    JS_FreeValue(ctx, sn);
+                }
+            }
+        }
+        JS_FreeValue(ctx, styles);
+    } else if (jsIsException(styles)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, styles);
+    }
+
+    const all_sel = newJsStr(ctx, "*");
+    const els = callJsOneArg(ctx, qsa, root, all_sel);
+    JS_FreeValue(ctx, all_sel);
+    if (!jsIsException(els) && els.tag == JS_TAG_OBJECT) {
+        const elen_v = unsafe { JS_GetPropertyStr(ctx, els, "length") };
+        let elen_f: f64 = 0.0;
+        const ok_elen = !jsIsException(elen_v) && jsValToDouble(ctx, elen_v, &elen_f);
+        if (jsIsException(elen_v)) clearPendingException(ctx) else JS_FreeValue(ctx, elen_v);
+        if (ok_elen && elen_f > 0.0) {
+            const el_count: u32 = @intFromFloat(elen_f);
+            let ei: u32 = 0;
+            while (ei < el_count) : (ei += 1) {
+                const el = JS_GetPropertyUint32(ctx, els, ei);
+                if (!jsIsException(el) && el.tag == JS_TAG_OBJECT) {
+                    const sr = unsafe { JS_GetPropertyStr(ctx, el, "_shadowRoot") };
+                    if (!jsIsException(sr) && sr.tag == JS_TAG_OBJECT) {
+                        collectStyleNodesRecursive(ctx, sr, out_arr, out_idx, depth + 1);
+                    }
+                    if (jsIsException(sr)) clearPendingException(ctx) else JS_FreeValue(ctx, sr);
+                }
+                if (jsIsException(el)) clearPendingException(ctx) else JS_FreeValue(ctx, el);
+            }
+        }
+        JS_FreeValue(ctx, els);
+    } else if (jsIsException(els)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, els);
+    }
+}
+
+fn collectAllStyleNodes(ctx: *JSContext, doc: JSValue): JSValue {
+    const out_arr = JS_NewArray(ctx);
+    let out_idx: u32 = 0;
+    collectStyleNodesRecursive(ctx, doc, out_arr, &out_idx, 0);
+    return out_arr;
+}
+
+fn collectAllElementsRecursive(ctx: *JSContext, root: JSValue, out_arr: JSValue, out_idx: *u32, depth: u32) {
+    if (depth > 16 || root.tag != JS_TAG_OBJECT) return;
+    const qsa = unsafe { JS_GetPropertyStr(ctx, root, "querySelectorAll") };
+    if (!JS_IsFunction(ctx, qsa)) {
+        if (jsIsException(qsa)) clearPendingException(ctx) else JS_FreeValue(ctx, qsa);
+        return;
+    }
+    defer JS_FreeValue(ctx, qsa);
+
+    const all_sel = newJsStr(ctx, "*");
+    const els = callJsOneArg(ctx, qsa, root, all_sel);
+    JS_FreeValue(ctx, all_sel);
+    if (!jsIsException(els) && els.tag == JS_TAG_OBJECT) {
+        const elen_v = unsafe { JS_GetPropertyStr(ctx, els, "length") };
+        let elen_f: f64 = 0.0;
+        const ok_elen = !jsIsException(elen_v) && jsValToDouble(ctx, elen_v, &elen_f);
+        if (jsIsException(elen_v)) clearPendingException(ctx) else JS_FreeValue(ctx, elen_v);
+        if (ok_elen && elen_f > 0.0) {
+            const el_count: u32 = @intFromFloat(elen_f);
+            let ei: u32 = 0;
+            while (ei < el_count) : (ei += 1) {
+                const el = JS_GetPropertyUint32(ctx, els, ei);
+                if (!jsIsException(el) && el.tag == JS_TAG_OBJECT) {
+                    const sr = unsafe { JS_GetPropertyStr(ctx, el, "_shadowRoot") };
+                    * = JS_SetPropertyUint32(ctx, out_arr, out_idx.*, el);
+                    out_idx.* += 1;
+                    if (!jsIsException(sr) && sr.tag == JS_TAG_OBJECT) {
+                        collectAllElementsRecursive(ctx, sr, out_arr, out_idx, depth + 1);
+                    }
+                    if (jsIsException(sr)) clearPendingException(ctx) else JS_FreeValue(ctx, sr);
+                } else if (jsIsException(el)) {
+                    clearPendingException(ctx);
+                } else {
+                    JS_FreeValue(ctx, el);
+                }
+            }
+        }
+        JS_FreeValue(ctx, els);
+    } else if (jsIsException(els)) {
+        clearPendingException(ctx);
+    } else {
+        JS_FreeValue(ctx, els);
+    }
+}
+
+fn collectAllElements(ctx: *JSContext, doc: JSValue): JSValue {
+    const out_arr = JS_NewArray(ctx);
+    let out_idx: u32 = 0;
+    collectAllElementsRecursive(ctx, doc, out_arr, &out_idx, 0);
+    return out_arr;
+}
+
+fn getShadowRootIfShadow(ctx: *JSContext, el: JSValue): JSValue {
+    if (el.tag != JS_TAG_OBJECT) return jsNull();
+    const grn = unsafe { JS_GetPropertyStr(ctx, el, "getRootNode") };
+    if (!JS_IsFunction(ctx, grn)) {
+        if (jsIsException(grn)) clearPendingException(ctx) else JS_FreeValue(ctx, grn);
+        return jsNull();
+    }
+    const root = callJsZeroArg(ctx, grn, el);
+    JS_FreeValue(ctx, grn);
+    if (jsIsException(root) || root.tag != JS_TAG_OBJECT) {
+        if (jsIsException(root)) clearPendingException(ctx) else JS_FreeValue(ctx, root);
+        return jsNull();
+    }
+    const nt_v = unsafe { JS_GetPropertyStr(ctx, root, "nodeType") };
+    let nt_f: f64 = 0.0;
+    const ok_nt = !jsIsException(nt_v) && jsValToDouble(ctx, nt_v, &nt_f);
+    if (jsIsException(nt_v)) clearPendingException(ctx) else JS_FreeValue(ctx, nt_v);
+    if (ok_nt && nt_f == 11.0) return root;
+    JS_FreeValue(ctx, root);
+    return jsNull();
+}
+
 fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: JSValue): std.ArrayListUnmanaged(KfEntry) {
     let map = std.ArrayListUnmanaged(KfEntry).empty;
     if (style_nodes.tag != JS_TAG_OBJECT) return map;
@@ -6980,6 +7131,28 @@ fn extractKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, style_nodes: J
         JS_FreeValue(ctx, txt_v);
     }
     return map;
+}
+
+fn extractShadowKeyframesMap(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): std.ArrayListUnmanaged(KfEntry) {
+    const shadow_root = getShadowRootIfShadow(ctx, el);
+    defer JS_FreeValue(ctx, shadow_root);
+    let shadow_kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+    if (shadow_root.tag == JS_TAG_OBJECT) {
+        const sqsa = unsafe { JS_GetPropertyStr(ctx, shadow_root, "querySelectorAll") };
+        if (JS_IsFunction(ctx, sqsa)) {
+            const ssel_js = newJsStr(ctx, "style");
+            const ssnodes = callJsOneArg(ctx, sqsa, shadow_root, ssel_js);
+            JS_FreeValue(ctx, ssel_js);
+            if (!jsIsException(ssnodes)) {
+                shadow_kf_map = extractKeyframesMap(ctx, alloc, ssnodes);
+                JS_FreeValue(ctx, ssnodes);
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+        if (jsIsException(sqsa)) clearPendingException(ctx) else JS_FreeValue(ctx, sqsa);
+    }
+    return shadow_kf_map;
 }
 
 fn findKfFrames(map: *const std.ArrayListUnmanaged(KfEntry), name: []const u8): ([]const KfFrame)? {
@@ -8179,6 +8352,8 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
 
     let kf_map = if (anim_specs.items.len > 0 || st.animations.items.len > 0) extractKeyframesMap(ctx, alloc, style_nodes) else std.ArrayListUnmanaged(KfEntry).empty;
     defer freeKfMap(alloc, &kf_map);
+    let shadow_kf_map = if (anim_specs.items.len > 0 || st.animations.items.len > 0) extractShadowKeyframesMap(ctx, alloc, el) else std.ArrayListUnmanaged(KfEntry).empty;
+    defer freeKfMap(alloc, &shadow_kf_map);
 
     for (sp of anim_specs.items) {
         let found_idx: usize? = null;
@@ -8191,7 +8366,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
         }
         if (found_idx == null) {
             const kf_arr = JS_NewArray(ctx);
-            if (frames := findKfFrames(&kf_map, sp.name)) {
+            if (frames := (findKfFrames(&shadow_kf_map, sp.name) ?? findKfFrames(&kf_map, sp.name))) {
                 let fi: u32 = 0;
                 for (fr of frames) {
                     const o = JS_NewObject(ctx);
@@ -8396,7 +8571,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
     // 4. Overlay active CSS animations onto computed_map
     if (kf_map.items.len > 0 && st.animations.items.len > 0) {
         for (ar of st.animations.items) {
-            const frames = findKfFrames(&kf_map, ar.name) ?? continue;
+            const frames = (findKfFrames(&shadow_kf_map, ar.name) ?? findKfFrames(&kf_map, ar.name)) ?? continue;
             let vals = evalCssAnimationStyles(ctx, alloc, &ar, frames, now, st.last_style, el);
             defer {
                 for (pv of vals.items) {
@@ -8445,12 +8620,7 @@ fn refreshPageHasAnimOrTrans(ctx: *JSContext, eng: *CssAnimEngineState): bool {
         return false;
     }
     defer JS_FreeValue(ctx, doc);
-    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
-    defer JS_FreeValue(ctx, qsa);
-    if (!JS_IsFunction(ctx, qsa)) return false;
-    const sel_js = newJsStr(ctx, "style");
-    const styles = callJsOneArg(ctx, qsa, doc, sel_js);
-    JS_FreeValue(ctx, sel_js);
+    const styles = collectAllStyleNodes(ctx, doc);
     if (jsIsException(styles) || styles.tag != JS_TAG_OBJECT) {
         if (jsIsException(styles)) clearPendingException(ctx) else JS_FreeValue(ctx, styles);
         return false;
@@ -8667,13 +8837,7 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         return;
     }
     defer JS_FreeValue(ctx, doc);
-    const qsa = unsafe { JS_GetPropertyStr(ctx, doc, "querySelectorAll") };
-    defer JS_FreeValue(ctx, qsa);
-    if (!JS_IsFunction(ctx, qsa)) return;
-
-    const all_sel = newJsStr(ctx, "*");
-    const all_els = callJsOneArg(ctx, qsa, doc, all_sel);
-    JS_FreeValue(ctx, all_sel);
+    const all_els = collectAllElements(ctx, doc);
     if (jsIsException(all_els) || all_els.tag != JS_TAG_OBJECT) {
         if (jsIsException(all_els)) clearPendingException(ctx) else JS_FreeValue(ctx, all_els);
         return;
@@ -8813,8 +8977,28 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
                 }
                 JS_FreeValue(ctx, doc);
             }
+            const shadow_root = getShadowRootIfShadow(ctx, el);
+            defer JS_FreeValue(ctx, shadow_root);
+            let shadow_kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+            defer freeKfMap(alloc, &shadow_kf_map);
+            if (shadow_root.tag == JS_TAG_OBJECT) {
+                const sqsa = unsafe { JS_GetPropertyStr(ctx, shadow_root, "querySelectorAll") };
+                if (JS_IsFunction(ctx, sqsa)) {
+                    const ssel_js = newJsStr(ctx, "style");
+                    const ssnodes = callJsOneArg(ctx, sqsa, shadow_root, ssel_js);
+                    JS_FreeValue(ctx, ssel_js);
+                    if (!jsIsException(ssnodes)) {
+                        shadow_kf_map = extractKeyframesMap(ctx, alloc, ssnodes);
+                        JS_FreeValue(ctx, ssnodes);
+                    } else {
+                        clearPendingException(ctx);
+                    }
+                }
+                if (jsIsException(sqsa)) clearPendingException(ctx) else JS_FreeValue(ctx, sqsa);
+            }
             for (ar of st.animations.items) {
-                const frames = findKfFrames(&kf_map, ar.name) ?? continue;
+                const frames_opt = findKfFrames(&shadow_kf_map, ar.name) ?? findKfFrames(&kf_map, ar.name);
+                const frames = frames_opt ?? continue;
                 let vals = evalCssAnimationStyles(ctx, alloc, &ar, frames, now, st.last_style, el);
                 defer {
                     for (pv of vals.items) {
@@ -8908,8 +9092,29 @@ fn initCssTransitionSnapshotsImpl(ctx: *JSContext, eng: *CssAnimEngineState) {
         JS_FreeValue(ctx, doc);
         defer freeKfMap(alloc, &kf_map);
 
+        const shadow_root = getShadowRootIfShadow(ctx, el);
+        defer JS_FreeValue(ctx, shadow_root);
+        let shadow_kf_map = std.ArrayListUnmanaged(KfEntry).empty;
+        defer freeKfMap(alloc, &shadow_kf_map);
+        if (shadow_root.tag == JS_TAG_OBJECT) {
+            const sqsa = unsafe { JS_GetPropertyStr(ctx, shadow_root, "querySelectorAll") };
+            if (JS_IsFunction(ctx, sqsa)) {
+                const ssel_js = newJsStr(ctx, "style");
+                const ssnodes = callJsOneArg(ctx, sqsa, shadow_root, ssel_js);
+                JS_FreeValue(ctx, ssel_js);
+                if (!jsIsException(ssnodes)) {
+                    shadow_kf_map = extractKeyframesMap(ctx, alloc, ssnodes);
+                    JS_FreeValue(ctx, ssnodes);
+                } else {
+                    clearPendingException(ctx);
+                }
+            }
+            if (jsIsException(sqsa)) clearPendingException(ctx) else JS_FreeValue(ctx, sqsa);
+        }
+
         for (ar of st.animations.items) {
-            const frames = findKfFrames(&kf_map, ar.name) ?? continue;
+            const frames_opt = findKfFrames(&shadow_kf_map, ar.name) ?? findKfFrames(&kf_map, ar.name);
+            const frames = frames_opt ?? continue;
             let vals = evalCssAnimationStyles(ctx, alloc, &ar, frames, now, st.last_style, el);
             defer {
                 for (pv of vals.items) {
