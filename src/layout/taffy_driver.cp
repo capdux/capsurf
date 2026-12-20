@@ -4572,12 +4572,20 @@ fn td_applyReplacedMeasurement(
                 }
             }
             if (sr := intrinsic.aspect_ratio) {
-                if (iw := intrinsic.width) {
-                    if (intrinsic.height == null) {
-                        intrinsic.height = iw / sr;
+                if (sr > 0.0) {
+                    let iw_pos: f32 = 0.0;
+                    let ih_pos: f32 = 0.0;
+                    if (iw := intrinsic.width) {
+                        if (iw > 0.0) iw_pos = iw;
                     }
-                } else if (ih := intrinsic.height) {
-                    intrinsic.width = ih * sr;
+                    if (ih := intrinsic.height) {
+                        if (ih > 0.0) ih_pos = ih;
+                    }
+                    if (iw_pos > 0.0 && ih_pos == 0.0) {
+                        intrinsic.height = iw_pos / sr;
+                    } else if (ih_pos > 0.0 && iw_pos == 0.0) {
+                        intrinsic.width = ih_pos * sr;
+                    }
                 }
             }
         }

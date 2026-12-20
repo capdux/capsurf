@@ -2144,6 +2144,115 @@ fn ugIsRowFlexContainer(uctx: UgCtx, el: JSValue): bool {
     return fd_low.len == 0 || std.mem.eql(u8, fd_low, "row") || std.mem.eql(u8, fd_low, "row-reverse");
 }
 
+fn ugIsColFlexContainer(uctx: UgCtx, el: JSValue): bool {
+    if (!ugIsValidObj(el) || ugGetIntProp(uctx.ctx, el, "nodeType", 0) != 1) return false;
+    const pmap = ugCollectRawComputedMapReadonly(uctx, el, "");
+    defer JS_FreeValue(uctx.ctx, pmap);
+    const pd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "display")));
+    if (!std.mem.eql(u8, pd_low, "flex") && !std.mem.eql(u8, pd_low, "inline-flex")) return false;
+    const fd_low = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, pmap, "flex-direction")));
+    return std.mem.eql(u8, fd_low, "column") || std.mem.eql(u8, fd_low, "column-reverse");
+}
+
+fn ugMeasureElementIntrinsicH(uctx: UgCtx, element: JSValue, raw_map: JSValue, font_size: f64, lh_px: f64, depth: i32): f64 {
+    let total: f64 = ugMeasurePseudoAxisPx(uctx, element, false, font_size);
+    const ch_arr = ugGetPropStr(uctx.ctx, element, "children");
+    defer JS_FreeValue(uctx.ctx, ch_arr);
+    let elem_len: i32 = 0;
+    if (ugIsValidObj(ch_arr)) {
+        elem_len = ugGetIntProp(uctx.ctx, ch_arr, "length", 0);
+        let i: i32 = 0;
+        while (i < elem_len) : (i += 1) {
+            const child = JS_GetPropertyUint32(uctx.ctx, ch_arr, @as(u32, @intCast(i)));
+            defer JS_FreeValue(uctx.ctx, child);
+            total += ugComputeElementUsedHeightPx(uctx, child, depth + 1, false);
+        }
+    }
+    if (elem_len == 0 && total == 0.0) {
+        const cn_arr = ugGetPropStr(uctx.ctx, element, "childNodes");
+        defer JS_FreeValue(uctx.ctx, cn_arr);
+        if (ugIsValidObj(cn_arr)) {
+            const cn_len = ugGetIntProp(uctx.ctx, cn_arr, "length", 0);
+            let has_non_ws_text = false;
+            let ci: i32 = 0;
+            while (ci < cn_len) : (ci += 1) {
+                const cn = JS_GetPropertyUint32(uctx.ctx, cn_arr, @as(u32, @intCast(ci)));
+                defer JS_FreeValue(uctx.ctx, cn);
+                if (ugGetIntProp(uctx.ctx, cn, "nodeType", 0) == 3) {
+                    const txt = ugGetStrProp(uctx, cn, "nodeValue");
+                    if (ugHasNonAsciiWs(txt)) {
+                        has_non_ws_text = true;
+                        break;
+                    }
+                }
+            }
+            if (has_non_ws_text) {
+                const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
+                const ff_low = ugToLowerAlloc(uctx.alloc, ugMapGetStr(uctx, raw_map, "font-family"));
+                const is_ahem = std.mem.indexOf(u8, ff_low, "ahem") != null;
+                if (is_ahem && (lh_raw.len == 0 || std.mem.eql(u8, lh_raw, "normal"))) {
+                    return font_size;
+                }
+                return lh_px;
+            }
+        }
+    }
+    return total;
+}
+
+fn ugEvalCalcSizeHeightPx(
+    uctx: UgCtx,
+    element: JSValue,
+    raw_map: JSValue,
+    raw: []const u8,
+    cb_h: f64,
+    font_size: f64,
+    lh_px: f64,
+    auto_basis_px: f64,
+    depth: i32,
+): f64? {
+    const s = ugTrim(raw);
+    if (!ugStartsWithIgnoreCase(s, "calc-size(") || s.len < 12 || s[s.len - 1] != ')') return null;
+    const inner = ugTrim(s[10 .. s.len - 1]);
+    let pd: i32 = 0;
+    let comma_idx: usize? = null;
+    let i: usize = 0;
+    while (i < inner.len) : (i += 1) {
+        if (inner[i] == '(') pd += 1
+        else if (inner[i] == ')' && pd > 0) pd -= 1
+        else if (inner[i] == ',' && pd == 0) {
+            comma_idx = i;
+            break;
+        }
+    }
+    const ci = comma_idx orelse return null;
+    const basis = ugTrim(inner[0..ci]);
+    const expr = ugTrim(inner[(ci + 1)..]);
+    const ev = ugCsParseAdd(expr, font_size);
+    if (!ev.ok || ev.is_num) return null;
+
+    let basis_px: f64 = 0.0;
+    if (ev.has_size && @abs(ev.size_coeff) >= 1e-9) {
+        if (ugEqlIgnoreCase(basis, "any")) {
+            basis_px = 0.0;
+        } else if (ugStartsWithIgnoreCase(basis, "calc-size(")) {
+            basis_px = ugEvalCalcSizeHeightPx(uctx, element, raw_map, basis, cb_h, font_size, lh_px, auto_basis_px, depth) ?? 0.0;
+        } else if (ugEqlIgnoreCase(basis, "stretch")) {
+            basis_px = cb_h;
+        } else if (ugEqlIgnoreCase(basis, "auto")) {
+            basis_px = auto_basis_px;
+        } else if (ugEqlIgnoreCase(basis, "min-content") || ugEqlIgnoreCase(basis, "max-content") || ugEqlIgnoreCase(basis, "content") || ugEqlIgnoreCase(basis, "fit-content")) {
+            basis_px = ugMeasureElementIntrinsicH(uctx, element, raw_map, font_size, lh_px, depth);
+        } else {
+            basis_px = ugEvalCssLengthExpr(uctx, basis, cb_h, font_size, lh_px) ?? 0.0;
+        }
+    }
+    let res = ev.px + ev.size_coeff * basis_px;
+    if (ev.has_pct) res += (ev.pct / 100.0) * cb_h;
+    if (res < 0.0) res = 0.0;
+    return res;
+}
+
 fn ugComputeElementUsedWidthPx(uctx: UgCtx, element: JSValue, depth: i32, visited_in: JSValue): f64 {
     const vp_w = ugGetViewportMetrics(uctx, element).vw;
     if (!ugIsValidObj(element) || ugGetIntProp(uctx.ctx, element, "nodeType", 0) != 1 || depth > 24) return vp_w;
@@ -2387,6 +2496,99 @@ fn ugComputeElementUsedHeightPx(uctx: UgCtx, element: JSValue, depth: i32, from_
         std.mem.eql(u8, h_raw, "revert") ||
         std.mem.eql(u8, h_raw, "revert-layer")) {
         h_raw = "auto";
+    }
+
+    if (!from_parent_walk) {
+        let pos_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "position")));
+        if (pos_raw.len == 0) pos_raw = "static";
+        const parent_el = ugGetParentElOrNode(uctx.ctx, element);
+        defer JS_FreeValue(uctx.ctx, parent_el);
+        const is_col_flex_item = ugIsColFlexContainer(uctx, parent_el) &&
+            !std.mem.eql(u8, pos_raw, "absolute") && !std.mem.eql(u8, pos_raw, "fixed");
+        if (is_col_flex_item) {
+            const cb_h = if (ugIsValidObj(parent_el) && ugGetIntProp(uctx.ctx, parent_el, "nodeType", 0) == 1)
+                ugComputeElementUsedHeightPx(uctx, parent_el, depth + 1, true)
+            else
+                vh;
+
+            let lh_px = ugNormalLineHeightPx(font_size);
+            const lh_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "line-height")));
+            if (lh_raw.len > 0 && !std.mem.eql(u8, lh_raw, "normal")) {
+                let parsed_num = false;
+                if (nu := ugParseNumberPrefix(lh_raw, 0)) {
+                    if (nu.end_pos == lh_raw.len && nu.unit.len == 0) {
+                        lh_px = nu.num * font_size;
+                        parsed_num = true;
+                    }
+                }
+                if (!parsed_num) {
+                    if (lp := ugEvalCssLengthExpr(uctx, lh_raw, font_size, font_size, null)) {
+                        if (lp > 0.0) lh_px = lp;
+                    }
+                }
+            }
+
+            let fb_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "flex-basis")));
+            if (fb_raw.len == 0 ||
+                std.mem.eql(u8, fb_raw, "initial") ||
+                std.mem.eql(u8, fb_raw, "unset") ||
+                std.mem.eql(u8, fb_raw, "revert") ||
+                std.mem.eql(u8, fb_raw, "revert-layer")) {
+                fb_raw = "auto";
+            }
+            const fg_raw = ugTrim(ugMapGetStr(uctx, raw_map, "flex-grow"));
+            const fsh_raw = ugTrim(ugMapGetStr(uctx, raw_map, "flex-shrink"));
+            const fg_val = if (fg_raw.len > 0) (std.fmt.parseFloat(f64, fg_raw) catch 0.0) else 0.0;
+            const fsh_val = if (fsh_raw.len > 0) (std.fmt.parseFloat(f64, fsh_raw) catch 1.0) else 1.0;
+            const flex_fixed = (@abs(fg_val) < 1e-9) && (@abs(fsh_val) < 1e-9);
+
+            const el_tag = ugGetElTagLower(uctx, element);
+            const intr_h = ugMeasureElementIntrinsicH(uctx, element, raw_map, font_size, lh_px, depth);
+
+            let height_resolved: f64 = cb_h;
+            if (std.mem.eql(u8, el_tag, "img") && (std.mem.eql(u8, h_raw, "auto") || h_raw.len == 0)) {
+                height_resolved = ugGetF64Prop(uctx.ctx, element, "naturalHeight") ?? 0.0;
+                if (std.math.isNan(height_resolved)) height_resolved = 0.0;
+            } else if (std.mem.eql(u8, h_raw, "auto")) {
+                height_resolved = if (flex_fixed && intr_h > 0.0) intr_h else cb_h;
+            } else if (std.mem.eql(u8, h_raw, "min-content") || std.mem.eql(u8, h_raw, "max-content") || std.mem.eql(u8, h_raw, "fit-content") || std.mem.eql(u8, h_raw, "content")) {
+                height_resolved = intr_h;
+            } else if (std.mem.eql(u8, h_raw, "stretch")) {
+                height_resolved = cb_h;
+            } else if (h_raw.len >= 12 && ugStartsWithIgnoreCase(h_raw, "calc-size(")) {
+                const auto_b = if (intr_h > 0.0) intr_h else cb_h;
+                height_resolved = ugEvalCalcSizeHeightPx(uctx, element, raw_map, h_raw, cb_h, font_size, lh_px, auto_b, depth) ?? cb_h;
+            } else {
+                height_resolved = ugEvalCssLengthExpr(uctx, h_raw, cb_h, font_size, lh_px) ?? cb_h;
+            }
+
+            let h: f64 = height_resolved;
+            if (flex_fixed && !std.mem.eql(u8, fb_raw, "auto")) {
+                if (fb_raw.len >= 12 && ugStartsWithIgnoreCase(fb_raw, "calc-size(")) {
+                    h = ugEvalCalcSizeHeightPx(uctx, element, raw_map, fb_raw, cb_h, font_size, lh_px, height_resolved, depth) ?? height_resolved;
+                } else if (std.mem.eql(u8, fb_raw, "min-content") || std.mem.eql(u8, fb_raw, "max-content") || std.mem.eql(u8, fb_raw, "content") || std.mem.eql(u8, fb_raw, "fit-content")) {
+                    h = intr_h;
+                } else if (std.mem.eql(u8, fb_raw, "stretch")) {
+                    h = cb_h;
+                } else {
+                    h = ugEvalCssLengthExpr(uctx, fb_raw, cb_h, font_size, lh_px) ?? height_resolved;
+                }
+            }
+
+            const max_h_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "max-height")));
+            if (max_h_raw.len > 0 && !std.mem.eql(u8, max_h_raw, "none")) {
+                if (max_h := ugEvalCssLengthExpr(uctx, max_h_raw, cb_h, font_size, null)) {
+                    if (h > max_h) h = max_h;
+                }
+            }
+            const min_h_raw = ugToLowerAlloc(uctx.alloc, ugTrim(ugMapGetStr(uctx, raw_map, "min-height")));
+            if (min_h_raw.len > 0 && !std.mem.eql(u8, min_h_raw, "auto")) {
+                if (min_h := ugEvalCssLengthExpr(uctx, min_h_raw, cb_h, font_size, null)) {
+                    if (h < min_h) h = min_h;
+                }
+            }
+            return @max(0.0, h);
+        }
     }
 
     if (std.mem.eql(u8, h_raw, "stretch")) {
