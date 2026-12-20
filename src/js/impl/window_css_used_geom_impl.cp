@@ -993,6 +993,16 @@ fn ugActiveElHasLoadedAhem(uctx: UgCtx, active_el: JSValue): bool {
         const fsh = ugGetComputedPropNative(uctx, active_el, "font");
         if (fsh.len > 0) ff = ugStripFontShorthandPrefix(fsh);
     }
+    let pmap = jsNull();
+    defer JS_FreeValue(uctx.ctx, pmap);
+    if (ff.len == 0) {
+        pmap = ugCollectRawComputedMapReadonly(uctx, active_el, "");
+        ff = ugMapGetStr(uctx, pmap, "font-family");
+        if (ff.len == 0) {
+            const fsh2 = ugMapGetStr(uctx, pmap, "font");
+            if (fsh2.len > 0) ff = ugStripFontShorthandPrefix(fsh2);
+        }
+    }
     if (ff.len == 0) return false;
 
     let start: usize = 0;

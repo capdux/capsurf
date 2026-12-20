@@ -238,24 +238,30 @@ fn sbIsDescConfigurable(ctx: *JSContext, global: JSValue, prop_name: []const u8)
         JS_FreeValue(ctx, cr);
     }
 
-    const stack = JS_GetPropertyStr(ctx, global_val, "__capsurf_active_window_stack");
-    defer JS_FreeValue(ctx, stack);
-    if (sbIsObj(stack)) {
-        const len_v = JS_GetPropertyStr(ctx, stack, "length");
-        defer JS_FreeValue(ctx, len_v);
-        let slen: i32 = 0;
-        if (JS_ToInt32(ctx, &slen, len_v) == 0 && slen > 0) {
-            const aw = JS_GetPropertyUint32(ctx, stack, @intCast(slen - 1));
-            defer JS_FreeValue(ctx, aw);
-            if (sbIsObj(aw) && !sbSameVal(aw, global_val)) {
-                const aw_doc = JS_GetPropertyStr(ctx, aw, "document");
-                if (!jsIsException(aw_doc) && jsToBool(ctx, aw_doc)) {
-                    return aw_doc;
-                }
-                if (jsIsException(aw_doc)) {
-                    sbClearExc(ctx);
-                } else {
-                    JS_FreeValue(ctx, aw_doc);
+    const in_mod_v = JS_GetPropertyStr(ctx, global_val, "__capsurf_in_module_script");
+    let in_mod: i32 = 0;
+    * = JS_ToInt32(ctx, &in_mod, in_mod_v);
+    JS_FreeValue(ctx, in_mod_v);
+    if (in_mod > 0) {
+        const stack = JS_GetPropertyStr(ctx, global_val, "__capsurf_active_window_stack");
+        defer JS_FreeValue(ctx, stack);
+        if (sbIsObj(stack)) {
+            const len_v = JS_GetPropertyStr(ctx, stack, "length");
+            defer JS_FreeValue(ctx, len_v);
+            let slen: i32 = 0;
+            if (JS_ToInt32(ctx, &slen, len_v) == 0 && slen > 0) {
+                const aw = JS_GetPropertyUint32(ctx, stack, @intCast(slen - 1));
+                defer JS_FreeValue(ctx, aw);
+                if (sbIsObj(aw) && !sbSameVal(aw, global_val)) {
+                    const aw_doc = JS_GetPropertyStr(ctx, aw, "document");
+                    if (!jsIsException(aw_doc) && jsToBool(ctx, aw_doc)) {
+                        return aw_doc;
+                    }
+                    if (jsIsException(aw_doc)) {
+                        sbClearExc(ctx);
+                    } else {
+                        JS_FreeValue(ctx, aw_doc);
+                    }
                 }
             }
         }
