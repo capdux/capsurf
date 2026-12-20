@@ -44,6 +44,7 @@ import {
     JS_SetOpaque,
     JS_IsArray,
     JS_IsFunction,
+    JS_NewError,
     JS_GetException,
     JS_Throw,
     JS_ToInt32,
@@ -1658,6 +1659,51 @@ fn getCallbackRealmNative(ctx: *JSContext, cb: JSValue): JSValue {
 // Error Reporting (reportError & reportListenerError)
 // ---------------------------------------------------------------------------
 
+fn ecTrimAscii(s: []const u8): []const u8 {
+    let start: usize = 0;
+    while (start < s.len && (s[start] == ' ' || s[start] == '\t' || s[start] == '\r' || s[start] == '\n')) : (start += 1) {}
+    let end: usize = s.len;
+    while (end > start && (s[end - 1] == ' ' || s[end - 1] == '\t' || s[end - 1] == '\r' || s[end - 1] == '\n')) : (end -= 1) {}
+    return s[start..end];
+}
+
+fn ecParseStackLoc(stack_s: []const u8, skip_eval: bool, out_file: *[]const u8, out_line: *i32, out_col: *i32): bool {
+    let it = std.mem.splitScalar(u8, stack_s, '\n');
+    while (line_raw := it.next()) {
+        const line = ecTrimAscii(line_raw);
+        if (line.len == 0) continue;
+
+        let body: []const u8 = "";
+        if (std.mem.endsWith(u8, line, ")")) {
+            if (lp := std.mem.lastIndexOfScalar(u8, line, '(')) {
+                body = line[lp + 1 .. line.len - 1];
+            }
+        } else if (at_pos := std.mem.indexOf(u8, line, "at ")) {
+            body = ecTrimAscii(line[at_pos + 3 ..]);
+        }
+        if (body.len == 0) continue;
+
+        const c2 = std.mem.lastIndexOfScalar(u8, body, ':') orelse continue;
+        const col_s = body[c2 + 1 ..];
+        const rest1 = body[0..c2];
+        const c1 = std.mem.lastIndexOfScalar(u8, rest1, ':') orelse continue;
+        const line_s = rest1[c1 + 1 ..];
+        const fname = rest1[0..c1];
+        if (fname.len == 0) continue;
+
+        const ln = std.fmt.parseInt(i32, line_s, 10) catch continue;
+        const cn = std.fmt.parseInt(i32, col_s, 10) catch continue;
+        if (skip_eval && (std.mem.eql(u8, fname, "<eval>") || std.mem.eql(u8, fname, "<input>"))) {
+            continue;
+        }
+        out_file.* = fname;
+        out_line.* = ln;
+        out_col.* = cn;
+        return true;
+    }
+    return false;
+}
+
 fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
     const core_opt = getCoreState(ctx);
     if (core_opt == null) return;
@@ -1683,8 +1729,17 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
 
     const alloc = std.heap.c_allocator;
     let msg_val = jsUndefined();
+    let loc_stack_buf: ([]u8)? = null;
+    defer if (ls := loc_stack_buf) freeSlice(alloc, ls);
+    let loc_file: []const u8 = "";
+    let loc_line: i32 = 0;
+    let loc_col: i32 = 0;
+    let loc_found = false;
+
     const err_ctor = getPropStr(ctx, global, "Error");
     defer JS_FreeValue(ctx, err_ctor);
+    const is_err_instance = (err_val.tag == JS_TAG_OBJECT || JS_IsFunction(ctx, err_val)) &&
+        JS_IsFunction(ctx, err_ctor) && JS_IsInstanceOf(ctx, err_val, err_ctor) > 0;
     if (err_val.tag != JS_TAG_OBJECT && !JS_IsFunction(ctx, err_val)) {
         const s_opt = jsValToString(ctx, err_val, alloc);
         const s = s_opt ?? "";
@@ -1698,7 +1753,7 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
         } else {
             msg_val = newJsStr(ctx, "Uncaught ");
         }
-    } else if (JS_IsFunction(ctx, err_ctor) && JS_IsInstanceOf(ctx, err_val, err_ctor) > 0) {
+    } else if (is_err_instance) {
         const mv = getPropStr(ctx, err_val, "message");
         if (jsIsUndefined(mv) || jsIsException(mv)) {
             if (jsIsException(mv)) clearPendingException(ctx) else JS_FreeValue(ctx, mv);
@@ -1713,18 +1768,52 @@ fn reportErrorNative(ctx: *JSContext, err_val: JSValue) {
                 msg_val = newJsStr(ctx, "Error");
             }
         }
+        const st_v = getPropStr(ctx, err_val, "stack");
+        if (jsIsException(st_v)) {
+            clearPendingException(ctx);
+        } else {
+            if (st_v.tag == JS_TAG_STRING) {
+                if (st_s := jsValToString(ctx, st_v, alloc)) {
+                    loc_stack_buf = st_s;
+                    loc_found = ecParseStackLoc(st_s, false, &loc_file, &loc_line, &loc_col);
+                }
+            }
+            JS_FreeValue(ctx, st_v);
+        }
     } else {
         msg_val = newJsStr(ctx, "Uncaught [object Object]");
     }
     defer JS_FreeValue(ctx, msg_val);
 
+    if (!loc_found) {
+        const tmp_err = JS_NewError(ctx);
+        if (!jsIsException(tmp_err)) {
+            const st_v = getPropStr(ctx, tmp_err, "stack");
+            if (jsIsException(st_v)) {
+                clearPendingException(ctx);
+            } else {
+                if (st_v.tag == JS_TAG_STRING) {
+                    if (st_s := jsValToString(ctx, st_v, alloc)) {
+                        if (prev := loc_stack_buf) freeSlice(alloc, prev);
+                        loc_stack_buf = st_s;
+                        loc_found = ecParseStackLoc(st_s, true, &loc_file, &loc_line, &loc_col);
+                    }
+                }
+                JS_FreeValue(ctx, st_v);
+            }
+            JS_FreeValue(ctx, tmp_err);
+        } else {
+            clearPendingException(ctx);
+        }
+    }
+
     const init_obj = JS_NewObject(ctx);
     defer JS_FreeValue(ctx, init_obj);
     unsafe {
         * = JS_SetPropertyStr(ctx, init_obj, "message", JS_DupValue(ctx, msg_val));
-        * = JS_SetPropertyStr(ctx, init_obj, "filename", newJsStr(ctx, ""));
-        * = JS_SetPropertyStr(ctx, init_obj, "lineno", jsInt(0));
-        * = JS_SetPropertyStr(ctx, init_obj, "colno", jsInt(0));
+        * = JS_SetPropertyStr(ctx, init_obj, "filename", newJsStr(ctx, if (loc_found) loc_file else ""));
+        * = JS_SetPropertyStr(ctx, init_obj, "lineno", jsInt(if (loc_found) loc_line else 0));
+        * = JS_SetPropertyStr(ctx, init_obj, "colno", jsInt(if (loc_found) loc_col else 0));
         * = JS_SetPropertyStr(ctx, init_obj, "error", JS_DupValue(ctx, err_val));
         * = JS_SetPropertyStr(ctx, init_obj, "cancelable", jsTrue());
     }

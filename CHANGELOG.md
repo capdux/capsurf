@@ -1801,3 +1801,8 @@
 - **Phase 2082c (`pump_raf` without `reftest-wait` + `corner-*-shape` CSS properties, `3/3` regressions green)**:
   - `src/eval/wpt_native_runner.cp`: pump up to 3 pending rAF/0ms timer turns after `load` even when `reftest-wait` is absent (`L4154-4189`).
   - `src/js/impl/cssom_props_impl.cp`: add all 5 `corner-*-shape` properties to `STANDARD_CSS_PROPERTIES` (`564 -> 569`, `L175, 215-217`).
+- **Phase 2083 (`structured-clone` `101 -> 133/152 [+32!]`, `Event-dispatch-on-disabled-elements` `5 -> 8/9 [+3!]`, `5/5` regressions green)**:
+  - `src/js/impl/messaging_impl.cp`: clone boxed `Boolean`/`String`/`Number`/`BigInt` primitives + `Error` own `message`/`cause` (`L1233-1356`) -> **`structured-clone.any.html` `101/152 -> 133/152` (+32!)**.
+  - `src/js/impl/animations_css_impl.cp`: cancel transitions/animations on `display: none` + emit `animationiteration` across delay changes (`L7988-8007, 8310-8362`) -> **`Event-dispatch-on-disabled-elements.html` `5/9 -> 8/9` (+3, only `wtgTdClick` left!)**.
+  - `src/js/impl/events_core_impl.cp`: add `ecParseStackLoc` in `reportErrorNative` keeping `Error` instance guard (`L1661-1814`).
+  - `src/render/painter.cp`: switch `paintBackdropFilterToCanvas` to `scaleCornerRadii` + `isInsideOuterShape` (`L5427-5440`).

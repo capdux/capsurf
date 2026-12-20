@@ -5426,12 +5426,18 @@ fn paintBackdropFilterToCanvas(
 
     const dw = @as(usize, dst_canvas.width);
     const same_buf = (src_canvas == dst_canvas);
+    const bf_has_per_corner = (ps.border_tl_radius > 0.0 || ps.border_tr_radius > 0.0 || ps.border_br_radius > 0.0 || ps.border_bl_radius > 0.0);
+    let bf_r_tl = if (bf_has_per_corner) ps.border_tl_radius else ps.border_radius;
+    let bf_r_tr = if (bf_has_per_corner) ps.border_tr_radius else ps.border_radius;
+    let bf_r_br = if (bf_has_per_corner) ps.border_br_radius else ps.border_radius;
+    let bf_r_bl = if (bf_has_per_corner) ps.border_bl_radius else ps.border_radius;
+    scaleCornerRadii(rect.width, rect.height, &bf_r_tl, &bf_r_tr, &bf_r_br, &bf_r_bl);
     let py = draw_y0;
     while (py < draw_y1) : (py += 1) {
         const ry_out = @as(usize, @intCast(py - by0));
         let px = draw_x0;
         while (px < draw_x1) : (px += 1) {
-            if (!pointInRoundedBorderBox(@as(f32, @floatFromInt(px)) + 0.5, @as(f32, @floatFromInt(py)) + 0.5, rect, ps)) continue;
+            if (!isInsideOuterShape(@as(f32, @floatFromInt(px)) + 0.5, @as(f32, @floatFromInt(py)) + 0.5, rect.x, rect.y, rect.width, rect.height, bf_r_tl, bf_r_tr, bf_r_br, bf_r_bl, ps.corner_shape_tl, ps.corner_shape_tr, ps.corner_shape_br, ps.corner_shape_bl)) continue;
             const cov = src_canvas.clipCoverage(px, py) * src_canvas.maskCoverage(px, py) * opacity_scale;
             if (cov <= 0.0) continue;
             const rx_out = @as(usize, @intCast(px - bx0));

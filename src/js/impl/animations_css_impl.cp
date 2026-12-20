@@ -7985,6 +7985,13 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
     processFinishedTransitions(ctx, alloc, el, st, now);
     processFinishedAnimations(ctx, alloc, el, st);
 
+    // Check if element is display:none
+    let is_display_none = false;
+    if (disp_opt := mapGetStr(ctx, alloc, static_snapshot, "display")) {
+        defer freeSlice(alloc, disp_opt);
+        is_display_none = eqlIgnoreCase(trimAscii(disp_opt), "none");
+    }
+
     // Cancel removed transitions
     if (st.transitions.items.len > 0) {
         let ti: usize = 0;
@@ -7998,7 +8005,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                     if (std.mem.eql(u8, tr_specs.items[si_m].prop, prop)) break;
                 }
             }
-            if (matched_spec == null || matched_spec.?.duration_ms <= 0.0) {
+            if (is_display_none || matched_spec == null || matched_spec.?.duration_ms <= 0.0) {
                 let removed = st.transitions.swapRemove(ti);
                 const cancel_elapsed = @max(0.0, @min(removed.duration_ms, (now - removed.start_time) - removed.delay_ms)) / 1000.0;
                 if (removed.anim.tag == JS_TAG_OBJECT) {
@@ -8300,6 +8307,10 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
             fireAnimationEvent(ctx, el, "animationstart", sp.name, init_elapsed);
         } else {
             let rec = &st.animations.items[found_idx.?];
+            const prev_delay_ms = rec.delay_ms;
+            const prev_dur_ms = rec.duration_ms;
+            const old_active_ms = (now - rec.start_time) - prev_delay_ms;
+            const old_iter = if (prev_dur_ms > 0.0 && old_active_ms >= 0.0) @floor(old_active_ms / prev_dur_ms) else 0.0;
             rec.delay_ms = sp.delay_ms;
             rec.duration_ms = sp.duration_ms;
             freeSlice(alloc, rec.easing);
@@ -8318,6 +8329,24 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                     callAnimMethodZero(ctx, rec.anim, "play");
                 }
             }
+            if (!is_display_none && !rec.finished && sp.delay_ms != prev_delay_ms && sp.duration_ms > 0.0) {
+                const new_active_ms = (now - rec.start_time) - sp.delay_ms;
+                if (new_active_ms > old_active_ms) {
+                    const total_ms = if (std.math.isFinite(sp.iterations) && sp.iterations >= 0.0)
+                        sp.duration_ms * sp.iterations
+                    else
+                        std.math.inf(f64);
+                    if (std.math.isFinite(total_ms) && new_active_ms >= total_ms) {
+                        rec.finished = true;
+                        fireAnimationEvent(ctx, el, "animationend", rec.name, @max(0.0, total_ms) / 1000.0);
+                    } else if (new_active_ms >= 0.0) {
+                        const new_iter = @floor(new_active_ms / sp.duration_ms);
+                        if (new_iter > old_iter) {
+                            fireAnimationEvent(ctx, el, "animationiteration", rec.name, (new_iter * sp.duration_ms) / 1000.0);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -8331,7 +8360,7 @@ fn transitionPropMatches(spec_prop: []const u8, longhand: []const u8): bool {
                 break;
             }
         }
-        if (!active) {
+        if (is_display_none || !active) {
             let rem = st.animations.swapRemove(ai);
             const ce = @max(0.0, (now - rem.start_time) - rem.delay_ms) / 1000.0;
             if (rem.anim.tag == JS_TAG_OBJECT) {

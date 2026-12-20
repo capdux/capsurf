@@ -1235,7 +1235,6 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
         const global = JS_GetGlobalObject(ctx);
         defer JS_FreeValue(ctx, global);
         const name_val = unsafe { JS_GetPropertyStr(ctx, v, "name") };
-        const msg_val = unsafe { JS_GetPropertyStr(ctx, v, "message") };
         let err_ctor = jsUndefined();
         if (name_val.tag == JS_TAG_STRING) {
             let nlen: usize = 0;
@@ -1248,14 +1247,116 @@ fn cloneValueRec(state: *CloneState, v: JSValue, depth: usize): JSValue {
             JS_FreeValue(ctx, err_ctor);
             err_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Error") };
         }
-        let args: [1]JSValue = [msg_val];
-        const err_obj = unsafe { JS_CallConstructor(ctx, err_ctor, 1, @ptrCast(&args)) };
-        JS_FreeValue(ctx, err_ctor);
         JS_FreeValue(ctx, name_val);
-        JS_FreeValue(ctx, msg_val);
+
+        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+        defer JS_FreeValue(ctx, obj_ctor);
+        const obj_proto = unsafe { JS_GetPropertyStr(ctx, obj_ctor, "prototype") };
+        defer JS_FreeValue(ctx, obj_proto);
+        const has_own_fn = unsafe { JS_GetPropertyStr(ctx, obj_proto, "hasOwnProperty") };
+        defer JS_FreeValue(ctx, has_own_fn);
+
+        let has_msg = false;
+        let has_cause = false;
+        if (JS_IsFunction(ctx, has_own_fn)) {
+            const msg_key = JS_NewStringLen(ctx, "message", 7);
+            let hm_args: [1]JSValue = [msg_key];
+            const hm_res = unsafe { JS_Call(ctx, has_own_fn, v, 1, @ptrCast(&hm_args)) };
+            JS_FreeValue(ctx, msg_key);
+            if (!jsIsException(hm_res)) {
+                has_msg = jsToBool(ctx, hm_res);
+                JS_FreeValue(ctx, hm_res);
+            } else {
+                clearPendingException(ctx);
+            }
+
+            const cause_key = JS_NewStringLen(ctx, "cause", 5);
+            let hc_args: [1]JSValue = [cause_key];
+            const hc_res = unsafe { JS_Call(ctx, has_own_fn, v, 1, @ptrCast(&hc_args)) };
+            JS_FreeValue(ctx, cause_key);
+            if (!jsIsException(hc_res)) {
+                has_cause = jsToBool(ctx, hc_res);
+                JS_FreeValue(ctx, hc_res);
+            } else {
+                clearPendingException(ctx);
+            }
+        }
+
+        let err_obj = jsUndefined();
+        if (has_msg) {
+            const msg_val = unsafe { JS_GetPropertyStr(ctx, v, "message") };
+            if (jsIsException(msg_val)) {
+                JS_FreeValue(ctx, err_ctor);
+                return jsException();
+            }
+            let args: [1]JSValue = [msg_val];
+            err_obj = unsafe { JS_CallConstructor(ctx, err_ctor, 1, @ptrCast(&args)) };
+            JS_FreeValue(ctx, msg_val);
+        } else {
+            let empty_args: [0]JSValue = [];
+            err_obj = unsafe { JS_CallConstructor(ctx, err_ctor, 0, @ptrCast(&empty_args)) };
+        }
+        JS_FreeValue(ctx, err_ctor);
         if (jsIsException(err_obj)) return jsException();
         state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, err_obj) }) catch {};
+
+        if (has_cause) {
+            const cause_val = unsafe { JS_GetPropertyStr(ctx, v, "cause") };
+            if (jsIsException(cause_val)) {
+                JS_FreeValue(ctx, err_obj);
+                return jsException();
+            }
+            const cloned_cause = cloneValueRec(state, cause_val, depth + 1);
+            JS_FreeValue(ctx, cause_val);
+            if (jsIsException(cloned_cause)) {
+                JS_FreeValue(ctx, err_obj);
+                return jsException();
+            }
+            * = unsafe { JS_DefinePropertyValueStr(ctx, err_obj, "cause", cloned_cause, 1 | 2) };
+        }
         return err_obj;
+    }
+
+    // Boxed primitives (Boolean, String, Number, BigInt)
+    {
+        const global = JS_GetGlobalObject(ctx);
+        defer JS_FreeValue(ctx, global);
+        let bi: usize = 0;
+        while (bi < 4) : (bi += 1) {
+            const b_ctor = switch (bi) {
+                0 => unsafe { JS_GetPropertyStr(ctx, global, "Boolean") },
+                1 => unsafe { JS_GetPropertyStr(ctx, global, "String") },
+                2 => unsafe { JS_GetPropertyStr(ctx, global, "Number") },
+                * => unsafe { JS_GetPropertyStr(ctx, global, "BigInt") },
+            };
+            const is_inst = isInstanceOfCtor(ctx, v, b_ctor);
+            if (is_inst) {
+                const b_proto = unsafe { JS_GetPropertyStr(ctx, b_ctor, "prototype") };
+                const valof_fn = unsafe { JS_GetPropertyStr(ctx, b_proto, "valueOf") };
+                JS_FreeValue(ctx, b_proto);
+                JS_FreeValue(ctx, b_ctor);
+                if (JS_IsFunction(ctx, valof_fn)) {
+                    let empty_args: [0]JSValue = [];
+                    const prim = unsafe { JS_Call(ctx, valof_fn, v, 0, @ptrCast(&empty_args)) };
+                    JS_FreeValue(ctx, valof_fn);
+                    if (!jsIsException(prim)) {
+                        const obj_ctor = unsafe { JS_GetPropertyStr(ctx, global, "Object") };
+                        defer JS_FreeValue(ctx, obj_ctor);
+                        let oargs: [1]JSValue = [prim];
+                        const boxed = unsafe { JS_Call(ctx, obj_ctor, jsUndefined(), 1, @ptrCast(&oargs)) };
+                        JS_FreeValue(ctx, prim);
+                        if (jsIsException(boxed)) return jsException();
+                        state.memo.append(alloc, ClonePair{ key_ptr: key, val: JS_DupValue(ctx, boxed) }) catch {};
+                        return boxed;
+                    }
+                    clearPendingException(ctx);
+                } else {
+                    JS_FreeValue(ctx, valof_fn);
+                }
+                break;
+            }
+            JS_FreeValue(ctx, b_ctor);
+        }
     }
 
     // Plain object (own enumerable string properties)
