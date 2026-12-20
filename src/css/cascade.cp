@@ -6641,6 +6641,10 @@ pub struct ComputedStyle {
             },
             .Td, .Th => {
                 _.display = Display.tableCell();
+                _.padding_top = LengthPercentageOrAuto.px(1.0);
+                _.padding_right = LengthPercentageOrAuto.px(1.0);
+                _.padding_bottom = LengthPercentageOrAuto.px(1.0);
+                _.padding_left = LengthPercentageOrAuto.px(1.0);
             },
             .Caption => {
                 _.display = Display.tableCaption();

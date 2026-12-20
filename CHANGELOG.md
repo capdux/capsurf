@@ -1227,3 +1227,8 @@
 - `src/html/tokenizer.cp`：在 `.ScriptData` 扫描中补齐 HTML5 `script_escaped` / `script_double_escaped` 状态机，消除 `webmessaging/broadcastchannel/opaque-origin.html` 的 `SyntaxError: unexpected end of string`（现执行至 `0/4`）。
 - `src/js/impl/editing_modelcontext_impl.cp`：`insertText` `ev_init2` 补齐 `composed: true`。
 - 基线升至 **`11,135 / 11,801 = 94.4%`（`FAIL = 666`，净增 `+34 PASS`）**。
+
+## Phase 1966 (2026-12-20)
+- `src/js/impl/window_kbd_focus_impl.cp`：新增 `@c fn wkfXOriginSourceGetFn` 与 `wkfDeliverMsgFn` 跨域 `Proxy` 隔离包装（仅拦截 `document` 抛 `SecurityError`，并对函数属性自动 `.bind(target)` 避免 `e.source.postMessage` 的 `this` 绑定异常），拿下 `webmessaging/event.source.xorigin.sub.htm`（**1/1 PASS**），**`/webmessaging/` 达成 `46 / 46 = 100.0%`！**
+- `src/css/cascade.cp:6642-6648`：在 `.Td, .Th =>` UA 默认分支补齐 `padding: 1px`（作者样式与 `cellpadding` 仍可覆盖），`css/CSS2/tables/border-collapse-offset-002.xht` 骤降 **`664px → 200px`（-70%）**。
+- 基线升至 **`11,136 / 11,801 = 94.4%`（`FAIL = 665`，净增 `+35 PASS`）**。

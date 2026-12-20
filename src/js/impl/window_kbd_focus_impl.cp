@@ -4058,6 +4058,51 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     return wkfContainsCryptoKeyRec(ctx, ck_ctor, val, depth);
 }
 
+@c fn wkfXOriginSourceGetFn(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+): JSValue {
+    * = this_val;
+    if (argc < 2) return jsUndefined();
+    const target = unsafe { argv[0] };
+    const prop = unsafe { argv[1] };
+    if (prop.tag == JS_TAG_STRING) {
+        const alloc = std.heap.page_allocator;
+        const pname = wkfToSlice(ctx, alloc, prop);
+        defer alloc.free(pname);
+        if (wkfEql(pname, "document")) {
+            return webidlThrowDOMException(
+                ctx,
+                "Blocked a frame with origin from accessing a cross-origin frame.",
+                "SecurityError",
+            );
+        }
+    }
+    const atom = JS_ValueToAtom(ctx, prop);
+    if (atom == 0) return jsUndefined();
+    const val = JS_GetProperty(ctx, target, atom);
+    JS_FreeAtom(ctx, atom);
+    if (JS_IsFunction(ctx, val)) {
+        const bind_fn = wkfGetStrProp(ctx, val, "bind");
+        if (JS_IsFunction(ctx, bind_fn)) {
+            let bargs: [1]JSValue = [target];
+            const bound = unsafe { JS_Call(ctx, bind_fn, val, 1, &bargs) };
+            JS_FreeValue(ctx, bind_fn);
+            if (!jsIsException(bound) && JS_IsFunction(ctx, bound)) {
+                JS_FreeValue(ctx, val);
+                return bound;
+            }
+            if (jsIsException(bound)) wkfClearExc(ctx);
+            else JS_FreeValue(ctx, bound);
+        } else {
+            JS_FreeValue(ctx, bind_fn);
+        }
+    }
+    return val;
+}
+
 @c fn wkfDeliverMsgFn(
     ctx: *JSContext,
     this_val: JSValue,
@@ -4080,6 +4125,36 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
 
+    let source_val = JS_DupValue(ctx, sender_win);
+    const alloc = std.heap.page_allocator;
+    const sender_orig_s = wkfToSlice(ctx, alloc, sender_orig);
+    const target_orig_s = wkfGetWindowOrigin(ctx, global, alloc, target_win);
+    const is_xorigin = wkfIsObj(sender_win) && wkfIsObj(target_win) &&
+        (!wkfEql(sender_orig_s, target_orig_s) || wkfEql(sender_orig_s, "null") || wkfEql(target_orig_s, "null"));
+    alloc.free(sender_orig_s);
+    alloc.free(target_orig_s);
+    if (is_xorigin) {
+        const proxy_ctor = wkfGetStrProp(ctx, global, "Proxy");
+        if (JS_IsFunction(ctx, proxy_ctor)) {
+            const handler = JS_NewObject(ctx);
+            const get_fn = JS_NewCFunction2(ctx, wkfXOriginSourceGetFn, "get", 3, JS_CFUNC_generic, 0);
+            unsafe {
+                * = JS_SetPropertyStr(ctx, handler, "get", get_fn);
+            }
+            let pargs: [2]JSValue = [sender_win, handler];
+            const proxied = unsafe { JS_CallConstructor(ctx, proxy_ctor, 2, &pargs) };
+            JS_FreeValue(ctx, handler);
+            if (!jsIsException(proxied) && wkfIsObj(proxied)) {
+                JS_FreeValue(ctx, source_val);
+                source_val = proxied;
+            } else {
+                if (jsIsException(proxied)) wkfClearExc(ctx);
+                else JS_FreeValue(ctx, proxied);
+            }
+        }
+        JS_FreeValue(ctx, proxy_ctor);
+    }
+
     const msg_ctor = wkfGetEventCtorFallback(ctx, global, "MessageEvent", "Event");
     defer JS_FreeValue(ctx, msg_ctor);
     const opts = JS_NewObject(ctx);
@@ -4092,7 +4167,7 @@ fn wkfContainsCryptoKey(ctx: *JSContext, val: JSValue, depth: i32): bool {
             * = JS_SetPropertyStr(ctx, opts, "ports", JS_DupValue(ctx, cloned_ports));
         }
         * = JS_SetPropertyStr(ctx, opts, "origin", JS_DupValue(ctx, sender_orig));
-        * = JS_SetPropertyStr(ctx, opts, "source", JS_DupValue(ctx, sender_win));
+        * = JS_SetPropertyStr(ctx, opts, "source", source_val);
         * = JS_SetPropertyStr(ctx, opts, "_preserveUndefinedData", jsBool(true));
     }
     const evt_type: []const u8 = if (is_error) "messageerror" else "message";
