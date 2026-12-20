@@ -3519,7 +3519,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(v);
         if (jsIsException(v)) return;
         const json_str = _.ctx.toCString(v);
-        defer std.heap.page_allocator.free(json_str);
+        defer std.heap.c_allocator.free(json_str);
         if (json_str.len == 0 || json_str.len > 4096) return;
 
         let idx: usize = 0;
@@ -6364,7 +6364,7 @@ pub struct CdpPageSession {
     fn pushExceptionEvent(*_, exc: JSValue) {
         if (dom := _.dom_ctx) {
             const exc_str = _.ctx.toCString(exc);
-            defer std.heap.page_allocator.free(exc_str);
+            defer std.heap.c_allocator.free(exc_str);
 
             let class_name: []const u8 = "Error";
             if (colon_idx := std.mem.indexOf(u8, exc_str, ":")) {
@@ -6424,7 +6424,7 @@ pub struct CdpPageSession {
             }
         }
         const exc_str = _.ctx.toCString(exc);
-        defer std.heap.page_allocator.free(exc_str);
+        defer std.heap.c_allocator.free(exc_str);
 
         // Extract className: e.g. "TypeError", "RangeError", "SyntaxError", "Error"
         let class_name: []const u8 = "Error";
@@ -6509,7 +6509,7 @@ pub struct CdpPageSession {
 
         if (val.tag == JS_TAG_OBJECT) {
             const json_str = _.ctx.jsonStringify(val);
-            defer std.heap.page_allocator.free(json_str);
+            defer std.heap.c_allocator.free(json_str);
             if (json_str.len > 0 && (json_str[0] == '{' || json_str[0] == '[')) {
                 const formatted = std.fmt.bufPrint(
                     out_buf,
@@ -6521,7 +6521,7 @@ pub struct CdpPageSession {
         }
 
         const res_str = _.ctx.toCString(val);
-        defer std.heap.page_allocator.free(res_str);
+        defer std.heap.c_allocator.free(res_str);
 
         let esc_buf: [4096]u8 = [0; 4096];
         const esc_str = escapeJsonString(res_str, &esc_buf);
@@ -6569,7 +6569,7 @@ pub struct CdpPageSession {
                 const exc = _.ctx.getException();
                 const exc_s = _.ctx.toCString(exc);
                 const is_too_deep = std.mem.indexOf(u8, exc_s, "Object reference chain is too long") != null;
-                std.heap.page_allocator.free(exc_s);
+                std.heap.c_allocator.free(exc_s);
                 _.ctx.freeValue(exc);
                 if (is_too_deep) {
                     const deep_err = std.fmt.bufPrint(
@@ -6601,7 +6601,7 @@ pub struct CdpPageSession {
         }
 
         const json_str = _.ctx.jsonStringify(res_val);
-        defer std.heap.page_allocator.free(json_str);
+        defer std.heap.c_allocator.free(json_str);
         if (json_str.len == 0 || std.mem.eql(u8, json_str, "undefined")) {
             if (effective_rbv && val.tag == JS_TAG_OBJECT) {
                 const u_res = std.fmt.bufPrint(out_buf, "{{\"result\":{{\"type\":\"undefined\"}}}}", .{}) catch return 0;
@@ -7587,7 +7587,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(child_val);
         if (!jsIsException(child_val)) {
             const child_s = _.ctx.toCString(child_val);
-            defer std.heap.page_allocator.free(child_s);
+            defer std.heap.c_allocator.free(child_s);
             if (child_s.len > 0) {
                 let it = std.mem.splitScalar(u8, child_s, '\n');
                 while (fid := it.next()) {
@@ -8702,7 +8702,7 @@ pub struct CdpPageSession {
                 js_text_slice = s;
             }
         }
-        defer if (js_text_owned != null) std.heap.page_allocator.free(js_text_owned.?);
+        defer if (js_text_owned != null) std.heap.c_allocator.free(js_text_owned.?);
 
         let i: usize = 0;
         while (i < _.deferred_font_count) : (i += 1) {
@@ -10366,13 +10366,13 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(val);
 
         const json_str = _.ctx.toCString(val);
-        defer std.heap.page_allocator.free(json_str);
+        defer std.heap.c_allocator.free(json_str);
 
         const ctx_drain_expr = "(function(){var q=globalThis.__capsurf_binding_ctx_queue;if(!q||!q.length)return '';globalThis.__capsurf_binding_ctx_queue=[];return q.join(',');})()";
         const ctx_val = _.ctx.eval(ctx_drain_expr);
         defer _.ctx.freeValue(ctx_val);
         const ctx_str = _.ctx.toCString(ctx_val);
-        defer std.heap.page_allocator.free(ctx_str);
+        defer std.heap.c_allocator.free(ctx_str);
 
         if (json_str.len <= 2) return 0;
 
@@ -10472,7 +10472,7 @@ pub struct CdpPageSession {
         if (!_.intercept_file_chooser || out_events.len == 0) return 0;
 
         const json_str = _.ctx.toCString(val);
-        defer std.heap.page_allocator.free(json_str);
+        defer std.heap.c_allocator.free(json_str);
 
         if (json_str.len <= 2) return 0;
 
@@ -10727,7 +10727,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(val);
 
         const json_str = _.ctx.toCString(val);
-        defer std.heap.page_allocator.free(json_str);
+        defer std.heap.c_allocator.free(json_str);
 
         if (json_str.len > 2) {
             let pos: usize = 0;
@@ -11268,7 +11268,7 @@ pub struct CdpPageSession {
         defer _.ctx.freeValue(res_val);
 
         const str = _.ctx.toCString(res_val);
-        defer std.heap.page_allocator.free(str);
+        defer std.heap.c_allocator.free(str);
         if (str.len > 0 && str.len <= out_buf.len) {
             @memcpy(out_buf[0..str.len], str);
             return out_buf[0..str.len];

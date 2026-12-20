@@ -201,7 +201,7 @@ fn runFetch(opts: CliOptions)! {
 
         if (opts.dump_format == DumpFormat.none) {
             const eval_str = ctx.toCString(eval_val);
-            defer std.heap.page_allocator.free(eval_str);
+            defer std.heap.c_allocator.free(eval_str);
             writeOutputTarget(opts.output_file, eval_str, true);
             return;
         }

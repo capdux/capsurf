@@ -9990,7 +9990,7 @@ fn wptReadJsPropString(ctx: *const JsContext, obj: JSValue, prop: [*c]const u8, 
     defer ctx.freeValue(val);
     if (jsIsUndefined(val) || jsIsException(val)) return "";
     const raw = ctx.toCString(val);
-    defer std.heap.page_allocator.free(raw);
+    defer std.heap.c_allocator.free(raw);
     return wptDupeString(allocator, raw);
 }
 
@@ -11404,7 +11404,7 @@ pub struct WptNativeRunner {
                 defer if (es := exc_str_opt) allocator.free(es);
                 if (!is_crash_without_harness) {
                     const exc_s = ctx.toCString(exc);
-                    defer std.heap.page_allocator.free(exc_s);
+                    defer std.heap.c_allocator.free(exc_s);
                     exc_str_opt = allocator.dupe(u8, exc_s) catch null;
                 }
                 if (is_module) {

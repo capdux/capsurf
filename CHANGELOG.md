@@ -1492,3 +1492,12 @@
   - `td_prepareSubgridProxies`（`:7132-7140`）与 `td_resolveSubgridTracks`（`:8034-8042`）：将 `taffy.resolveScrollbarGutter` 计入 subgrid `mbp_l`/`mbp_r`/`mbp_b` 与 `bp_w`/`bp_h`。
   - `td_refreshAllScrollMetrics`（`:18626-18651`）：对 `sb_w > 0.0 && is_vert_rl` 的 vertical-rl subgrid 子节点左移 `-sb_w`，使垂直滚动条预留与 block/flex 容器一致落在物理右侧。
 - **`css/css-grid/subgrid/scrollbar-gutter-001.html`（`122ms`）与 `002.html`（`110ms`）一修双杀 `4,830px → 0px PASS`**，`viewport-units-scrollbars-{dynamic-001,scroll-vw-001,scroll-vhw-001}` 与 `line-names-005.html` 全量 `6/6` 零回归！WPT 达 **`11,203 / 11,801` (`FAIL = 594`)**！
+
+## Phase 2022 (2026-12-20)
+- **全局热路径 `page_allocator → c_allocator` 与 `ownerDocument`/GCS 优化**（7 文件全过 `cpc fix` + `cpc brief -n 8`，全仓 75 处配对 `free` 同步修正，`mmap64` 系统调用彻底消失）：
+  - `src/js/qjs_engine.cp`：`jsToSlice`、`jsJsonStringify`、`evalWithFilename`、`compileModule` 切换 `c_allocator`。
+  - `src/js/dom_binding.cp`（56 处）、`src/cdp/session.cp`（14 处）、`src/cdp/runtime.cp`（2 处）、`src/eval/wpt_native_runner.cp`（2 处）、`src/main.cp`（1 处）同步切换 `c_allocator.free`。
+  - `src/js/impl/window_css_gcs_impl.cp`：`GcsState` 及 `_layerCheckCache` 读取顺序改 `tagName → localName`，`gcsSplitWs` 改用 `c_allocator`。
+  - `src/js/impl/node_core_impl.cp`（`qjs_node_get_owner_document`）：增加 `_ownerDocument` / `_parentNode === undefined` O(1) 快路径，避免原生节点逐层 `createJsElement`。
+  - `src/js/impl/selector_impl.cp`（`needsNativeFallbackOverride`）：单遍字节扫描快路径。
+- 回归验证：`scrollbar-gutter-001.html` (`121ms`)、`Node-appendChild-script-and-style.html` (`5/5`, `185ms`) 零回归；GDB 新热点切换至 `gcsIsSvgElement`。

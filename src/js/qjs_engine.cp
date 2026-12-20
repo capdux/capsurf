@@ -242,7 +242,7 @@ pub fn jsToSlice(ctx: *const JSContext, val: JSValue): []const u8 {
     const str_ptr = JS_ToCStringLen2(ctx, &len, val, 0);
     if (str_ptr != null) {
         defer JS_FreeCString(ctx, str_ptr);
-        return std.heap.page_allocator.dupe(u8, str_ptr.?[0..len]) catch "";
+        return std.heap.c_allocator.dupe(u8, str_ptr.?[0..len]) catch "";
     }
     return "";
 }
@@ -253,7 +253,7 @@ pub fn jsJsonStringify(ctx: *JSContext, val: JSValue): []const u8 {
     const str_ptr = JS_ToCStringLen2(ctx, &len, jval, 0);
     if (str_ptr != null) {
         defer JS_FreeCString(ctx, str_ptr);
-        const dup = std.heap.page_allocator.dupe(u8, str_ptr.?[0..len]) catch "";
+        const dup = std.heap.c_allocator.dupe(u8, str_ptr.?[0..len]) catch "";
         JS_FreeValue(ctx, jval);
         return dup;
     }
@@ -754,8 +754,8 @@ pub struct JsContext {
             buf[code.len] = 0;
             return JS_Eval(_.raw_ctx, buf[0..code.len].ptr, code.len, filename, 0);
         }
-        let zbuf = std.heap.page_allocator.alloc(u8, code.len + 1) catch return JS_Eval(_.raw_ctx, code.ptr, code.len, filename, 0);
-        defer std.heap.page_allocator.free(zbuf);
+        let zbuf = std.heap.c_allocator.alloc(u8, code.len + 1) catch return JS_Eval(_.raw_ctx, code.ptr, code.len, filename, 0);
+        defer std.heap.c_allocator.free(zbuf);
         @memcpy(zbuf[0..code.len], code);
         zbuf[code.len] = 0;
         return JS_Eval(_.raw_ctx, zbuf[0..code.len].ptr, code.len, filename, 0);
@@ -765,14 +765,14 @@ pub struct JsContext {
         _.runtime.resetReductions();
         let stack_buf: [4096]u8 = [0; 4096];
         let heap_buf: ([]u8)? = null;
-        defer if (heap_buf != null) std.heap.page_allocator.free(heap_buf.?);
+        defer if (heap_buf != null) std.heap.c_allocator.free(heap_buf.?);
         let code_ptr = code.ptr;
         if (code.len + 1 <= stack_buf.len) {
             @memcpy(stack_buf[0..code.len], code);
             stack_buf[code.len] = 0;
             code_ptr = stack_buf[0..code.len].ptr;
         } else {
-            let zbuf = std.heap.page_allocator.alloc(u8, code.len + 1) catch return null;
+            let zbuf = std.heap.c_allocator.alloc(u8, code.len + 1) catch return null;
             @memcpy(zbuf[0..code.len], code);
             zbuf[code.len] = 0;
             heap_buf = zbuf;

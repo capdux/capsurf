@@ -1004,12 +1004,12 @@ fn gcsGetViewportDims(ctx: *JSContext, global_obj: JSValue, live_doc: JSValue): 
     if (raw == null) return;
     const st: *GcsState! = unsafe { @ptrCast(@alignCast(raw.?)) };
     if (st.normalized_pseudo.len > 0) {
-        std.heap.page_allocator.free(st.normalized_pseudo);
+        std.heap.c_allocator.free(st.normalized_pseudo);
     }
     if (st.last_style_attr.len > 0) {
-        std.heap.page_allocator.free(st.last_style_attr);
+        std.heap.c_allocator.free(st.last_style_attr);
     }
-    std.heap.page_allocator.destroy(st);
+    std.heap.c_allocator.destroy(st);
 }
 
 fn gcsGetNativeState(state_obj: JSValue): (*GcsState!)? {
@@ -1021,11 +1021,11 @@ fn gcsGetNativeState(state_obj: JSValue): (*GcsState!)? {
 
 fn gcsReplaceOwnedStr(dst: *[]const u8, new_s: []const u8) {
     if (dst.*.len > 0) {
-        std.heap.page_allocator.free(dst.*);
+        std.heap.c_allocator.free(dst.*);
         dst.* = "";
     }
     if (new_s.len > 0) {
-        dst.* = std.heap.page_allocator.dupe(u8, new_s) catch "";
+        dst.* = std.heap.c_allocator.dupe(u8, new_s) catch "";
     }
 }
 
@@ -1490,8 +1490,8 @@ fn gcsTryNativeComputedProp(
             while (si < sn_len) : (si += 1) {
                 const sn = JS_GetPropertyUint32(ctx, sns, u32(si));
                 defer JS_FreeValue(ctx, sn);
-                let s_tag = gcsGetStrProp(ctx, alloc, sn, "localName");
-                if (s_tag.len == 0) s_tag = gcsGetStrProp(ctx, alloc, sn, "tagName");
+                let s_tag = gcsGetStrProp(ctx, alloc, sn, "tagName");
+                if (s_tag.len == 0) s_tag = gcsGetStrProp(ctx, alloc, sn, "localName");
                 if (gcsEqlCI(s_tag, "link")) {
                     const href_val = gcsTrim(gcsGetAttrStr(ctx, alloc, sn, "href"));
                     if (gcsStartsWithCI(href_val, "data:") || gcsStartsWithCI(href_val, "blob:")) {
@@ -2130,8 +2130,8 @@ fn gcsParseSubgridPlacementTok(raw: []const u8): GcsSubgridPlacementTok {
     }
     if (t.len >= 4 && gcsEqlCI(t[0..4], "span") && (t.len == 4 || gcsIsWs(t[4]))) {
         const rest = gcsTrim(t[4..]);
-        const toks = gcsSplitWs(std.heap.page_allocator, rest);
-        defer std.heap.page_allocator.free(toks);
+        const toks = gcsSplitWs(std.heap.c_allocator, rest);
+        defer std.heap.c_allocator.free(toks);
         for (tk of toks) {
             if (n := std.fmt.parseInt(i64, tk, 10) catch null) {
                 if (n > 0) return GcsSubgridPlacementTok{ is_span: true, has_int: true, val: n };
@@ -2139,8 +2139,8 @@ fn gcsParseSubgridPlacementTok(raw: []const u8): GcsSubgridPlacementTok {
         }
         return GcsSubgridPlacementTok{ is_span: true, has_int: false, val: 1 };
     }
-    const toks = gcsSplitWs(std.heap.page_allocator, t);
-    defer std.heap.page_allocator.free(toks);
+    const toks = gcsSplitWs(std.heap.c_allocator, t);
+    defer std.heap.c_allocator.free(toks);
     for (tk of toks) {
         if (n := std.fmt.parseInt(i64, tk, 10) catch null) {
             if (n != 0) return GcsSubgridPlacementTok{ is_span: false, has_int: true, val: n };
@@ -5277,10 +5277,10 @@ fn gcsCreateEmptyScrollProxy(ctx: *JSContext, global_obj: JSValue): JSValue {
     if (jsIsException(state_obj)) return state_obj;
     defer JS_FreeValue(ctx, state_obj);
 
-    let native_st = std.heap.page_allocator.create(GcsState) catch return jsNull();
+    let native_st = std.heap.c_allocator.create(GcsState) catch return jsNull();
     native_st.* = GcsState{
-        normalized_pseudo: if (normalized_pseudo.len > 0) (std.heap.page_allocator.dupe(u8, normalized_pseudo) catch "") else "",
-        last_style_attr: if (last_style_attr.len > 0) (std.heap.page_allocator.dupe(u8, last_style_attr) catch "") else "",
+        normalized_pseudo: if (normalized_pseudo.len > 0) (std.heap.c_allocator.dupe(u8, normalized_pseudo) catch "") else "",
+        last_style_attr: if (last_style_attr.len > 0) (std.heap.c_allocator.dupe(u8, last_style_attr) catch "") else "",
         last_dom_epoch: last_dom_epoch,
         last_cssom_epoch: last_cssom_epoch,
         last_hovered_nid: last_hovered_nid,

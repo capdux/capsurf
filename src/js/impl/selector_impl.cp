@@ -3903,38 +3903,46 @@ fn newNodeListFromArray(ctx: *JSContext, arr: JSValue): JSValue {
 import { JS_CallConstructor } from "../qjs_engine.cp";
 
 fn needsNativeFallbackOverride(ctx: *JSContext, this_val: JSValue, eff: []const u8): bool {
-    if (std.mem.indexOf(u8, eff, ":checked") != null ||
-        std.mem.indexOf(u8, eff, ":valid") != null ||
-        std.mem.indexOf(u8, eff, ":invalid") != null ||
-        std.mem.indexOf(u8, eff, ":scope") != null ||
-        std.mem.indexOf(u8, eff, "&") != null ||
-        std.mem.indexOf(u8, eff, ":has(") != null ||
-        std.mem.indexOf(u8, eff, ":dir(") != null ||
-        std.mem.indexOf(u8, eff, ":link") != null ||
-        std.mem.indexOf(u8, eff, ":any-link") != null ||
-        std.mem.indexOf(u8, eff, ":visited") != null ||
-        std.mem.indexOf(u8, eff, ":target") != null)
-    {
-        return true;
+    let has_colon = false;
+    let has_hash = false;
+    for (c of eff) {
+        if (c == '&' || c == '|' || c == '\\' || c == 0 || c >= 0x80) return true;
+        if (c == ':') has_colon = true;
+        if (c == '#') has_hash = true;
     }
-    // Check /:is(|:where(/i
-    let k: usize = 0;
-    while (k < eff.len) : (k += 1) {
-        if (eff[k] == ':') {
-            if (k + 4 <= eff.len && eqlIgnoreCaseAscii(eff[k .. k + 4], ":is(")) return true;
-            if (k + 7 <= eff.len && eqlIgnoreCaseAscii(eff[k .. k + 7], ":where(")) return true;
+    if (!has_colon && !has_hash) return false;
+    if (has_colon) {
+        if (std.mem.indexOf(u8, eff, ":checked") != null ||
+            std.mem.indexOf(u8, eff, ":valid") != null ||
+            std.mem.indexOf(u8, eff, ":invalid") != null ||
+            std.mem.indexOf(u8, eff, ":scope") != null ||
+            std.mem.indexOf(u8, eff, ":has(") != null ||
+            std.mem.indexOf(u8, eff, ":dir(") != null ||
+            std.mem.indexOf(u8, eff, ":link") != null ||
+            std.mem.indexOf(u8, eff, ":any-link") != null ||
+            std.mem.indexOf(u8, eff, ":visited") != null ||
+            std.mem.indexOf(u8, eff, ":target") != null)
+        {
+            return true;
+        }
+        // Check /:is(|:where(/i
+        let k: usize = 0;
+        while (k < eff.len) : (k += 1) {
+            if (eff[k] == ':') {
+                if (k + 4 <= eff.len && eqlIgnoreCaseAscii(eff[k .. k + 4], ":is(")) return true;
+                if (k + 7 <= eff.len && eqlIgnoreCaseAscii(eff[k .. k + 7], ":where(")) return true;
+            }
         }
     }
     const nt = jsGetPropInt(ctx, this_val, "nodeType", 0);
-    let doc_for_id = if (nt == 9) JS_DupValue(ctx, this_val) else jsGetProp(ctx, this_val, "ownerDocument");
-    defer JS_FreeValue(ctx, doc_for_id);
-    if (doc_for_id.tag == JS_TAG_OBJECT && jsGetPropBool(ctx, doc_for_id, "_capsurfIdDirty") && std.mem.indexOfScalar(u8, eff, '#') != null) {
-        return true;
+    if (has_hash) {
+        let doc_for_id = if (nt == 9) JS_DupValue(ctx, this_val) else jsGetProp(ctx, this_val, "ownerDocument");
+        defer JS_FreeValue(ctx, doc_for_id);
+        if (doc_for_id.tag == JS_TAG_OBJECT && jsGetPropBool(ctx, doc_for_id, "_capsurfIdDirty")) {
+            return true;
+        }
     }
-    if (std.mem.indexOfScalar(u8, eff, '|') != null) return true;
-    for (c of eff) {
-        if (c == '\\' || c == 0 || c >= 0x80) return true;
-    }
+    if (!has_colon) return false;
     const g = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, g);
     const g_doc = jsGetProp(ctx, g, "document");

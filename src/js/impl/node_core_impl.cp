@@ -4633,14 +4633,29 @@ fn lookupProto(ctx: *JSContext, global: JSValue, ctor_name: [*:0]const u8): JSVa
     if (this_val.tag != JS_TAG_OBJECT || unsafe { this_val.u.uint64 == 0 }) return jsNull();
     if (getNodeType(ctx, this_val) == 9) return jsNull();
 
-    let dummy: [1]JSValue = [jsUndefined()];
-    let curr = qjs_el_get_parent_node(ctx, this_val, 0, unsafe { @ptrCast(&dummy[0]) });
+    // Fast path 1: explicit _ownerDocument property (e.g. Attr / cross-document nodes)
+    const od = JS_GetPropertyStr(ctx, this_val, "_ownerDocument");
+    if (od.tag == JS_TAG_OBJECT && unsafe { od.u.uint64 != 0 } && getNodeType(ctx, od) == 9) {
+        return od;
+    }
+    JS_FreeValue(ctx, od);
+
+    // Fast path 2: walk only JS _parentNode links (never trigger native Arena parent_node wrapper allocation).
+    // Native Arena DOM elements have _parentNode === undefined and belong to global.document.
+    let curr = JS_GetPropertyStr(ctx, this_val, "_parentNode");
+    if (jsIsUndefined(curr)) {
+        JS_FreeValue(ctx, curr);
+        const g = JS_GetGlobalObject(ctx);
+        const doc = JS_GetPropertyStr(ctx, g, "document");
+        JS_FreeValue(ctx, g);
+        return doc;
+    }
     let guard: i32 = 0;
     while (curr.tag == JS_TAG_OBJECT && unsafe { curr.u.uint64 != 0 } && guard < 10000) : (guard += 1) {
         if (getNodeType(ctx, curr) == 9) {
             return curr;
         }
-        const next = qjs_el_get_parent_node(ctx, curr, 0, unsafe { @ptrCast(&dummy[0]) });
+        const next = JS_GetPropertyStr(ctx, curr, "_parentNode");
         JS_FreeValue(ctx, curr);
         curr = next;
         if (curr.tag != JS_TAG_OBJECT || unsafe { curr.u.uint64 == 0 }) {

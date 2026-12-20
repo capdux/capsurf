@@ -272,7 +272,7 @@ pub struct RuntimeHandler {
             if (jsIsException(compiled)) {
                 const exc = session.ctx.getException();
                 const exc_str = session.ctx.toCString(exc);
-                defer std.heap.page_allocator.free(exc_str);
+                defer std.heap.c_allocator.free(exc_str);
                 session.ctx.freeValue(exc);
                 let esc_buf: [1024]u8 = [0; 1024];
                 const esc_msg = escapeJsonString(exc_str, &esc_buf);
@@ -371,7 +371,7 @@ pub struct RuntimeHandler {
                 defer session.ctx.freeValue(js_val);
                 if (!jsIsException(js_val)) {
                     const s = session.ctx.toCString(js_val);
-                    defer std.heap.page_allocator.free(s);
+                    defer std.heap.c_allocator.free(s);
                     if (s.len > 0 && s[0] == '{') {
                         const res = std.fmt.bufPrint(out_buf, "{s}", .{s}) catch return CdpResponse.err(req.id, -32000, "Buffer overflow");
                         return CdpResponse.ok(req.id, res);

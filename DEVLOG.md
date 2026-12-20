@@ -1090,3 +1090,4 @@
   - **Phase 2019（正式突破 `11,200 / 11,801`！`FAIL = 597`）**：`cssom_norm_impl.cp` 在 `subgrid` 轨道定义中保留空 `[]` 行名占位符，同时拆分 39 处 `splitCssTokens(..., toLowerAlloc(...))` 中间变量消除 `E0200` 误报，拿下 `line-names-004.html` (`4,500px → 0px`)，并将 `line-names-005.html` 差异从 `21,696px` 压降至 `6,658px` (-69.3%)。
   - **Phase 2020（`line-names-` 15/15 = 100.0%！`11,201 / 11,801`，`FAIL = 596`）**：`taffy_driver.cp` 修复 subgrid 跨越边界的 `<area>-start`/`<area>-end` 钳制继承及 `a >= max_line` + `span N` 空 span 退化轨道，拿下 `line-names-005.html`（`6,658px → 0px`）。
   - **Phase 2021（一修双杀！`11,203 / 11,801`，`FAIL = 594`）**：`taffy_driver.cp` 为 subgrid 补齐 `resolveScrollbarGutter` 预留尺寸并修正 `vertical-rl` 垂直滚动条预留边（物理右侧），拿下 `scrollbar-gutter-001/002.html`（`4,830px → 0px`），零回归。
+  - **Phase 2022（全局性能修复：`mmap64` 彻底消失）**：`qjs_engine.cp`（`jsToSlice` 等）与全仓 75 处配对 `free` 从 `page_allocator` 切换为 `c_allocator`；`node_core_impl.cp`、`window_css_gcs_impl.cp`、`selector_impl.cp` 补 O(1) 快路径；新 GDB 热点收敛至 `gcsIsSvgElement`。
