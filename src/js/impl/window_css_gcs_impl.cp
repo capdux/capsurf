@@ -1760,6 +1760,12 @@ fn gcsTryNativeComputedProp(
         std.mem.startsWith(u8, kebab_prop, "inset-block-") || std.mem.startsWith(u8, kebab_prop, "inset-inline-");
 
     if (is_box_geom) {
+        {
+            const ahem_tbl = JS_GetPropertyStr(ctx, global_obj, "__capsurf_loaded_ahem_families");
+            const has_ahem_tbl = gcsIsObj(ahem_tbl);
+            JS_FreeValue(ctx, ahem_tbl);
+            if (has_ahem_tbl) return null;
+        }
         if (anim_style_attr.len > 0) {
             if (gcsContainsAsciiCI(anim_style_attr, "calc(") || gcsContainsAsciiCI(anim_style_attr, "calc-mix(") || gcsContainsAsciiCI(anim_style_attr, "min(") ||
                 gcsContainsAsciiCI(anim_style_attr, "max(") || gcsContainsAsciiCI(anim_style_attr, "clamp(") ||

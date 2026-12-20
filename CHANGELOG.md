@@ -1435,3 +1435,6 @@
 ## Phase 2008 (2026-12-20)
 - `src/js/impl/window_css_used_geom_impl.cp` + `src/js/impl/css_values_valid_impl.cp`：`UgExprParser` 内置 `progress()` 与量纲 `deg/grad/rad/turn/s/ms` 转换；`css_values_valid_impl.cp` 括号深度修复嵌套 `progress(100, 0, sign(50px))`。
 - **`css/css-values/typed_arithmetic.html`**：`30/38 →` **`34 / 38`**（累计 **`+30`**，仅剩 4 条！）；**`css/css-values/progress-computed.html`**：`18/36 →` **`27 / 36`**（累计 **`+26`**，仅剩 9 条！）。
+
+## Phase 2009 (2026-12-20)
+- `src/js/impl/window_css_gcs_impl.cp:1762-1769`：当 `global.__capsurf_loaded_ahem_families` 激活时旁路 `is_box_geom` 原生快路径，`css/css-values/ch-recalc-on-font-load.html` 推进至 **`1 / 3`**（`display:none` 子测试转绿，未加载 Ahem 页面零开销）。
