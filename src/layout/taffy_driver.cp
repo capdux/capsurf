@@ -344,6 +344,9 @@ pub struct MoliGridItemPlacement {
     multicol_count: u32 = 0,
     multicol_gap_px: f32 = 0.0,
     break_inside_avoid: bool = false,
+    wf_ascent_ratio: f32 = 0.0,
+    wf_descent_ratio: f32 = 0.0,
+    wf_line_gap_ratio: f32 = 0.0,
 }
 
 /// Resolved CSS Grid column and row track sizes (in px) for `getComputedStyle`.
@@ -3319,6 +3322,9 @@ fn td_measureLeafText(
             ps.tab_size_is_length = gp.tab_size_is_length;
             ps.is_monospace = gp.is_monospace;
             ps.webfont = gp.webfont;
+            ps.wf_ascent_ratio = gp.wf_ascent_ratio;
+            ps.wf_descent_ratio = gp.wf_descent_ratio;
+            ps.wf_line_gap_ratio = gp.wf_line_gap_ratio;
             ps.line_break = gp.line_break;
             ps.is_cjk_lang = gp.is_cjk_lang;
         }

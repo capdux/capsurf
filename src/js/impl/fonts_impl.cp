@@ -77,6 +77,7 @@ import {
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
 } from "../webidl_runtime.cp";
+import { registerLoadedWebfontVMetrics } from "../../css/webfont_metrics.cp";
 
 @c {
     "stdio.h",
@@ -964,6 +965,7 @@ fn recordLoadedWebfontMetrics(ctx: *JSContext, ff_obj: JSValue) {
     const desc_ratio = (-desc_f) / upm_f;
     const lg_ratio = lg_f / upm_f;
     const lh_ratio = (asc_f - desc_f + lg_f) / upm_f;
+    registerLoadedWebfontVMetrics(low[0..fam.len], @floatCast(asc_ratio), @floatCast(desc_ratio), @floatCast(lg_ratio));
 
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);

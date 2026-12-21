@@ -6,6 +6,7 @@ import * as stylo from "cap:css/stylo";
 import { CssColor, CssUnit } from "cap:css";
 import { Document, NodeId, NodeType, NULL_NODE } from "../dom/dom.cp";
 import { Direction, UnicodeBidi } from "../css/bidi.cp";
+import { lookupLoadedWebfontVMetrics } from "../css/webfont_metrics.cp";
 import {
     ComputedStyle,
     Display,
@@ -1115,6 +1116,16 @@ pub fn computeMoliProjectedBoxesWithSticky(
         const ma_before_zero_w = !cs.before_width.is_auto && !cs.before_width.is_none && !cs.before_width.is_calc && cs.before_width.length.value == 0.0;
         const ma_before_is_ib = if (bd := cs.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
         const ma_before_is_overflow = ma_before_zero_w && (ma_before_is_ib || cs.before_direction != null);
+        let wf_asc_r: f32 = 0.0;
+        let wf_desc_r: f32 = 0.0;
+        let wf_lg_r: f32 = 0.0;
+        if (cs.font_family_len > 0) {
+            if (wf := lookupLoadedWebfontVMetrics(cs.font_family_buf[0..cs.font_family_len])) {
+                wf_asc_r = wf.ascent_ratio;
+                wf_desc_r = wf.descent_ratio;
+                wf_lg_r = wf.line_gap_ratio;
+            }
+        }
         grid_placements[si] = MoliGridItemPlacement{
             col_start: cs.grid_col_start,
             col_end: cs.grid_col_end,
@@ -1221,6 +1232,9 @@ pub fn computeMoliProjectedBoxesWithSticky(
             multicol_count: if (cs.column_count >= 2 && ((!cs.display.is_keyword && cs.display.pair.outside == .Block && cs.display.pair.inside == .Flow) || cs.display.isFlowRoot() || cs.display.isInlineBlock())) cs.column_count else 0,
             multicol_gap_px: if (cs.column_gap_is_normal) font_px else if (std.math.isFinite(cs.column_gap) && cs.column_gap > 0.0) cs.column_gap else 0.0,
             break_inside_avoid: cs.break_inside == .Avoid,
+            wf_ascent_ratio: wf_asc_r,
+            wf_descent_ratio: wf_desc_r,
+            wf_line_gap_ratio: wf_lg_r,
         };
     }
 
@@ -1375,6 +1389,19 @@ pub fn computeMoliProjectedBoxesWithSticky(
                     const ahem_content_h: f32 = if (eff_lh > font_px) eff_lh else font_px;
                     proj_h = ahem_content_h + pb_tb;
                     proj_content_h = ahem_content_h;
+                }
+            } else if (cs.display.isInline() && cs.font_family_len > 0) {
+                if (wf := lookupLoadedWebfontVMetrics(cs.font_family_buf[0..cs.font_family_len])) {
+                    const font_px: f32 = if (std.math.isFinite(cs.font_size_px) && cs.font_size_px > 0.0) cs.font_size_px else 16.0;
+                    const inflated_content_h: f32 = @round(font_px * (17.0 / 16.0)) + @round(font_px * (5.0 / 16.0));
+                    const pb_tb: f32 = node.padding.top + node.padding.bottom + node.border.top + node.border.bottom;
+                    const inflated_h: f32 = inflated_content_h + pb_tb;
+                    const wf_lh: f32 = font_px * (wf.ascent_ratio + wf.descent_ratio + wf.line_gap_ratio);
+                    const eff_lh: f32 = if (cs.has_line_height) cs.resolvedLineHeight() else wf_lh;
+                    if (@abs(proj_h - inflated_h) < 0.5 && @abs(eff_lh - inflated_content_h) >= 0.5) {
+                        proj_h = eff_lh + pb_tb;
+                        proj_content_h = eff_lh;
+                    }
                 }
             }
         }

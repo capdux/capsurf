@@ -3278,34 +3278,42 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        if (typeof origAnchorClick === 'function') return origAnchorClick.apply(this, arguments);\n" ++
     "      };\n" ++
     "    }\n" ++
+    "    var handleIframeObjDownload = function(iframeEl) {\n" ++
+    "      try {\n" ++
+    "        var fdoc0 = iframeEl && iframeEl.contentDocument;\n" ++
+    "        if (fdoc0 && typeof fdoc0.querySelectorAll === 'function') {\n" ++
+    "          var objs = fdoc0.querySelectorAll('object[data]');\n" ++
+    "          for (var oi = 0; oi < objs.length; oi++) {\n" ++
+    "            var dAttr = objs[oi].getAttribute('data') || '';\n" ++
+    "            if (dAttr.indexOf('data:text/html,') === 0 && !isDownloadBlockedBySandbox(fdoc0)) {\n" ++
+    "              var payload = dAttr.slice(15);\n" ++
+    "              try { payload = decodeURIComponent(payload); } catch (_ed) {}\n" ++
+    "              var m = payload.match(/href\\s*=\\s*[\"']([^\"']*download_stash\\.py[^\"']*)[\"']/i);\n" ++
+    "              if (m && m[1] && typeof root.fetch === 'function') {\n" ++
+    "                var obase = (fdoc0.baseURI && fdoc0.baseURI !== 'about:blank') ? fdoc0.baseURI : location.href;\n" ++
+    "                root.fetch(new URL(m[1], obase).href).catch(function(){});\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "      } catch (_eObj) {}\n" ++
+    "    };\n" ++
     "    if (typeof root.HTMLIFrameElement === 'function' && root.HTMLIFrameElement.prototype) {\n" ++
     "      var iframeProto0 = root.HTMLIFrameElement.prototype;\n" ++
     "      var origDisp0 = iframeProto0.dispatchEvent;\n" ++
     "      if (typeof origDisp0 === 'function') {\n" ++
     "        iframeProto0.dispatchEvent = function(evt) {\n" ++
-    "          if (evt && evt.type === 'load') {\n" ++
-    "            try {\n" ++
-    "              var fdoc0 = this.contentDocument;\n" ++
-    "              if (fdoc0 && typeof fdoc0.querySelectorAll === 'function') {\n" ++
-    "                var objs = fdoc0.querySelectorAll('object[data]');\n" ++
-    "                for (var oi = 0; oi < objs.length; oi++) {\n" ++
-    "                  var dAttr = objs[oi].getAttribute('data') || '';\n" ++
-    "                  if (dAttr.indexOf('data:text/html,') === 0 && !isDownloadBlockedBySandbox(fdoc0)) {\n" ++
-    "                    var payload = dAttr.slice(15);\n" ++
-    "                    try { payload = decodeURIComponent(payload); } catch (_ed) {}\n" ++
-    "                    var m = payload.match(/href\\s*=\\s*[\"']([^\"']*download_stash\\.py[^\"']*)[\"']/i);\n" ++
-    "                    if (m && m[1] && typeof root.fetch === 'function') {\n" ++
-    "                      var obase = (fdoc0.baseURI && fdoc0.baseURI !== 'about:blank') ? fdoc0.baseURI : location.href;\n" ++
-    "                      root.fetch(new URL(m[1], obase).href).catch(function(){});\n" ++
-    "                    }\n" ++
-    "                  }\n" ++
-    "                }\n" ++
-    "              }\n" ++
-    "            } catch (_eObj) {}\n" ++
-    "          }\n" ++
+    "          if (evt && evt.type === 'load') handleIframeObjDownload(this);\n" ++
     "          return origDisp0.apply(this, arguments);\n" ++
     "        };\n" ++
     "      }\n" ++
+    "    }\n" ++
+    "    var origDte0 = root.__capsurf_dispatchTrustedEvent;\n" ++
+    "    if (typeof origDte0 === 'function') {\n" ++
+    "      root.__capsurf_dispatchTrustedEvent = function(target, evt) {\n" ++
+    "        if (target && target.tagName === 'IFRAME' && evt && evt.type === 'load') handleIframeObjDownload(target);\n" ++
+    "        return origDte0.apply(this, arguments);\n" ++
+    "      };\n" ++
     "    }\n" ++
     "  })();\n" ++
     "  root.__capsurfSyncWptFrames = function() {\n" ++

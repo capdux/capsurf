@@ -744,18 +744,27 @@ pub fn measureInlineText(
     }
 
     const font_size: f32 = if (style.font_size >= 0.0 && std.math.isFinite(style.font_size)) style.font_size else 16.0;
-    const nat_ascent: f32 = if (style.is_monospace)
+    const has_wf_vmetrics: bool = (style.wf_ascent_ratio > 0.0 || style.wf_descent_ratio > 0.0);
+    const nat_ascent: f32 = if (has_wf_vmetrics)
+        font_size * style.wf_ascent_ratio
+    else if (style.is_monospace)
         @round(font_size * 0.80)
     else
         @round(font_size * (17.0 / 16.0));
-    const nat_descent: f32 = if (style.is_monospace)
+    const nat_descent: f32 = if (has_wf_vmetrics)
+        font_size * style.wf_descent_ratio
+    else if (style.is_monospace)
         @round(font_size * 0.20)
     else
         @round(font_size * (5.0 / 16.0));
+    const nat_line_gap: f32 = if (has_wf_vmetrics)
+        font_size * style.wf_line_gap_ratio
+    else
+        0.0;
     const line_height: f32 = if (!style.line_height_is_normal && style.line_height_px >= 0.0)
         style.line_height_px
     else
-        nat_ascent + nat_descent;
+        nat_ascent + nat_descent + nat_line_gap;
     const half_leading: f32 = (line_height - (nat_ascent + nat_descent)) * 0.5;
     const baseline_in_line: f32 = half_leading + nat_ascent;
 

@@ -493,6 +493,9 @@ pub struct ParleyTextStyle {
     line_break: u8 = 0,
     is_cjk_lang: bool = false,
     webfont: WebfontStyleMetrics = WebfontStyleMetrics{},
+    wf_ascent_ratio: f32 = 0.0,
+    wf_descent_ratio: f32 = 0.0,
+    wf_line_gap_ratio: f32 = 0.0,
 
     static fn default(): ParleyTextStyle {
         return ParleyTextStyle{};

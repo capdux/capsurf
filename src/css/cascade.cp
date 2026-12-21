@@ -11,6 +11,7 @@ import { SelectorList, Matcher } from "./matcher.cp";
 import { HtmlTag } from "../html/tags.cp";
 import { UaStylesheet } from "./ua_stylesheet.cp";
 import { UnicodeRange, CssFontFaceRule, WebfontStyleMetrics, parsePseudoContentValue, CssCounterStack, hasDynamicPseudoContent, resolvePseudoContentExpr } from "./font_face.cp";
+import { lookupLoadedWebfontVMetrics } from "./webfont_metrics.cp";
 import { parseAttrExpr, evaluateCssAttr } from "./attr_evaluator.cp";
 import { BreakValue, BreakInsideValue, PageMarginRule, isValidUtf8, decodeLegacyCssToUtf8 } from "./paged_media.cp";
 import { Direction, UnicodeBidi, BidiClass, decodeUtf8Next, bidiClassOf, resolveFirstStrongDirection } from "./bidi.cp";
@@ -6343,15 +6344,31 @@ pub struct ComputedStyle {
 
     fn naturalAscent(): f32 {
         const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
+        if (_.font_family_len > 0) {
+            if (wf := lookupLoadedWebfontVMetrics(_.font_family_buf[0.._.font_family_len])) {
+                return fs * wf.ascent_ratio;
+            }
+        }
         return @round(fs * (17.0 / 16.0));
     }
 
     fn naturalDescent(): f32 {
         const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
+        if (_.font_family_len > 0) {
+            if (wf := lookupLoadedWebfontVMetrics(_.font_family_buf[0.._.font_family_len])) {
+                return fs * wf.descent_ratio;
+            }
+        }
         return @round(fs * (5.0 / 16.0));
     }
 
     fn naturalLineHeight(): f32 {
+        const fs = if (_.font_size_px > 0.0) _.font_size_px else 16.0;
+        if (_.font_family_len > 0) {
+            if (wf := lookupLoadedWebfontVMetrics(_.font_family_buf[0.._.font_family_len])) {
+                return fs * (wf.ascent_ratio + wf.descent_ratio + wf.line_gap_ratio);
+            }
+        }
         return _.naturalAscent() + _.naturalDescent();
     }
 

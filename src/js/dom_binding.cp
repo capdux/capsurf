@@ -405,6 +405,7 @@ pub struct JsDomContext {
     cached_styles: ([]ComputedStyle)? = null,
     cached_css_buf: ([]u8)? = null,
     layout_dirty: bool = false,
+    last_cssom_epoch: f64 = -1.0,
     css_transition_snapshots_inited: bool = false,
     emulated_media_print: bool = false,
     device_scale_factor: f32 = 1.0,
@@ -2685,6 +2686,15 @@ fn ensureLayoutUpToDate(dom_ctx: *JsDomContext) {
             JS_FreeValue(dom_ctx.raw_ctx.?, anim_val);
         }
         JS_FreeValue(dom_ctx.raw_ctx.?, anim_fn);
+        const ep_v = JS_GetPropertyStr(dom_ctx.raw_ctx.?, global_obj, "__capsurf_cssom_epoch");
+        if (!jsIsUndefined(ep_v) && ep_v.tag != JS_TAG_NULL) {
+            let ep_f: f64 = 0.0;
+            if (JS_ToFloat64(dom_ctx.raw_ctx.?, &ep_f, ep_v) == 0 && ep_f != dom_ctx.last_cssom_epoch) {
+                dom_ctx.last_cssom_epoch = ep_f;
+                dom_ctx.layout_dirty = true;
+            }
+        }
+        JS_FreeValue(dom_ctx.raw_ctx.?, ep_v);
         JS_FreeValue(dom_ctx.raw_ctx.?, global_obj);
     }
     const anim_slice = anim_buf[0..anim_len];
