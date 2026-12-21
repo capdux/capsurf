@@ -9236,6 +9236,62 @@ fn outdentSingleBlockNode(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, node: J
     }
 }
 
+fn outdentIsListOnlyAttr(attr_name: []const u8): bool {
+    return std.ascii.eqlIgnoreCase(attr_name, "start") ||
+        std.ascii.eqlIgnoreCase(attr_name, "reversed") ||
+        std.ascii.eqlIgnoreCase(attr_name, "type");
+}
+
+fn outdentListHasNonListAttrs(ctx: *JSContext, src: JSValue, alloc: std.mem.Allocator): bool {
+    const attrs = getPropCStr(ctx, src, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    if (!jsIsObj(attrs)) return false;
+    const alen = getPropInt(ctx, attrs, "length", 0);
+    let i: i32 = 0;
+    while (i < alen) : (i += 1) {
+        const attr = unsafe { JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(i))) };
+        let keep = false;
+        if (jsIsObj(attr)) {
+            const nm = getPropCStr(ctx, attr, "name");
+            if (ns := valueToSlice(ctx, nm, alloc)) {
+                if (!outdentIsListOnlyAttr(ns)) keep = true;
+                alloc.free(ns);
+            }
+            JS_FreeValue(ctx, nm);
+        }
+        JS_FreeValue(ctx, attr);
+        if (keep) return true;
+    }
+    return false;
+}
+
+fn outdentCopyNonListAttrs(ctx: *JSContext, src: JSValue, dst: JSValue, alloc: std.mem.Allocator) {
+    const attrs = getPropCStr(ctx, src, "attributes");
+    defer JS_FreeValue(ctx, attrs);
+    if (!jsIsObj(attrs)) return;
+    const alen = getPropInt(ctx, attrs, "length", 0);
+    let i: i32 = 0;
+    while (i < alen) : (i += 1) {
+        const attr = unsafe { JS_GetPropertyUint32(ctx, attrs, @as(u32, @intCast(i))) };
+        if (jsIsObj(attr)) {
+            const nm = getPropCStr(ctx, attr, "name");
+            const vl = getPropCStr(ctx, attr, "value");
+            if (ns := valueToSlice(ctx, nm, alloc)) {
+                if (!outdentIsListOnlyAttr(ns)) {
+                    if (vs := valueToSlice(ctx, vl, alloc)) {
+                        callSetAttribute(ctx, dst, ns, vs);
+                        alloc.free(vs);
+                    }
+                }
+                alloc.free(ns);
+            }
+            JS_FreeValue(ctx, nm);
+            JS_FreeValue(ctx, vl);
+        }
+        JS_FreeValue(ctx, attr);
+    }
+}
+
 fn outdentCopyAllAttrs(ctx: *JSContext, src: JSValue, dst: JSValue, alloc: std.mem.Allocator) {
     const attrs = getPropCStr(ctx, src, "attributes");
     defer JS_FreeValue(ctx, attrs);
@@ -9641,12 +9697,13 @@ fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el:
         }
     }
 
-    // Check if we should wrap outdented items of a top-level list that has attributes (e.g. <ol id=abc><li>[bar]</ol>).
+    // Check if we should wrap outdented items of a top-level list that has non-list attributes (e.g. <ol id=abc><li>[bar]</ol>).
+    // Skip list-specific attributes like start/reversed/type (e.g. <ol start=5><li>[bar]</ol> -> <div>[bar]</div>).
     let wrap_div = jsNull();
-    if (!lp_is_list && lead_all_ws && trail_all_ws && elemAttrCount(ctx, list_el) > 0) {
+    if (!lp_is_list && lead_all_ws && trail_all_ws && outdentListHasNonListAttrs(ctx, list_el, alloc)) {
         wrap_div = fbCreateElem(ctx, doc, ce_fn, "div");
         if (jsIsObj(wrap_div)) {
-            outdentCopyAllAttrs(ctx, list_el, wrap_div, alloc);
+            outdentCopyNonListAttrs(ctx, list_el, wrap_div, alloc);
             fbInsertBefore(ctx, lp, wrap_div, list_el);
         }
     }
