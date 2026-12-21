@@ -17209,7 +17209,11 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
             }
         }
 
-        const align_bottom = !block_is_rtl && (block_ta == .Right || block_ta == .End);
+        const mirror_rtl = td_ifcShouldMirrorRtl(ctx, bcv, leaves[0..leaf_count], leaf_count);
+        const align_bottom = if (block_is_rtl)
+            (!mirror_rtl && (block_ta == .Start || block_ta == .Right || block_ta == .Justify))
+        else
+            (block_ta == .Right || block_ta == .End);
         const align_center = (block_ta == .Center);
         li = 0;
         while (li < leaf_count) : (li += 1) {
@@ -17238,12 +17242,12 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
             if (!lf.is_multiline) {
                 const used_l = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
                 const seg_h = @max(0.0, lf.end_inline - lf.start_inline);
-                const ly: f32 = if (block_is_rtl)
+                const ly: f32 = if (mirror_rtl)
                     (start_col_y + avail_inline - lf.end_inline)
-                else if (align_bottom)
-                    (start_col_y + lf.start_inline + @max(0.0, avail_inline - used_l))
                 else if (align_center)
                     (start_col_y + lf.start_inline + @max(0.0, avail_inline - used_l) * 0.5)
+                else if (align_bottom)
+                    (start_col_y + lf.start_inline + @max(0.0, avail_inline - used_l))
                 else
                     (start_col_y + lf.start_inline);
                 leaf_rect = LayoutRect{
@@ -17257,15 +17261,19 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
             } else {
                 const fh = @max(0.0, lf.first_inline_end - lf.start_inline);
                 const lh_frag = @max(0.0, lf.last_inline_end);
+                const f_used = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
+                const l_used = if (lf.end_line < 64) line_used[@as(usize, lf.end_line)] else avail_inline;
+                const f_shift = if (mirror_rtl) 0.0 else if (align_center) (@max(0.0, avail_inline - f_used) * 0.5) else if (align_bottom) @max(0.0, avail_inline - f_used) else 0.0;
+                const l_shift = if (mirror_rtl) 0.0 else if (align_center) (@max(0.0, avail_inline - l_used) * 0.5) else if (align_bottom) @max(0.0, avail_inline - l_used) else 0.0;
                 f_frag = LayoutRect{
                     x: start_lx,
-                    y: if (block_is_rtl) (start_col_y + avail_inline - lf.first_inline_end) else (start_col_y + lf.start_inline),
+                    y: if (mirror_rtl) (start_col_y + avail_inline - lf.first_inline_end) else (start_col_y + lf.start_inline + f_shift),
                     width: lw,
                     height: fh,
                 };
                 l_frag = LayoutRect{
                     x: end_lx,
-                    y: if (block_is_rtl) (end_col_y + avail_inline - lf.last_inline_end) else end_col_y,
+                    y: if (mirror_rtl) (end_col_y + avail_inline - lf.last_inline_end) else (end_col_y + l_shift),
                     width: lw,
                     height: lh_frag,
                 };
@@ -17364,6 +17372,21 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
             }
         }
     }
+}
+
+fn td_ifcShouldMirrorRtl(ctx: *const TaffyDriverCtx, bcv: *const stylo.ComputedValues, leaves: []const VertIfcLeaf, leaf_count: usize): bool {
+    if (bcv.inherited_box.direction != .Rtl) return false;
+    if (bcv.text_extra.unicode_bidi == .BidiOverride || bcv.text_extra.unicode_bidi == .IsolateOverride) return true;
+    let li: usize = 0;
+    while (li < leaf_count) : (li += 1) {
+        if (leaves[li].is_br || leaves[li].dom_node == NULL_DOM_NODE) continue;
+        if (@as(usize, leaves[li].dom_node) >= ctx.doc.nodes.items.len) continue;
+        const txt = ctx.doc.nodes.items[@as(usize, leaves[li].dom_node)].text_content;
+        for (ch of txt) {
+            if (ch >= 0x80) return true;
+        }
+    }
+    return false;
 }
 
 fn td_hifcSeedInlineStartFrag(
@@ -17711,7 +17734,11 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             }
         }
 
-        const align_right = !block_is_rtl && (block_ta == .Right || block_ta == .End);
+        const mirror_rtl = td_ifcShouldMirrorRtl(ctx, bcv, leaves[0..leaf_count], leaf_count);
+        const align_right = if (block_is_rtl)
+            (!mirror_rtl && (block_ta == .Start || block_ta == .Right || block_ta == .Justify))
+        else
+            (block_ta == .Right || block_ta == .End);
         const align_center = (block_ta == .Center);
         li = 0;
         while (li < leaf_count) : (li += 1) {
@@ -17734,12 +17761,12 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             if (!lf.is_multiline) {
                 const used_l = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
                 const seg_w = @max(0.0, lf.end_inline - lf.start_inline);
-                const lx: f32 = if (block_is_rtl)
+                const lx: f32 = if (mirror_rtl)
                     (start_col_x + avail_inline - lf.end_inline)
-                else if (align_right)
-                    (start_col_x + lf.start_inline + @max(0.0, avail_inline - used_l))
                 else if (align_center)
                     (start_col_x + lf.start_inline + @max(0.0, avail_inline - used_l) * 0.5)
+                else if (align_right)
+                    (start_col_x + lf.start_inline + @max(0.0, avail_inline - used_l))
                 else
                     (start_col_x + lf.start_inline);
                 leaf_rect = LayoutRect{
@@ -17753,14 +17780,18 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
             } else {
                 const fw = @max(0.0, lf.first_inline_end - lf.start_inline);
                 const lw = @max(0.0, lf.last_inline_end);
+                const f_used = if (lf.start_line < 64) line_used[@as(usize, lf.start_line)] else avail_inline;
+                const l_used = if (lf.end_line < 64) line_used[@as(usize, lf.end_line)] else avail_inline;
+                const f_shift = if (mirror_rtl) 0.0 else if (align_center) (@max(0.0, avail_inline - f_used) * 0.5) else if (align_right) @max(0.0, avail_inline - f_used) else 0.0;
+                const l_shift = if (mirror_rtl) 0.0 else if (align_center) (@max(0.0, avail_inline - l_used) * 0.5) else if (align_right) @max(0.0, avail_inline - l_used) else 0.0;
                 f_frag = LayoutRect{
-                    x: if (block_is_rtl) (start_col_x + avail_inline - lf.first_inline_end) else (start_col_x + lf.start_inline),
+                    x: if (mirror_rtl) (start_col_x + avail_inline - lf.first_inline_end) else (start_col_x + lf.start_inline + f_shift),
                     y: start_ly,
                     width: fw,
                     height: lh,
                 };
                 l_frag = LayoutRect{
-                    x: if (block_is_rtl) (end_col_x + avail_inline - lf.last_inline_end) else end_col_x,
+                    x: if (mirror_rtl) (end_col_x + avail_inline - lf.last_inline_end) else (end_col_x + l_shift),
                     y: end_ly,
                     width: lw,
                     height: lh,
