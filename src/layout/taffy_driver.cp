@@ -16761,6 +16761,50 @@ fn td_vifcIsIbSplitAnonBox(bnode: *const BoxNode): bool {
         && bnode.owner_dom_node != NULL_NODE;
 }
 
+fn td_vifcDomIsDescendantOf(doc: *const Document, dom_id: u32, anc_dom: u32): bool {
+    if (dom_id == NULL_DOM_NODE || anc_dom == NULL_DOM_NODE || dom_id == anc_dom) return false;
+    let cur = dom_id;
+    let g: u32 = 0;
+    while (cur != NULL_NODE && @as(usize, cur) < doc.nodes.items.len && g < 16) : (g += 1) {
+        const p = doc.nodes.items[@as(usize, cur)].parent;
+        if (p == anc_dom) return true;
+        if (p == cur) break;
+        cur = p;
+    }
+    return false;
+}
+
+fn td_vifcUnionLeafIntoInline(span: *VertIfcInlineSpan, start_line: u32, end_line: u32, leaf_rect: LayoutRect, f_frag: LayoutRect, l_frag: LayoutRect) {
+    if (!span.has_frag) {
+        span.has_frag = true;
+        span.first_line = start_line;
+        span.last_line = end_line;
+        span.first_frag = f_frag;
+        span.last_frag = l_frag;
+        span.min_x = leaf_rect.x;
+        span.min_y = leaf_rect.y;
+        span.max_r = leaf_rect.right();
+        span.max_b = leaf_rect.bottom();
+    } else {
+        if (start_line < span.first_line) {
+            span.first_line = start_line;
+            span.first_frag = f_frag;
+        } else if (start_line == span.first_line) {
+            span.first_frag = td_vifcUnionRect(span.first_frag, f_frag);
+        }
+        if (end_line > span.last_line) {
+            span.last_line = end_line;
+            span.last_frag = l_frag;
+        } else if (end_line == span.last_line) {
+            span.last_frag = td_vifcUnionRect(span.last_frag, l_frag);
+        }
+        if (leaf_rect.x < span.min_x) span.min_x = leaf_rect.x;
+        if (leaf_rect.y < span.min_y) span.min_y = leaf_rect.y;
+        if (leaf_rect.right() > span.max_r) span.max_r = leaf_rect.right();
+        if (leaf_rect.bottom() > span.max_b) span.max_b = leaf_rect.bottom();
+    }
+}
+
 fn td_vifcParentHasIbSplitAnonChild(
     ctx: *const TaffyDriverCtx,
     layout_tree: *const MoliLayoutTree,
@@ -17496,6 +17540,14 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 }
                 anc_idx = inlines[ai].parent_inline_idx;
             }
+            if (is_multicol_v && lf.parent_inline_idx < 0 && lf.dom_node != NULL_DOM_NODE) {
+                let oi: usize = 0;
+                while (oi < inline_count) : (oi += 1) {
+                    if (inlines[oi].is_rel_cb && inlines[oi].owner_dom_node != NULL_DOM_NODE && td_vifcDomIsDescendantOf(ctx.doc, lf.dom_node, inlines[oi].owner_dom_node)) {
+                        td_vifcUnionLeafIntoInline(&inlines[oi], lf.start_line, lf.end_line, leaf_rect, f_frag, l_frag);
+                    }
+                }
+            }
         }
 
         let ii: usize = 0;
@@ -18148,6 +18200,14 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                     if (leaf_rect.bottom() > inlines[ai].max_b) inlines[ai].max_b = leaf_rect.bottom();
                 }
                 anc_idx = inlines[ai].parent_inline_idx;
+            }
+            if (is_multicol && lf.parent_inline_idx < 0 && lf.dom_node != NULL_DOM_NODE) {
+                let oi: usize = 0;
+                while (oi < inline_count) : (oi += 1) {
+                    if (inlines[oi].is_rel_cb && inlines[oi].owner_dom_node != NULL_DOM_NODE && td_vifcDomIsDescendantOf(ctx.doc, lf.dom_node, inlines[oi].owner_dom_node)) {
+                        td_vifcUnionLeafIntoInline(&inlines[oi], lf.start_line, lf.end_line, leaf_rect, f_frag, l_frag);
+                    }
+                }
             }
         }
 

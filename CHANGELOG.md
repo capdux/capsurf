@@ -2112,3 +2112,8 @@
   - **P2267** (`td_layoutVerticalMultiLineIfc` symmetric multicol un-fragment): closed `css/css-position/position-absolute-in-inline-{008a,010,012}.html` (`22,800/13,600/22,800px -> 0px PASS`, 76–80ms). `position-absolute-in-inline-*` now **9/11 PASS**!
   - **P2268** (`editing_modelcontext_impl.cp` `ipIsAtAnchorEndAfterNbsp` `nodeType == 1` normalized branch; reverted `:14302` `gtag_a == "font"` to preserve `forecolor?1001-2000` `997/1000`): **`editing/run/insertparagraph.html?3001-4000` `999/1000` (`UPSTREAM_BUG #55`)**.
   - Baseline: `total=11,801 | PASS=11,475 (97.24%) | FAIL=271 | UPSTREAM_BUG=55 | REAL_ACTIONABLE=202`.
+- **P2275** (`src/layout/taffy_driver.cp`, `src/render/painter.cp`):
+  - Added `td_vifcDomIsDescendantOf` + `td_vifcUnionLeafIntoInline` in `td_layoutHorizontalMultiLineIfc` & `td_layoutVerticalMultiLineIfc` (multicol-only) so flattened IB-split leaves are rolled into their DOM ancestor `span.rel` containing block.
+  - Closed `css/css-position/position-absolute-in-inline-007b.html` (`16,800px -> 0px PASS`, 75ms) and `008b.html` (`16,800px -> 0px PASS`, 79ms) — **`position-absolute-in-inline-*` 11/11 100% PASS**!
+  - Reverted `CP_RLI -> CP_LRI` in `painter.cp:7344` (`list-marker-symbol-bidi.html` restored to `877px`, `-51%` from `1,803px`).
+  - Baseline: `total=11,801 | PASS=11,477 (97.25%) | FAIL=269 | UPSTREAM_BUG=55 | REAL_ACTIONABLE=200`.

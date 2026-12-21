@@ -7342,9 +7342,6 @@ fn paintBlockBidiParagraphs(
             line_cps[ci] = collapsed[ci].cp;
         }
         base_rtl = resolveParagraphFirstStrong(line_cps[0..col_n]).isRtl();
-        if (has_inside_marker_iso && (collapsed[0].cp == CP_RLI || collapsed[0].cp == CP_LRI)) {
-            collapsed[0].cp = if (base_rtl) CP_RLI else CP_LRI;
-        }
     }
     const seg = collapsed[0..col_n];
 
