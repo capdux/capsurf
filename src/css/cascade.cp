@@ -19668,8 +19668,8 @@ pub struct Cascade {
                 // so same-element em/lh/ic dependencies resolve against the element's own font-size & line-height.
                 g_cascade_current_lh_px = style.parent_line_height_px;
                 let fs_pass: u8 = 0;
-                while (fs_pass < 3) : (fs_pass += 1) {
-                    const target_prop = if (fs_pass == 0) "font-size" else if (fs_pass == 1) "font" else "line-height";
+                while (fs_pass < 5) : (fs_pass += 1) {
+                    const target_prop = if (fs_pass == 0) "font-size" else if (fs_pass == 1) "font" else if (fs_pass == 2) "line-height" else if (fs_pass == 3) "direction" else "writing-mode";
                     let fs_order: u32 = source_order;
                     let fs_mr_i: usize = 0;
                     while (fs_mr_i < matched_rule_cnt) : (fs_mr_i += 1) {
