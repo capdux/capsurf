@@ -6597,10 +6597,19 @@ fn isStyleSpanForCmd(ctx: *JSContext, elem: JSValue, tag: []const u8, cmd: []con
         if (jsToBool(ctx, fw)) {
             if (s := valueToLowerSlice(ctx, fw, alloc)) {
                 defer alloc.free(s);
-                if (std.mem.eql(u8, s, "bold") || std.mem.eql(u8, s, "bolder")) return true;
+                const ts = std.mem.trim(u8, s, " \t\r\n");
+                if (std.mem.eql(u8, ts, "bold") || std.mem.eql(u8, ts, "bolder")) return true;
                 let fval: f64 = 0.0;
                 if (JS_ToFloat64(ctx, &fval, fw) == 0 && fval >= 600.0) return true;
+                const pval = std.fmt.parseFloat(f64, ts) catch 0.0;
+                if (pval >= 600.0) return true;
             }
+        }
+        if (s := extractStyleAttrPropLower(ctx, elem, "font-weight", alloc)) {
+            defer alloc.free(s);
+            if (std.mem.eql(u8, s, "bold") || std.mem.eql(u8, s, "bolder")) return true;
+            const pval = std.fmt.parseFloat(f64, s) catch 0.0;
+            if (pval >= 600.0) return true;
         }
     } else if (std.mem.eql(u8, cmd, "italic")) {
         const fs = getPropCStr(ctx, style_obj, "fontStyle");
@@ -7225,6 +7234,7 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
     const alloc = std.heap.c_allocator;
     const host = getEditingHost(ctx, node);
     defer JS_FreeValue(ctx, host);
+    let unwrapped_any = false;
     let cur = getPropCStr(ctx, node, "parentNode");
     while (jsIsObj(cur)) {
         if (jsIsObj(host) && jsStrictEq(cur, host)) break;
@@ -7232,13 +7242,56 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
         const next = getPropCStr(ctx, cur, "parentNode");
         const tag = getNodeTagLower(ctx, cur, alloc);
         const span_other_td = spanHasOtherTextDecoForCmd(ctx, cur, tag, cmd, alloc);
-        const matches_tag = !span_other_td && (isStyleTagForCmd(tag, cmd) || isStyleSpanForCmd(ctx, cur, tag, cmd));
+        let matches_tag = !span_other_td && (isStyleTagForCmd(tag, cmd) || isStyleSpanForCmd(ctx, cur, tag, cmd));
         const is_negating = !span_other_td && !matches_tag && isNegatingStyleSpanForCmd(ctx, cur, tag, cmd);
         const is_non_unwrap = !span_other_td && !matches_tag && !is_negating && isNonUnwrappableStyledElem(tag, cmd);
-        const is_non_span_td = span_other_td || (!matches_tag && !is_negating && !is_non_unwrap && nonSpanHasTextDecoForCmd(ctx, cur, tag, cmd));
+        let is_non_span_td = span_other_td || (!matches_tag && !is_negating && !is_non_unwrap && nonSpanHasTextDecoForCmd(ctx, cur, tag, cmd));
         const is_non_span_fw = !matches_tag && !is_negating && !is_non_unwrap && !is_non_span_td && nonSpanHasFontWeightBoldForCmd(ctx, cur, tag, cmd);
+        let force_convert_td = false;
+        let is_pure_neg_span = false;
+        if (is_negating) {
+            is_pure_neg_span = isPureNegatingStyleSpanForCmd(ctx, cur, tag, cmd, alloc);
+        }
+        if (is_non_span_td && !span_other_td) {
+            const is_s_override = std.mem.eql(u8, cmd, "underline") &&
+                (std.mem.eql(u8, tag, "s") || std.mem.eql(u8, tag, "strike") || std.mem.eql(u8, tag, "del"));
+            const is_u_override = std.mem.eql(u8, cmd, "strikethrough") &&
+                (std.mem.eql(u8, tag, "u") || std.mem.eql(u8, tag, "ins"));
+            if (is_s_override || is_u_override) {
+                if (tds_ov := getElemTextDecoLower(ctx, cur, alloc)) {
+                    const has_ov_d = std.mem.indexOf(u8, tds_ov, "overline") != null;
+                    const has_lt_d = std.mem.indexOf(u8, tds_ov, "line-through") != null;
+                    const has_ul_d = std.mem.indexOf(u8, tds_ov, "underline") != null;
+                    alloc.free(tds_ov);
+                    const no_remaining_deco = if (is_s_override)
+                        (!has_lt_d && !has_ov_d)
+                    else
+                        (!has_ul_d && !has_ov_d);
+                    if (no_remaining_deco) {
+                        is_non_span_td = false;
+                        matches_tag = true;
+                        if (elemAttrCount(ctx, cur) == 1 && isPureTextDecoStyleAttr(ctx, cur, alloc)) {
+                            force_convert_td = true;
+                        }
+                    }
+                }
+            }
+        }
         if (tag.len > 0) alloc.free(tag);
         if (is_negating) {
+            if (unwrapped_any && is_pure_neg_span && (!jsIsObj(next) || !isNodeStyledForCommand(ctx, next, cmd))) {
+                const nfc = getPropCStr(ctx, cur, "firstChild");
+                const nlc = getPropCStr(ctx, cur, "lastChild");
+                const n_single = jsIsObj(nfc) && jsIsObj(nlc) && jsStrictEq(nfc, nlc);
+                JS_FreeValue(ctx, nfc);
+                JS_FreeValue(ctx, nlc);
+                if (n_single) {
+                    unwrapPreservingChildren(ctx, cur);
+                    JS_FreeValue(ctx, cur);
+                    cur = next;
+                    continue;
+                }
+            }
             JS_FreeValue(ctx, cur);
             JS_FreeValue(ctx, next);
             return;
@@ -7311,6 +7364,7 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
             }
             if (can_full_unwrap) {
                 unwrapPreservingChildren(ctx, cur);
+                unwrapped_any = true;
             } else {
                 // Find direct child `branch` of `cur` containing `node`
                 let branch = JS_DupValue(ctx, node);
@@ -7339,9 +7393,9 @@ fn unwrapStyleAncestorForNode(ctx: *JSContext, doc: JSValue, node: JSValue, cmd:
                     const rem_p = getPropCStr(ctx, next, "removeChild");
                     const cur_tag = getNodeTagLower(ctx, cur, alloc);
                     const cur_style = callGetAttributeExact(ctx, cur, "style", alloc);
-                    const convert_mode = isPureConvertibleStyleElem(ctx, cur, cur_tag, cmd, style_with_css);
+                    const convert_mode = force_convert_td || isPureConvertibleStyleElem(ctx, cur, cur_tag, cmd, style_with_css);
                     const canonical_tag = commandTagName(cmd);
-                    const has_preserved_attrs = isStyleTagForCmd(cur_tag, cmd) &&
+                    const has_preserved_attrs = !force_convert_td && isStyleTagForCmd(cur_tag, cmd) &&
                         !std.mem.eql(u8, cur_tag, "sub") &&
                         !std.mem.eql(u8, cur_tag, "sup") &&
                         elemAttrCount(ctx, cur) > 0 &&
@@ -20429,8 +20483,13 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                         const is_other_pure_tag = elemAttrCount(ctx, parent) == 0 &&
                             ((std.mem.eql(u8, cmd, "strikethrough") && std.mem.eql(u8, ptag_neg, "u")) ||
                             (std.mem.eql(u8, cmd, "underline") && (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike"))));
+                        const is_del_for_ul = style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
+                            std.mem.eql(u8, ptag_neg, "del") && elemAttrCount(ctx, parent) == 0;
                         let td_merge_attr: []const u8 = "";
-                        if (style_with_css_s && !is_other_pure_span && std.mem.eql(u8, ptag_neg, "span") &&
+                        let td_replace_attr: []const u8 = "";
+                        if (is_del_for_ul) {
+                            td_merge_attr = "text-decoration: underline line-through";
+                        } else if (style_with_css_s && !is_other_pure_span && std.mem.eql(u8, ptag_neg, "span") &&
                             elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc))
                         {
                             if (tds := getElemTextDecoLower(ctx, parent, alloc)) {
@@ -20456,7 +20515,39 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                 }
                                 alloc.free(tds);
                             }
+                        } else if (style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
+                            (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike")) &&
+                            elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc))
+                        {
+                            if (tds := getElemTextDecoLower(ctx, parent, alloc)) {
+                                const has_ov = std.mem.indexOf(u8, tds, "overline") != null;
+                                const has_lt = std.mem.indexOf(u8, tds, "line-through") != null;
+                                const has_ul = std.mem.indexOf(u8, tds, "underline") != null;
+                                if (!has_ul && has_ov && !has_lt) {
+                                    td_replace_attr = "text-decoration: underline overline";
+                                } else if (!has_ul && has_ov && has_lt) {
+                                    td_replace_attr = "text-decoration: underline overline line-through";
+                                }
+                                alloc.free(tds);
+                            }
+                        } else if (style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
+                            std.mem.eql(u8, ptag_neg, "span") && elemHasIdOrClass(ctx, parent, alloc))
+                        {
+                            const existing_st = callGetAttributeLower(ctx, parent, "style", alloc);
+                            const no_inline_st = if (es := existing_st) std.mem.trim(u8, es, " \t\r\n").len == 0 else true;
+                            if (es := existing_st) alloc.free(es);
+                            if (no_inline_st) {
+                                if (ctd := getComputedStyleProp(ctx, parent, "textDecoration", alloc)) {
+                                    if (std.mem.indexOf(u8, ctd, "line-through") != null && std.mem.indexOf(u8, ctd, "underline") == null) {
+                                        td_merge_attr = "text-decoration: underline";
+                                    }
+                                    alloc.free(ctd);
+                                }
+                            }
                         }
+                        const is_s_ov_noncss = !style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
+                            (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike")) &&
+                            elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc);
                         if (ptag_neg.len > 0) alloc.free(ptag_neg);
                         if (td_merge_attr.len > 0) {
                             callSetAttribute(ctx, parent, "style", td_merge_attr);
@@ -20466,7 +20557,8 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                             callSetAttribute(ctx, parent, "style", "text-decoration: underline line-through");
                             setRangeEndpoints(ctx, range, text_node, 0, text_node, flen);
                             return jsBool(true);
-                        } else if (style_with_css_s && is_other_pure_tag) {
+                        } else if (style_with_css_s && (is_other_pure_tag || td_replace_attr.len > 0)) {
+                            const repl_style: []const u8 = if (td_replace_attr.len > 0) td_replace_attr else "text-decoration: underline line-through";
                             const gp = getPropCStr(ctx, parent, "parentNode");
                             defer JS_FreeValue(ctx, gp);
                             if (jsIsObj(gp)) {
@@ -20475,7 +20567,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                 const sp_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&sp_ca[0])) };
                                 JS_FreeValue(ctx, sp_tj);
                                 if (jsIsObj(sp_el) && !jsIsException(sp_el)) {
-                                    callSetAttribute(ctx, sp_el, "style", "text-decoration: underline line-through");
+                                    callSetAttribute(ctx, sp_el, "style", repl_style);
                                     const ins_gp = getPropCStr(ctx, gp, "insertBefore");
                                     const rem_gp = getPropCStr(ctx, gp, "removeChild");
                                     const app_sp = getPropCStr(ctx, sp_el, "appendChild");
@@ -20502,7 +20594,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                     * = JS_GetException(ctx);
                                 }
                             }
-                        } else if (!style_with_css_s && is_other_pure_span) {
+                        } else if (!style_with_css_s && (is_other_pure_span || is_s_ov_noncss)) {
                             const gp = getPropCStr(ctx, parent, "parentNode");
                             defer JS_FreeValue(ctx, gp);
                             if (jsIsObj(gp)) {
