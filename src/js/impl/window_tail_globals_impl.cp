@@ -7321,7 +7321,9 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 wtgFreeWasmImportEnv(JS_GetRuntime(ctx), env);
             }
             env_list.deinit(alloc);
-            if (rewritten_mod.isValid()) rewritten_mod.unload(alloc);
+            // Keep rewritten_mod alive on runtime trap (!inst_handle.isValid()) because active elem segments
+            // may have already written func_obj referencing this module's types into an imported table.
+            if ((js_exc_pending || type_err || link_err) && rewritten_mod.isValid()) rewritten_mod.unload(alloc);
             if (js_exc_pending) {
                 return jsException();
             }

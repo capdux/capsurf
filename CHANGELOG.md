@@ -2160,3 +2160,4 @@
 - **P2341**: Fixed `wasm/core/return_call.wast.js.html` (`RC=134 -> 93/93 PASS`) and eliminated double-free crash in `wasm/core/instance.wast.js.html` (`rc=0`); `6/7` green (`FAIL = 184`, `PASS = 11,559 / 11,801 = 97.95%`).
 - **P2343**: Fixed `wasm/core/return_call_indirect.wast.js.html` (`80/141 -> 141/141 PASS`, +61 subtests); `7/7` green (`FAIL = 183`, `PASS = 11,560 / 11,801 = 97.96%`).
 - **P2344**: Fixed WAMR `elem.wast` Cluster A (352->358/364, `7/7` regressions green).
+- **P2347**: Closed 64th 100.0% directory `/wasm/core/multi-memory/` (40/40 PASS). Fixed `linking0` (15/15), `linking3` (30/30), and `wasm/core/linking.wast.js.html` (360/360); `13/14` green (`FAIL = 180`, `PASS = 11,563 / 11,801 = 97.98%`).

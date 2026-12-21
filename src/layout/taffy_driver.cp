@@ -6195,13 +6195,32 @@ fn td_applyIfcChildVerticalAlign(
                 {
                     const c_wm_ib = td_getNodeWritingMode(ctx, c_dom);
                     if (c_wm_ib != .VerticalLr && c_wm_ib != .VerticalRl) {
-                        const fc = &ctx.box_tree.nodes.items[@as(usize, c_node.first_child)];
-                        if (fc.kind == .Text
-                            && fc.next_sibling == NULL_BOX_ID
-                            && fc.text_slice.len > 0
-                            && (!td_isWhitespaceOnly(fc.text_slice) || !td_nodeIsCollapsibleWs(ctx, fc)))
-                        {
-                            is_inline_block_single_text = true;
+                        let ib_single_text_id: u32 = NULL_BOX_ID;
+                        let ib_inflow_cnt: usize = 0;
+                        let ib_cid = c_node.first_child;
+                        let ib_guard: u32 = 0;
+                        while (ib_cid != NULL_BOX_ID && @as(usize, ib_cid) < ctx.box_tree.nodes.items.len && ib_guard < 64) : (ib_guard += 1) {
+                            const ib_cn = &ctx.box_tree.nodes.items[@as(usize, ib_cid)];
+                            if (ib_cn.kind == .ListMarker && ib_cn.style.out_of_flow) {
+                                ib_cid = ib_cn.next_sibling;
+                                continue;
+                            }
+                            ib_inflow_cnt += 1;
+                            if (ib_inflow_cnt == 1) {
+                                ib_single_text_id = ib_cid;
+                            } else {
+                                break;
+                            }
+                            ib_cid = ib_cn.next_sibling;
+                        }
+                        if (ib_inflow_cnt == 1 && ib_single_text_id != NULL_BOX_ID) {
+                            const fc = &ctx.box_tree.nodes.items[@as(usize, ib_single_text_id)];
+                            if (fc.kind == .Text
+                                && fc.text_slice.len > 0
+                                && (!td_isWhitespaceOnly(fc.text_slice) || !td_nodeIsCollapsibleWs(ctx, fc)))
+                            {
+                                is_inline_block_single_text = true;
+                            }
                         }
                     }
                 }
