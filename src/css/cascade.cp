@@ -19078,7 +19078,8 @@ pub struct Cascade {
                         has_range_thumb_pseudo = true;
                         if (is_range_input && !matched_range_thumb) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..tp], " \t\r\n");
-                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                             const base_list = SelectorList.parse(base_sel_str);
                             if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                 matched_range_thumb = true;
@@ -19086,7 +19087,8 @@ pub struct Cascade {
                         }
                     } else if (pp := Cascade.findPlaceholderPseudo(raw_sel)) {
                         const base_raw = std.mem.trim(u8, raw_sel[0..pp], " \t\r\n");
-                        const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                        let base_buf: [256]u8 = undefined;
+                        const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                         const base_list = SelectorList.parse(base_sel_str);
                         if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
                             if (!matched_placeholder_pseudo || sp > placeholder_spec) {
@@ -19096,7 +19098,8 @@ pub struct Cascade {
                         }
                     } else if (bdp := Cascade.findBackdropPseudo(raw_sel)) {
                         const base_raw = std.mem.trim(u8, raw_sel[0..bdp], " \t\r\n");
-                        const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                        let base_buf: [256]u8 = undefined;
+                        const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                         const base_list = SelectorList.parse(base_sel_str);
                         if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
                             if (!matched_backdrop_pseudo || sp > backdrop_spec) {
@@ -19107,7 +19110,8 @@ pub struct Cascade {
                     } else if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
                         if (!matched_before_marker_pseudo) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..bmp], " \t\r\n");
-                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                             const base_list = SelectorList.parse(base_sel_str);
                             if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                 matched_before_marker_pseudo = true;
@@ -19116,7 +19120,8 @@ pub struct Cascade {
                     } else if (amp := Cascade.findAfterMarkerPseudo(raw_sel)) {
                         if (!matched_after_marker_pseudo) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..amp], " \t\r\n");
-                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                             const base_list = SelectorList.parse(base_sel_str);
                             if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                 matched_after_marker_pseudo = true;
@@ -19125,7 +19130,8 @@ pub struct Cascade {
                     } else if (bp := Cascade.findBeforePseudo(raw_sel)) {
                         if (!matched_before_pseudo) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..bp], " \t\r\n");
-                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                             const base_list = SelectorList.parse(base_sel_str);
                             if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                 matched_before_pseudo = true;
@@ -19134,7 +19140,8 @@ pub struct Cascade {
                     } else if (ap := Cascade.findAfterPseudo(raw_sel)) {
                         if (!matched_after_pseudo) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..ap], " \t\r\n");
-                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                             const base_list = SelectorList.parse(base_sel_str);
                             if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                 matched_after_pseudo = true;
@@ -19143,7 +19150,8 @@ pub struct Cascade {
                     } else if (wsp := Cascade.findWebkitScrollbarPseudo(raw_sel)) {
                         if (!matched_webkit_scrollbar_pseudo) {
                             const base_raw = std.mem.trim(u8, raw_sel[0..wsp], " \t\r\n");
-                            const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                            let base_buf: [256]u8 = undefined;
+                            const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                             const base_list = SelectorList.parse(base_sel_str);
                             if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                 matched_webkit_scrollbar_pseudo = true;
@@ -22766,7 +22774,8 @@ pub struct Cascade {
                             has_range_thumb_pseudo = true;
                             if (pseudo_cond_ok && is_range_input && !matched_range_thumb) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..tp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                     matched_range_thumb = true;
@@ -22775,7 +22784,8 @@ pub struct Cascade {
                         } else if (pp := Cascade.findPlaceholderPseudo(raw_sel)) {
                             if (pseudo_cond_ok) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..pp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
                                     if (!matched_placeholder_pseudo || sp > placeholder_spec) {
@@ -22787,7 +22797,8 @@ pub struct Cascade {
                         } else if (bdp := Cascade.findBackdropPseudo(raw_sel)) {
                             if (pseudo_cond_ok) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..bdp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
                                     if (!matched_backdrop_pseudo || sp > backdrop_spec) {
@@ -22799,7 +22810,8 @@ pub struct Cascade {
                         } else if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
                             if (pseudo_cond_ok && !matched_before_marker_pseudo) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..bmp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                     matched_before_marker_pseudo = true;
@@ -22808,7 +22820,8 @@ pub struct Cascade {
                         } else if (amp := Cascade.findAfterMarkerPseudo(raw_sel)) {
                             if (pseudo_cond_ok && !matched_after_marker_pseudo) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..amp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                     matched_after_marker_pseudo = true;
@@ -22817,7 +22830,8 @@ pub struct Cascade {
                         } else if (bp := Cascade.findBeforePseudo(raw_sel)) {
                             if (pseudo_cond_ok && !matched_before_pseudo) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..bp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                     matched_before_pseudo = true;
@@ -22826,7 +22840,8 @@ pub struct Cascade {
                         } else if (ap := Cascade.findAfterPseudo(raw_sel)) {
                             if (pseudo_cond_ok && !matched_after_pseudo) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..ap], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                     matched_after_pseudo = true;
@@ -22835,7 +22850,8 @@ pub struct Cascade {
                         } else if (wsp := Cascade.findWebkitScrollbarPseudo(raw_sel)) {
                             if (pseudo_cond_ok && !matched_webkit_scrollbar_pseudo) {
                                 const base_raw = std.mem.trim(u8, raw_sel[0..wsp], " \t\r\n");
-                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                let base_buf: [256]u8 = undefined;
+                                const base_sel_str = Cascade.normalizePseudoBase(base_raw, &base_buf);
                                 const base_list = SelectorList.parse(base_sel_str);
                                 if (Matcher.matchBestSpecificity(doc, node_id_u32, &base_list) != null) {
                                     matched_webkit_scrollbar_pseudo = true;

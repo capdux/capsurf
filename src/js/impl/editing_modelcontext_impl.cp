@@ -3369,6 +3369,121 @@ fn walkRangeTextNodes(ctx: *JSContext, node: JSValue, w: *WalkCtx) {
     if (jsStrictEq(node, w.ec) && w.eo >= klen) w.done = true;
 }
 
+fn walkRangeAlignNodes(ctx: *JSContext, node: JSValue, w: *WalkCtx) {
+    if (!jsIsObj(node) || w.done) return;
+    const alloc = std.heap.c_allocator;
+    const nt = getPropInt(ctx, node, "nodeType", 0);
+
+    if (jsStrictEq(node, w.sc) && nt == 3) {
+        w.started = true;
+        if (getNodeTextLen(ctx, node) > w.so) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        }
+        if (jsStrictEq(node, w.ec)) {
+            w.done = true;
+            return;
+        }
+        return;
+    }
+    if (jsStrictEq(node, w.ec) && nt == 3) {
+        if (w.eo > 0) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        }
+        w.done = true;
+        return;
+    }
+    if (nt == 3) {
+        if (w.started && getNodeTextLen(ctx, node) > 0) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        }
+        return;
+    }
+
+    let kids = std.ArrayListUnmanaged(JSValue).empty;
+    defer {
+        let k: usize = 0;
+        while (k < kids.items.len) : (k += 1) {
+            JS_FreeValue(ctx, kids.items[k]);
+        }
+        kids.deinit(alloc);
+    }
+    collectNodeChildren(ctx, node, &kids);
+
+    if (kids.items.len == 0 && nt == 1 && w.started) {
+        const tc_v = getPropCStr(ctx, node, "textContent");
+        const tc_len = getJsStrLen(ctx, tc_v);
+        JS_FreeValue(ctx, tc_v);
+        if (tc_len > 0) {
+            w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+        } else {
+            const btag = getNodeTagLower(ctx, node, alloc);
+            const is_align_leaf = std.mem.eql(u8, btag, "br") ||
+                std.mem.eql(u8, btag, "img") ||
+                std.mem.eql(u8, btag, "input") ||
+                std.mem.eql(u8, btag, "iframe") ||
+                std.mem.eql(u8, btag, "object") ||
+                std.mem.eql(u8, btag, "hr");
+            if (btag.len > 0) alloc.free(btag);
+            if (is_align_leaf) {
+                w.out.append(alloc, JS_DupValue(ctx, node)) catch {};
+            }
+        }
+    }
+
+    let i: usize = 0;
+    while (i < kids.items.len) : (i += 1) {
+        const ii = @as(i32, @intCast(i));
+        if (jsStrictEq(node, w.sc) && ii == w.so) w.started = true;
+        if (jsStrictEq(node, w.ec) && ii == w.eo) {
+            w.done = true;
+            return;
+        }
+        walkRangeAlignNodes(ctx, kids.items[i], w);
+        if (w.done) return;
+    }
+
+    const klen = @as(i32, @intCast(kids.items.len));
+    if (jsStrictEq(node, w.sc) && w.so >= klen) w.started = true;
+    if (jsStrictEq(node, w.ec) && w.eo >= klen) w.done = true;
+}
+
+fn collectRangeAlignNodes(ctx: *JSContext, range: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
+    if (!jsIsObj(range)) return;
+    const alloc = std.heap.c_allocator;
+    const sc = getPropCStr(ctx, range, "startContainer");
+    const ec = getPropCStr(ctx, range, "endContainer");
+    defer JS_FreeValue(ctx, sc);
+    defer JS_FreeValue(ctx, ec);
+    const so = getPropInt(ctx, range, "startOffset", 0);
+    const eo = getPropInt(ctx, range, "endOffset", 0);
+
+    if (jsStrictEq(sc, ec) && jsIsObj(sc) && getPropInt(ctx, sc, "nodeType", 0) == 3) {
+        if (eo > so) {
+            out.append(alloc, JS_DupValue(ctx, sc)) catch {};
+        }
+        return;
+    }
+
+    let ancestor = getPropCStr(ctx, range, "commonAncestorContainer");
+    if (!jsIsObj(ancestor)) {
+        JS_FreeValue(ctx, ancestor);
+        ancestor = if (jsIsObj(sc)) getPropCStr(ctx, sc, "parentNode") else jsNull();
+    }
+    defer JS_FreeValue(ctx, ancestor);
+    if (!jsIsObj(ancestor)) return;
+
+    let w = WalkCtx{
+        sc: sc,
+        ec: ec,
+        so: so,
+        eo: eo,
+        started: false,
+        done: false,
+        out: out,
+    };
+    walkRangeAlignNodes(ctx, ancestor, &w);
+}
+
 fn collectRangeTextNodes(ctx: *JSContext, range: JSValue, out: *std.ArrayListUnmanaged(JSValue)) {
     if (!jsIsObj(range)) return;
     const alloc = std.heap.c_allocator;
@@ -3637,7 +3752,7 @@ fn isBlockTagForAlign(tag: []const u8): bool {
 fn isAllowedChildOfDiv(ctx: *JSContext, node: JSValue): bool {
     if (!jsIsObj(node)) return false;
     const nt = getPropInt(ctx, node, "nodeType", 0);
-    if (nt == 3) return true;
+    if (nt == 3 || nt == 8) return true;
     if (nt != 1) return false;
     const alloc = std.heap.c_allocator;
     const tag = getNodeTagLower(ctx, node, alloc);
@@ -3903,9 +4018,11 @@ fn unwrapBlockElemPreservingBreaks(ctx: *JSContext, node: JSValue) {
     const need_after_br = jsIsObj(lc) &&
         !isBlockNodeForEditing(ctx, lc) &&
         !isBrElementForJustify(ctx, lc) &&
+        getPropInt(ctx, lc, "nodeType", 0) != 8 &&
         jsIsObj(next) &&
         !isBlockNodeForEditing(ctx, next) &&
         !isBrElementForJustify(ctx, next) &&
+        getPropInt(ctx, next, "nodeType", 0) != 8 &&
         !isInvisibleWhitespaceTextNode(ctx, next);
     JS_FreeValue(ctx, lc);
     if (need_after_br) {
@@ -8760,10 +8877,30 @@ fn outdentSingleBlockNode(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, node: J
         }
         if (t_idx := t_idx_opt) {
             if (t_idx > 0) {
-                outdentWrapSiblingsInBlockquote(ctx, doc, ce_fn, cur_anc, kids.items[0..t_idx]);
+                let all_ws = true;
+                let wi: usize = 0;
+                while (wi < t_idx) : (wi += 1) {
+                    if (!indentIsWhitespaceText(ctx, kids.items[wi], alloc)) {
+                        all_ws = false;
+                        break;
+                    }
+                }
+                if (!all_ws) {
+                    outdentWrapSiblingsInBlockquote(ctx, doc, ce_fn, cur_anc, kids.items[0..t_idx]);
+                }
             }
             if (t_idx + 1 < kids.items.len) {
-                outdentWrapSiblingsInBlockquote(ctx, doc, ce_fn, cur_anc, kids.items[t_idx + 1 ..]);
+                let all_ws = true;
+                let wi: usize = t_idx + 1;
+                while (wi < kids.items.len) : (wi += 1) {
+                    if (!indentIsWhitespaceText(ctx, kids.items[wi], alloc)) {
+                        all_ws = false;
+                        break;
+                    }
+                }
+                if (!all_ws) {
+                    outdentWrapSiblingsInBlockquote(ctx, doc, ce_fn, cur_anc, kids.items[t_idx + 1 ..]);
+                }
             }
         }
     }
@@ -8826,39 +8963,87 @@ fn outdentFixDisallowedLi(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, li: JSV
     delRemoveChild(ctx, parent, li);
 }
 
-fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el: JSValue, lo: usize, hi: usize, default_sep: []const u8) {
+fn outdentListItemsRange(ctx: *JSContext, doc: JSValue, ce_fn: JSValue, list_el: JSValue, lo: usize, hi: usize, default_sep: []const u8, alloc: std.mem.Allocator) {
     const lp = getPropCStr(ctx, list_el, "parentNode");
     defer JS_FreeValue(ctx, lp);
     if (!jsIsObj(lp)) return;
+
+    let lp_is_list = false;
+    if (getPropInt(ctx, lp, "nodeType", 0) == 1) {
+        const lpt = getNodeTagLower(ctx, lp, alloc);
+        lp_is_list = indentIsListTag(lpt);
+        if (lpt.len > 0) alloc.free(lpt);
+    }
 
     let kids = std.ArrayListUnmanaged(JSValue).empty;
     defer freeJSValueList(ctx, &kids);
     collectNodeChildren(ctx, list_el, &kids);
     if (lo > hi || hi >= kids.items.len) return;
 
+    let lead_all_ws = true;
+    let lw: usize = 0;
+    while (lw < lo) : (lw += 1) {
+        if (!indentIsWhitespaceText(ctx, kids.items[lw], alloc)) {
+            lead_all_ws = false;
+            break;
+        }
+    }
+    let trail_all_ws = true;
+    let tw: usize = hi + 1;
+    while (tw < kids.items.len) : (tw += 1) {
+        if (!indentIsWhitespaceText(ctx, kids.items[tw], alloc)) {
+            trail_all_ws = false;
+            break;
+        }
+    }
+
+    const l_next = getPropCStr(ctx, list_el, "nextSibling");
+    defer JS_FreeValue(ctx, l_next);
+
     if (lo == 0) {
         let k: usize = lo;
         while (k <= hi) : (k += 1) {
             fbInsertBefore(ctx, lp, kids.items[k], list_el);
-            outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+            if (!lp_is_list) {
+                outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+            }
+        }
+        if (hi + 1 < kids.items.len && trail_all_ws) {
+            let t: usize = hi + 1;
+            while (t < kids.items.len) : (t += 1) {
+                fbInsertBefore(ctx, lp, kids.items[t], l_next);
+            }
         }
     } else {
-        const l_next = getPropCStr(ctx, list_el, "nextSibling");
-        defer JS_FreeValue(ctx, l_next);
+        if (lead_all_ws) {
+            let b: usize = 0;
+            while (b < lo) : (b += 1) {
+                fbInsertBefore(ctx, lp, kids.items[b], list_el);
+            }
+        }
         let k: usize = lo;
         while (k <= hi) : (k += 1) {
             fbInsertBefore(ctx, lp, kids.items[k], l_next);
-            outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+            if (!lp_is_list) {
+                outdentFixDisallowedLi(ctx, doc, ce_fn, kids.items[k], default_sep);
+            }
         }
         if (hi + 1 < kids.items.len) {
-            const tail_list = rfCloneShallowWithoutId(ctx, list_el);
-            if (jsIsObj(tail_list)) {
+            if (trail_all_ws) {
                 let t: usize = hi + 1;
                 while (t < kids.items.len) : (t += 1) {
-                    delAppendChild(ctx, tail_list, kids.items[t]);
+                    fbInsertBefore(ctx, lp, kids.items[t], l_next);
                 }
-                fbInsertBefore(ctx, lp, tail_list, l_next);
-                JS_FreeValue(ctx, tail_list);
+            } else {
+                const tail_list = rfCloneShallowWithoutId(ctx, list_el);
+                if (jsIsObj(tail_list)) {
+                    let t: usize = hi + 1;
+                    while (t < kids.items.len) : (t += 1) {
+                        delAppendChild(ctx, tail_list, kids.items[t]);
+                    }
+                    fbInsertBefore(ctx, lp, tail_list, l_next);
+                    JS_FreeValue(ctx, tail_list);
+                }
             }
         }
     }
@@ -8914,7 +9099,7 @@ fn performOutdent(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []
         if (is_list) {
             const lo: usize = @intCast(if (so < 0) @as(i32, 0) else so);
             const hi: usize = @intCast(eo - 1);
-            outdentListItemsRange(ctx, doc, ce_fn, sc, lo, hi, default_sep);
+            outdentListItemsRange(ctx, doc, ce_fn, sc, lo, hi, default_sep, alloc);
             return true;
         }
     }
@@ -8953,7 +9138,7 @@ fn performOutdent(ctx: *JSContext, doc: JSValue, range: JSValue, default_sep: []
                 if (si_l >= 0) {
                     const lo_l: usize = @intCast(if (ei_l < si_l) ei_l else si_l);
                     const hi_l: usize = @intCast(if (ei_l > si_l) ei_l else si_l);
-                    outdentListItemsRange(ctx, doc, ce_fn, lp, lo_l, hi_l, default_sep);
+                    outdentListItemsRange(ctx, doc, ce_fn, lp, lo_l, hi_l, default_sep, alloc);
                     return true;
                 }
             }
@@ -18359,7 +18544,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
 
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
-        collectRangeTextNodes(ctx, range, &texts);
+        collectRangeAlignNodes(ctx, range, &texts);
 
         if (texts.items.len == 0) {
             const sc = getPropCStr(ctx, range, "startContainer");
@@ -18461,7 +18646,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
 
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
-        collectRangeTextNodes(ctx, range, &texts);
+        collectRangeAlignNodes(ctx, range, &texts);
         if (texts.items.len < 2) return jsBool(false);
 
         let has_true = false;
@@ -18602,7 +18787,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
 
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
-        collectRangeTextNodes(ctx, range, &texts);
+        collectRangeAlignNodes(ctx, range, &texts);
 
         let i: usize = 0;
         while (i < texts.items.len) : (i += 1) {

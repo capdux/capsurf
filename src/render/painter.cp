@@ -7107,7 +7107,7 @@ fn paintBlockBidiParagraphs(
             if (bd.isNone()) b_not_none = false;
         }
         const b_is_zero_w = !st.before_width.is_auto && !st.before_width.is_none && !st.before_width.is_calc && st.before_width.length.value == 0.0;
-        const b_is_ib = if (bd := st.before_display) bd.isInlineBlock() else false;
+        const b_is_ib = if (bd := st.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
         const b_is_overflow_marker = b_is_zero_w && (b_is_ib || st.before_direction != null);
         if (b_not_none && !b_is_overflow_marker) {
             const bstr = st.before_content_buf[0..st.before_content_len];
@@ -10957,7 +10957,7 @@ fn paintNodeCore(
         const before_color = if (paint_style.has_text_fill_color) paint_style.text_fill_color else paint_style.text_color;
         let has_computed_before_x = false;
         let computed_before_x: f32 = 0.0;
-        const before_is_ib_top = if (bd := style.before_display) bd.isInlineBlock() else false;
+        const before_is_ib_top = if (bd := style.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
         const before_is_zero_w_top = !style.before_width.is_auto && !style.before_width.is_none && !style.before_width.is_calc && style.before_width.length.value == 0.0;
         const before_is_overflow_top = before_is_zero_w_top && (before_is_ib_top || style.before_direction != null);
         const before_handled_by_bidi = !before_is_overflow_top && isBlockOrOutOfFlowForBidi(node, style)
@@ -10969,7 +10969,7 @@ fn paintNodeCore(
             const pad_t = style.padding_top.resolvePx(r.height, style.font_size_px, 16.0, vw, vh);
             const fsz = if (style.font_size_px > 0.0) style.font_size_px else 16.0;
             const before_is_li = if (bd := style.before_display) bd.isListItem() else false;
-            const before_is_ib = if (bd := style.before_display) bd.isInlineBlock() else false;
+            const before_is_ib = if (bd := style.before_display) (bd.isInlineBlock() || bd.isInlineFlex()) else false;
             const before_is_zero_w = !style.before_width.is_auto && !style.before_width.is_none && !style.before_width.is_calc && style.before_width.length.value == 0.0;
             const before_dir = style.before_direction ?? style.direction;
             const before_overflow_marker = before_is_zero_w && (before_is_ib || style.before_direction != null);
