@@ -2163,3 +2163,4 @@
 - **P2347**: Closed 64th 100.0% directory `/wasm/core/multi-memory/` (40/40 PASS). Fixed `linking0` (15/15), `linking3` (30/30), and `wasm/core/linking.wast.js.html` (360/360); `13/14` green (`FAIL = 180`, `PASS = 11,563 / 11,801 = 97.98%`).
 - **P2350**: Crossed `FAIL < 180` milestone (`FAIL = 179`, `PASS = 11,564 / 11,801 = 97.99%`). Fixed `wasm/core/elem.wast.js.html` (364/364, `14/16` green, `13/13` regressions green); reverted regressed `taffy_driver.cp` `ib_measured.line_count` guard.
 - **P2351**: Crossed `98.00%` milestone (`PASS = 11,567 / 11,801 = 98.02%`, `FAIL = 176`) and closed 65th 100.0% directory `/wasm/core/memory64/` (25/25 PASS). Fixed `binary_leb128_64` (7/7), `memory64` (107/107), and `table64` (41/41).
+- **P2352**: Fixed `wasm/jsapi/gc/i31.tentative.any.html` (`0/6 -> 6/6 PASS`, `8/8` green; `FAIL = 175`, `PASS = 11,568 / 11,801 = 98.03%`).

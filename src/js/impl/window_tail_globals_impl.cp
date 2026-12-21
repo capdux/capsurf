@@ -109,6 +109,7 @@ import {
     WASM_VALKIND_EXTERNREF,
     WASM_VALKIND_FUNCREF,
     WASM_VALKIND_ANYREF,
+    WASM_VALKIND_I31REF,
     WASMMemoryInstance,
     WASMMemory,
     WASMTableType,
@@ -283,6 +284,7 @@ import {
     wasm_obj_is_externref_obj,
     wasm_obj_is_func_obj,
     wasm_obj_is_i31_obj,
+    wasm_i31_obj_new,
     wasm_i31_obj_get_value,
     wasmRtExternrefObjNew,
     wasmRtExternrefObjGetValue,
@@ -290,6 +292,7 @@ import {
     wasmRtObjIsFuncObj,
     wasmRtObjIsI31Obj,
     wasmRtObjIsArrayObj,
+    wasmRtI31ObjNew,
     wasmRtI31ObjGetValue,
 } from "../wasm_rt.cp";
 
@@ -4506,6 +4509,7 @@ fn wtgWasmValKindToAscii(vk: u8): u8 {
     if (vk == WASM_VALKIND_EXTERNREF) return 'e';
     if (vk == WASM_VALKIND_FUNCREF) return 'r';
     if (vk == WASM_VALKIND_ANYREF) return 'a';
+    if (vk == WASM_VALKIND_I31REF) return 'j';
     return 'i';
 }
 
@@ -4518,6 +4522,7 @@ fn wtgWasmAsciiToValKind(ch: u8): u8 {
     if (ch == 'e') return WASM_VALKIND_EXTERNREF;
     if (ch == 'r') return WASM_VALKIND_FUNCREF;
     if (ch == 'a') return WASM_VALKIND_ANYREF;
+    if (ch == 'j') return WASM_VALKIND_I31REF;
     return ch;
 }
 
@@ -4591,8 +4596,49 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
         let d: f64 = 0.0;
         if (JS_ToFloat64(ctx, &d, val) < 0) return null;
         return wasmValF64(d);
+    } else if (kind == WASM_VALKIND_I31REF) {
+        if (jsIsNull(val)) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
+        if (wtgIsObj(val)) {
+            const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
+            if (wtgIsBigInt(gc_p_val)) {
+                let ptr_i64: i64 = 0;
+                const ok = unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } == 0;
+                JS_FreeValue(ctx, gc_p_val);
+                if (ok && ptr_i64 != 0) {
+                    const ptr_u: usize = @as(usize, @intCast(@as(u64, @bitCast(ptr_i64))));
+                    if (unsafe { wasmRtObjIsI31Obj(@ptrFromInt(ptr_u), use_classic) }) {
+                        return wasmValRef(WASM_VALKIND_EXTERNREF, ptr_u);
+                    }
+                }
+            } else {
+                JS_FreeValue(ctx, gc_p_val);
+            }
+            * = webidlThrowTypeError(ctx, "WebAssembly i31ref value must be an integer in [-2^30, 2^30 - 1] or null");
+            return null;
+        }
+        if (wtgIsNumber(val)) {
+            let d: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &d, val) < 0) return null;
+            if (!std.math.isNan(d) && std.math.isFinite(d) && d == @trunc(d) && d >= -1073741824.0 && d <= 1073741823.0) {
+                const i31_i32: i32 = @intFromFloat(d);
+                const i31_u32: u32 = @as(u32, @bitCast(i31_i32)) & @as(u32, 0x7FFFFFFF);
+                const i31_obj = unsafe { wasmRtI31ObjNew(i31_u32, use_classic) };
+                return wasmValRef(WASM_VALKIND_EXTERNREF, i31_obj);
+            }
+        }
+        * = webidlThrowTypeError(ctx, "WebAssembly i31ref value must be an integer in [-2^30, 2^30 - 1] or null");
+        return null;
     } else if (kind == WASM_VALKIND_EXTERNREF || kind == WASM_VALKIND_ANYREF) {
         if (jsIsNull(val)) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
+        if (kind == WASM_VALKIND_ANYREF && wtgIsNumber(val)) {
+            let d: f64 = 0.0;
+            if (JS_ToFloat64(ctx, &d, val) == 0 && !std.math.isNan(d) && std.math.isFinite(d) && d == @trunc(d) && d >= -1073741824.0 && d <= 1073741823.0) {
+                const i31_i32: i32 = @intFromFloat(d);
+                const i31_u32: u32 = @as(u32, @bitCast(i31_i32)) & @as(u32, 0x7FFFFFFF);
+                const i31_obj = unsafe { wasmRtI31ObjNew(i31_u32, use_classic) };
+                return wasmValRef(WASM_VALKIND_EXTERNREF, i31_obj);
+            }
+        }
         if (wtgIsObj(val)) {
             const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
             if (wtgIsBigInt(gc_p_val)) {
@@ -4640,15 +4686,15 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
 
 fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic: bool): JSValue {
     if (expected_kind == WASM_VALKIND_EXTERNREF || expected_kind == WASM_VALKIND_FUNCREF
-        || expected_kind == WASM_VALKIND_ANYREF
+        || expected_kind == WASM_VALKIND_ANYREF || expected_kind == WASM_VALKIND_I31REF
         || val.kind == WASM_VALKIND_EXTERNREF || val.kind == WASM_VALKIND_FUNCREF)
     {
         const raw_u: usize = @as(usize, @intCast(@as(u64, @bitCast(val.of.i64_val))));
         if (raw_u == 0) return jsNull();
         const gc_ptr: *!? = unsafe { @ptrFromInt(raw_u) };
         if (unsafe { wasmRtObjIsI31Obj(gc_ptr, use_classic) }) {
-            const i31_u = unsafe { wasmRtI31ObjGetValue(raw_u, false, use_classic) };
-            return jsInt(@as(i32, @intCast(i31_u)));
+            const i31_u = unsafe { wasmRtI31ObjGetValue(raw_u, true, use_classic) };
+            return jsInt(@as(i32, @bitCast(i31_u)));
         }
         if (unsafe { wasmRtObjIsExternrefObj(gc_ptr, use_classic) }) {
             const host_p = unsafe { wasmRtExternrefObjGetValue(gc_ptr, use_classic) };
@@ -4819,6 +4865,16 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
     if (!wasmRtGetExportGlobalInst(inst_raw.?, name_c, &gi, data.handle.use_classic)) {
         return wtgWasmThrowRuntimeError(ctx, "Exported Wasm global not found");
     }
+    if (wtgIsObj(this_val)) {
+        const ht_val = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_global_heap_type") };
+        if (ht_val.tag == JS_TAG_INT) {
+            let ht_i: i32 = 0;
+            if (JS_ToInt32(ctx, &ht_i, ht_val) == 0 && ht_i == -20) {
+                gi.kind = WASM_VALKIND_I31REF;
+            }
+        }
+        if (!jsIsException(ht_val)) JS_FreeValue(ctx, ht_val) else wtgClearExc(ctx);
+    }
     if (gi.kind == WASM_VALKIND_V128) {
         return webidlThrowTypeError(ctx, "WebAssembly.Global: v128 globals cannot be converted to/from JS");
     }
@@ -4826,7 +4882,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
 }
 
 @c fn wtgWasmGlobalSetValue(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val; * = magic;
+    * = magic;
     const inst_val = unsafe { func_data[0] };
     const name_val = unsafe { func_data[1] };
     const ptr = JS_GetOpaque2(ctx, inst_val, g_wasm_inst_class_id);
@@ -4845,6 +4901,16 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
     let gi = WasmGlobalInstT{ kind: 0, is_mutable: false, global_data: null };
     if (!wasmRtGetExportGlobalInst(inst_raw.?, name_c, &gi, data.handle.use_classic)) {
         return wtgWasmThrowRuntimeError(ctx, "Exported Wasm global not found");
+    }
+    if (wtgIsObj(this_val)) {
+        const ht_val = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_global_heap_type") };
+        if (ht_val.tag == JS_TAG_INT) {
+            let ht_i: i32 = 0;
+            if (JS_ToInt32(ctx, &ht_i, ht_val) == 0 && ht_i == -20) {
+                gi.kind = WASM_VALKIND_I31REF;
+            }
+        }
+        if (!jsIsException(ht_val)) JS_FreeValue(ctx, ht_val) else wtgClearExc(ctx);
     }
     if (gi.kind == WASM_VALKIND_V128) {
         return webidlThrowTypeError(ctx, "WebAssembly.Global: v128 globals cannot be converted to/from JS");
@@ -4976,7 +5042,7 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
 }
 
 @c fn wtgWasmTableGet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
-    * = this_val; * = magic;
+    * = magic;
     const inst_val = unsafe { func_data[0] };
     const name_val = unsafe { func_data[1] };
     const ptr = JS_GetOpaque2(ctx, inst_val, g_wasm_inst_class_id);
@@ -5003,7 +5069,72 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
     if (idx >= ti.cur_size) {
         return webidlThrowRangeError(ctx, "WebAssembly.Table.get(): index out of bounds");
     }
+    let is_i31: bool = false;
+    if (wtgIsObj(this_val)) {
+        const ht_val = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_table_elem_ht") };
+        if (ht_val.tag == JS_TAG_INT) {
+            let ht_i: i32 = 0;
+            if (JS_ToInt32(ctx, &ht_i, ht_val) == 0 && ht_i == -20) is_i31 = true;
+        }
+        if (!jsIsException(ht_val)) JS_FreeValue(ctx, ht_val) else wtgClearExc(ctx);
+    }
+    if (is_i31 && ti.elems != null) {
+        const elems = unsafe { @as([*]const usize!, @ptrCast(ti.elems.?)) };
+        const slot_u = unsafe { elems[idx] };
+        return wtgWasmValToJs(ctx, wasmValRef(WASM_VALKIND_ANYREF, slot_u), WASM_VALKIND_I31REF, data.handle.use_classic);
+    }
     return jsNull();
+}
+
+@c fn wtgWasmTableSet(ctx: *JSContext, this_val: JSValue, argc: i32, argv: [*]const JSValue!, magic: i32, func_data: [*]JSValue!): JSValue {
+    * = magic;
+    const inst_val = unsafe { func_data[0] };
+    const name_val = unsafe { func_data[1] };
+    const ptr = JS_GetOpaque2(ctx, inst_val, g_wasm_inst_class_id);
+    if (ptr == null) return jsException();
+    const data = unsafe { @as(*WasmInstObjData, @ptrCast(ptr.?)) };
+    const inst_raw = data.handle.raw;
+    if (inst_raw == null) return wtgWasmThrowRuntimeError(ctx, "Wasm instance destroyed");
+
+    const idx_opt = wtgToEnforceRangeU32(ctx, wtgGetArg(argc, argv, 0));
+    if (idx_opt == null) return jsException();
+    const idx = idx_opt.?;
+
+    const alloc = std.heap.c_allocator;
+    const name_slice = wtgToSlice(ctx, alloc, name_val);
+    defer alloc.free(name_slice);
+    const name_z = wtgDupeZ(alloc, name_slice) catch return webidlThrowRangeError(ctx, "Out of memory");
+    defer alloc.free(name_z);
+    const name_c: [*:0]const u8 = unsafe { @ptrCast(name_z.ptr) };
+
+    let ti = WasmTableInstT{ elem_kind: 0, cur_size: 0, max_size: 0, elems: null };
+    if (!wasmRtGetExportTableInst(inst_raw.?, name_c, &ti, data.handle.use_classic)) {
+        return webidlThrowRangeError(ctx, "WebAssembly.Table.set(): table not found");
+    }
+    if (idx >= ti.cur_size) {
+        return webidlThrowRangeError(ctx, "WebAssembly.Table.set(): index out of bounds");
+    }
+    let is_i31: bool = false;
+    if (wtgIsObj(this_val)) {
+        const ht_val = unsafe { JS_GetPropertyStr(ctx, this_val, "__cap_wasm_table_elem_ht") };
+        if (ht_val.tag == JS_TAG_INT) {
+            let ht_i: i32 = 0;
+            if (JS_ToInt32(ctx, &ht_i, ht_val) == 0 && ht_i == -20) is_i31 = true;
+        }
+        if (!jsIsException(ht_val)) JS_FreeValue(ctx, ht_val) else wtgClearExc(ctx);
+    }
+    if (is_i31) {
+        const val = if (argc >= 2) wtgGetArg(argc, argv, 1) else jsNull();
+        const wval_opt = wtgJsToWasmVal(ctx, data.handle.exec_env, WASM_VALKIND_I31REF, val, data.handle.use_classic);
+        if (wval_opt == null) return jsException();
+        if (ti.elems != null) {
+            let elems = unsafe { @as([*]usize!, @ptrCast(ti.elems.?)) };
+            const slot_u: usize = @as(usize, @intCast(@as(u64, @bitCast(wval_opt.?.of.i64_val))));
+            unsafe { elems[idx] = slot_u; }
+        }
+        return jsUndefined();
+    }
+    return webidlThrowTypeError(ctx, "WebAssembly.Table.set(): value must be a WebAssembly function or null");
 }
 
 @c fn wtgWasmModuleCtor(ctx: *JSContext, new_target: JSValue, argc: i32, argv: [*]const JSValue!): JSValue {
@@ -7794,6 +7925,15 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                 JS_FreeAtom(ctx, atom);
                 const get_fn = unsafe { JS_NewCFunctionData2(ctx, wtgWasmTableGet, "get", 1, 0, 2, @ptrCast(&tdata[0])) };
                 unsafe { * = JS_SetPropertyStr(ctx, t_obj, "get", get_fn); }
+                if (mod_data.handle.orig_bytecode.len > 0) {
+                    if (tidx_i31 := wasmFindExportIndex(mod_data.handle.orig_bytecode, real_exp_name, 1)) {
+                        if (wtgWasmResolveTableIsI31(mod_data.handle.orig_bytecode, tidx_i31)) {
+                            unsafe { * = JS_DefinePropertyValueStr(ctx, t_obj, "__cap_wasm_table_elem_ht", jsInt(-20), 0); }
+                            const set_fn = unsafe { JS_NewCFunctionData2(ctx, wtgWasmTableSet, "set", 1, 0, 2, @ptrCast(&tdata[0])) };
+                            unsafe { * = JS_SetPropertyStr(ctx, t_obj, "set", set_fn); }
+                        }
+                    }
+                }
                 if (has_eti) {
                     unsafe { * = JS_DefinePropertyValueStr(ctx, t_obj, "__cap_wasm_table_len", jsInt(@as(i32, @intCast(eti.cur_size))), 0); }
                 }
@@ -7908,6 +8048,107 @@ fn wtgWasmRefTypeIsSubtype(exp_null: bool, exp_ht: i32, imp_null: bool, imp_ht: 
     if (exp_ht == -15 && (imp_ht == -18 || imp_ht == -19 || imp_ht == -20 || imp_ht == -21 || imp_ht == -22)) return true;
     if ((exp_ht == -20 || exp_ht == -21 || exp_ht == -22) && (imp_ht == -19 || imp_ht == -18)) return true;
     if (exp_ht == -19 && imp_ht == -18) return true;
+    return false;
+}
+
+fn wtgWasmResolveTableIsI31(bytes: []const u8, target_tidx: u32): bool {
+    if (bytes.len < 8) return false;
+    let is_bytes: []const u8 = [];
+    let ts_bytes: []const u8 = [];
+    let pos: usize = 8;
+    while (pos < bytes.len) {
+        const sid = bytes[pos]; pos += 1;
+        let slen: u32 = 0;
+        pos = wtgWasmReadUleb(bytes, pos, &slen);
+        const s_end = pos + @as(usize, slen);
+        if (s_end > bytes.len) break;
+        if (sid == 2) is_bytes = bytes[pos..s_end];
+        if (sid == 4) ts_bytes = bytes[pos..s_end];
+        pos = s_end;
+    }
+    let cur_tidx: u32 = 0;
+    if (is_bytes.len > 0) {
+        let ip: usize = 0;
+        let ic: u32 = 0;
+        ip = wtgWasmReadUleb(is_bytes, ip, &ic);
+        let ii: u32 = 0;
+        while (ii < ic && ip < is_bytes.len) : (ii += 1) {
+            let mlen: u32 = 0;
+            ip = wtgWasmReadUleb(is_bytes, ip, &mlen);
+            ip += @as(usize, mlen);
+            let nlen: u32 = 0;
+            ip = wtgWasmReadUleb(is_bytes, ip, &nlen);
+            ip += @as(usize, nlen);
+            if (ip >= is_bytes.len) break;
+            const kind = is_bytes[ip]; ip += 1;
+            if (kind == 0) {
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+            } else if (kind == 1) {
+                if (ip >= is_bytes.len) break;
+                const vt = is_bytes[ip]; ip += 1;
+                let ht: i64 = 0;
+                if (vt == 0x63 || vt == 0x64) ip = wtgWasmReadSleb(is_bytes, ip, &ht);
+                if (cur_tidx == target_tidx) return vt == 0x6c || ((vt == 0x63 || vt == 0x64) && ht == -20);
+                cur_tidx += 1;
+                if (ip < is_bytes.len) {
+                    const flags = is_bytes[ip]; ip += 1;
+                    ip = wtgWasmSkipUleb(is_bytes, ip);
+                    if ((flags & 1) != 0) ip = wtgWasmSkipUleb(is_bytes, ip);
+                }
+            } else if (kind == 2) {
+                if (ip < is_bytes.len) {
+                    const flags = is_bytes[ip]; ip += 1;
+                    ip = wtgWasmSkipUleb(is_bytes, ip);
+                    if ((flags & 1) != 0) ip = wtgWasmSkipUleb(is_bytes, ip);
+                }
+            } else if (kind == 3) {
+                if (ip >= is_bytes.len) break;
+                const vt = is_bytes[ip]; ip += 1;
+                if (vt == 0x63 || vt == 0x64) ip = wtgWasmSkipUleb(is_bytes, ip);
+                if (ip < is_bytes.len) ip += 1;
+            } else if (kind == 4) {
+                if (ip < is_bytes.len) ip += 1;
+                ip = wtgWasmSkipUleb(is_bytes, ip);
+            }
+        }
+    }
+    if (ts_bytes.len > 0) {
+        let tp: usize = 0;
+        let tc: u32 = 0;
+        tp = wtgWasmReadUleb(ts_bytes, tp, &tc);
+        let ti: u32 = 0;
+        while (ti < tc && tp < ts_bytes.len) : (ti += 1) {
+            let has_init: bool = false;
+            if (ts_bytes[tp] == 0x40 && tp + 1 < ts_bytes.len && ts_bytes[tp + 1] == 0x00) {
+                has_init = true;
+                tp += 2;
+            }
+            if (tp >= ts_bytes.len) break;
+            const vt = ts_bytes[tp]; tp += 1;
+            let ht: i64 = 0;
+            if (vt == 0x63 || vt == 0x64) tp = wtgWasmReadSleb(ts_bytes, tp, &ht);
+            if (cur_tidx == target_tidx) return vt == 0x6c || ((vt == 0x63 || vt == 0x64) && ht == -20);
+            cur_tidx += 1;
+            if (tp < ts_bytes.len) {
+                const flags = ts_bytes[tp]; tp += 1;
+                tp = wtgWasmSkipUleb(ts_bytes, tp);
+                if ((flags & 1) != 0) tp = wtgWasmSkipUleb(ts_bytes, tp);
+            }
+            if (has_init) {
+                while (tp < ts_bytes.len) {
+                    const op = ts_bytes[tp]; tp += 1;
+                    if (op == 0x0b) break;
+                    if (op == 0x41 || op == 0x42 || op == 0x23 || op == 0xd2 || op == 0xd0) {
+                        tp = wtgWasmSkipUleb(ts_bytes, tp);
+                    } else if (op == 0x43) {
+                        tp += 4;
+                    } else if (op == 0x44) {
+                        tp += 8;
+                    }
+                }
+            }
+        }
+    }
     return false;
 }
 
@@ -8039,9 +8280,11 @@ fn wtgWasmResolveGlobalKindFromBytecode(bytes: []const u8, target_gidx: u32, fal
                 if (vt == 0x63 || vt == 0x64) ip = wtgWasmReadSleb(is_bytes, ip, &ht);
                 if (ip < is_bytes.len) ip += 1;
                 if (cur_gidx == target_gidx) {
+                    if (vt == 0x6c) return WASM_VALKIND_I31REF;
                     if (vt == 0x63 || vt == 0x64) {
                         if (ht == -17) return WASM_VALKIND_EXTERNREF;
                         if (ht == -16 || ht >= 0) return WASM_VALKIND_FUNCREF;
+                        if (ht == -20) return WASM_VALKIND_I31REF;
                         return WASM_VALKIND_ANYREF;
                     }
                     return fallback_kind;
@@ -8064,9 +8307,11 @@ fn wtgWasmResolveGlobalKindFromBytecode(bytes: []const u8, target_gidx: u32, fal
             if (vt == 0x63 || vt == 0x64) gp = wtgWasmReadSleb(gs_bytes, gp, &ht);
             if (gp < gs_bytes.len) gp += 1; // mutability
             if (cur_gidx == target_gidx) {
+                if (vt == 0x6c) return WASM_VALKIND_I31REF;
                 if (vt == 0x63 || vt == 0x64) {
                     if (ht == -17) return WASM_VALKIND_EXTERNREF;
                     if (ht == -16 || ht >= 0) return WASM_VALKIND_FUNCREF;
+                    if (ht == -20) return WASM_VALKIND_I31REF;
                     return WASM_VALKIND_ANYREF;
                 }
                 return fallback_kind;

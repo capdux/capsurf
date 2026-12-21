@@ -17,6 +17,7 @@ pub const WASM_VALKIND_V128: u8 = 4;
 pub const WASM_VALKIND_EXTERNREF: u8 = 128;
 pub const WASM_VALKIND_FUNCREF: u8 = 129;
 pub const WASM_VALKIND_ANYREF: u8 = 130;
+pub const WASM_VALKIND_I31REF: u8 = 131;
 
 pub const WASM_EXTERN_FUNC: u8 = 0;
 pub const WASM_EXTERN_GLOBAL: u8 = 1;
@@ -280,6 +281,7 @@ pub @c {
     fn wasm_obj_is_func_obj(obj: *!?): bool;
     fn wasm_obj_is_i31_obj(obj: *!?): bool;
     fn wasm_obj_is_array_obj(obj: *!?): bool;
+    fn wasm_i31_obj_new(i31_value: u32): usize;
     fn wasm_i31_obj_get_value(i31_obj: usize, sign_extend: bool): u32;
 
     fn os_thread_get_stack_boundary(): *!?;
@@ -370,6 +372,7 @@ type CFnTrapDelete = *const fn (trap: *WasmTrapT) callconv(.c) void;
 type CFnExternrefObjNew = *const fn (exec_env: *WASMExecEnv, host_obj: *!?) callconv(.c) *!?;
 type CFnExternrefObjGetValue = *const fn (externref_obj: *!?) callconv(.c) *!?;
 type CFnObjPred = *const fn (obj: *!?) callconv(.c) bool;
+type CFnI31ObjNew = *const fn (i31_value: u32) callconv(.c) usize;
 type CFnI31ObjGetValue = *const fn (i31_obj: usize, sign_extend: bool) callconv(.c) u32;
 
 type CFnRtLoadOpt = CFnRtLoad?;
@@ -445,6 +448,7 @@ type CFnTrapDeleteOpt = CFnTrapDelete?;
 type CFnExternrefObjNewOpt = CFnExternrefObjNew?;
 type CFnExternrefObjGetValueOpt = CFnExternrefObjGetValue?;
 type CFnObjPredOpt = CFnObjPred?;
+type CFnI31ObjNewOpt = CFnI31ObjNew?;
 type CFnI31ObjGetValueOpt = CFnI31ObjGetValue?;
 
 struct ClassicWasmVTable {
@@ -534,6 +538,7 @@ struct ClassicWasmVTable {
     obj_is_func_obj: CFnObjPredOpt = null;
     obj_is_i31_obj: CFnObjPredOpt = null;
     obj_is_array_obj: CFnObjPredOpt = null;
+    i31_obj_new: CFnI31ObjNewOpt = null;
     i31_obj_get_value: CFnI31ObjGetValueOpt = null;
 }
 
@@ -684,6 +689,7 @@ fn classicLoadVTable(): bool {
     if (p := classicSym(handle, "wasm_obj_is_func_obj")) g_classic_vt.obj_is_func_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_obj_is_i31_obj")) g_classic_vt.obj_is_i31_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_obj_is_array_obj")) g_classic_vt.obj_is_array_obj = unsafe { @as(CFnObjPred, @ptrCast(@alignCast(p))) };
+    if (p := classicSym(handle, "wasm_i31_obj_new")) g_classic_vt.i31_obj_new = unsafe { @as(CFnI31ObjNew, @ptrCast(@alignCast(p))) };
     if (p := classicSym(handle, "wasm_i31_obj_get_value")) g_classic_vt.i31_obj_get_value = unsafe { @as(CFnI31ObjGetValue, @ptrCast(@alignCast(p))) };
     g_classic_vt.loaded = true;
     return true;
@@ -1261,6 +1267,14 @@ pub fn wasmRtObjIsArrayObj(obj: *!?, use_classic: bool): bool {
         return false;
     }
     return unsafe { wasm_obj_is_array_obj(obj) };
+}
+
+pub fn wasmRtI31ObjNew(i31_value: u32, use_classic: bool): usize {
+    if (use_classic) {
+        if (f := g_classic_vt.i31_obj_new) return f(i31_value);
+        return 0;
+    }
+    return unsafe { wasm_i31_obj_new(i31_value) };
 }
 
 pub fn wasmRtI31ObjGetValue(i31_obj: usize, sign_extend: bool, use_classic: bool): u32 {
@@ -4041,7 +4055,7 @@ pub fn wasmReadGlobalValue(gi: WasmGlobalInstT): WasmValT {
         let b: [8]u8 = [0; 8];
         unsafe { @memcpy(b[0..8], bytes[0..8]); }
         return wasmValF64(@as(f64, @bitCast(std.mem.readInt(u64, &b, .little))));
-    } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
+    } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF || gi.kind == WASM_VALKIND_ANYREF || gi.kind == WASM_VALKIND_I31REF) {
         let b: [8]u8 = [0; 8];
         unsafe { @memcpy(b[0..8], bytes[0..8]); }
         return wasmValRef(gi.kind, @as(usize, @intCast(std.mem.readInt(u64, &b, .little))));
@@ -4053,7 +4067,7 @@ pub fn wasmInitGlobalValue(gi: WasmGlobalInstT, val: WasmValT): bool {
     const ptr = gi.global_data;
     if (ptr == null) return false;
     const bytes = unsafe { @as([*]u8!, @ptrCast(ptr.?)) };
-    if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
+    if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF || gi.kind == WASM_VALKIND_ANYREF || gi.kind == WASM_VALKIND_I31REF) {
         let b: [8]u8 = [0; 8];
         std.mem.writeInt(u64, &b, @as(u64, @bitCast(val.of.i64_val)), .little);
         unsafe { @memcpy(bytes[0..8], b[0..8]); }
@@ -4087,7 +4101,7 @@ pub fn wasmWriteGlobalValue(gi: WasmGlobalInstT, val: WasmValT): bool {
         std.mem.writeInt(u64, &b, @as(u64, @bitCast(wasmValAsF64(val))), .little);
         unsafe { @memcpy(bytes[0..8], b[0..8]); }
         return true;
-    } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF) {
+    } else if (gi.kind == WASM_VALKIND_EXTERNREF || gi.kind == WASM_VALKIND_FUNCREF || gi.kind == WASM_VALKIND_ANYREF || gi.kind == WASM_VALKIND_I31REF) {
         let b: [8]u8 = [0; 8];
         std.mem.writeInt(u64, &b, @as(u64, @bitCast(val.of.i64_val)), .little);
         unsafe { @memcpy(bytes[0..8], b[0..8]); }
@@ -6161,12 +6175,14 @@ fn wasmVtToValKind(vt: WasmVt, types: []const WasmParsedFuncType): u8 {
     if (vt.kind == 0x7b) return WASM_VALKIND_V128;
     if (vt.kind == 0x70 || vt.kind == 0x73) return WASM_VALKIND_FUNCREF;
     if (vt.kind == 0x6f || vt.kind == 0x72) return WASM_VALKIND_EXTERNREF;
-    if (vt.kind == 0x6e || vt.kind == 0x6d || vt.kind == 0x6c || vt.kind == 0x6b || vt.kind == 0x6a || vt.kind == 0x71) {
+    if (vt.kind == 0x6c) return WASM_VALKIND_I31REF;
+    if (vt.kind == 0x6e || vt.kind == 0x6d || vt.kind == 0x6b || vt.kind == 0x6a || vt.kind == 0x71) {
         return WASM_VALKIND_ANYREF;
     }
     if (vt.kind == 0x63 || vt.kind == 0x64) {
         if (vt.idx == -16 || vt.idx == -13) return WASM_VALKIND_FUNCREF;
         if (vt.idx == -17 || vt.idx == -14) return WASM_VALKIND_EXTERNREF;
+        if (vt.idx == -20) return WASM_VALKIND_I31REF;
         if (vt.idx >= 0) {
             const ui: usize = @as(usize, @intCast(vt.idx));
             if (ui < types.len && types[ui].is_func) return WASM_VALKIND_FUNCREF;
