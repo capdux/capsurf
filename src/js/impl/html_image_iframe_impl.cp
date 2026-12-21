@@ -7243,6 +7243,7 @@ fn iiIsCrossOriginIframe(ctx: *JSContext, iframe_el: JSValue): bool {
     defer alloc.free(s);
     const js_s = iiJsNewStringSlice(ctx, s);
     defer JS_FreeValue(ctx, js_s);
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_deferLoad", jsBool(false)); }
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_suppressSetAttrNav", jsBool(true)); }
     iiSetAttribute(ctx, this_val, "srcdoc", js_s);
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_suppressSetAttrNav", jsBool(false)); }

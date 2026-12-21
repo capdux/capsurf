@@ -8226,7 +8226,7 @@ fn getShorthandLonghands(key: []const u8): ([]const []const u8)? {
     return null;
 }
 
-const ALL_EXPAND_LONGHANDS: [443][]const u8 = [
+const ALL_EXPAND_LONGHANDS: [445][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "anchor-scope",
     "animation-composition", "animation-delay", "animation-direction", "anchor-name", "animation-duration",
     "animation-fill-mode", "animation-iteration-count", "animation-name", "animation-play-state",
@@ -8304,7 +8304,7 @@ const ALL_EXPAND_LONGHANDS: [443][]const u8 = [
     "word-space-transform", "word-spacing", "writing-mode", "z-index", "zoom", "text-size-adjust", "text-box-trim",
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule", "stroke", "stroke-dasharray",
     "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
-    "color-interpolation", "marker", "marker-start", "marker-mid", "marker-end", "shape-rendering", "stop-color",
+    "color-interpolation", "glyph-orientation-vertical", "kerning", "marker", "marker-start", "marker-mid", "marker-end", "shape-rendering", "stop-color",
     "stop-opacity", "text-anchor", "vector-effect", "position-area",
 ];
 

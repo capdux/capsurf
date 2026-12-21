@@ -19477,6 +19477,8 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         let texts = std.ArrayListUnmanaged(JSValue).empty;
         defer freeJSValueList(ctx, &texts);
         collectRangeTextNodes(ctx, range, &texts);
+        let sel_texts = std.ArrayListUnmanaged(JSValue).empty;
+        defer freeJSValueList(ctx, &sel_texts);
         let first_sel_t = jsNull();
         let last_sel_t = jsNull();
         defer JS_FreeValue(ctx, first_sel_t);
@@ -19490,6 +19492,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             const sel_t = splitTextNodeBoundary(ctx, doc, t, sc, r_so_m, ec, r_eo_m);
             defer JS_FreeValue(ctx, sel_t);
             const was_split = !jsStrictEq(sel_t, t);
+            sel_texts.append(alloc, JS_DupValue(ctx, sel_t)) catch {};
             if (!jsIsObj(first_sel_t)) first_sel_t = JS_DupValue(ctx, sel_t);
             JS_FreeValue(ctx, last_sel_t);
             last_sel_t = JS_DupValue(ctx, sel_t);
@@ -19583,8 +19586,8 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
         }
         if (std.mem.eql(u8, cmd, "italic")) {
             let ti_m: usize = 0;
-            while (ti_m < texts.items.len) : (ti_m += 1) {
-                const t_m = texts.items[ti_m];
+            while (ti_m < sel_texts.items.len) : (ti_m += 1) {
+                const t_m = sel_texts.items[ti_m];
                 const p_m = getPropCStr(ctx, t_m, "parentNode");
                 if (!jsIsObj(p_m) || !isSamePureStyleElem(ctx, p_m, p_m, cmd, style_with_css_s, alloc)) {
                     JS_FreeValue(ctx, p_m);
@@ -19603,7 +19606,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                         JS_FreeValue(ctx, prev_m);
                         break;
                     }
-                    if (!subtreeContainsAnySelected(ctx, prev_m, &texts) || subtreeHasUnselectedEditableText(ctx, prev_m, &texts)) {
+                    if (!subtreeContainsAnySelected(ctx, prev_m, &sel_texts) || subtreeHasUnselectedEditableText(ctx, prev_m, &sel_texts)) {
                         JS_FreeValue(ctx, prev_m);
                         break;
                     }
@@ -19644,7 +19647,7 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                         JS_FreeValue(ctx, next_m);
                         break;
                     }
-                    if (!subtreeContainsAnySelected(ctx, next_m, &texts) || subtreeHasUnselectedEditableText(ctx, next_m, &texts)) {
+                    if (!subtreeContainsAnySelected(ctx, next_m, &sel_texts) || subtreeHasUnselectedEditableText(ctx, next_m, &sel_texts)) {
                         JS_FreeValue(ctx, next_m);
                         break;
                     }

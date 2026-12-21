@@ -76,7 +76,7 @@ const JS_TAG_SYMBOL_VAL: i64 = -8;
 // 1. Static Property Tables
 // =========================================================================
 
-const STANDARD_COMPUTED_LONGHANDS: [434][]const u8 = [
+const STANDARD_COMPUTED_LONGHANDS: [436][]const u8 = [
     "align-content", "align-items", "align-self", "alignment-baseline", "anchor-name", "anchor-scope", "animation-composition", "animation-delay", "animation-direction",
     "animation-duration", "animation-fill-mode", "animation-iteration-count", "animation-name",
     "animation-play-state", "animation-range-end", "animation-range-start", "animation-timeline", "animation-timing-function", "appearance", "aspect-ratio",
@@ -146,7 +146,7 @@ const STANDARD_COMPUTED_LONGHANDS: [434][]const u8 = [
     "text-size-adjust", "text-box-trim",
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
     "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-opacity", "stroke-width",
-    "color-interpolation", "dominant-baseline", "marker-start", "marker-mid", "marker-end",
+    "color-interpolation", "dominant-baseline", "glyph-orientation-vertical", "kerning", "marker-start", "marker-mid", "marker-end",
     "paint-order", "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "text-rendering", "vector-effect", "font-variant-alternates", "dynamic-range-limit", "interpolate-size"
 ];
 
@@ -4287,11 +4287,11 @@ fn gcsGetComputedDefaultValue(
         }
         return "none";
     }
-    if (std.mem.eql(u8, lower, "position-anchor") || std.mem.eql(u8, lower, "color-scheme") ||
+    if (std.mem.eql(u8, lower, "color-scheme") ||
         std.mem.eql(u8, lower, "background-blend-mode") || std.mem.eql(u8, lower, "mix-blend-mode") ||
         std.mem.eql(u8, lower, "scroll-snap-stop") || std.mem.eql(u8, lower, "offset-position") ||
         std.mem.eql(u8, lower, "font-variant-alternates") || std.mem.eql(u8, lower, "paint-order")) return "normal";
-    if (std.mem.eql(u8, lower, "text-box-edge") || std.mem.eql(u8, lower, "quotes") ||
+    if (std.mem.eql(u8, lower, "position-anchor") || std.mem.eql(u8, lower, "text-box-edge") || std.mem.eql(u8, lower, "quotes") ||
         std.mem.eql(u8, lower, "overflow-anchor") || std.mem.eql(u8, lower, "forced-color-adjust") ||
         std.mem.eql(u8, lower, "isolation") || std.mem.eql(u8, lower, "scroll-axis-lock") ||
         std.mem.eql(u8, lower, "offset-anchor") || std.mem.eql(u8, lower, "offset-rotate") ||

@@ -1526,7 +1526,24 @@ fn checkParsePropertySyntaxUniversal(cctx: CascadeCtx, syn_str: []const u8, out_
     return true;
 }
 
+fn ccHasRandomFuncCall(s: []const u8): bool {
+    if (s.len < 7) return false;
+    let i: usize = 0;
+    while (i + 7 <= s.len) : (i += 1) {
+        const ch = s[i];
+        if (ch == 'r' || ch == 'R') {
+            if (i == 0 || !ccIsIdentChar(s[i - 1])) {
+                if (ccStartsWithIgnoreCase(s[i..], "random(") || ccStartsWithIgnoreCase(s[i..], "random-item(")) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 fn checkValidRegisteredPropValue(cctx: CascadeCtx, syn_str: []const u8, val_str: []const u8, req_indep: bool): bool {
+    if (ccHasRandomFuncCall(val_str)) return false;
     const fn_val = JS_GetPropertyStr(cctx.ctx, cctx.global_obj, "__capsurf_isValidRegisteredPropertyValue");
     defer JS_FreeValue(cctx.ctx, fn_val);
     if (!JS_IsFunction(cctx.ctx, fn_val)) return true;
@@ -3332,63 +3349,112 @@ fn ccEvalRandomItemFn(
             selected_idx = if (raw_idx >= n) n - 1 else raw_idx;
         }
     } else if (n > 1) {
-        const fnv_basis: u64 = ((0xcbf29ce4 as u64) << 32) | (0x84222325 as u64);
-        const fnv_prime: u64 = 1099511628211;
-        let h: u64 = fnv_basis;
         let is_auto = false;
-        let is_el_scoped = false;
-        let dashed_key: []const u8 = "";
+        let has_element_scoped = false;
+        let has_property_scoped = false;
+        let explicit_prop_scoped = false;
+        let has_index_scoped = false;
+        let dashed_name: []const u8 = "";
+        let ua_name: []const u8 = "";
+        let seen_any = false;
         let ti: usize = 0;
         while (ti < opt_s.len) {
             while (ti < opt_s.len && ccIsWs(opt_s[ti])) : (ti += 1) {}
+            if (ti >= opt_s.len) break;
             const ts = ti;
             while (ti < opt_s.len && !ccIsWs(opt_s[ti])) : (ti += 1) {}
-            if (ti == ts) break;
             const tok = opt_s[ts..ti];
+            seen_any = true;
             if (std.ascii.eqlIgnoreCase(tok, "auto")) {
                 is_auto = true;
+                has_element_scoped = true;
+                has_property_scoped = true;
+                has_index_scoped = true;
             } else if (std.ascii.eqlIgnoreCase(tok, "element-scoped")) {
-                is_el_scoped = true;
-            } else if (std.mem.startsWith(u8, tok, "--")) {
-                dashed_key = tok;
+                has_element_scoped = true;
+            } else if (std.ascii.eqlIgnoreCase(tok, "property-scoped")) {
+                has_property_scoped = true;
+                explicit_prop_scoped = true;
+            } else if (std.ascii.eqlIgnoreCase(tok, "property-index-scoped")) {
+                has_property_scoped = true;
+                has_index_scoped = true;
+            } else if (tok.len >= 2 && tok[0] == '-' && tok[1] == '-') {
+                dashed_name = tok;
+            } else if (tok.len >= 3 && ccStartsWithIgnoreCase(tok, "ua-")) {
+                ua_name = tok;
             } else {
-                for (b of tok) {
-                    h ^= @as(u64, b);
-                    h *%= fnv_prime;
-                }
+                return null;
             }
         }
-        if (dashed_key.len > 0) {
-            for (b of dashed_key) {
+        if (!seen_any) return null;
+        const fnv_basis: u64 = ((0xcbf29ce4 as u64) << 32) | (0x84222325 as u64);
+        const fnv_prime: u64 = 0x100000001b3;
+        let h: u64 = fnv_basis;
+        for (b of "random") {
+            h ^= @as(u64, b);
+            h *%= fnv_prime;
+        }
+        if (dashed_name.len > 0) {
+            for (b of "--") {
+                h ^= @as(u64, b);
+                h *%= fnv_prime;
+            }
+            for (b of dashed_name) {
                 h ^= @as(u64, b);
                 h *%= fnv_prime;
             }
         }
-        if (is_el_scoped) {
-            h ^= @as(u64, 0xE1);
-            h *%= fnv_prime;
-        }
-        if (is_auto || is_el_scoped) {
-            const el_id: u64 = el.u.uint64;
-            let bi: u6 = 0;
-            while (true) {
-                h ^= (el_id >> bi) & 0xFF;
+        if (has_element_scoped) {
+            const nid = qjsGetIntProp(cctx.ctx, el, "_nid", 0);
+            for (b of "el:") {
+                h ^= @as(u64, b);
                 h *%= fnv_prime;
-                if (bi == 56) break;
-                bi += 8;
+            }
+            let x: u64 = @as(u64, @bitCast(@as(i64, nid)));
+            let k: usize = 0;
+            while (k < 8) : (k += 1) {
+                h ^= x & 0xff;
+                h *%= fnv_prime;
+                x >>= 8;
             }
         }
-        if (is_auto) {
-            if (op := owner_prop) {
-                h ^= @as(u64, '|');
-                h *%= fnv_prime;
-                for (b of op) {
-                    h ^= @as(u64, b);
-                    h *%= fnv_prime;
-                }
+        let eff_ua: []const u8 = "";
+        if (ua_name.len > 0) {
+            eff_ua = ua_name;
+        } else {
+            const raw_prop: []const u8 = owner_prop ?? "";
+            const norm_prop: []const u8 = if (raw_prop.len > 8 && ccStartsWithIgnoreCase(raw_prop, "-webkit-")) raw_prop[8..] else raw_prop;
+            if (has_index_scoped || (is_auto && !explicit_prop_scoped)) {
+                eff_ua = std.fmt.allocPrint(cctx.alloc, "ua-{s}-1", .{ norm_prop }) catch "";
+            } else if (has_property_scoped || (!has_element_scoped && dashed_name.len == 0)) {
+                eff_ua = std.fmt.allocPrint(cctx.alloc, "ua-{s}", .{ norm_prop }) catch "";
             }
         }
-        selected_idx = @as(usize, @intCast(h % @as(u64, @intCast(n))));
+        if (eff_ua.len > 0) {
+            for (b of "ua:") {
+                h ^= @as(u64, b);
+                h *%= fnv_prime;
+            }
+            for (b of eff_ua) {
+                h ^= @as(u64, b);
+                h *%= fnv_prime;
+            }
+        }
+        // SplitMix64 finalizer matching rwEvalRandomItemFn / rwEvalRandomFn
+        h ^= h >> 30;
+        h *%= ((0xbf58476d as u64) << 32) | (0x1ce4e5b9 as u64);
+        h ^= h >> 27;
+        h *%= ((0x94d049bb as u64) << 32) | (0x133111eb as u64);
+        h ^= h >> 31;
+        const r = @as(f64, @floatFromInt(h >> 11)) / 9007199254740992.0;
+        if (r <= 0.0) {
+            selected_idx = 0;
+        } else if (r >= 1.0) {
+            selected_idx = n - 1;
+        } else {
+            const raw_idx = @as(usize, @intFromFloat(@floor(r * @as(f64, @floatFromInt(n)))));
+            selected_idx = if (raw_idx >= n) n - 1 else raw_idx;
+        }
     }
 
     let chosen = ccTrim(parts.items[1 + selected_idx]);

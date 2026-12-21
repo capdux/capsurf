@@ -170,7 +170,7 @@ fn callGlobalCanonicalizeSelector(ctx: *JSContext, global_obj: JSValue, sel: []c
 // 2. Standard CSS Properties & Property Name Support
 // =========================================================================
 
-const STANDARD_CSS_PROPERTIES: [569][]const u8 = [
+const STANDARD_CSS_PROPERTIES: [571][]const u8 = [
     "accent-color", "align-content", "align-items", "align-self", "alignment-baseline", "all",
     "anchor-scope",
     "animation", "animation-composition", "animation-delay", "animation-direction",
@@ -282,7 +282,7 @@ const STANDARD_CSS_PROPERTIES: [569][]const u8 = [
     "cx", "cy", "x", "y", "r", "rx", "ry", "d", "fill", "fill-opacity", "fill-rule",
     "stroke", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit",
     "stroke-opacity", "stroke-width",
-    "color-interpolation", "marker", "marker-start", "marker-mid", "marker-end",
+    "color-interpolation", "glyph-orientation-vertical", "kerning", "marker", "marker-start", "marker-mid", "marker-end",
     "shape-rendering", "stop-color", "stop-opacity", "text-anchor", "vector-effect",
     "position-area",
     "-webkit-border-radius", "-webkit-border-top-left-radius", "-webkit-border-top-right-radius",

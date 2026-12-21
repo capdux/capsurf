@@ -12358,6 +12358,14 @@ pub struct WptNativeRunner {
             "        try { _dfl[_di]._deferLoad = false; __capsurf_fire_iframe_load(_dfl[_di]); } catch (_e) {}\n" ++
             "      }\n" ++
             "    }\n" ++
+            "    if (typeof document.querySelectorAll === 'function') {\n" ++
+            "      try {\n" ++
+            "        var _allIfs = document.querySelectorAll('iframe, frame');\n" ++
+            "        for (var _ai = 0; _ai < _allIfs.length; _ai++) {\n" ++
+            "          if (_allIfs[_ai]) _allIfs[_ai]._deferLoad = false;\n" ++
+            "        }\n" ++
+            "      } catch (_e) {}\n" ++
+            "    }\n" ++
             "    if (typeof __capsurf_checkLazyIframes === 'function') {\n" ++
             "      try { __capsurf_checkLazyIframes(); } catch (_e) {}\n" ++
             "    }\n" ++

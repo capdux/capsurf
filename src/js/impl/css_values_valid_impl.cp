@@ -270,6 +270,49 @@ fn rewriteClampInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): 
     return if (changed) out.items else null;
 }
 
+fn rewriteRandomInColorForValidation(alloc: std.mem.Allocator, raw: []const u8): ([]const u8)? {
+    if (!containsFuncIgnoreCase(raw, "random")) return null;
+    let out: std.ArrayListUnmanaged(u8) = .empty;
+    let i: usize = 0;
+    let changed = false;
+    while (i < raw.len) {
+        if (i + 7 <= raw.len && eqlIgnoreCase(raw[i .. i + 7], "random(") && (i == 0 || !isIdentChar(raw[i - 1]))) {
+            let d: i32 = 1;
+            let j: usize = i + 7;
+            while (j < raw.len && d > 0) : (j += 1) {
+                if (raw[j] == '(') d += 1
+                else if (raw[j] == ')') d -= 1;
+            }
+            if (d != 0) return null;
+            const inner = raw[i + 7 .. j - 1];
+            const parts = splitTopLevelComma(alloc, inner);
+            if (parts.len < 2) return null;
+            let val_idx: usize = 0;
+            const p0 = trimCss(parts[0]);
+            if (startsWithIgnoreCase(p0, "fixed") ||
+                startsWithIgnoreCase(p0, "element-shared") ||
+                startsWithIgnoreCase(p0, "per-element") ||
+                startsWithIgnoreCase(p0, "match-element") ||
+                startsWith(p0, "--")) {
+                val_idx = 1;
+            }
+            if (parts.len - val_idx < 2) return null;
+            const min_part = trimCss(parts[val_idx]);
+            const max_part = trimCss(parts[val_idx + 1]);
+            if (min_part.len == 0 || max_part.len == 0) return null;
+            out.appendSlice(alloc, "calc(") catch return null;
+            out.appendSlice(alloc, min_part) catch return null;
+            out.append(alloc, ')') catch return null;
+            changed = true;
+            i = j;
+            continue;
+        }
+        out.append(alloc, raw[i]) catch return null;
+        i += 1;
+    }
+    return if (changed) out.items else null;
+}
+
 fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
     const t = trimCss(tok);
     if (t.len == 0) return false;
@@ -304,7 +347,12 @@ fn isValidColor(vctx: CssValCtx, tok: []const u8): bool {
         if (r) return true;
     }
     if (rewritten := rewriteClampInColorForValidation(vctx.alloc, t)) {
-        if (r2 := callGlobalBool1(vctx, "__capsurf_isValidColor", rewritten)) return r2;
+        if (r2 := callGlobalBool1(vctx, "__capsurf_isValidColor", rewritten)) {
+            if (r2) return true;
+        }
+    }
+    if (rewritten_rand := rewriteRandomInColorForValidation(vctx.alloc, t)) {
+        if (r3 := callGlobalBool1(vctx, "__capsurf_isValidColor", rewritten_rand)) return r3;
     }
     return false;
 }
@@ -7243,6 +7291,8 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
             const inner = trimCss(v_lower[4 .. v_lower.len - 1]);
             if (isSignedInt(inner)) return true;
             if (startsWith(inner, "calc(") && endsWith(inner, ")")) return isValidCalcSyntax(vctx, inner);
+            if (startsWith(inner, "random(") && endsWith(inner, ")")) return isValidRandomCall(inner);
+            if (startsWith(inner, "random-item(") && endsWith(inner, ")")) return isValidRandomItemCall(vctx.alloc, inner);
             return false;
         }
         return false;
@@ -7261,6 +7311,10 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         return endsWith(t, "%") && isNonNegNumber(t[0 .. t.len - 1]) && !startsWith(t, "-");
     }
     if (std.mem.eql(u8, prop, "font-palette")) {
+        if (startsWith(v_lower, "palette-mix(") && endsWith(v_lower, ")")) {
+            const inner = trimCss(v_lower[12 .. v_lower.len - 1]);
+            return inner.len > 0;
+        }
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         return std.mem.eql(u8, toks[0], "normal") || std.mem.eql(u8, toks[0], "light") || std.mem.eql(u8, toks[0], "dark") || isValidDashedIdent(toks[0]);
@@ -8161,6 +8215,20 @@ fn isValidCssValuePartB(vctx: CssValCtx, prop: []const u8, trimmed: []const u8, 
         const toks = splitCssTokens(vctx.alloc, v_lower);
         if (toks.len != 1) return false;
         return inStringList(toks[0], SL_154[0..]) || isValidLenPct(vctx, toks[0], true);
+    }
+    if (std.mem.eql(u8, prop, "glyph-orientation-vertical")) {
+        const toks = splitCssTokens(vctx.alloc, v_lower);
+        if (toks.len != 1) return false;
+        return std.mem.eql(u8, toks[0], "auto") || isAngleOrMathTok(toks[0]);
+    }
+    if (std.mem.eql(u8, prop, "kerning")) {
+        const toks = splitCssTokens(vctx.alloc, v_lower);
+        if (toks.len != 1) return false;
+        if (std.mem.eql(u8, toks[0], "auto") || isValidLenPct(vctx, toks[0], true)) return true;
+        if (nend := scanNumberPrefix(toks[0])) {
+            return nend == toks[0].len;
+        }
+        return false;
     }
     if (std.mem.eql(u8, prop, "anchor-scope")) {
         if (std.mem.eql(u8, v_lower, "none") || std.mem.eql(u8, v_lower, "all")) return true;
