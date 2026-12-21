@@ -1912,6 +1912,20 @@ fn br_makeIbAnonymousBlockStyle(parent_style: ResolvedLayoutStyle): ResolvedLayo
     return s;
 }
 
+fn br_inlineHasVisibleEdge(style: ResolvedLayoutStyle, is_start: bool): bool {
+    if (style.position != .Static) {
+        return true;
+    }
+    const is_rtl: bool = style.taffy_style.direction == .Rtl;
+    const use_right: bool = if (is_start) is_rtl else !is_rtl;
+    const b_edge = if (use_right) style.taffy_style.border.right else style.taffy_style.border.left;
+    const p_edge = if (use_right) style.taffy_style.padding.right else style.taffy_style.padding.left;
+    const m_edge = if (use_right) style.taffy_style.margin.right else style.taffy_style.margin.left;
+    return b_edge.resolveOrZero(100.0) > 0.0
+        || p_edge.resolveOrZero(100.0) > 0.0
+        || m_edge.resolveOrZero(100.0) != 0.0;
+}
+
 /// Performs CSS 2.1 §9.2.1.1 Block-in-Inline (IB-Split) anonymous block splitting on
 /// `inline_box_id` inside `parent_block_id`.
 ///
@@ -2051,28 +2065,33 @@ pub fn splitBlockInInlineDetailed(
                 box_tree.appendChild(inline_box_id, plan.child_ids.items[@as(usize, ci)]);
             }
 
-            // Create left anonymous block carrier holding any preceding inline siblings + leading fragment.
-            const left_anon_id = box_tree.allocNode(BoxNode{
-                dom_node: NULL_NODE,
-                kind: .AnonymousBlock,
-                style: anon_block_style,
-                is_anonymous: true,
-                establishes_ifc: true,
-                tag_name: "#ib-anon-left",
-                owner_dom_node: owner_dom,
-                anonymous_reason: .MixedFlowInlineRun,
-                formatting_context: .Inline,
-            })?;
-            summary.left_anon_block_id = left_anon_id;
-            summary.anonymous_blocks_created += 1;
+            const skip_empty_left: bool = seg.child_count == 0
+                && left_inline_start == found_pos
+                && !br_inlineHasVisibleEdge(orig_inline.style, true);
+            if (!skip_empty_left) {
+                // Create left anonymous block carrier holding any preceding inline siblings + leading fragment.
+                const left_anon_id = box_tree.allocNode(BoxNode{
+                    dom_node: NULL_NODE,
+                    kind: .AnonymousBlock,
+                    style: anon_block_style,
+                    is_anonymous: true,
+                    establishes_ifc: true,
+                    tag_name: "#ib-anon-left",
+                    owner_dom_node: owner_dom,
+                    anonymous_reason: .MixedFlowInlineRun,
+                    formatting_context: .Inline,
+                })?;
+                summary.left_anon_block_id = left_anon_id;
+                summary.anonymous_blocks_created += 1;
 
-            // Attach preceding inline siblings of `inline_box_id` into `left_anon_id`.
-            let li: usize = left_inline_start;
-            while (li < found_pos) : (li += 1) {
-                box_tree.appendChild(left_anon_id, parent_children.items[li]);
+                // Attach preceding inline siblings of `inline_box_id` into `left_anon_id`.
+                let li: usize = left_inline_start;
+                while (li < found_pos) : (li += 1) {
+                    box_tree.appendChild(left_anon_id, parent_children.items[li]);
+                }
+                box_tree.appendChild(left_anon_id, inline_box_id);
+                new_parent_children.append(allocator, left_anon_id)?;
             }
-            box_tree.appendChild(left_anon_id, inline_box_id);
-            new_parent_children.append(allocator, left_anon_id)?;
         } else if (seg.kind == .BlockSegment) {
             // Promote each block-level child directly into `parent_block_id`,
             // recording `owner_dom_node` for containing-block / CSSOM ancestry.
@@ -2089,56 +2108,61 @@ pub fn splitBlockInInlineDetailed(
                 }
             }
         } else {
-            // `AfterBlock`: allocate an inline continuation box inheriting `orig_inline.style`
-            // with split-edge borders adjusted (middle vs trailing fragment), wrapped in an
-            // anonymous block carrier.
-            const cont_id = box_tree.allocNode(BoxNode{
-                dom_node: NULL_NODE,
-                kind: .AnonymousInline,
-                style: orig_inline.style,
-                is_anonymous: true,
-                establishes_ifc: false,
-                tag_name: orig_inline.tag_name,
-                owner_dom_node: owner_dom,
-                anonymous_reason: .InlineSplitContinuation,
-                formatting_context: .None,
-            })?;
-            let p_cont = *box_tree.nodes.items[@as(usize, cont_id)];
-            applyIbSplitBorderEdges(*p_cont.style, seg.edges);
-            summary.continuation_count += 1;
+            const skip_empty_right: bool = seg.child_count == 0
+                && (!is_last_seg || found_pos + 1 == right_inline_end)
+                && !br_inlineHasVisibleEdge(orig_inline.style, false);
+            if (!skip_empty_right) {
+                // `AfterBlock`: allocate an inline continuation box inheriting `orig_inline.style`
+                // with split-edge borders adjusted (middle vs trailing fragment), wrapped in an
+                // anonymous block carrier.
+                const cont_id = box_tree.allocNode(BoxNode{
+                    dom_node: NULL_NODE,
+                    kind: .AnonymousInline,
+                    style: orig_inline.style,
+                    is_anonymous: true,
+                    establishes_ifc: false,
+                    tag_name: orig_inline.tag_name,
+                    owner_dom_node: owner_dom,
+                    anonymous_reason: .InlineSplitContinuation,
+                    formatting_context: .None,
+                })?;
+                let p_cont = *box_tree.nodes.items[@as(usize, cont_id)];
+                applyIbSplitBorderEdges(*p_cont.style, seg.edges);
+                summary.continuation_count += 1;
 
-            let ci: u32 = seg.start_child_index;
-            while (ci < seg.end_child_index) : (ci += 1) {
-                box_tree.appendChild(cont_id, plan.child_ids.items[@as(usize, ci)]);
-            }
-
-            const right_anon_id = box_tree.allocNode(BoxNode{
-                dom_node: NULL_NODE,
-                kind: .AnonymousBlock,
-                style: anon_block_style,
-                is_anonymous: true,
-                establishes_ifc: true,
-                tag_name: if (is_last_seg) "#ib-anon-right" else "#ib-anon-mid",
-                owner_dom_node: owner_dom,
-                anonymous_reason: .InlineSplitContinuation,
-                formatting_context: .Inline,
-            })?;
-            if (is_last_seg) {
-                summary.right_anon_block_id = right_anon_id;
-            }
-            summary.anonymous_blocks_created += 1;
-
-            box_tree.appendChild(right_anon_id, cont_id);
-
-            // On the final trailing anonymous block, append any trailing inline siblings
-            // that originally followed `inline_box_id` in `parent_block_id`.
-            if (is_last_seg) {
-                let ri: usize = found_pos + 1;
-                while (ri < right_inline_end) : (ri += 1) {
-                    box_tree.appendChild(right_anon_id, parent_children.items[ri]);
+                let ci: u32 = seg.start_child_index;
+                while (ci < seg.end_child_index) : (ci += 1) {
+                    box_tree.appendChild(cont_id, plan.child_ids.items[@as(usize, ci)]);
                 }
+
+                const right_anon_id = box_tree.allocNode(BoxNode{
+                    dom_node: NULL_NODE,
+                    kind: .AnonymousBlock,
+                    style: anon_block_style,
+                    is_anonymous: true,
+                    establishes_ifc: true,
+                    tag_name: if (is_last_seg) "#ib-anon-right" else "#ib-anon-mid",
+                    owner_dom_node: owner_dom,
+                    anonymous_reason: .InlineSplitContinuation,
+                    formatting_context: .Inline,
+                })?;
+                if (is_last_seg) {
+                    summary.right_anon_block_id = right_anon_id;
+                }
+                summary.anonymous_blocks_created += 1;
+
+                box_tree.appendChild(right_anon_id, cont_id);
+
+                // On the final trailing anonymous block, append any trailing inline siblings
+                // that originally followed `inline_box_id` in `parent_block_id`.
+                if (is_last_seg) {
+                    let ri: usize = found_pos + 1;
+                    while (ri < right_inline_end) : (ri += 1) {
+                        box_tree.appendChild(right_anon_id, parent_children.items[ri]);
+                    }
+                }
+                new_parent_children.append(allocator, right_anon_id)?;
             }
-            new_parent_children.append(allocator, right_anon_id)?;
         }
 
         // Suppress unused warning on is_first_seg in debug builds.
