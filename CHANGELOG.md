@@ -2117,3 +2117,10 @@
   - Closed `css/css-position/position-absolute-in-inline-007b.html` (`16,800px -> 0px PASS`, 75ms) and `008b.html` (`16,800px -> 0px PASS`, 79ms) — **`position-absolute-in-inline-*` 11/11 100% PASS**!
   - Reverted `CP_RLI -> CP_LRI` in `painter.cp:7344` (`list-marker-symbol-bidi.html` restored to `877px`, `-51%` from `1,803px`).
   - Baseline: `total=11,801 | PASS=11,477 (97.25%) | FAIL=269 | UPSTREAM_BUG=55 | REAL_ACTIONABLE=200`.
+- **P2281** (`src/css/cascade.cp`, `src/eval/wpt_native_runner.cp`, `src/layout/taffy_driver.cp`):
+  - **`/css/css-position/` 100/100 = 100.0% closed (63rd `100.0%` directory!)**
+  - `cascade.cp:6867-6891`: clear UA default 2px border on `iframe[frameborder="0"]` / `"no"`.
+  - `wpt_native_runner.cp`: added `location[path]` substitution (`wptSubstSubVarsWithPathAlloc`) and offline recursive iframe compositing (`wptCompositeOfflineIframes` + `wptStripAnyWptOriginPrefix`), closing `css/css-position/position-absolute-iframe-print-{001,002}.sub.html` (`4,663px -> 0px PASS`).
+  - `taffy_driver.cp:16165`: added `anchor_y` fallback when `InlineSplitContinuation` has an empty/omitted leading inline fragment, closing `css/css-position/position-absolute-in-inline-003.html` (`8,000px -> 0px PASS`).
+  - `UPSTREAM_BUG #56`: `editing/run/insertparagraph.html?2001-3000` (`997/1000`, all 3 fails are `subset-tests.js` shard-boundary artifacts).
+  - Baseline: `total=11,801 | PASS=11,480 (97.28%) | FAIL=265 | UPSTREAM_BUG=56 | REAL_ACTIONABLE=196`.

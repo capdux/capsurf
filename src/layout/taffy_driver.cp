@@ -16161,6 +16161,41 @@ fn td_projectSubtree(
                 next_cb.abs_origin_y = cb_rect.y;
                 next_cb.abs_width = cb_rect.width;
                 next_cb.abs_height = cb_rect.height;
+            } else {
+                // When the leading inline fragment was empty/omitted during IB-split
+                // (e.g. `<span style="position:relative"><div></div>AA<div class="abs"></div></span>`),
+                // anchor the inline CB top to the earliest preceding sibling block sharing the split
+                // (or the preceding anonymous inline run inside the same block container).
+                let anchor_y = next_cb.abs_origin_y;
+                if (layout_tree.isValidBox(parent_lbox_id)) {
+                    let cur = layout_tree.boxes.items[@as(usize, parent_lbox_id)].prev_sibling;
+                    let sguard: u32 = 0;
+                    let found_owner = false;
+                    while (layout_tree.isValidBox(cur) && sguard < 64) : (sguard += 1) {
+                        const cbox = layout_tree.boxes.items[@as(usize, cur)];
+                        if (cbox.is_out_of_flow) {
+                            cur = cbox.prev_sibling;
+                            continue;
+                        }
+                        if (bn := td_vifcBoxNodeForLbox(ctx, cur)) {
+                            if (bn.owner_dom_node == node.owner_dom_node || (cbox.dom_node != NULL_DOM_NODE && td_vifcDomIsDescendantOf(ctx.doc, cbox.dom_node, node.owner_dom_node))) {
+                                if (cbox.border_box.y < anchor_y) anchor_y = cbox.border_box.y;
+                                found_owner = true;
+                                cur = cbox.prev_sibling;
+                                continue;
+                            }
+                            if (found_owner && bn.anonymous_reason == .MixedFlowInlineRun && cbox.border_box.height > 0.0) {
+                                if (cbox.border_box.y < anchor_y) anchor_y = cbox.border_box.y;
+                                break;
+                            }
+                        }
+                        if (found_owner) break;
+                        cur = cbox.prev_sibling;
+                    }
+                }
+                if (anchor_y < next_cb.abs_origin_y) {
+                    next_cb.abs_origin_y = anchor_y;
+                }
             }
         }
         if (node.style.display.isGridContainer()) {

@@ -5563,13 +5563,14 @@ fn wptApplyPrintPageBreaks(
     }
 }
 
-fn wptRenderHtmlToRgba(
+fn wptRenderHtmlToRgbaDepth(
     allocator: std.mem.Allocator,
     wpt_root: []const u8,
     rel_path: []const u8,
     html: []const u8,
     vw: f32,
     vh: f32,
+    depth: u8,
 ): ([]u8)! {
     let doc = Document.init(allocator)?;
     defer doc.deinit();
@@ -5748,7 +5749,162 @@ fn wptRenderHtmlToRgba(
         doc_url: doc_url,
         layout_boxes: layout.boxes.items,
     };
-    return renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts);
+    const out_rgba = renderDocumentToRgba(allocator, &doc, styles[0..node_count], rects[0..node_count], opts)?;
+    if (wpt_root.len > 0 && depth < 4 && node_count > 0) {
+        wptCompositeOfflineIframes(allocator, wpt_root, rel_path, &doc, styles[0..node_count], rects[0..node_count], out_rgba, vw_u32, vh_u32, depth);
+    }
+    return out_rgba;
+}
+
+fn wptRenderHtmlToRgba(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    html: []const u8,
+    vw: f32,
+    vh: f32,
+): ([]u8)! {
+    return wptRenderHtmlToRgbaDepth(allocator, wpt_root, rel_path, html, vw, vh, 0);
+}
+
+fn wptStripAnyWptOriginPrefix(raw_url: []const u8): ([]const u8)? {
+    let rest = raw_url;
+    let had_scheme_or_net = false;
+    if (std.mem.startsWith(u8, rest, "http://")) {
+        rest = rest[7..];
+        had_scheme_or_net = true;
+    } else if (std.mem.startsWith(u8, rest, "https://")) {
+        rest = rest[8..];
+        had_scheme_or_net = true;
+    } else if (std.mem.startsWith(u8, rest, "//")) {
+        rest = rest[2..];
+        had_scheme_or_net = true;
+    } else if (std.mem.indexOf(u8, rest, "://") != null) {
+        return null;
+    }
+    if (!had_scheme_or_net) return raw_url;
+
+    const slash_i = std.mem.indexOfScalar(u8, rest, '/') ?? rest.len;
+    let host_port = rest[0..slash_i];
+    if (colon_i := std.mem.indexOfScalar(u8, host_port, ':')) {
+        host_port = host_port[0..colon_i];
+    }
+    const is_wpt_host = std.mem.eql(u8, host_port, "web-platform.test") ||
+        std.mem.eql(u8, host_port, "www1.web-platform.test") ||
+        std.mem.eql(u8, host_port, "www2.web-platform.test") ||
+        std.mem.eql(u8, host_port, "not-web-platform.test") ||
+        std.mem.eql(u8, host_port, "www1.not-web-platform.test") ||
+        std.mem.eql(u8, host_port, "www2.not-web-platform.test");
+    if (!is_wpt_host) return null;
+    if (slash_i >= rest.len) return "/";
+    return rest[slash_i..];
+}
+
+fn wptCompositeOfflineIframes(
+    allocator: std.mem.Allocator,
+    wpt_root: []const u8,
+    rel_path: []const u8,
+    doc: *const Document,
+    styles: []const ComputedStyle,
+    rects: []const Rect,
+    parent_rgba: []u8,
+    vw_u32: u32,
+    vh_u32: u32,
+    depth: u8,
+) {
+    if (vw_u32 == 0 || vh_u32 == 0 || depth >= 4) return;
+    let nid: usize = 0;
+    while (nid < styles.len && nid < doc.nodes.items.len && nid < rects.len) : (nid += 1) {
+        const node = &doc.nodes.items[nid];
+        if (!node.isElement() || !node.hasTag("iframe")) continue;
+        const st = &styles[nid];
+        if (st.display.isNone() || st.visibility != .Visible) continue;
+        const src_raw = doc.getAttribute(@as(NodeId, @intCast(nid)), "src") ?? continue;
+        const src_trimmed = std.mem.trim(u8, src_raw, " \t\r\n");
+        if (src_trimmed.len == 0) continue;
+        if (std.ascii.eqlIgnoreCase(src_trimmed, "about:blank")) continue;
+        if (std.mem.startsWith(u8, src_trimmed, "data:") || std.mem.startsWith(u8, src_trimmed, "javascript:") || src_trimmed[0] == '#') continue;
+
+        const r = rects[nid];
+        const bl = if (st.border_left_style == 0) @as(f32, 0.0) else st.border_left_width;
+        const bt = if (st.border_top_style == 0) @as(f32, 0.0) else st.border_top_width;
+        const br = if (st.border_right_style == 0) @as(f32, 0.0) else st.border_right_width;
+        const bb = if (st.border_bottom_style == 0) @as(f32, 0.0) else st.border_bottom_width;
+        const ix = r.x + bl;
+        const iy = r.y + bt;
+        const iw = r.width - bl - br;
+        const ih = r.height - bt - bb;
+        if (iw < 1.0 || ih < 1.0) continue;
+        const dst_x0_i = @as(i32, @intFromFloat(@round(ix)));
+        const dst_y0_i = @as(i32, @intFromFloat(@round(iy)));
+        const child_w = @as(u32, @intFromFloat(@round(iw)));
+        const child_h = @as(u32, @intFromFloat(@round(ih)));
+        if (child_w == 0 || child_h == 0) continue;
+        if (dst_x0_i >= @as(i32, @intCast(vw_u32)) || dst_y0_i >= @as(i32, @intCast(vh_u32))) continue;
+        if (dst_x0_i + @as(i32, @intCast(child_w)) <= 0 || dst_y0_i + @as(i32, @intCast(child_h)) <= 0) continue;
+
+        const path_part = wptStripAnyWptOriginPrefix(src_trimmed) ?? continue;
+        const child_rel = wptResolveRelPath(allocator, rel_path, path_part) catch continue;
+        defer allocator.free(child_rel);
+        if (child_rel.len == 0 || wptEndsWithIgnoreCase(child_rel, ".py")) continue;
+        const full_path = wptJoinPath(allocator, wpt_root, child_rel) catch continue;
+        defer allocator.free(full_path);
+        const child_html_raw = wptReadFileAlloc(allocator, full_path) catch continue;
+        defer allocator.free(child_html_raw);
+        let child_sub_opt: ([]u8)? = wptApplySubVarsAlloc(allocator, child_rel, child_html_raw);
+        defer if (cs := child_sub_opt) allocator.free(cs);
+        let child_html: []const u8 = child_html_raw;
+        if (cs := child_sub_opt) {
+            child_html = cs;
+        }
+
+        const child_rgba = wptRenderHtmlToRgbaDepth(
+            allocator,
+            wpt_root,
+            child_rel,
+            child_html,
+            @as(f32, @floatFromInt(child_w)),
+            @as(f32, @floatFromInt(child_h)),
+            depth + 1,
+        ) catch continue;
+        defer allocator.free(child_rgba);
+
+        const vw_i = @as(i32, @intCast(vw_u32));
+        const vh_i = @as(i32, @intCast(vh_u32));
+        let cy: u32 = 0;
+        while (cy < child_h) : (cy += 1) {
+            const py = dst_y0_i + @as(i32, @intCast(cy));
+            if (py < 0 || py >= vh_i) continue;
+            let cx: u32 = 0;
+            while (cx < child_w) : (cx += 1) {
+                const px = dst_x0_i + @as(i32, @intCast(cx));
+                if (px < 0 || px >= vw_i) continue;
+                const si = (@as(usize, cy) * @as(usize, child_w) + @as(usize, cx)) * 4;
+                const di = (@as(usize, @intCast(py)) * @as(usize, vw_u32) + @as(usize, @intCast(px))) * 4;
+                if (si + 3 >= child_rgba.len || di + 3 >= parent_rgba.len) continue;
+                const sa = child_rgba[si + 3];
+                if (sa == 0) continue;
+                if (sa == 255) {
+                    parent_rgba[di] = child_rgba[si];
+                    parent_rgba[di + 1] = child_rgba[si + 1];
+                    parent_rgba[di + 2] = child_rgba[si + 2];
+                    parent_rgba[di + 3] = 255;
+                } else {
+                    const inv_a: u32 = 255 - @as(u32, sa);
+                    const sr: u32 = child_rgba[si];
+                    const sg: u32 = child_rgba[si + 1];
+                    const sb: u32 = child_rgba[si + 2];
+                    const dr: u32 = parent_rgba[di];
+                    const dg: u32 = parent_rgba[di + 1];
+                    const db: u32 = parent_rgba[di + 2];
+                    parent_rgba[di] = @as(u8, @intCast((sr * @as(u32, sa) + dr * inv_a) / 255));
+                    parent_rgba[di + 1] = @as(u8, @intCast((sg * @as(u32, sa) + dg * inv_a) / 255));
+                    parent_rgba[di + 2] = @as(u8, @intCast((sb * @as(u32, sa) + db * inv_a) / 255));
+                    parent_rgba[di + 3] = @as(u8, @intCast(@min(@as(u32, 255), @as(u32, sa) + ((@as(u32, parent_rgba[di + 3]) * inv_a) / 255))));
+                }
+            }
+        }
+    }
 }
 
 struct WptWorkerArg {
@@ -6232,7 +6388,7 @@ fn wptStripWptOriginPrefix(raw_url: []const u8): ([]const u8)? {
     return raw_url;
 }
 
-fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
+fn wptSubstSubVarsWithPathAlloc(alloc: std.mem.Allocator, body: []const u8, loc_path: []const u8): ([]u8)? {
     let out: std.ArrayList(u8) = .empty;
     let i: usize = 0;
     let changed = false;
@@ -6276,6 +6432,8 @@ fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
                             repl = "web-platform.test:8000";
                         } else if (std.mem.eql(u8, key, "location[scheme]")) {
                             repl = "http";
+                        } else if (std.mem.eql(u8, key, "location[path]") && loc_path.len > 0) {
+                            repl = loc_path;
                         }
                         if (r := repl) {
                             out.appendSlice(alloc, r) catch {
@@ -6313,39 +6471,36 @@ fn wptIsSlowPyUrl(raw_url: []const u8): bool {
         std.mem.eql(u8, clean, "slow.py");
 }
 
+fn wptSubstSubVarsAlloc(alloc: std.mem.Allocator, body: []const u8): ([]u8)? {
+    return wptSubstSubVarsWithPathAlloc(alloc, body, "");
+}
+
 fn wptApplySubVarsAlloc(alloc: std.mem.Allocator, raw_url: []const u8, raw_body: []const u8): ([]u8)? {
     const clean_url = wptStripQueryAndHash(raw_url);
     const is_sub = std.mem.indexOf(u8, clean_url, ".sub.") != null || std.mem.indexOf(u8, raw_url, "pipe=sub") != null;
     if (!is_sub) return null;
 
-    let cur_buf: ([]u8)? = wptSubstSubVarsAlloc(alloc, raw_body);
+    let lp_buf: [1024]u8 = undefined;
+    let loc_path: []const u8 = "/";
+    if (scheme_i := std.mem.indexOf(u8, clean_url, "://")) {
+        const after_s = clean_url[scheme_i + 3 ..];
+        if (slash_i := std.mem.indexOfScalar(u8, after_s, '/')) {
+            loc_path = after_s[slash_i..];
+        } else {
+            loc_path = "/";
+        }
+    } else if (clean_url.len > 0 && clean_url[0] == '/') {
+        loc_path = clean_url;
+    } else if (clean_url.len > 0 && clean_url.len + 1 <= lp_buf.len) {
+        lp_buf[0] = '/';
+        @memcpy(lp_buf[1 .. 1 + clean_url.len], clean_url);
+        loc_path = lp_buf[0 .. 1 + clean_url.len];
+    }
+
+    let cur_buf: ([]u8)? = wptSubstSubVarsWithPathAlloc(alloc, raw_body, loc_path);
     let cur: []const u8 = raw_body;
     if (cb := cur_buf) {
         cur = cb;
-    }
-
-    if (std.mem.indexOf(u8, cur, "{{location[path]}}") != null) {
-        let lp_buf: [1024]u8 = undefined;
-        let loc_path: []const u8 = "/";
-        if (scheme_i := std.mem.indexOf(u8, clean_url, "://")) {
-            const after_s = clean_url[scheme_i + 3 ..];
-            if (slash_i := std.mem.indexOfScalar(u8, after_s, '/')) {
-                loc_path = after_s[slash_i..];
-            } else {
-                loc_path = "/";
-            }
-        } else if (clean_url.len > 0 && clean_url[0] == '/') {
-            loc_path = clean_url;
-        } else if (clean_url.len > 0 && clean_url.len + 1 <= lp_buf.len) {
-            lp_buf[0] = '/';
-            @memcpy(lp_buf[1 .. 1 + clean_url.len], clean_url);
-            loc_path = lp_buf[0 .. 1 + clean_url.len];
-        }
-        if (rep := std.mem.replaceOwned(u8, alloc, cur, "{{location[path]}}", loc_path) catch null) {
-            if (old := cur_buf) alloc.free(old);
-            cur_buf = rep;
-            cur = rep;
-        }
     }
 
     if (q_idx := std.mem.indexOfScalar(u8, raw_url, '?')) {

@@ -6865,18 +6865,27 @@ pub struct ComputedStyle {
                 }
             },
             .Iframe => {
-                _.border_top_width = 2.0;
-                _.border_right_width = 2.0;
-                _.border_bottom_width = 2.0;
-                _.border_left_width = 2.0;
-                _.border_top_width_raw = 2.0;
-                _.border_right_width_raw = 2.0;
-                _.border_bottom_width_raw = 2.0;
-                _.border_left_width_raw = 2.0;
-                _.border_top_style = 1;
-                _.border_right_style = 1;
-                _.border_bottom_style = 1;
-                _.border_left_style = 1;
+                let hide_border = false;
+                if (fb_attr := node.getAttribute("frameborder")) {
+                    const fb = std.mem.trim(u8, fb_attr, " \t\r\n");
+                    if (std.mem.eql(u8, fb, "0") || std.ascii.eqlIgnoreCase(fb, "no")) {
+                        hide_border = true;
+                    }
+                }
+                if (!hide_border) {
+                    _.border_top_width = 2.0;
+                    _.border_right_width = 2.0;
+                    _.border_bottom_width = 2.0;
+                    _.border_left_width = 2.0;
+                    _.border_top_width_raw = 2.0;
+                    _.border_right_width_raw = 2.0;
+                    _.border_bottom_width_raw = 2.0;
+                    _.border_left_width_raw = 2.0;
+                    _.border_top_style = 1;
+                    _.border_right_style = 1;
+                    _.border_bottom_style = 1;
+                    _.border_left_style = 1;
+                }
             },
             * => {},
         }
