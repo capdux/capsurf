@@ -6169,6 +6169,8 @@ fn td_applyIfcChildVerticalAlign(
                                         if (fc_in.kind == .Text && fc_in.next_sibling == NULL_BOX_ID) {
                                             inline_single_text = true;
                                         }
+                                    } else if (is_inline_container && c_node.first_child == NULL_BOX_ID && (td_nodeHasBeforeContent(ctx, c_node) || td_nodeHasAfterContent(ctx, c_node))) {
+                                        inline_single_text = true;
                                     }
                                     if (!is_inline_container || inline_single_text) {
                                         let c_style = c_style_val;
