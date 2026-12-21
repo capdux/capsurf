@@ -2535,6 +2535,93 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "        }\n" ++
     "        return null;\n" ++
     "      }\n" ++
+    "      function _resolveCaretSelPt(el, px, py) {\n" ++
+    "        if (!el || el.nodeType !== 1 || !el.isContentEditable) return null;\n" ++
+    "        if (typeof el.getBoundingClientRect !== 'function' || typeof root.getComputedStyle !== 'function') return null;\n" ++
+    "        var rc = null, cs = null;\n" ++
+    "        try { rc = el.getBoundingClientRect(); cs = root.getComputedStyle(el); } catch (_eCp) { return null; }\n" ++
+    "        if (!rc || !cs) return null;\n" ++
+    "        var padL = parseFloat(cs.paddingLeft) || 0;\n" ++
+    "        var padR = parseFloat(cs.paddingRight) || 0;\n" ++
+    "        var padT = parseFloat(cs.paddingTop) || 0;\n" ++
+    "        var fontPx = parseFloat(cs.fontSize);\n" ++
+    "        if (!isFinite(fontPx) || fontPx <= 0) fontPx = 16;\n" ++
+    "        var lineH = parseFloat(cs.lineHeight);\n" ++
+    "        if (!isFinite(lineH) || lineH <= 0) lineH = fontPx * 1.25;\n" ++
+    "        var ws = String(cs.whiteSpace || '');\n" ++
+    "        var preserveWs = (ws === 'pre' || ws === 'pre-wrap' || ws === 'pre-line' || ws === 'break-spaces');\n" ++
+    "        var noWrap = (ws === 'nowrap' || ws === 'pre');\n" ++
+    "        var ff = String(cs.fontFamily || '').toLowerCase();\n" ++
+    "        var chW = fontPx * (ff.indexOf('monospace') !== -1 ? 0.60 : 0.5);\n" ++
+    "        var contentW = rc.width - padL - padR;\n" ++
+    "        var maxChars = (!noWrap && contentW > 0.5 && chW > 0) ? Math.max(1, Math.floor(contentW / chW + 0.001)) : 0x3fffffff;\n" ++
+    "        var lines = [];\n" ++
+    "        var curLine = { segs: [], total: 0 };\n" ++
+    "        var pendingWbr = false;\n" ++
+    "        function _walkCaret(node, depth) {\n" ++
+    "          if (depth > 32 || !node || !node.childNodes) return;\n" ++
+    "          var ch = node.childNodes;\n" ++
+    "          for (var i = 0; i < ch.length; i++) {\n" ++
+    "            var c = ch[i];\n" ++
+    "            if (!c) continue;\n" ++
+    "            if (c.nodeType === 3) {\n" ++
+    "              var s = String(c.data != null ? c.data : (c.nodeValue || ''));\n" ++
+    "              var sl = s.length;\n" ++
+    "              if (sl > 0 && (preserveWs || !/^\\s*$/.test(s))) {\n" ++
+    "                if (pendingWbr && curLine.total > 0 && (curLine.total + sl > maxChars || curLine.total >= maxChars)) {\n" ++
+    "                  lines.push(curLine);\n" ++
+    "                  curLine = { segs: [], total: 0 };\n" ++
+    "                }\n" ++
+    "                pendingWbr = false;\n" ++
+    "                var pos = 0;\n" ++
+    "                while (pos < sl) {\n" ++
+    "                  if (curLine.total >= maxChars && curLine.total > 0) {\n" ++
+    "                    lines.push(curLine);\n" ++
+    "                    curLine = { segs: [], total: 0 };\n" ++
+    "                  }\n" ++
+    "                  var avail = (maxChars > curLine.total) ? (maxChars - curLine.total) : maxChars;\n" ++
+    "                  var take = Math.min(sl - pos, avail);\n" ++
+    "                  curLine.segs.push({ node: c, start: pos, end: pos + take });\n" ++
+    "                  curLine.total += take;\n" ++
+    "                  pos += take;\n" ++
+    "                }\n" ++
+    "              }\n" ++
+    "            } else if (c.nodeType === 1) {\n" ++
+    "              var tg = String(c.tagName || '').toLowerCase();\n" ++
+    "              if (tg === 'br') {\n" ++
+    "                pendingWbr = false;\n" ++
+    "                lines.push(curLine);\n" ++
+    "                curLine = { segs: [], total: 0 };\n" ++
+    "              } else if (tg === 'wbr') {\n" ++
+    "                pendingWbr = true;\n" ++
+    "              } else {\n" ++
+    "                _walkCaret(c, depth + 1);\n" ++
+    "              }\n" ++
+    "            }\n" ++
+    "          }\n" ++
+    "        }\n" ++
+    "        _walkCaret(el, 0);\n" ++
+    "        if (curLine.segs.length > 0 || lines.length === 0) lines.push(curLine);\n" ++
+    "        if (lines.length === 0) return null;\n" ++
+    "        var relY = py - rc.top - padT;\n" ++
+    "        var li = Math.max(0, Math.min(lines.length - 1, Math.floor(relY / lineH)));\n" ++
+    "        var ln = lines[li];\n" ++
+    "        if (!ln || ln.segs.length === 0) return null;\n" ++
+    "        var relX = px - rc.left - padL;\n" ++
+    "        var col = 0;\n" ++
+    "        if (relX <= 4) col = 0;\n" ++
+    "        else if (contentW > 0 && relX >= contentW - 4) col = ln.total;\n" ++
+    "        else col = Math.max(0, Math.min(ln.total, Math.round(relX / chW)));\n" ++
+    "        var acc = 0;\n" ++
+    "        for (var si = 0; si < ln.segs.length; si++) {\n" ++
+    "          var sg = ln.segs[si];\n" ++
+    "          var len = sg.end - sg.start;\n" ++
+    "          if (col <= acc + len) return { node: sg.node, off: sg.start + (col - acc) };\n" ++
+    "          acc += len;\n" ++
+    "        }\n" ++
+    "        var lastSg = ln.segs[ln.segs.length - 1];\n" ++
+    "        return { node: lastSg.node, off: lastSg.end };\n" ++
+    "      }\n" ++
     "      var maxTicks = 0;\n" ++
     "      for (var mi = 0; mi < actions.length; mi++) {\n" ++
     "        var mseq = actions[mi];\n" ++
@@ -2750,7 +2837,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "            }\n" ++
     "            if (!mdPrev && selOrigin && typeof root.getSelection === 'function') {\n" ++
     "              var sel2 = root.getSelection();\n" ++
-    "              var _dImgPt = _imgSelPt(selOrigin, curX);\n" ++
+    "              var _dImgPt = _imgSelPt(selOrigin, curX) || _resolveCaretSelPt(selOrigin, curX, curY);\n" ++
     "              var targetNode = _dImgPt ? _dImgPt.node : (selOrigin.firstChild || selOrigin);\n" ++
     "              var targetOff = _dImgPt ? _dImgPt.off : 0;\n" ++
     "              if (sel2 && kMod.shiftKey && btnD !== 2 && !_isLinkAncestor(downTarget || selOrigin) && sel2.rangeCount > 0 && typeof sel2.extend === 'function') {\n" ++
@@ -2758,6 +2845,7 @@ pub const WPT_TESTHARNESS_SHIM: []const u8 =
     "              } else if (sel2 && typeof sel2.collapse === 'function') {\n" ++
     "                try { sel2.collapse(targetNode, targetOff); } catch (_e2) {}\n" ++
     "              }\n" ++
+    "              try { selOrigin._ceGoalCol = -1; selOrigin._ceLastNode = null; selOrigin._ceLastOff = -1; selOrigin._ceLastVisLine = -1; } catch (_ec) {}\n" ++
     "              if (doc && typeof doc.dispatchEvent === 'function' && typeof root.Event === 'function') {\n" ++
     "                doc.dispatchEvent(new root.Event('selectionchange', { bubbles: false, cancelable: false }));\n" ++
     "              }\n" ++

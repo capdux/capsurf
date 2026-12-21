@@ -2339,6 +2339,16 @@ fn wkfCEBuildVisLinesRec(
     }
 }
 
+fn wkfCEIsMonospace(ff: []const u8): bool {
+    const needle = "monospace";
+    if (ff.len < needle.len) return false;
+    let i: usize = 0;
+    while (i + needle.len <= ff.len) : (i += 1) {
+        if (std.ascii.eqlIgnoreCase(ff[i .. i + needle.len], needle)) return true;
+    }
+    return false;
+}
+
 fn wkfCECollectVisualLinesInBlock(
     ctx: *JSContext,
     global: JSValue,
@@ -2352,27 +2362,31 @@ fn wkfCECollectVisualLinesInBlock(
     let pad_l: f64 = 0.0;
     let pad_r: f64 = 0.0;
     let font_px: f64 = 16.0;
+    let is_mono = false;
     const cs = wkfCallMethod1(ctx, global, "getComputedStyle", blk);
     if (wkfIsObj(cs)) {
         const pl_s = wkfGetPropSlice(ctx, alloc, cs, "paddingLeft");
         const pr_s = wkfGetPropSlice(ctx, alloc, cs, "paddingRight");
         const fs_s = wkfGetPropSlice(ctx, alloc, cs, "fontSize");
         const ws_s = wkfGetPropSlice(ctx, alloc, cs, "whiteSpace");
+        const ff_s = wkfGetPropSlice(ctx, alloc, cs, "fontFamily");
         pad_l = wkfCEParseCssPx(pl_s, 0.0);
         pad_r = wkfCEParseCssPx(pr_s, 0.0);
         font_px = wkfCEParseCssPx(fs_s, 16.0);
+        is_mono = wkfCEIsMonospace(ff_s);
         preserve_ws = wkfEql(ws_s, "pre") || wkfEql(ws_s, "pre-wrap") || wkfEql(ws_s, "pre-line") || wkfEql(ws_s, "break-spaces");
         const no_wrap = wkfEql(ws_s, "nowrap") || wkfEql(ws_s, "pre");
         alloc.free(pl_s);
         alloc.free(pr_s);
         alloc.free(fs_s);
         alloc.free(ws_s);
+        alloc.free(ff_s);
         if (!no_wrap) {
             const rect = wkfCallMethod0(ctx, blk, "getBoundingClientRect");
             if (wkfIsObj(rect)) {
                 const rw = wkfGetPropF64(ctx, rect, "width", 0.0);
                 const content_w = rw - pad_l - pad_r;
-                const ch_w = if (font_px > 0.0) font_px * 0.5 else 8.0;
+                const ch_w = if (font_px > 0.0) (font_px * (if (is_mono) 0.60 else 0.5)) else 8.0;
                 if (content_w > 0.5 && ch_w > 0.0) {
                     max_chars = @max(@as(i32, 1), @as(i32, @intFromFloat(@floor(content_w / ch_w + 0.001))));
                 }
@@ -2451,6 +2465,7 @@ fn wkfFindClickCaretPosXY(
             let pad_t: f64 = 0.0;
             let font_px: f64 = 16.0;
             let line_h: f64 = 20.0;
+            let is_mono = false;
             const cs = wkfCallMethod1(ctx, global, "getComputedStyle", host);
             if (wkfIsObj(cs)) {
                 const pl_s = wkfGetPropSlice(ctx, alloc, cs, "paddingLeft");
@@ -2458,10 +2473,12 @@ fn wkfFindClickCaretPosXY(
                 const pt_s = wkfGetPropSlice(ctx, alloc, cs, "paddingTop");
                 const fs_s = wkfGetPropSlice(ctx, alloc, cs, "fontSize");
                 const lh_s = wkfGetPropSlice(ctx, alloc, cs, "lineHeight");
+                const ff_s = wkfGetPropSlice(ctx, alloc, cs, "fontFamily");
                 pad_l = wkfCEParseCssPx(pl_s, 0.0);
                 pad_r = wkfCEParseCssPx(pr_s, 0.0);
                 pad_t = wkfCEParseCssPx(pt_s, 0.0);
                 font_px = wkfCEParseCssPx(fs_s, 16.0);
+                is_mono = wkfCEIsMonospace(ff_s);
                 line_h = wkfCEParseCssPx(lh_s, font_px * 1.25);
                 if (line_h <= 0.0) line_h = 20.0;
                 alloc.free(pl_s);
@@ -2469,6 +2486,7 @@ fn wkfFindClickCaretPosXY(
                 alloc.free(pt_s);
                 alloc.free(fs_s);
                 alloc.free(lh_s);
+                alloc.free(ff_s);
             }
             JS_FreeValue(ctx, cs);
 
@@ -2486,7 +2504,7 @@ fn wkfFindClickCaretPosXY(
                 if (ln.segs.items.len > 0) {
                     const content_w = rw - pad_l - pad_r;
                     const rel_x = x - rl - pad_l;
-                    const ch_w = if (font_px > 0.0) font_px * 0.5 else 8.0;
+                    const ch_w = if (font_px > 0.0) (font_px * (if (is_mono) 0.60 else 0.5)) else 8.0;
                     let col: i32 = 0;
                     if (rel_x <= 4.0) {
                         col = 0;
