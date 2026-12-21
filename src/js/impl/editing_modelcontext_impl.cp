@@ -4603,17 +4603,26 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
 
         // Reuse previous sibling if it's already a matching align-only div
         let reused_div = jsNull();
+        let reused_next = false;
         const prev_sib = getPropCStr(ctx, ch, "previousSibling");
         if (jsIsObj(prev_sib) && isDivWithOnlyAlign(ctx, prev_sib, alignment)) {
             reused_div = prev_sib;
         } else {
             JS_FreeValue(ctx, prev_sib);
+            const last_run_n = kids.items[@as(usize, @intCast(run_end - 1))];
+            const after_sib = getPropCStr(ctx, last_run_n, "nextSibling");
+            if (jsIsObj(after_sib) && isNodeEditable(ctx, after_sib) && isDivWithOnlyAlign(ctx, after_sib, alignment)) {
+                reused_div = after_sib;
+                reused_next = true;
+            } else {
+                JS_FreeValue(ctx, after_sib);
+            }
         }
 
         let wrapper = reused_div;
         const is_new = !jsIsObj(wrapper);
         let base_len: i32 = 0;
-        if (!is_new) {
+        if (!is_new && !reused_next) {
             const wcn = getPropCStr(ctx, wrapper, "childNodes");
             base_len = getPropInt(ctx, wcn, "length", 0);
             JS_FreeValue(ctx, wcn);
@@ -4633,6 +4642,125 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
             if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
         }
 
+        const app_fn = getPropCStr(ctx, wrapper, "appendChild");
+        if (JS_IsFunction(ctx, app_fn)) {
+            if (reused_next) {
+                const wins_fn = getPropCStr(ctx, wrapper, "insertBefore");
+                const orig_fc = getPropCStr(ctx, wrapper, "firstChild");
+                if (JS_IsFunction(ctx, wins_fn)) {
+                    let ri = idx;
+                    while (ri < run_end) : (ri += 1) {
+                        const move_n = kids.items[@as(usize, @intCast(ri))];
+                        let ia: [2]JSValue = [move_n, orig_fc];
+                        const ir = unsafe { JS_Call(ctx, wins_fn, wrapper, 2, @ptrCast(&ia[0])) };
+                        if (jsIsException(ir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ir);
+                        dom_mutated = true;
+                    }
+                    const last_moved = kids.items[@as(usize, @intCast(run_end - 1))];
+                    if (jsIsObj(orig_fc) &&
+                        !isBlockNodeForEditing(ctx, last_moved) &&
+                        !isBrElementForJustify(ctx, last_moved) &&
+                        !isBlockNodeForEditing(ctx, orig_fc) &&
+                        !isBrElementForJustify(ctx, orig_fc))
+                    {
+                        const br_tag = jsNewString(ctx, "br");
+                        let bce: [1]JSValue = [br_tag];
+                        const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bce[0])) };
+                        JS_FreeValue(ctx, br_tag);
+                        if (jsIsException(br_el)) {
+                            * = JS_GetException(ctx);
+                        } else {
+                            let bia: [2]JSValue = [br_el, orig_fc];
+                            const bir = unsafe { JS_Call(ctx, wins_fn, wrapper, 2, @ptrCast(&bia[0])) };
+                            if (jsIsException(bir)) * = JS_GetException(ctx) else JS_FreeValue(ctx, bir);
+                            JS_FreeValue(ctx, br_el);
+                        }
+                    }
+                }
+                JS_FreeValue(ctx, orig_fc);
+                JS_FreeValue(ctx, wins_fn);
+            } else {
+                if (!is_new) {
+                    const wlc = getPropCStr(ctx, wrapper, "lastChild");
+                    if (jsIsObj(wlc) &&
+                        !isBlockNodeForEditing(ctx, wlc) &&
+                        !isBrElementForJustify(ctx, wlc) &&
+                        !isBlockNodeForEditing(ctx, ch) &&
+                        !isBrElementForJustify(ctx, ch))
+                    {
+                        const br_tag = jsNewString(ctx, "br");
+                        let bce: [1]JSValue = [br_tag];
+                        const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bce[0])) };
+                        JS_FreeValue(ctx, br_tag);
+                        if (jsIsException(br_el)) {
+                            * = JS_GetException(ctx);
+                        } else {
+                            let baa: [1]JSValue = [br_el];
+                            const bar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&baa[0])) };
+                            if (jsIsException(bar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, bar);
+                            JS_FreeValue(ctx, br_el);
+                            base_len += 1;
+                        }
+                    }
+                    JS_FreeValue(ctx, wlc);
+                }
+                let ri = idx;
+                while (ri < run_end) : (ri += 1) {
+                    const move_n = kids.items[@as(usize, @intCast(ri))];
+                    let aa: [1]JSValue = [move_n];
+                    const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
+                    if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
+                    dom_mutated = true;
+                }
+                // Merge adjacent following align-only div with identical alignment into wrapper
+                const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
+                if (jsIsObj(next_sib) && isNodeEditable(ctx, next_sib) && isDivWithOnlyAlign(ctx, next_sib, alignment)) {
+                    const wlc2 = getPropCStr(ctx, wrapper, "lastChild");
+                    const nfc0 = getPropCStr(ctx, next_sib, "firstChild");
+                    if (jsIsObj(wlc2) && jsIsObj(nfc0) &&
+                        !isBlockNodeForEditing(ctx, wlc2) &&
+                        !isBrElementForJustify(ctx, wlc2) &&
+                        !isBlockNodeForEditing(ctx, nfc0) &&
+                        !isBrElementForJustify(ctx, nfc0))
+                    {
+                        const br_tag = jsNewString(ctx, "br");
+                        let bce: [1]JSValue = [br_tag];
+                        const br_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&bce[0])) };
+                        JS_FreeValue(ctx, br_tag);
+                        if (jsIsException(br_el)) {
+                            * = JS_GetException(ctx);
+                        } else {
+                            let baa: [1]JSValue = [br_el];
+                            const bar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&baa[0])) };
+                            if (jsIsException(bar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, bar);
+                            JS_FreeValue(ctx, br_el);
+                        }
+                    }
+                    JS_FreeValue(ctx, wlc2);
+                    JS_FreeValue(ctx, nfc0);
+                    const rem_p = getPropCStr(ctx, parent, "removeChild");
+                    while (true) {
+                        const nfc = getPropCStr(ctx, next_sib, "firstChild");
+                        if (!jsIsObj(nfc)) {
+                            JS_FreeValue(ctx, nfc);
+                            break;
+                        }
+                        let maa: [1]JSValue = [nfc];
+                        const mar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&maa[0])) };
+                        if (jsIsException(mar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, mar);
+                        JS_FreeValue(ctx, nfc);
+                    }
+                    if (JS_IsFunction(ctx, rem_p)) {
+                        let rna: [1]JSValue = [next_sib];
+                        const rnr = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&rna[0])) };
+                        if (jsIsException(rnr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rnr);
+                    }
+                    JS_FreeValue(ctx, rem_p);
+                    dom_mutated = true;
+                }
+                JS_FreeValue(ctx, next_sib);
+            }
+        }
         if (jsStrictEq(saved_sc, parent)) {
             if (saved_so >= idx && saved_so <= run_end) {
                 JS_FreeValue(ctx, saved_sc);
@@ -4652,42 +4780,6 @@ fn performJustify(ctx: *JSContext, doc: JSValue, range: JSValue, alignment: []co
                 const delta = (run_end - idx) - (if (is_new) @as(i32, 1) else @as(i32, 0));
                 saved_eo -= delta;
             }
-        }
-
-        const app_fn = getPropCStr(ctx, wrapper, "appendChild");
-        if (JS_IsFunction(ctx, app_fn)) {
-            let ri = idx;
-            while (ri < run_end) : (ri += 1) {
-                const move_n = kids.items[@as(usize, @intCast(ri))];
-                let aa: [1]JSValue = [move_n];
-                const ar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&aa[0])) };
-                if (jsIsException(ar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ar);
-                dom_mutated = true;
-            }
-            // Merge adjacent following align-only div with identical alignment into wrapper
-            const next_sib = getPropCStr(ctx, wrapper, "nextSibling");
-            if (jsIsObj(next_sib) && isNodeEditable(ctx, next_sib) && isDivWithOnlyAlign(ctx, next_sib, alignment)) {
-                const rem_p = getPropCStr(ctx, parent, "removeChild");
-                while (true) {
-                    const nfc = getPropCStr(ctx, next_sib, "firstChild");
-                    if (!jsIsObj(nfc)) {
-                        JS_FreeValue(ctx, nfc);
-                        break;
-                    }
-                    let maa: [1]JSValue = [nfc];
-                    const mar = unsafe { JS_Call(ctx, app_fn, wrapper, 1, @ptrCast(&maa[0])) };
-                    if (jsIsException(mar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, mar);
-                    JS_FreeValue(ctx, nfc);
-                }
-                if (JS_IsFunction(ctx, rem_p)) {
-                    let rna: [1]JSValue = [next_sib];
-                    const rnr = unsafe { JS_Call(ctx, rem_p, parent, 1, @ptrCast(&rna[0])) };
-                    if (jsIsException(rnr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rnr);
-                }
-                JS_FreeValue(ctx, rem_p);
-                dom_mutated = true;
-            }
-            JS_FreeValue(ctx, next_sib);
         }
         JS_FreeValue(ctx, app_fn);
         JS_FreeValue(ctx, wrapper);
@@ -4896,7 +4988,6 @@ fn isFormattableBlockTag(tag: []const u8): bool {
         std.mem.eql(u8, tag, "blockquote") ||
         std.mem.eql(u8, tag, "dd") ||
         std.mem.eql(u8, tag, "div") ||
-        std.mem.eql(u8, tag, "dl") ||
         std.mem.eql(u8, tag, "dt") ||
         std.mem.eql(u8, tag, "footer") ||
         std.mem.eql(u8, tag, "h1") ||
@@ -7860,7 +7951,22 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
             if (st_attr.len > 0) callSetAttribute(ctx, new_blk, "style", st_attr);
             alloc.free(st_attr);
         }
-        fbInsertBefore(ctx, parent, new_blk, existing_block);
+        let wrap_node = JS_DupValue(ctx, new_blk);
+        if (target_is_dt_dd) {
+            const pt_dl = getNodeTagLower(ctx, parent, alloc);
+            const p_is_dl = std.mem.eql(u8, pt_dl, "dl");
+            if (pt_dl.len > 0) alloc.free(pt_dl);
+            if (!p_is_dl) {
+                const dl_el = fbCreateElem(ctx, doc, ce_fn, "dl");
+                if (jsIsObj(dl_el)) {
+                    delAppendChild(ctx, dl_el, new_blk);
+                    JS_FreeValue(ctx, wrap_node);
+                    wrap_node = dl_el;
+                }
+            }
+        }
+        fbInsertBefore(ctx, parent, wrap_node, existing_block);
+        JS_FreeValue(ctx, wrap_node);
         fbMoveAllChildren(ctx, existing_block, new_blk);
         delRemoveChild(ctx, parent, existing_block);
         const new_sc = if (jsStrictEq(sc, existing_block)) new_blk else sc;
@@ -9739,11 +9845,13 @@ fn listMergeWithAdjacentSameTag(ctx: *JSContext, list_el: JSValue, target_tag: [
     defer JS_FreeValue(ctx, parent);
     if (!jsIsObj(parent)) return;
 
-    // Merge into previous sibling of same tag (skipping whitespace)
+    // Merge into previous sibling of same tag (moving intervening whitespace into list)
+    let ws_prev = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &ws_prev);
     let prev = getPropCStr(ctx, list_el, "previousSibling");
     while (jsIsObj(prev) && indentIsWhitespaceText(ctx, prev, alloc)) {
         const pp = getPropCStr(ctx, prev, "previousSibling");
-        JS_FreeValue(ctx, prev);
+        ws_prev.append(alloc, prev) catch JS_FreeValue(ctx, prev);
         prev = pp;
     }
     defer JS_FreeValue(ctx, prev);
@@ -9755,6 +9863,11 @@ fn listMergeWithAdjacentSameTag(ctx: *JSContext, list_el: JSValue, target_tag: [
         const same_p = std.mem.eql(u8, pt, target_tag);
         if (pt.len > 0) alloc.free(pt);
         if (same_p) {
+            let wpi = ws_prev.items.len;
+            while (wpi > 0) {
+                wpi -= 1;
+                delAppendChild(ctx, prev, ws_prev.items[wpi]);
+            }
             fbMoveAllChildren(ctx, list_el, prev);
             delRemoveChild(ctx, parent, list_el);
             JS_FreeValue(ctx, active_list);
@@ -9762,11 +9875,13 @@ fn listMergeWithAdjacentSameTag(ctx: *JSContext, list_el: JSValue, target_tag: [
         }
     }
 
-    // Merge next sibling of same tag into active_list
+    // Merge next sibling of same tag into active_list (moving intervening whitespace into list)
+    let ws_next = std.ArrayListUnmanaged(JSValue).empty;
+    defer freeJSValueList(ctx, &ws_next);
     let next = getPropCStr(ctx, active_list, "nextSibling");
     while (jsIsObj(next) && indentIsWhitespaceText(ctx, next, alloc)) {
         const nn = getPropCStr(ctx, next, "nextSibling");
-        JS_FreeValue(ctx, next);
+        ws_next.append(alloc, next) catch JS_FreeValue(ctx, next);
         next = nn;
     }
     defer JS_FreeValue(ctx, next);
@@ -9776,6 +9891,10 @@ fn listMergeWithAdjacentSameTag(ctx: *JSContext, list_el: JSValue, target_tag: [
         const same_n = std.mem.eql(u8, nt, target_tag);
         if (nt.len > 0) alloc.free(nt);
         if (same_n) {
+            let wni: usize = 0;
+            while (wni < ws_next.items.len) : (wni += 1) {
+                delAppendChild(ctx, active_list, ws_next.items[wni]);
+            }
             fbMoveAllChildren(ctx, next, active_list);
             delRemoveChild(ctx, parent, next);
         }
