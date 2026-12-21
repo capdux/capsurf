@@ -2933,8 +2933,142 @@ fn wasmRewriteForInstantiate(
         if (fcr0.ok) orig_fc_total = fcr0.val;
     }
     const extra_mem_fn: u32 = if (need_mem_size_guard) 1 else 0;
+    const extra_ac_fn: u32 = if (need_array_copy_guard) @as(u32, @intCast(ac_count)) else 0;
     const first_ac_type_idx: u32 = base_type_count + extra_mem_fn;
     const first_ac_func_idx: u32 = imp_func_count + orig_fc_total + extra_mem_fn;
+
+    let p_elem: std.ArrayList(u8) = .empty;
+    defer p_elem.deinit(alloc);
+    let deferred_elem_body: std.ArrayList(u8) = .empty;
+    defer deferred_elem_body.deinit(alloc);
+    let need_elem_init_fn: bool = false;
+    if (need_moved_globals && sec_elem.len > 0 && tc_any.ok) {
+        const ecr = wasmReadUleb32(sec_elem, 0);
+        if (ecr.ok) {
+            let elem_ok: bool = true;
+            if (!wasmWriteUleb32(alloc, &p_elem, ecr.val)) return null;
+            let ep_s = ecr.next;
+            let esi: u32 = 0;
+            while (esi < ecr.val && ep_s < sec_elem.len) : (esi += 1) {
+                const seg_start = ep_s;
+                const flr = wasmReadUleb32(sec_elem, ep_s);
+                if (!flr.ok) { elem_ok = false; break; }
+                const sflags = flr.val;
+                ep_s = flr.next;
+                const is_active = (sflags & 1) == 0;
+                const uses_expr = (sflags & 4) != 0;
+                let tbl_idx: u32 = 0;
+                if (is_active && (sflags & 2) != 0) {
+                    const tr = wasmReadUleb32(sec_elem, ep_s);
+                    if (!tr.ok) { elem_ok = false; break; }
+                    tbl_idx = tr.val;
+                    ep_s = tr.next;
+                }
+                let off_start: usize = ep_s;
+                let off_end: usize = ep_s;
+                if (is_active) {
+                    while (ep_s < sec_elem.len && sec_elem[ep_s] != 0x0b) {
+                        const nxt_i = wasmStepInstr(sec_elem, ep_s);
+                        if (nxt_i == null) { elem_ok = false; break; }
+                        ep_s = nxt_i.?;
+                    }
+                    if (!elem_ok || ep_s >= sec_elem.len) { elem_ok = false; break; }
+                    off_end = ep_s;
+                    ep_s += 1;
+                }
+                if ((sflags & 3) != 0) {
+                    if (uses_expr) {
+                        if (ep_s >= sec_elem.len) { elem_ok = false; break; }
+                        const rt_b = sec_elem[ep_s];
+                        ep_s += 1;
+                        if (rt_b == 0x63 || rt_b == 0x64) {
+                            const nxt_r = wasmSkipSleb(sec_elem, ep_s);
+                            if (nxt_r == null) { elem_ok = false; break; }
+                            ep_s = nxt_r.?;
+                        }
+                    } else {
+                        if (ep_s >= sec_elem.len) { elem_ok = false; break; }
+                        ep_s += 1;
+                    }
+                }
+                const cnt_r = wasmReadUleb32(sec_elem, ep_s);
+                if (!cnt_r.ok) { elem_ok = false; break; }
+                ep_s = cnt_r.next;
+                if (uses_expr) {
+                    p_elem.appendSlice(alloc, sec_elem[seg_start..ep_s]) catch return null;
+                    let ki: u32 = 0;
+                    while (ki < cnt_r.val) : (ki += 1) {
+                        const el_start = ep_s;
+                        let rewrote_el: bool = false;
+                        if (is_active && ep_s < sec_elem.len && sec_elem[ep_s] == 0x23) {
+                            const gr = wasmReadUleb32(sec_elem, ep_s + 1);
+                            if (gr.ok && gr.next < sec_elem.len && sec_elem[gr.next] == 0x0b) {
+                                if (@as(usize, gr.val) < is_moved_g.items.len && is_moved_g.items[@as(usize, gr.val)]) {
+                                    for (mg of moved_globals.items) {
+                                        if (mg.orig_gidx == gr.val && (mg.vt == 0x6f || mg.vt == 0x70 || (mg.vt == 0x63 && mg.heap_idx >= 0))) {
+                                            if (mg.vt == 0x6f) {
+                                                const ie: [3]u8 = [ 0xd0, 0x6f, 0x0b ];
+                                                p_elem.appendSlice(alloc, ie[0..3]) catch return null;
+                                            } else if (mg.vt == 0x70) {
+                                                const ie: [3]u8 = [ 0xd0, 0x70, 0x0b ];
+                                                p_elem.appendSlice(alloc, ie[0..3]) catch return null;
+                                            } else {
+                                                p_elem.append(alloc, 0xd0) catch return null;
+                                                if (!wasmWriteUleb32(alloc, &p_elem, @as(u32, @intCast(mg.heap_idx)))) return null;
+                                                p_elem.append(alloc, 0x0b) catch return null;
+                                            }
+                                            deferred_elem_body.appendSlice(alloc, sec_elem[off_start..off_end]) catch return null;
+                                            if (ki > 0) {
+                                                deferred_elem_body.append(alloc, 0x41) catch return null;
+                                                if (!wasmWriteSleb32(alloc, &deferred_elem_body, @as(i32, @intCast(ki)))) return null;
+                                                deferred_elem_body.append(alloc, 0x6a) catch return null;
+                                            }
+                                            deferred_elem_body.append(alloc, 0x23) catch return null;
+                                            if (!wasmWriteUleb32(alloc, &deferred_elem_body, g_map.items[@as(usize, gr.val)])) return null;
+                                            deferred_elem_body.append(alloc, 0x26) catch return null;
+                                            if (!wasmWriteUleb32(alloc, &deferred_elem_body, tbl_idx)) return null;
+                                            ep_s = gr.next + 1;
+                                            rewrote_el = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (!rewrote_el) {
+                            while (ep_s < sec_elem.len && sec_elem[ep_s] != 0x0b) {
+                                const nxt_i = wasmStepInstr(sec_elem, ep_s);
+                                if (nxt_i == null) { elem_ok = false; break; }
+                                ep_s = nxt_i.?;
+                            }
+                            if (!elem_ok || ep_s >= sec_elem.len) { elem_ok = false; break; }
+                            ep_s += 1;
+                            p_elem.appendSlice(alloc, sec_elem[el_start..ep_s]) catch return null;
+                        }
+                    }
+                    if (!elem_ok) break;
+                } else {
+                    let ki: u32 = 0;
+                    while (ki < cnt_r.val) : (ki += 1) {
+                        const fr = wasmReadUleb32(sec_elem, ep_s);
+                        if (!fr.ok) { elem_ok = false; break; }
+                        ep_s = fr.next;
+                    }
+                    if (!elem_ok) break;
+                    p_elem.appendSlice(alloc, sec_elem[seg_start..ep_s]) catch return null;
+                }
+            }
+            if (elem_ok && deferred_elem_body.items.len > 0) {
+                need_elem_init_fn = true;
+            } else {
+                p_elem.clearRetainingCapacity();
+                deferred_elem_body.clearRetainingCapacity();
+            }
+        }
+    }
+    const extra_ei_fn: u32 = if (need_elem_init_fn) 1 else 0;
+    const elem_init_type_idx: u32 = base_type_count + extra_mem_fn + extra_ac_fn;
+    const elem_init_func_idx: u32 = imp_func_count + orig_fc_total + extra_mem_fn + extra_ac_fn;
 
     let start_func_idx: u32 = 0;
     if (need_defer_start) {
@@ -2949,10 +3083,10 @@ fn wasmRewriteForInstantiate(
     out.appendSlice(alloc, bytes[0..8]) catch return null;
 
     // 1. Section 1 (Type)
-    if (need_mem_size_guard || need_array_copy_guard) {
+    if (need_mem_size_guard || need_array_copy_guard || need_elem_init_fn) {
         let p_type: std.ArrayList(u8) = .empty;
         defer p_type.deinit(alloc);
-        const add_tc: u32 = extra_mem_fn + (if (need_array_copy_guard) @as(u32, @intCast(ac_count)) else @as(u32, 0));
+        const add_tc: u32 = extra_mem_fn + extra_ac_fn + extra_ei_fn;
         if (!wasmWriteUleb32(alloc, &p_type, base_type_count + add_tc)) return null;
         if (sec_type.len > base_type_body_start) {
             p_type.appendSlice(alloc, sec_type[base_type_body_start..]) catch return null;
@@ -2976,6 +3110,11 @@ fn wasmRewriteForInstantiate(
                 p_type.append(alloc, 0x7f) catch return null;
                 p_type.append(alloc, 0x00) catch return null;
             }
+        }
+        if (need_elem_init_fn) {
+            p_type.append(alloc, 0x60) catch return null;
+            p_type.append(alloc, 0x00) catch return null;
+            p_type.append(alloc, 0x00) catch return null;
         }
         if (!wasmAppendSection(alloc, &out, 1, p_type.items)) return null;
     } else if (sec_type.len > 0) {
@@ -3088,7 +3227,7 @@ fn wasmRewriteForInstantiate(
     }
 
     // 3. Section 3 (Function)
-    if (need_mem_size_guard || need_array_copy_guard) {
+    if (need_mem_size_guard || need_array_copy_guard || need_elem_init_fn) {
         let p_func: std.ArrayList(u8) = .empty;
         defer p_func.deinit(alloc);
         let orig_fc: u32 = 0;
@@ -3099,7 +3238,7 @@ fn wasmRewriteForInstantiate(
             orig_fc = fcr.val;
             f_start = fcr.next;
         }
-        const add_fc: u32 = extra_mem_fn + (if (need_array_copy_guard) @as(u32, @intCast(ac_count)) else @as(u32, 0));
+        const add_fc: u32 = extra_mem_fn + extra_ac_fn + extra_ei_fn;
         if (!wasmWriteUleb32(alloc, &p_func, orig_fc + add_fc)) return null;
         if (sec_func.len > f_start) {
             p_func.appendSlice(alloc, sec_func[f_start..]) catch return null;
@@ -3112,6 +3251,9 @@ fn wasmRewriteForInstantiate(
             while (ai < @as(u32, @intCast(ac_count))) : (ai += 1) {
                 if (!wasmWriteUleb32(alloc, &p_func, first_ac_type_idx + ai)) return null;
             }
+        }
+        if (need_elem_init_fn) {
+            if (!wasmWriteUleb32(alloc, &p_func, elem_init_type_idx)) return null;
         }
         if (!wasmAppendSection(alloc, &out, 3, p_func.items)) return null;
     } else if (sec_func.len > 0) {
@@ -3329,7 +3471,7 @@ fn wasmRewriteForInstantiate(
     }
 
     // 7. Section 7 (Export)
-    if (need_defer_start || need_moved_globals) {
+    if (need_defer_start || need_moved_globals || need_elem_init_fn) {
         let p_exp: std.ArrayList(u8) = .empty;
         defer p_exp.deinit(alloc);
         let orig_ec: u32 = 0;
@@ -3346,7 +3488,7 @@ fn wasmRewriteForInstantiate(
                 if (mg.vt == 0x6f || mg.vt == 0x70 || mg.vt == 0x7b || mg.vt == 0x63 || mg.vt == 0x64) extra_ref_exp += 1;
             }
         }
-        const add_ec: u32 = (if (need_defer_start) @as(u32, 1) else @as(u32, 0)) + extra_ref_exp;
+        const add_ec: u32 = (if (need_defer_start) @as(u32, 1) else @as(u32, 0)) + extra_ref_exp + extra_ei_fn;
         if (!wasmWriteUleb32(alloc, &p_exp, orig_ec + add_ec)) return null;
         if (sec_export.len > e_start) {
             if (need_moved_globals) {
@@ -3387,6 +3529,13 @@ fn wasmRewriteForInstantiate(
                 if (!wasmWriteUleb32(alloc, &p_exp, g_map.items[@as(usize, mg.orig_gidx)])) return null;
             }
         }
+        if (need_elem_init_fn) {
+            const einame = "__cap_wasm_elem_init__";
+            if (!wasmWriteUleb32(alloc, &p_exp, @as(u32, @intCast(einame.len)))) return null;
+            p_exp.appendSlice(alloc, einame) catch return null;
+            p_exp.append(alloc, 0x00) catch return null;
+            if (!wasmWriteUleb32(alloc, &p_exp, elem_init_func_idx)) return null;
+        }
         if (!wasmAppendSection(alloc, &out, 7, p_exp.items)) return null;
     } else if (sec_export.len > 0) {
         if (!wasmAppendSection(alloc, &out, 7, sec_export)) return null;
@@ -3398,7 +3547,9 @@ fn wasmRewriteForInstantiate(
     }
 
     // 9. Section 9 (Element)
-    if (sec_elem.len > 0) {
+    if (need_elem_init_fn) {
+        if (!wasmAppendSection(alloc, &out, 9, p_elem.items)) return null;
+    } else if (sec_elem.len > 0) {
         if (!wasmAppendSection(alloc, &out, 9, sec_elem)) return null;
     }
 
@@ -3408,7 +3559,7 @@ fn wasmRewriteForInstantiate(
     }
 
     // 10. Section 10 (Code)
-    if (need_mem_size_guard || need_array_copy_guard || need_moved_globals) {
+    if (need_mem_size_guard || need_array_copy_guard || need_moved_globals || need_elem_init_fn) {
         let p_code: std.ArrayList(u8) = .empty;
         defer p_code.deinit(alloc);
         let orig_cc: u32 = 0;
@@ -3419,7 +3570,7 @@ fn wasmRewriteForInstantiate(
             orig_cc = ccr.val;
             c_start = ccr.next;
         }
-        const add_cc: u32 = extra_mem_fn + (if (need_array_copy_guard) @as(u32, @intCast(ac_count)) else @as(u32, 0));
+        const add_cc: u32 = extra_mem_fn + extra_ac_fn + extra_ei_fn;
         if (!wasmWriteUleb32(alloc, &p_code, orig_cc + add_cc)) return null;
         if ((need_array_copy_guard || need_moved_globals) && sec_code.len > c_start) {
             let cp = c_start;
@@ -3511,6 +3662,15 @@ fn wasmRewriteForInstantiate(
                 if (!wasmWriteUleb32(alloc, &p_code, @as(u32, @intCast(h_body.items.len)))) return null;
                 p_code.appendSlice(alloc, h_body.items) catch return null;
             }
+        }
+        if (need_elem_init_fn) {
+            let ei_body: std.ArrayList(u8) = .empty;
+            defer ei_body.deinit(alloc);
+            ei_body.append(alloc, 0x00) catch return null;
+            ei_body.appendSlice(alloc, deferred_elem_body.items) catch return null;
+            ei_body.append(alloc, 0x0b) catch return null;
+            if (!wasmWriteUleb32(alloc, &p_code, @as(u32, @intCast(ei_body.items.len)))) return null;
+            p_code.appendSlice(alloc, ei_body.items) catch return null;
         }
         if (!wasmAppendSection(alloc, &out, 10, p_code.items)) return null;
     } else if (sec_code.len > 0) {

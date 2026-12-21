@@ -4622,6 +4622,17 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
             * = webidlThrowTypeError(ctx, "WebAssembly funcref value must be a function or null");
             return null;
         }
+        const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
+        if (wtgIsBigInt(gc_p_val)) {
+            let ptr_i64: i64 = 0;
+            const ok = unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } == 0;
+            JS_FreeValue(ctx, gc_p_val);
+            if (ok && ptr_i64 != 0) {
+                return wasmValRef(WASM_VALKIND_FUNCREF, @as(usize, @intCast(@as(u64, @bitCast(ptr_i64)))));
+            }
+        } else {
+            JS_FreeValue(ctx, gc_p_val);
+        }
         return wasmValRef(WASM_VALKIND_FUNCREF, 0);
     }
     return wasmValI32(0);
@@ -4653,7 +4664,10 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
             return arr_obj;
         }
         if (expected_kind == WASM_VALKIND_FUNCREF || unsafe { wasmRtObjIsFuncObj(gc_ptr, use_classic) }) {
-            return JS_NewCFunction2(ctx, wtgWasmFuncrefStub, "", 0, JS_CFUNC_generic, 0);
+            const fn_val = JS_NewCFunction2(ctx, wtgWasmFuncrefStub, "", 0, JS_CFUNC_generic, 0);
+            const ptr_i64: i64 = @as(i64, @bitCast(@as(u64, raw_u)));
+            unsafe { * = JS_DefinePropertyValueStr(ctx, fn_val, "__cap_wasm_gc_ptr", JS_NewBigInt64(ctx, ptr_i64), 0); }
+            return fn_val;
         }
         return JS_NewObject(ctx);
     }
@@ -7310,6 +7324,16 @@ fn wtgWasmFindForwardedJsStringBuiltin(alloc: std.mem.Allocator, bytes: []const 
                             } else {
                                 wtgClearExc(ctx);
                             }
+                        }
+                    }
+                    if (pending_ref_globals.items.len > 0) {
+                        const elem_init_fn = inst_handle.lookupFunction("__cap_wasm_elem_init__");
+                        if (elem_init_fn != null) {
+                            let dummy_a: [1]WasmValT = [ wasmValI32(0) ];
+                            let dummy_r: [1]WasmValT = [ wasmValI32(0) ];
+                            const a_ptr: [*]WasmValT! = unsafe { @ptrCast(&dummy_a[0]) };
+                            const r_ptr: [*]WasmValT! = unsafe { @ptrCast(&dummy_r[0]) };
+                            * = inst_handle.call(elem_init_fn, 0, r_ptr, 0, a_ptr);
                         }
                     }
                 }
