@@ -3100,27 +3100,34 @@ fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool
                 }
             }
         } else if (std.mem.eql(u8, cmd, "strikethrough")) {
+            let td_explicit_other = false;
             if (jsIsObj(style_obj)) {
                 const td = getPropCStr(ctx, style_obj, "textDecoration");
                 if (jsToBool(ctx, td)) {
                     if (s := valueToLowerSlice(ctx, td, alloc)) {
-                        if (std.mem.indexOf(u8, s, "line-through") != null) {
+                        const tr = std.mem.trim(u8, s, " \t\r\n");
+                        if (std.mem.indexOf(u8, tr, "line-through") != null) {
                             matched = true;
-                        } else if (std.mem.eql(u8, s, "none")) {
+                        } else if (std.mem.eql(u8, tr, "none")) {
                             explicit_false = true;
+                        } else if (tr.len > 0 && !std.mem.eql(u8, tr, "inherit") && !std.mem.eql(u8, tr, "initial") && !std.mem.eql(u8, tr, "unset")) {
+                            td_explicit_other = true;
                         }
                         alloc.free(s);
                     }
                 }
                 JS_FreeValue(ctx, td);
-                if (!matched && !explicit_false) {
+                if (!matched && !explicit_false && !td_explicit_other) {
                     const tdl = getPropCStr(ctx, style_obj, "textDecorationLine");
                     if (jsToBool(ctx, tdl)) {
                         if (s := valueToLowerSlice(ctx, tdl, alloc)) {
-                            if (std.mem.indexOf(u8, s, "line-through") != null) {
+                            const tr = std.mem.trim(u8, s, " \t\r\n");
+                            if (std.mem.indexOf(u8, tr, "line-through") != null) {
                                 matched = true;
-                            } else if (std.mem.eql(u8, s, "none")) {
+                            } else if (std.mem.eql(u8, tr, "none")) {
                                 explicit_false = true;
+                            } else if (tr.len > 0 && !std.mem.eql(u8, tr, "inherit") && !std.mem.eql(u8, tr, "initial") && !std.mem.eql(u8, tr, "unset")) {
+                                td_explicit_other = true;
                             }
                             alloc.free(s);
                         }
@@ -3128,9 +3135,16 @@ fn isNodeStyledForCommand(ctx: *JSContext, node: JSValue, cmd: []const u8): bool
                     JS_FreeValue(ctx, tdl);
                 }
             }
-            if (!matched && !explicit_false) {
+            if (!matched && !explicit_false && !td_explicit_other) {
                 if (std.mem.eql(u8, tag_s, "s") || std.mem.eql(u8, tag_s, "strike") || std.mem.eql(u8, tag_s, "del")) {
                     matched = true;
+                } else if (elemHasIdOrClass(ctx, cur, alloc)) {
+                    if (ctd := getComputedStyleProp(ctx, cur, "textDecoration", alloc)) {
+                        defer alloc.free(ctd);
+                        if (std.mem.indexOf(u8, ctd, "line-through") != null) {
+                            matched = true;
+                        }
+                    }
                 }
             }
         } else if (std.mem.eql(u8, cmd, "subscript")) {
@@ -21037,6 +21051,181 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
             const eo = if (r_eo < so) so else if (r_eo > flen) flen else r_eo;
 
             if (eo > so && jsIsObj(parent) && JS_IsFunction(ctx, ce_fn)) {
+                if (std.mem.eql(u8, cmd, "strikethrough")) {
+                    const st_ptag = getNodeTagLower(ctx, parent, alloc);
+                    const is_s_tag_ov = (std.mem.eql(u8, st_ptag, "s") || std.mem.eql(u8, st_ptag, "strike")) &&
+                        elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc);
+                    if (is_s_tag_ov) {
+                        const sfc_ov = getPropCStr(ctx, parent, "firstChild");
+                        const slc_ov = getPropCStr(ctx, parent, "lastChild");
+                        const sole_ov = jsIsObj(sfc_ov) && jsIsObj(slc_ov) && jsStrictEq(sfc_ov, slc_ov);
+                        JS_FreeValue(ctx, sfc_ov);
+                        JS_FreeValue(ctx, slc_ov);
+                        if (sole_ov) {
+                            if (tds_ov2 := getElemTextDecoLower(ctx, parent, alloc)) {
+                                const ov_has_lt = std.mem.indexOf(u8, tds_ov2, "line-through") != null;
+                                const ov_has_ul = std.mem.indexOf(u8, tds_ov2, "underline") != null;
+                                const ov_has_ov = std.mem.indexOf(u8, tds_ov2, "overline") != null;
+                                alloc.free(tds_ov2);
+                                if (!ov_has_lt && (ov_has_ul || ov_has_ov)) {
+                                    const gp_ov = getPropCStr(ctx, parent, "parentNode");
+                                    defer JS_FreeValue(ctx, gp_ov);
+                                    if (jsIsObj(gp_ov) && JS_IsFunction(ctx, ct_fn)) {
+                                        const u_so_ov = utf16OffsetToUtf8Byte(full_s, so);
+                                        const u_eo_ov = utf16OffsetToUtf8Byte(full_s, eo);
+                                        const bef_ov = full_s[0..u_so_ov];
+                                        const sel_ov = full_s[u_so_ov..u_eo_ov];
+                                        const aft_ov = full_s[u_eo_ov..full_s.len];
+                                        const orig_st_ov = callGetAttributeLower(ctx, parent, "style", alloc);
+                                        const ins_gp_ov = getPropCStr(ctx, gp_ov, "insertBefore");
+                                        const rem_gp_ov = getPropCStr(ctx, gp_ov, "removeChild");
+                                        defer JS_FreeValue(ctx, ins_gp_ov);
+                                        defer JS_FreeValue(ctx, rem_gp_ov);
+                                        if (bef_ov.len > 0 && JS_IsFunction(ctx, ins_gp_ov)) {
+                                            const b_tag_j = jsNewString(ctx, st_ptag);
+                                            let b_ca: [1]JSValue = [b_tag_j];
+                                            const b_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&b_ca[0])) };
+                                            JS_FreeValue(ctx, b_tag_j);
+                                            if (jsIsObj(b_el) && !jsIsException(b_el)) {
+                                                if (osv := orig_st_ov) callSetAttribute(ctx, b_el, "style", osv);
+                                                const b_tx_j = jsNewString(ctx, bef_ov);
+                                                let bt_ca: [1]JSValue = [b_tx_j];
+                                                const b_tn = unsafe { JS_Call(ctx, ct_fn, doc, 1, @ptrCast(&bt_ca[0])) };
+                                                JS_FreeValue(ctx, b_tx_j);
+                                                const app_b = getPropCStr(ctx, b_el, "appendChild");
+                                                if (JS_IsFunction(ctx, app_b) && !jsIsException(b_tn)) {
+                                                    let aba: [1]JSValue = [b_tn];
+                                                    const abr = unsafe { JS_Call(ctx, app_b, b_el, 1, @ptrCast(&aba[0])) };
+                                                    if (jsIsException(abr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, abr);
+                                                }
+                                                if (jsIsException(b_tn)) * = JS_GetException(ctx) else JS_FreeValue(ctx, b_tn);
+                                                JS_FreeValue(ctx, app_b);
+                                                let iba: [2]JSValue = [b_el, parent];
+                                                const ibr = unsafe { JS_Call(ctx, ins_gp_ov, gp_ov, 2, @ptrCast(&iba[0])) };
+                                                if (jsIsException(ibr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, ibr);
+                                                JS_FreeValue(ctx, b_el);
+                                            } else if (jsIsException(b_el)) {
+                                                * = JS_GetException(ctx);
+                                            }
+                                        }
+                                        const m_outer_tag: []const u8 = if (style_with_css_s)
+                                            "span"
+                                        else if (ov_has_ul && !ov_has_ov)
+                                            "u"
+                                        else
+                                            "span";
+                                        const m_outer_j = jsNewString(ctx, m_outer_tag);
+                                        let m_ca: [1]JSValue = [m_outer_j];
+                                        const m_outer = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&m_ca[0])) };
+                                        JS_FreeValue(ctx, m_outer_j);
+                                        if (jsIsObj(m_outer) && !jsIsException(m_outer) && JS_IsFunction(ctx, ins_gp_ov)) {
+                                            if (style_with_css_s) {
+                                                const css_td: []const u8 = if (ov_has_ul && ov_has_ov)
+                                                    "text-decoration-line: underline overline line-through"
+                                                else if (ov_has_ul)
+                                                    "text-decoration-line: underline line-through"
+                                                else
+                                                    "text-decoration-line: overline line-through";
+                                                callSetAttribute(ctx, m_outer, "style", css_td);
+                                            } else if (!(ov_has_ul && !ov_has_ov)) {
+                                                const css_ov_only: []const u8 = if (ov_has_ul && ov_has_ov)
+                                                    "text-decoration-line: underline overline"
+                                                else
+                                                    "text-decoration-line: overline";
+                                                callSetAttribute(ctx, m_outer, "style", css_ov_only);
+                                            }
+                                            const m_tx_j = jsNewString(ctx, sel_ov);
+                                            let mt_ca: [1]JSValue = [m_tx_j];
+                                            const m_tn = unsafe { JS_Call(ctx, ct_fn, doc, 1, @ptrCast(&mt_ca[0])) };
+                                            JS_FreeValue(ctx, m_tx_j);
+                                            if (!jsIsException(m_tn)) {
+                                                if (style_with_css_s) {
+                                                    const app_m = getPropCStr(ctx, m_outer, "appendChild");
+                                                    if (JS_IsFunction(ctx, app_m)) {
+                                                        let ama: [1]JSValue = [m_tn];
+                                                        const amr = unsafe { JS_Call(ctx, app_m, m_outer, 1, @ptrCast(&ama[0])) };
+                                                        if (jsIsException(amr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, amr);
+                                                    }
+                                                    JS_FreeValue(ctx, app_m);
+                                                } else {
+                                                    const sk_j = jsNewString(ctx, "strike");
+                                                    let sk_ca: [1]JSValue = [sk_j];
+                                                    const sk_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&sk_ca[0])) };
+                                                    JS_FreeValue(ctx, sk_j);
+                                                    if (jsIsObj(sk_el) && !jsIsException(sk_el)) {
+                                                        const app_sk = getPropCStr(ctx, sk_el, "appendChild");
+                                                        if (JS_IsFunction(ctx, app_sk)) {
+                                                            let ska: [1]JSValue = [m_tn];
+                                                            const skr = unsafe { JS_Call(ctx, app_sk, sk_el, 1, @ptrCast(&ska[0])) };
+                                                            if (jsIsException(skr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, skr);
+                                                        }
+                                                        JS_FreeValue(ctx, app_sk);
+                                                        const app_m2 = getPropCStr(ctx, m_outer, "appendChild");
+                                                        if (JS_IsFunction(ctx, app_m2)) {
+                                                            let ama2: [1]JSValue = [sk_el];
+                                                            const amr2 = unsafe { JS_Call(ctx, app_m2, m_outer, 1, @ptrCast(&ama2[0])) };
+                                                            if (jsIsException(amr2)) * = JS_GetException(ctx) else JS_FreeValue(ctx, amr2);
+                                                        }
+                                                        JS_FreeValue(ctx, app_m2);
+                                                        JS_FreeValue(ctx, sk_el);
+                                                    } else if (jsIsException(sk_el)) {
+                                                        * = JS_GetException(ctx);
+                                                    }
+                                                }
+                                                let ima: [2]JSValue = [m_outer, parent];
+                                                const imr = unsafe { JS_Call(ctx, ins_gp_ov, gp_ov, 2, @ptrCast(&ima[0])) };
+                                                if (jsIsException(imr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, imr);
+                                                setRangeEndpoints(ctx, range, m_tn, 0, m_tn, eo - so);
+                                                JS_FreeValue(ctx, m_tn);
+                                            } else {
+                                                * = JS_GetException(ctx);
+                                            }
+                                            JS_FreeValue(ctx, m_outer);
+                                        } else if (jsIsException(m_outer)) {
+                                            * = JS_GetException(ctx);
+                                        }
+                                        if (aft_ov.len > 0 && JS_IsFunction(ctx, ins_gp_ov)) {
+                                            const a_tag_j = jsNewString(ctx, st_ptag);
+                                            let a_ca: [1]JSValue = [a_tag_j];
+                                            const a_el = unsafe { JS_Call(ctx, ce_fn, doc, 1, @ptrCast(&a_ca[0])) };
+                                            JS_FreeValue(ctx, a_tag_j);
+                                            if (jsIsObj(a_el) && !jsIsException(a_el)) {
+                                                if (osv := orig_st_ov) callSetAttribute(ctx, a_el, "style", osv);
+                                                const a_tx_j = jsNewString(ctx, aft_ov);
+                                                let at_ca: [1]JSValue = [a_tx_j];
+                                                const a_tn = unsafe { JS_Call(ctx, ct_fn, doc, 1, @ptrCast(&at_ca[0])) };
+                                                JS_FreeValue(ctx, a_tx_j);
+                                                const app_a = getPropCStr(ctx, a_el, "appendChild");
+                                                if (JS_IsFunction(ctx, app_a) && !jsIsException(a_tn)) {
+                                                    let aaa: [1]JSValue = [a_tn];
+                                                    const aar = unsafe { JS_Call(ctx, app_a, a_el, 1, @ptrCast(&aaa[0])) };
+                                                    if (jsIsException(aar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, aar);
+                                                }
+                                                if (jsIsException(a_tn)) * = JS_GetException(ctx) else JS_FreeValue(ctx, a_tn);
+                                                JS_FreeValue(ctx, app_a);
+                                                let iaa: [2]JSValue = [a_el, parent];
+                                                const iar = unsafe { JS_Call(ctx, ins_gp_ov, gp_ov, 2, @ptrCast(&iaa[0])) };
+                                                if (jsIsException(iar)) * = JS_GetException(ctx) else JS_FreeValue(ctx, iar);
+                                                JS_FreeValue(ctx, a_el);
+                                            } else if (jsIsException(a_el)) {
+                                                * = JS_GetException(ctx);
+                                            }
+                                        }
+                                        if (JS_IsFunction(ctx, rem_gp_ov)) {
+                                            let rma: [1]JSValue = [parent];
+                                            const rmr = unsafe { JS_Call(ctx, rem_gp_ov, gp_ov, 1, @ptrCast(&rma[0])) };
+                                            if (jsIsException(rmr)) * = JS_GetException(ctx) else JS_FreeValue(ctx, rmr);
+                                        }
+                                        if (osv := orig_st_ov) alloc.free(osv);
+                                        if (st_ptag.len > 0) alloc.free(st_ptag);
+                                        return jsBool(true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (st_ptag.len > 0) alloc.free(st_ptag);
+                }
                 if (so == 0 && eo == flen) {
                     const ptag_neg = getNodeTagLower(ctx, parent, alloc);
                     const is_pure_neg = isPureNegatingStyleSpanForCmd(ctx, parent, ptag_neg, cmd, alloc);
@@ -21062,9 +21251,11 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                             (std.mem.eql(u8, cmd, "underline") && (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike"))));
                         const is_del_for_ul = style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
                             std.mem.eql(u8, ptag_neg, "del") && elemAttrCount(ctx, parent) == 0;
+                        const is_ins_for_st = style_with_css_s && std.mem.eql(u8, cmd, "strikethrough") &&
+                            std.mem.eql(u8, ptag_neg, "ins") && elemAttrCount(ctx, parent) == 0;
                         let td_merge_attr: []const u8 = "";
                         let td_replace_attr: []const u8 = "";
-                        if (is_del_for_ul) {
+                        if (is_del_for_ul || is_ins_for_st) {
                             td_merge_attr = "text-decoration: underline line-through";
                         } else if (style_with_css_s && !is_other_pure_span && std.mem.eql(u8, ptag_neg, "span") &&
                             elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc))
@@ -21107,7 +21298,22 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                 }
                                 alloc.free(tds);
                             }
-                        } else if (style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
+                        } else if (style_with_css_s && std.mem.eql(u8, cmd, "strikethrough") &&
+                            std.mem.eql(u8, ptag_neg, "u") &&
+                            elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc))
+                        {
+                            if (tds := getElemTextDecoLower(ctx, parent, alloc)) {
+                                const has_ov = std.mem.indexOf(u8, tds, "overline") != null;
+                                const has_lt = std.mem.indexOf(u8, tds, "line-through") != null;
+                                const has_ul = std.mem.indexOf(u8, tds, "underline") != null;
+                                if (!has_lt && has_ov && !has_ul) {
+                                    td_replace_attr = "text-decoration: overline line-through";
+                                } else if (!has_lt && has_ov && has_ul) {
+                                    td_replace_attr = "text-decoration: underline overline line-through";
+                                }
+                                alloc.free(tds);
+                            }
+                        } else if (style_with_css_s && (std.mem.eql(u8, cmd, "underline") || std.mem.eql(u8, cmd, "strikethrough")) &&
                             std.mem.eql(u8, ptag_neg, "span") && elemHasIdOrClass(ctx, parent, alloc))
                         {
                             const existing_st = callGetAttributeLower(ctx, parent, "style", alloc);
@@ -21115,8 +21321,14 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                             if (es := existing_st) alloc.free(es);
                             if (no_inline_st) {
                                 if (ctd := getComputedStyleProp(ctx, parent, "textDecoration", alloc)) {
-                                    if (std.mem.indexOf(u8, ctd, "line-through") != null && std.mem.indexOf(u8, ctd, "underline") == null) {
-                                        td_merge_attr = "text-decoration: underline";
+                                    if (std.mem.eql(u8, cmd, "underline")) {
+                                        if (std.mem.indexOf(u8, ctd, "line-through") != null && std.mem.indexOf(u8, ctd, "underline") == null) {
+                                            td_merge_attr = "text-decoration: underline";
+                                        }
+                                    } else {
+                                        if (std.mem.indexOf(u8, ctd, "underline") != null && std.mem.indexOf(u8, ctd, "line-through") == null) {
+                                            td_merge_attr = "text-decoration: line-through";
+                                        }
                                     }
                                     alloc.free(ctd);
                                 }
@@ -21137,8 +21349,9 @@ fn performUndoOrRedo(ctx: *JSContext, doc: JSValue, st: JSValue, is_redo: bool):
                                 alloc.free(tds_u);
                             }
                         }
-                        const is_s_ov_noncss = !style_with_css_s && std.mem.eql(u8, cmd, "underline") &&
-                            (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike") || std.mem.eql(u8, ptag_neg, "u")) &&
+                        const is_s_ov_noncss = !style_with_css_s &&
+                            ((std.mem.eql(u8, cmd, "underline") && (std.mem.eql(u8, ptag_neg, "s") || std.mem.eql(u8, ptag_neg, "strike") || std.mem.eql(u8, ptag_neg, "u"))) ||
+                            (std.mem.eql(u8, cmd, "strikethrough") && std.mem.eql(u8, ptag_neg, "u"))) &&
                             elemAttrCount(ctx, parent) == 1 && isPureTextDecoStyleAttr(ctx, parent, alloc);
                         if (ptag_neg.len > 0) alloc.free(ptag_neg);
                         if (td_merge_attr.len > 0) {

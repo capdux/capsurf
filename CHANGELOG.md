@@ -2074,3 +2074,6 @@
 - **Phase 2238 (`inserttext?1001-2000` `998/1000` `UPSTREAM_BUG #48`!, `FAIL = 286`, `REAL_ACTIONABLE = 217`)**:
   - `src/js/impl/editing_modelcontext_impl.cp`: `at_inline_start` space->`&nbsp;`, uncollapsed consecutive inserted spaces, and `itExtractSpanColorAtRangeStart` color preservation across replacement -> **`editing/run/inserttext.html?1001-2000` `991 -> 998/1000` (`+7`, `+40` total today from `958`!; remaining 2 are shard-start)** (regressions `insertparagraph?4001-5000` `995/1000` & `underline?1001-2000` `998/1000` preserved).
   - Reverted `src/render/painter.cp` (`inline-list.html` `10,990 -> 11,223px`).
+- **Phase 2243b (`strikethrough?1001-2000` `941 -> 955 -> 991/1000` `+36` in 1 build!, `WPT_DEBUG_DIFF_ROWS` RGBA)**:
+  - `src/js/impl/editing_modelcontext_impl.cp`: symmetric `strikethrough` mirror (`td_explicit_other`, `getComputedStyleProp("textDecoration")` fallback, `<s>/<strike>` pure `text-decoration` split/replace, `is_ins_for_st`) -> **`editing/run/strikethrough.html?1001-2000` `955 -> 991/1000` (`+36`, 36/36 hit!, `+50` from baseline; only 8 real + 1 shard-start left!)** (regressions `underline` `998`, `inserttext` `998`, `bold` `987` all preserved).
+  - `src/eval/wpt_native_runner.cp`: print first-diff-pixel `a=[r,g,b,a] b=[r,g,b,a]` in `WPT_DEBUG_DIFF_ROWS=1` and widen ASCII span to 240 cols.

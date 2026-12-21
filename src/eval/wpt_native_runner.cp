@@ -3874,9 +3874,10 @@ fn wptDebugDiffRowsPrint(a: []const u8, b: []const u8, width: u32) {
             }
         }
         if (row_diff > 0) {
+            const o0 = (@as(usize, y) * @as(usize, width) + @as(usize, row_x0)) * 4;
             if (show_ascii) {
-                let line: [120]u8 = undefined;
-                const span_len = @min(width - row_x0, @as(u32, 120));
+                let line: [240]u8 = undefined;
+                const span_len = @min(width - row_x0, @as(u32, 240));
                 let i: u32 = 0;
                 while (i < span_len) : (i += 1) {
                     const off = (@as(usize, y) * @as(usize, width) + @as(usize, row_x0 + i)) * 4;
@@ -3894,9 +3895,9 @@ fn wptDebugDiffRowsPrint(a: []const u8, b: []const u8, width: u32) {
                         }
                     }
                 }
-                std.debug.print("DIFF_ROW y={d} cnt={d} x={d}..{d} |{s}|\n", .{ y, row_diff, row_x0, row_x1, line[0..span_len] });
+                std.debug.print("DIFF_ROW y={d} cnt={d} x={d}..{d} a=[{d},{d},{d},{d}] b=[{d},{d},{d},{d}] |{s}|\n", .{ y, row_diff, row_x0, row_x1, a[o0], a[o0 + 1], a[o0 + 2], a[o0 + 3], b[o0], b[o0 + 1], b[o0 + 2], b[o0 + 3], line[0..span_len] });
             } else {
-                std.debug.print("DIFF_ROW y={d} cnt={d} x={d}..{d}\n", .{ y, row_diff, row_x0, row_x1 });
+                std.debug.print("DIFF_ROW y={d} cnt={d} x={d}..{d} a=[{d},{d},{d},{d}] b=[{d},{d},{d},{d}]\n", .{ y, row_diff, row_x0, row_x1, a[o0], a[o0 + 1], a[o0 + 2], a[o0 + 3], b[o0], b[o0 + 1], b[o0 + 2], b[o0 + 3] });
             }
             printed += 1;
         }
