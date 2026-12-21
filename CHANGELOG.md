@@ -2167,3 +2167,4 @@
 - **P2353**: Implemented WAMR `WASM_OP_ARRAY_NEW_ELEM` (`0xfb 0x0a`); fixed `wasm/core/gc/array_new_elem.wast.js.html` (36/36 PASS, `FAIL = 174`, `PASS = 11,569 / 11,801 = 98.03%`).
 - **P2354**: Fixed `wasm/jsapi/gc/casts.tentative.any.html` (`0/11 -> 11/11 PASS`, `10/10` green; `FAIL = 173`, `PASS = 11,570 / 11,801 = 98.04%`).
 - **P2355**: Implemented WAMR `WASM_OP_ARRAY_INIT_DATA` (`0xfb 0x12`) and `WASM_OP_ARRAY_INIT_ELEM` (`0xfb 0x13`); fixed `array_init_elem` (47/47) and `array_init_data` (54/54), `8/9` green (`FAIL = 171`, `PASS = 11,572 / 11,801 = 98.06%`).
+- **P2356**: Closed 66th 100.0% directory `/wasm/jsapi/gc/` (3/3 PASS). Fixed `exported-object.tentative.any.html` (`6/19 -> 19/19 PASS`, `8/8` regressions green; `FAIL = 170`, `PASS = 11,573 / 11,801 = 98.07%`).

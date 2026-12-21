@@ -4584,6 +4584,68 @@ fn wtgWasmLookupExternref(ctx: *JSContext, slot_id: usize): JSValue {
     return JS_GetPropertyUint32(ctx, tbl, @as(u32, @intCast(slot_id)));
 }
 
+fn wtgWasmGetGcHelper(ctx: *JSContext): JSValue {
+    const global = JS_GetGlobalObject(ctx);
+    defer JS_FreeValue(ctx, global);
+    const wasm = unsafe { JS_GetPropertyStr(ctx, global, "WebAssembly") };
+    defer JS_FreeValue(ctx, wasm);
+    if (!wtgIsObj(wasm)) return jsUndefined();
+    const existing = unsafe { JS_GetPropertyStr(ctx, wasm, "__gc_helper") };
+    if (wtgIsObj(existing)) return existing;
+    JS_FreeValue(ctx, existing);
+    const src: []const u8 = "(function(){const wm=new WeakMap();const reject=()=>{throw new TypeError(\"Cannot modify WebAssembly GC object\");};const h={get:()=>undefined,set:reject,defineProperty:reject,deleteProperty:reject,setPrototypeOf:reject,getPrototypeOf:()=>null,isExtensible:()=>false,preventExtensions:reject,ownKeys:()=>[],getOwnPropertyDescriptor:()=>undefined,has:()=>false};return{make(p){const o=new Proxy(Object.freeze(Object.create(null)),h);wm.set(o,p);return o;},get(v){return wm.get(v);}};})()";
+    const helper = unsafe { JS_Eval(ctx, src.ptr, src.len, "<wasm-gc-helper>", 0) };
+    if (jsIsException(helper) || !wtgIsObj(helper)) {
+        JS_FreeValue(ctx, helper);
+        return jsUndefined();
+    }
+    unsafe { * = JS_DefinePropertyValueStr(ctx, wasm, "__gc_helper", JS_DupValue(ctx, helper), 0); }
+    return helper;
+}
+
+fn wtgWasmMakeGcObject(ctx: *JSContext, ptr_i64: i64): JSValue {
+    const helper = wtgWasmGetGcHelper(ctx);
+    if (wtgIsObj(helper)) {
+        defer JS_FreeValue(ctx, helper);
+        const make_fn = unsafe { JS_GetPropertyStr(ctx, helper, "make") };
+        defer JS_FreeValue(ctx, make_fn);
+        if (JS_IsFunction(ctx, make_fn)) {
+            let arg: [1]JSValue = [unsafe { JS_NewBigInt64(ctx, ptr_i64) }];
+            defer JS_FreeValue(ctx, arg[0]);
+            const res = unsafe { JS_Call(ctx, make_fn, helper, 1, @ptrCast(&arg[0])) };
+            if (!jsIsException(res) && wtgIsObj(res)) {
+                return res;
+            }
+            JS_FreeValue(ctx, res);
+        }
+    }
+    const obj = JS_NewObject(ctx);
+    unsafe { * = JS_DefinePropertyValueStr(ctx, obj, "__cap_wasm_gc_ptr", JS_NewBigInt64(ctx, ptr_i64), 0); }
+    return obj;
+}
+
+fn wtgWasmLookupGcPtrFromHelper(ctx: *JSContext, val: JSValue): usize {
+    const helper = wtgWasmGetGcHelper(ctx);
+    if (!wtgIsObj(helper)) {
+        JS_FreeValue(ctx, helper);
+        return 0;
+    }
+    defer JS_FreeValue(ctx, helper);
+    const get_fn = unsafe { JS_GetPropertyStr(ctx, helper, "get") };
+    defer JS_FreeValue(ctx, get_fn);
+    if (!JS_IsFunction(ctx, get_fn)) return 0;
+    let arg: [1]JSValue = [val];
+    const p_val = unsafe { JS_Call(ctx, get_fn, helper, 1, @ptrCast(&arg[0])) };
+    defer JS_FreeValue(ctx, p_val);
+    if (wtgIsBigInt(p_val)) {
+        let ptr_i64: i64 = 0;
+        if (unsafe { JS_ToBigInt64(ctx, &ptr_i64, p_val) } == 0 && ptr_i64 != 0) {
+            return @as(usize, @intCast(@as(u64, @bitCast(ptr_i64))));
+        }
+    }
+    return 0;
+}
+
 fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSValue, use_classic: bool): WasmValT? {
     if (kind == WASM_VALKIND_I32) {
         let i: i32 = 0;
@@ -4605,19 +4667,9 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
     } else if (kind == WASM_VALKIND_I31REF) {
         if (jsIsNull(val)) return wasmValRef(WASM_VALKIND_EXTERNREF, 0);
         if (wtgIsObj(val)) {
-            const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
-            if (wtgIsBigInt(gc_p_val)) {
-                let ptr_i64: i64 = 0;
-                const ok = unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } == 0;
-                JS_FreeValue(ctx, gc_p_val);
-                if (ok && ptr_i64 != 0) {
-                    const ptr_u: usize = @as(usize, @intCast(@as(u64, @bitCast(ptr_i64))));
-                    if (unsafe { wasmRtObjIsI31Obj(@ptrFromInt(ptr_u), use_classic) }) {
-                        return wasmValRef(WASM_VALKIND_EXTERNREF, ptr_u);
-                    }
-                }
-            } else {
-                JS_FreeValue(ctx, gc_p_val);
+            const ptr_u = wtgWasmGetGcPtr(ctx, val);
+            if (ptr_u != 0 && unsafe { wasmRtObjIsI31Obj(@ptrFromInt(ptr_u), use_classic) }) {
+                return wasmValRef(WASM_VALKIND_EXTERNREF, ptr_u);
             }
             * = webidlThrowTypeError(ctx, "WebAssembly i31ref value must be an integer in [-2^30, 2^30 - 1] or null");
             return null;
@@ -4646,16 +4698,9 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
             }
         }
         if (wtgIsObj(val)) {
-            const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
-            if (wtgIsBigInt(gc_p_val)) {
-                let ptr_i64: i64 = 0;
-                const ok = unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } == 0;
-                JS_FreeValue(ctx, gc_p_val);
-                if (ok && ptr_i64 != 0) {
-                    return wasmValRef(WASM_VALKIND_EXTERNREF, @as(usize, @intCast(@as(u64, @bitCast(ptr_i64)))));
-                }
-            } else {
-                JS_FreeValue(ctx, gc_p_val);
+            const ptr_u = wtgWasmGetGcPtr(ctx, val);
+            if (ptr_u != 0) {
+                return wasmValRef(WASM_VALKIND_EXTERNREF, ptr_u);
             }
         }
         const slot_id = wtgWasmInternExternref(ctx, val);
@@ -4674,16 +4719,9 @@ fn wtgJsToWasmVal(ctx: *JSContext, exec_env: (*WASMExecEnv)?, kind: u8, val: JSV
             * = webidlThrowTypeError(ctx, "WebAssembly funcref value must be a function or null");
             return null;
         }
-        const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
-        if (wtgIsBigInt(gc_p_val)) {
-            let ptr_i64: i64 = 0;
-            const ok = unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } == 0;
-            JS_FreeValue(ctx, gc_p_val);
-            if (ok && ptr_i64 != 0) {
-                return wasmValRef(WASM_VALKIND_FUNCREF, @as(usize, @intCast(@as(u64, @bitCast(ptr_i64)))));
-            }
-        } else {
-            JS_FreeValue(ctx, gc_p_val);
+        const ptr_u = wtgWasmGetGcPtr(ctx, val);
+        if (ptr_u != 0) {
+            return wasmValRef(WASM_VALKIND_FUNCREF, ptr_u);
         }
         return wasmValRef(WASM_VALKIND_FUNCREF, 0);
     }
@@ -4710,16 +4748,12 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
             return jsNull();
         }
         if (unsafe { wasmRtObjIsArrayObj(gc_ptr, use_classic) }) {
-            const arr_obj = JS_NewObject(ctx);
             const ptr_i64: i64 = @as(i64, @bitCast(@as(u64, raw_u)));
-            unsafe { * = JS_DefinePropertyValueStr(ctx, arr_obj, "__cap_wasm_gc_ptr", JS_NewBigInt64(ctx, ptr_i64), 0); }
-            return arr_obj;
+            return wtgWasmMakeGcObject(ctx, ptr_i64);
         }
         if (unsafe { wasmRtObjIsStructObj(gc_ptr, use_classic) }) {
-            const st_obj = JS_NewObject(ctx);
             const ptr_i64: i64 = @as(i64, @bitCast(@as(u64, raw_u)));
-            unsafe { * = JS_DefinePropertyValueStr(ctx, st_obj, "__cap_wasm_gc_ptr", JS_NewBigInt64(ctx, ptr_i64), 0); }
-            return st_obj;
+            return wtgWasmMakeGcObject(ctx, ptr_i64);
         }
         if (expected_kind == WASM_VALKIND_FUNCREF || unsafe { wasmRtObjIsFuncObj(gc_ptr, use_classic) }) {
             const fn_val = JS_NewCFunction2(ctx, wtgWasmFuncrefStub, "", 0, JS_CFUNC_generic, 0);
@@ -4744,6 +4778,8 @@ fn wtgWasmValToJs(ctx: *JSContext, val: WasmValT, expected_kind: u8, use_classic
 
 fn wtgWasmGetGcPtr(ctx: *JSContext, val: JSValue): usize {
     if (!wtgIsObj(val) && !JS_IsFunction(ctx, val)) return 0;
+    const helper_ptr = wtgWasmLookupGcPtrFromHelper(ctx, val);
+    if (helper_ptr != 0) return helper_ptr;
     const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
     if (wtgIsBigInt(gc_p_val)) {
         let ptr_i64: i64 = 0;
@@ -5633,13 +5669,9 @@ fn wtgWasmJsStringBuiltinMagic(name: []const u8): i32 {
 }
 
 fn wtgWasmGetGcArrayPtr(ctx: *JSContext, val: JSValue): *!? {
-    if (!wtgIsObj(val)) return null;
-    const gc_p_val = unsafe { JS_GetPropertyStr(ctx, val, "__cap_wasm_gc_ptr") };
-    defer JS_FreeValue(ctx, gc_p_val);
-    if (!wtgIsBigInt(gc_p_val)) return null;
-    let ptr_i64: i64 = 0;
-    if (unsafe { JS_ToBigInt64(ctx, &ptr_i64, gc_p_val) } != 0 || ptr_i64 == 0) return null;
-    const p: *!? = unsafe { @ptrFromInt(@as(usize, @intCast(@as(u64, @bitCast(ptr_i64))))) };
+    const ptr_u = wtgWasmGetGcPtr(ctx, val);
+    if (ptr_u == 0) return null;
+    const p: *!? = unsafe { @ptrFromInt(ptr_u) };
     if (!unsafe { wasm_obj_is_array_obj(p) }) return null;
     return p;
 }
