@@ -5472,10 +5472,14 @@ fn paintBackdropFilterToCanvas(
     let by0 = @as(i32, @intFromFloat(@floor(rect.y)));
     let bx1 = @as(i32, @intFromFloat(@ceil(rect.x + rect.width)));
     let by1 = @as(i32, @intFromFloat(@ceil(rect.y + rect.height)));
-    bx0 = @max(bx0, 0);
-    by0 = @max(by0, 0);
-    bx1 = @min(bx1, @as(i32, @intCast(src_canvas.width)));
-    by1 = @min(by1, @as(i32, @intCast(src_canvas.height)));
+    const src_x_min = src_canvas.origin_x;
+    const src_y_min = src_canvas.origin_y;
+    const src_x_max = src_canvas.origin_x + @as(i32, @intCast(src_canvas.width));
+    const src_y_max = src_canvas.origin_y + @as(i32, @intCast(src_canvas.height));
+    bx0 = @max(bx0, src_x_min);
+    by0 = @max(by0, src_y_min);
+    bx1 = @min(bx1, src_x_max);
+    by1 = @min(by1, src_y_max);
     if (bx1 <= bx0 || by1 <= by0) return;
 
     let draw_x0 = bx0;
@@ -5497,10 +5501,12 @@ fn paintBackdropFilterToCanvas(
     defer dst_canvas.allocator.free(bf_buf);
 
     const sw = @as(usize, src_canvas.width);
+    const sx0 = @as(usize, @intCast(bx0 - src_canvas.origin_x));
+    const sy0 = @as(usize, @intCast(by0 - src_canvas.origin_y));
     let ry: usize = 0;
     while (ry < @as(usize, bh)) : (ry += 1) {
-        const sy = @as(usize, @intCast(by0)) + ry;
-        const src_row = (sy * sw + @as(usize, @intCast(bx0))) * 4;
+        const sy = sy0 + ry;
+        const src_row = (sy * sw + sx0) * 4;
         const dst_row = ry * @as(usize, bw) * 4;
         std.mem.copyForwards(u8, bf_buf[dst_row .. dst_row + @as(usize, bw) * 4], src_canvas.pixels[src_row .. src_row + @as(usize, bw) * 4]);
     }
@@ -9394,6 +9400,7 @@ fn paintNodeRecursive(
             || style.has_filter_effect
             || style.has_backdrop_filter
             || style.will_change_backdrop_root
+            || (own_op < 1.0 && node.first_child != NULL_NODE)
             || (is_backdrop_root_candidate && subtreeHasBackdropFilter(doc, styles, node_id, 0)));
     if (needs_offscreen) {
         let filter_pad: i32 = 0;
@@ -9409,22 +9416,64 @@ fn paintNodeRecursive(
                 }
             }
             if (max_blur_pre > 0.0) {
-                filter_pad = @as(i32, @intCast(@min(@as(u32, 128), @as(u32, @intFromFloat(@ceil(max_blur_pre * 3.0))) + 4)));
+                filter_pad = @as(i32, @intCast(@min(@as(u32, 300), @as(u32, @intFromFloat(@ceil(max_blur_pre * 3.0))) + 4)));
             }
         }
-        const off_w = canvas.width + @as(u32, @intCast(filter_pad * 2));
-        const off_h = canvas.height + @as(u32, @intCast(filter_pad * 2));
+        let r_node = if (has_scale) rects[@as(usize, node_id)] else Rect{ x: 0.0, y: 0.0, width: 0.0, height: 0.0, visible: false };
+        if (has_scale) {
+            const eff_scroll_dx: f32 = if (style.position == CssPosition.Fixed)
+                0.0
+            else if (style.position == CssPosition.Absolute)
+                abs_scroll_dx
+            else
+                scroll_dx;
+            const eff_scroll_dy: f32 = if (style.position == CssPosition.Fixed)
+                0.0
+            else if (style.position == CssPosition.Absolute)
+                abs_scroll_dy
+            else
+                scroll_dy;
+            r_node.x -= eff_scroll_dx;
+            r_node.y -= eff_scroll_dy;
+        }
+        let off_origin_x: i32 = canvas.origin_x - filter_pad;
+        let off_origin_y: i32 = canvas.origin_y - filter_pad;
+        let off_w: u32 = canvas.width + @as(u32, @intCast(filter_pad * 2));
+        let off_h: u32 = canvas.height + @as(u32, @intCast(filter_pad * 2));
+        let off_extends_outside: bool = false;
+        if (has_scale && r_node.width > 0.0 && r_node.height > 0.0) {
+            const c_x0 = canvas.origin_x;
+            const c_y0 = canvas.origin_y;
+            const c_x1 = c_x0 + @as(i32, @intCast(canvas.width));
+            const c_y1 = c_y0 + @as(i32, @intCast(canvas.height));
+            const rx0 = @as(i32, @intFromFloat(@floor(r_node.x))) - filter_pad;
+            const ry0 = @as(i32, @intFromFloat(@floor(r_node.y))) - filter_pad;
+            const rx1 = @as(i32, @intFromFloat(@ceil(r_node.x + r_node.width))) + filter_pad;
+            const ry1 = @as(i32, @intFromFloat(@ceil(r_node.y + r_node.height))) + filter_pad;
+            if (rx0 < c_x0 || ry0 < c_y0 || rx1 > c_x1 || ry1 > c_y1) {
+                const raw_w = rx1 - rx0;
+                const raw_h = ry1 - ry0;
+                if (raw_w > 0 && raw_h > 0) {
+                    off_origin_x = rx0;
+                    off_origin_y = ry0;
+                    off_w = @min(@as(u32, 2048), @as(u32, @intCast(raw_w)));
+                    off_h = @min(@as(u32, 2048), @as(u32, @intCast(raw_h)));
+                    off_extends_outside = true;
+                }
+            }
+        }
         let off_canvas = Canvas.init(canvas.allocator, off_w, off_h, CssColor.rgba(0, 0, 0, 0)) catch return;
         defer off_canvas.deinit();
-        off_canvas.origin_x = canvas.origin_x - filter_pad;
-        off_canvas.origin_y = canvas.origin_y - filter_pad;
+        off_canvas.origin_x = off_origin_x;
+        off_canvas.origin_y = off_origin_y;
         off_canvas.clip_shapes = canvas.clip_shapes;
         off_canvas.clip_shape_depth = canvas.clip_shape_depth;
         off_canvas.mask_layers = canvas.mask_layers;
         off_canvas.mask_layer_depth = canvas.mask_layer_depth;
 
-        const inner_clip: ClipRect? = if (filter_pad > 0) null else clip;
-        const inner_abs_clip: ClipRect? = if (filter_pad > 0) null else abs_clip;
+        const use_unclipped_inner = filter_pad > 0 || (has_scale && off_extends_outside);
+        const inner_clip: ClipRect? = if (use_unclipped_inner) null else clip;
+        const inner_abs_clip: ClipRect? = if (use_unclipped_inner) null else abs_clip;
         paintNodeCore(&off_canvas, doc, styles, rects, node_id, vw, vh, opts, inner_clip, inner_abs_clip, scroll_dx, scroll_dy, abs_scroll_dx, abs_scroll_dy, 1.0, skip_inline_text, skip_bg_node_id, is_sc_root, sc_auto, sc_pos, sc_neg_painted, canvas);
 
         if (style.has_filter_effect && style.filter_chain.count > 0) {
@@ -9458,7 +9507,7 @@ fn paintNodeRecursive(
                         max_blur = @max(max_blur, fop.blur_radius + @max(@abs(fop.offset_x), @abs(fop.offset_y)));
                     }
                 }
-                const pad = @min(@as(u32, 128), @as(u32, @intFromFloat(@ceil(max_blur * 3.0))));
+                const pad = @min(@as(u32, 300), @as(u32, @intFromFloat(@ceil(max_blur * 3.0))));
                 const bx0 = if (min_x > pad) (min_x - pad) else 0;
                 const by0 = if (min_y > pad) (min_y - pad) else 0;
                 const bx1 = @min(cw, max_x + pad);
@@ -9489,21 +9538,6 @@ fn paintNodeRecursive(
             const sy = style.transform_sy;
             const inv_sx: f32 = 1.0 / sx;
             const inv_sy: f32 = 1.0 / sy;
-            let r_node = rects[@as(usize, node_id)];
-            const eff_scroll_dx: f32 = if (style.position == CssPosition.Fixed)
-                0.0
-            else if (style.position == CssPosition.Absolute)
-                abs_scroll_dx
-            else
-                scroll_dx;
-            const eff_scroll_dy: f32 = if (style.position == CssPosition.Fixed)
-                0.0
-            else if (style.position == CssPosition.Absolute)
-                abs_scroll_dy
-            else
-                scroll_dy;
-            r_node.x -= eff_scroll_dx;
-            r_node.y -= eff_scroll_dy;
             const ox_local: f32 = if (style.transform_origin_x_is_px)
                 style.transform_origin_x
             else

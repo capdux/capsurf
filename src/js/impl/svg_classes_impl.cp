@@ -37,6 +37,7 @@ import {
     JS_DupValue,
     JS_GetException,
     JS_PROP_CONFIGURABLE,
+    JS_PROP_ENUMERABLE,
     JS_PROP_C_W_E,
     JS_TAG_OBJECT,
     JS_TAG_STRING,
@@ -56,6 +57,7 @@ import {
     webidlDefineMethod,
     webidlDefineGetterSetter,
     webidlDefineToStringTag,
+    webidlDefineConstant,
 } from "../webidl_runtime.cp";
 
 const SVG_NS: []const u8 = "http://www.w3.org/2000/svg";
@@ -713,6 +715,253 @@ fn svgAnimStrAttrNameLen(ctx: *JSContext, this_val: JSValue, out_buf: *[128]u8):
     return JS_GetPropertyStr(ctx, this_val, "baseVal");
 }
 
+fn isSvgBrandOk(ctx: *JSContext, this_val: JSValue, expected_proto: JSValue, is_proto_of_fn: JSValue): bool {
+    if (this_val.tag != JS_TAG_OBJECT) return false;
+    if (!JS_IsFunction(ctx, is_proto_of_fn)) return false;
+    const res = jsCall1(ctx, is_proto_of_fn, expected_proto, this_val);
+    defer JS_FreeValue(ctx, res);
+    if (jsIsException(res)) {
+        const exc = JS_GetException(ctx);
+        JS_FreeValue(ctx, exc);
+        return false;
+    }
+    return JS_ToBool(ctx, res) > 0;
+}
+
+@c fn qjs_svg_filter_attr_getter(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const expected_proto = unsafe { func_data[0] };
+    const is_proto_of_fn = unsafe { func_data[1] };
+    if (!isSvgBrandOk(ctx, this_val, expected_proto, is_proto_of_fn)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    return jsNull();
+}
+
+@c fn qjs_svg_filter_setStdDeviation(
+    ctx: *JSContext,
+    this_val: JSValue,
+    argc: i32,
+    argv: [*]const JSValue!,
+    magic: i32,
+    func_data: [*]JSValue!,
+): JSValue {
+    * = argc;
+    * = argv;
+    * = magic;
+    const expected_proto = unsafe { func_data[0] };
+    const is_proto_of_fn = unsafe { func_data[1] };
+    if (!isSvgBrandOk(ctx, this_val, expected_proto, is_proto_of_fn)) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
+    return jsUndefined();
+}
+
+struct SvgFilterConstDef {
+    name: []const u8;
+    val: i32;
+}
+
+struct SvgFilterIfaceDef {
+    name: []const u8;
+    attrs: []const []const u8;
+    consts: []const SvgFilterConstDef;
+    has_set_std_dev: bool;
+}
+
+fn registerSvgFilterIfaceAttrs(
+    ctx: *JSContext,
+    ctor: JSValue,
+    proto: JSValue,
+    is_proto_of_fn: JSValue,
+    attrs: []const []const u8,
+    consts: []const SvgFilterConstDef,
+    has_set_std_dev: bool,
+) {
+    let brand_data: [2]JSValue = [proto, is_proto_of_fn];
+    const flags: i32 = JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE;
+    for (attr of attrs) {
+        let abuf: [64]u8 = [0; 64];
+        const cattr = toCStrBuf(attr, &abuf);
+        defineDataGetter(ctx, proto, cattr, qjs_svg_filter_attr_getter, 0, &brand_data, 2, flags);
+    }
+    for (c of consts) {
+        let cbuf: [64]u8 = [0; 64];
+        const cname = toCStrBuf(c.name, &cbuf);
+        webidlDefineConstant(ctx, ctor, proto, cname, c.val);
+    }
+    if (has_set_std_dev) {
+        const fn_val = JS_NewCFunctionData2(ctx, qjs_svg_filter_setStdDeviation, "setStdDeviation", 2, 0, 2, &brand_data);
+        * = JS_DefinePropertyValueStr(ctx, proto, "setStdDeviation", fn_val, JS_PROP_C_W_E);
+    }
+}
+
+fn registerSvgFilterInterfaces(
+    ctx: *JSContext,
+    global_obj: JSValue,
+    svg_el_ctor: JSValue,
+    svg_el_proto: JSValue,
+    is_proto_of_fn: JSValue,
+) {
+    const empty_consts: [0]SvgFilterConstDef = [];
+
+    // Register SVGComponentTransferFunctionElement and re-parent SVGFEFunc{R,G,B,A}Element to it
+    const ctfe_proto = JS_NewObject(ctx);
+    defer JS_FreeValue(ctx, ctfe_proto);
+    if (isObjectOrFunction(ctx, svg_el_proto)) {
+        * = JS_SetPrototype(ctx, ctfe_proto, svg_el_proto);
+    }
+    webidlDefineToStringTag(ctx, ctfe_proto, "SVGComponentTransferFunctionElement");
+    const ctfe_ctor = unsafe { JS_NewCFunction2(ctx, qjs_svg_illegal_ctor, "SVGComponentTransferFunctionElement", 0, JS_CFUNC_constructor, 0) };
+    * = JS_SetConstructor(ctx, ctfe_ctor, ctfe_proto);
+    if (isObjectOrFunction(ctx, svg_el_ctor)) {
+        * = JS_SetPrototype(ctx, ctfe_ctor, svg_el_ctor);
+    }
+    const ctfe_attrs: [7][]const u8 = ["type", "tableValues", "slope", "intercept", "amplitude", "exponent", "offset"];
+    const ctfe_consts: [6]SvgFilterConstDef = [
+        SvgFilterConstDef{ name: "SVG_FECOMPONENTTRANSFER_TYPE_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_FECOMPONENTTRANSFER_TYPE_IDENTITY", val: 1 },
+        SvgFilterConstDef{ name: "SVG_FECOMPONENTTRANSFER_TYPE_TABLE", val: 2 },
+        SvgFilterConstDef{ name: "SVG_FECOMPONENTTRANSFER_TYPE_DISCRETE", val: 3 },
+        SvgFilterConstDef{ name: "SVG_FECOMPONENTTRANSFER_TYPE_LINEAR", val: 4 },
+        SvgFilterConstDef{ name: "SVG_FECOMPONENTTRANSFER_TYPE_GAMMA", val: 5 },
+    ];
+    registerSvgFilterIfaceAttrs(ctx, ctfe_ctor, ctfe_proto, is_proto_of_fn, ctfe_attrs[0..7], ctfe_consts[0..6], false);
+    registerGlobalCtor(ctx, global_obj, "SVGComponentTransferFunctionElement", ctfe_ctor);
+
+    const func_subs: [4][]const u8 = ["SVGFEFuncRElement", "SVGFEFuncGElement", "SVGFEFuncBElement", "SVGFEFuncAElement"];
+    const ctfe_ctor_reg = JS_GetPropertyStr(ctx, global_obj, "SVGComponentTransferFunctionElement");
+    defer JS_FreeValue(ctx, ctfe_ctor_reg);
+    let fi: usize = 0;
+    while (fi < 4) : (fi += 1) {
+        let fbuf: [64]u8 = [0; 64];
+        const fcname = toCStrBuf(func_subs[fi], &fbuf);
+        const fctor = unsafe { JS_GetPropertyStr(ctx, global_obj, fcname) };
+        if (isObjectOrFunction(ctx, fctor)) {
+            const fproto = JS_GetPropertyStr(ctx, fctor, "prototype");
+            if (isObjectOrFunction(ctx, fproto)) {
+                * = JS_SetPrototype(ctx, fproto, ctfe_proto);
+            }
+            JS_FreeValue(ctx, fproto);
+            * = JS_SetPrototype(ctx, fctor, ctfe_ctor_reg);
+        }
+        JS_FreeValue(ctx, fctor);
+    }
+
+    const cm_consts: [5]SvgFilterConstDef = [
+        SvgFilterConstDef{ name: "SVG_FECOLORMATRIX_TYPE_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_FECOLORMATRIX_TYPE_MATRIX", val: 1 },
+        SvgFilterConstDef{ name: "SVG_FECOLORMATRIX_TYPE_SATURATE", val: 2 },
+        SvgFilterConstDef{ name: "SVG_FECOLORMATRIX_TYPE_HUEROTATE", val: 3 },
+        SvgFilterConstDef{ name: "SVG_FECOLORMATRIX_TYPE_LUMINANCETOALPHA", val: 4 },
+    ];
+    const comp_consts: [7]SvgFilterConstDef = [
+        SvgFilterConstDef{ name: "SVG_FECOMPOSITE_OPERATOR_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_FECOMPOSITE_OPERATOR_OVER", val: 1 },
+        SvgFilterConstDef{ name: "SVG_FECOMPOSITE_OPERATOR_IN", val: 2 },
+        SvgFilterConstDef{ name: "SVG_FECOMPOSITE_OPERATOR_OUT", val: 3 },
+        SvgFilterConstDef{ name: "SVG_FECOMPOSITE_OPERATOR_ATOP", val: 4 },
+        SvgFilterConstDef{ name: "SVG_FECOMPOSITE_OPERATOR_XOR", val: 5 },
+        SvgFilterConstDef{ name: "SVG_FECOMPOSITE_OPERATOR_ARITHMETIC", val: 6 },
+    ];
+    const edge_consts: [4]SvgFilterConstDef = [
+        SvgFilterConstDef{ name: "SVG_EDGEMODE_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_EDGEMODE_DUPLICATE", val: 1 },
+        SvgFilterConstDef{ name: "SVG_EDGEMODE_WRAP", val: 2 },
+        SvgFilterConstDef{ name: "SVG_EDGEMODE_NONE", val: 3 },
+    ];
+    const chan_consts: [5]SvgFilterConstDef = [
+        SvgFilterConstDef{ name: "SVG_CHANNEL_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_CHANNEL_R", val: 1 },
+        SvgFilterConstDef{ name: "SVG_CHANNEL_G", val: 2 },
+        SvgFilterConstDef{ name: "SVG_CHANNEL_B", val: 3 },
+        SvgFilterConstDef{ name: "SVG_CHANNEL_A", val: 4 },
+    ];
+    const morph_consts: [3]SvgFilterConstDef = [
+        SvgFilterConstDef{ name: "SVG_MORPHOLOGY_OPERATOR_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_MORPHOLOGY_OPERATOR_ERODE", val: 1 },
+        SvgFilterConstDef{ name: "SVG_MORPHOLOGY_OPERATOR_DILATE", val: 2 },
+    ];
+    const turb_consts: [6]SvgFilterConstDef = [
+        SvgFilterConstDef{ name: "SVG_TURBULENCE_TYPE_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_TURBULENCE_TYPE_FRACTALNOISE", val: 1 },
+        SvgFilterConstDef{ name: "SVG_TURBULENCE_TYPE_TURBULENCE", val: 2 },
+        SvgFilterConstDef{ name: "SVG_STITCHTYPE_UNKNOWN", val: 0 },
+        SvgFilterConstDef{ name: "SVG_STITCHTYPE_STITCH", val: 1 },
+        SvgFilterConstDef{ name: "SVG_STITCHTYPE_NOSTITCH", val: 2 },
+    ];
+
+    const a_filter: [6][]const u8 = ["filterUnits", "primitiveUnits", "x", "y", "width", "height"];
+    const a_blend: [7][]const u8 = ["in1", "in2", "x", "y", "width", "height", "result"];
+    const a_colormatrix: [8][]const u8 = ["in1", "type", "values", "x", "y", "width", "height", "result"];
+    const a_comptransfer: [6][]const u8 = ["in1", "x", "y", "width", "height", "result"];
+    const a_composite: [12][]const u8 = ["in1", "in2", "operator", "k1", "k2", "k3", "k4", "x", "y", "width", "height", "result"];
+    const a_convolve: [17][]const u8 = ["in1", "orderX", "orderY", "kernelMatrix", "divisor", "bias", "targetX", "targetY", "edgeMode", "kernelUnitLengthX", "kernelUnitLengthY", "preserveAlpha", "x", "y", "width", "height", "result"];
+    const a_diffuse: [10][]const u8 = ["in1", "surfaceScale", "diffuseConstant", "kernelUnitLengthX", "kernelUnitLengthY", "x", "y", "width", "height", "result"];
+    const a_distant: [2][]const u8 = ["azimuth", "elevation"];
+    const a_point: [3][]const u8 = ["x", "y", "z"];
+    const a_spot: [8][]const u8 = ["x", "y", "z", "pointsAtX", "pointsAtY", "pointsAtZ", "specularExponent", "limitingConeAngle"];
+    const a_displace: [10][]const u8 = ["in1", "in2", "scale", "xChannelSelector", "yChannelSelector", "x", "y", "width", "height", "result"];
+    const a_dropshadow: [10][]const u8 = ["in1", "dx", "dy", "stdDeviationX", "stdDeviationY", "x", "y", "width", "height", "result"];
+    const a_std: [5][]const u8 = ["x", "y", "width", "height", "result"];
+    const a_gauss: [9][]const u8 = ["in1", "stdDeviationX", "stdDeviationY", "edgeMode", "x", "y", "width", "height", "result"];
+    const a_image: [7][]const u8 = ["preserveAspectRatio", "crossOrigin", "x", "y", "width", "height", "result"];
+    const a_mergenode: [1][]const u8 = ["in1"];
+    const a_morph: [9][]const u8 = ["in1", "operator", "radiusX", "radiusY", "x", "y", "width", "height", "result"];
+    const a_offset: [8][]const u8 = ["in1", "dx", "dy", "x", "y", "width", "height", "result"];
+    const a_specular: [11][]const u8 = ["in1", "surfaceScale", "specularConstant", "specularExponent", "kernelUnitLengthX", "kernelUnitLengthY", "x", "y", "width", "height", "result"];
+    const a_tile: [6][]const u8 = ["in1", "x", "y", "width", "height", "result"];
+    const a_turb: [11][]const u8 = ["baseFrequencyX", "baseFrequencyY", "numOctaves", "seed", "stitchTiles", "type", "x", "y", "width", "height", "result"];
+
+    const defs: [22]SvgFilterIfaceDef = [
+        SvgFilterIfaceDef{ name: "SVGFilterElement", attrs: a_filter[0..6], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEBlendElement", attrs: a_blend[0..7], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEColorMatrixElement", attrs: a_colormatrix[0..8], consts: cm_consts[0..5], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEComponentTransferElement", attrs: a_comptransfer[0..6], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFECompositeElement", attrs: a_composite[0..12], consts: comp_consts[0..7], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEConvolveMatrixElement", attrs: a_convolve[0..17], consts: edge_consts[0..4], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEDiffuseLightingElement", attrs: a_diffuse[0..10], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEDistantLightElement", attrs: a_distant[0..2], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEPointLightElement", attrs: a_point[0..3], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFESpotLightElement", attrs: a_spot[0..8], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEDisplacementMapElement", attrs: a_displace[0..10], consts: chan_consts[0..5], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEDropShadowElement", attrs: a_dropshadow[0..10], consts: empty_consts[0..0], has_set_std_dev: true },
+        SvgFilterIfaceDef{ name: "SVGFEFloodElement", attrs: a_std[0..5], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEGaussianBlurElement", attrs: a_gauss[0..9], consts: edge_consts[0..4], has_set_std_dev: true },
+        SvgFilterIfaceDef{ name: "SVGFEImageElement", attrs: a_image[0..7], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEMergeElement", attrs: a_std[0..5], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEMergeNodeElement", attrs: a_mergenode[0..1], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEMorphologyElement", attrs: a_morph[0..9], consts: morph_consts[0..3], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFEOffsetElement", attrs: a_offset[0..8], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFESpecularLightingElement", attrs: a_specular[0..11], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFETileElement", attrs: a_tile[0..6], consts: empty_consts[0..0], has_set_std_dev: false },
+        SvgFilterIfaceDef{ name: "SVGFETurbulenceElement", attrs: a_turb[0..11], consts: turb_consts[0..6], has_set_std_dev: false },
+    ];
+
+    for (d of defs) {
+        let nbuf: [64]u8 = [0; 64];
+        const cname = toCStrBuf(d.name, &nbuf);
+        const ctor = unsafe { JS_GetPropertyStr(ctx, global_obj, cname) };
+        if (isObjectOrFunction(ctx, ctor)) {
+            const proto = JS_GetPropertyStr(ctx, ctor, "prototype");
+            if (isObjectOrFunction(ctx, proto)) {
+                registerSvgFilterIfaceAttrs(ctx, ctor, proto, is_proto_of_fn, d.attrs, d.consts, d.has_set_std_dev);
+            }
+            JS_FreeValue(ctx, proto);
+        }
+        JS_FreeValue(ctx, ctor);
+    }
+}
+
 @c fn qjs_svg_feblend_get_mode(
     ctx: *JSContext,
     this_val: JSValue,
@@ -724,6 +973,9 @@ fn svgAnimStrAttrNameLen(ctx: *JSContext, this_val: JSValue, out_buf: *[128]u8):
     * = argc;
     * = argv;
     * = magic;
+    if (!isSvgBrandOk(ctx, this_val, unsafe { func_data[3] }, unsafe { func_data[4] })) {
+        return webidlThrowTypeError(ctx, "Illegal invocation");
+    }
     const existing = JS_GetPropertyStr(ctx, this_val, "_feBlendMode");
     if (jsIsException(existing)) return existing;
     if (JS_ToBool(ctx, existing) > 0) return existing;
@@ -1153,6 +1405,10 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
 
     const obj_ctor = JS_GetPropertyStr(ctx, global_obj, "Object");
     defer JS_FreeValue(ctx, obj_ctor);
+    const obj_proto = JS_GetPropertyStr(ctx, obj_ctor, "prototype");
+    defer JS_FreeValue(ctx, obj_proto);
+    const is_proto_of_fn = JS_GetPropertyStr(ctx, obj_proto, "isPrototypeOf");
+    defer JS_FreeValue(ctx, is_proto_of_fn);
     const get_desc_fn = JS_GetPropertyStr(ctx, obj_ctor, "getOwnPropertyDescriptor");
     defer JS_FreeValue(ctx, get_desc_fn);
     const def_prop_fn = JS_GetPropertyStr(ctx, obj_ctor, "defineProperty");
@@ -1293,10 +1549,13 @@ fn registerSvgClassesImpl(ctx: *JSContext, global_obj: JSValue) {
                 unsafe { * = JS_SetPropertyStr(ctx, str_to_num, cmode, jsInt(@as(i32, @intCast(mi)))); }
                 * = JS_SetPropertyUint32(ctx, num_to_str, mi, jsNewString(ctx, modes[mi]));
             }
-            let mode_data: [3]JSValue = [anim_enum_proto, str_to_num, num_to_str];
-            defineDataGetter(ctx, feblend_proto, "mode", qjs_svg_feblend_get_mode, 0, &mode_data, 3, JS_PROP_C_W_E);
+            let mode_data: [5]JSValue = [anim_enum_proto, str_to_num, num_to_str, feblend_proto, is_proto_of_fn];
+            defineDataGetter(ctx, feblend_proto, "mode", qjs_svg_feblend_get_mode, 0, &mode_data, 5, JS_PROP_CONFIGURABLE | JS_PROP_ENUMERABLE);
         }
     }
+
+    // 7b. SVG filter-effects interfaces (attributes, constants, operations, brand checks)
+    registerSvgFilterInterfaces(ctx, global_obj, svg_el_ctor, svg_el_proto, is_proto_of_fn);
 
     // 8. MathMLElement
     const mathml_proto = JS_NewObject(ctx);

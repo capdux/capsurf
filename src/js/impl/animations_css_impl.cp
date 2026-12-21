@@ -1081,6 +1081,17 @@ fn clampSingleNonNegToken(alloc: std.mem.Allocator, raw: []const u8): ([]u8)? {
 }
 
 fn clampAnimPropValue(alloc: std.mem.Allocator, prop: []const u8, val: []const u8): ([]u8)? {
+    if (eqlIgnoreCase(prop, "font-weight")) {
+        const s = trimAscii(val);
+        let num_val: f64 = 0.0;
+        let unit: []const u8 = "";
+        let consumed: usize = 0;
+        if (parseNumberUnitPrefix(s, &num_val, &unit, &consumed) && consumed == s.len && unit.len == 0) {
+            if (num_val < 1.0) return dupeStr(alloc, "1");
+            if (num_val > 1000.0) return dupeStr(alloc, "1000");
+        }
+        return dupeStr(alloc, s);
+    }
     if (!isNonNegativeAnimProp(prop)) return dupeStr(alloc, val);
     if (isMaskBorderQuadProp(prop)) {
         let q: [4][]const u8 = ["", "", "", ""];
@@ -5389,7 +5400,13 @@ fn resolveWideAndVars(
     result_obj: JSValue,
     underlying_map: JSValue,
 ): ([]u8)? {
-    const r = resolveVarString(ctx, alloc, raw_val, result_obj, underlying_map, 0) ?? return null;
+    let r = resolveVarString(ctx, alloc, raw_val, result_obj, underlying_map, 0) ?? return null;
+    if (kfHasCallIgnoreCase(r, "random(") && !kfHasCallIgnoreCase(r, "var(") && !kfHasCallIgnoreCase(r, "env(")) {
+        if (rr := kfResolveRandom(alloc, kebab, r)) {
+            freeSlice(alloc, r);
+            r = rr;
+        }
+    }
     if (!std.mem.startsWith(u8, kebab, "--")) {
         const tr = trimAscii(r);
         if ((eqlIgnoreCase(tr, "initial") || eqlIgnoreCase(tr, "unset")) && std.mem.eql(u8, kebab, "clip-path")) {
@@ -6501,7 +6518,10 @@ fn evalTransitionValue(ctx: *JSContext, alloc: std.mem.Allocator, tr: *const Tra
     const prev_allow_kw = g_anim_allow_size_kw;
     g_anim_allow_size_kw = tr.allow_size_kw;
     defer g_anim_allow_size_kw = prev_allow_kw;
-    return interpolateAnimValue(ctx, alloc, tr.prop, tr.from_val, tr.to_val, eased_t, 16.0);
+    const interp = interpolateAnimValue(ctx, alloc, tr.prop, tr.from_val, tr.to_val, eased_t, 16.0) ?? return null;
+    const clamped = clampAnimPropValue(alloc, tr.prop, interp) ?? interp;
+    if (unsafe { @intFromPtr(clamped.ptr) != @intFromPtr(interp.ptr) }) freeSlice(alloc, interp);
+    return clamped;
 }
 
 struct KfDecl {
@@ -6702,6 +6722,189 @@ fn kfResolveRandomItem(alloc: std.mem.Allocator, raw: []const u8, depth: i32): (
     return res;
 }
 
+fn kfIsRandomOpt(raw: []const u8): bool {
+    const t = trimAscii(raw);
+    if (t.len == 0) return false;
+    if (t.len >= 2 && t[0] == '-' && t[1] == '-') return true;
+    if (t.len >= 3 && startsWithIgnoreCase(t, "ua-")) return true;
+    if (eqlIgnoreCase(t, "auto") ||
+        eqlIgnoreCase(t, "element-scoped") ||
+        eqlIgnoreCase(t, "property-scoped") ||
+        eqlIgnoreCase(t, "property-index-scoped")) return true;
+    if (t.len > 6 && startsWithIgnoreCase(t, "fixed") && isAsciiSpace(t[5])) return true;
+    return false;
+}
+
+fn kfResolveRandom(alloc: std.mem.Allocator, prop: []const u8, raw: []const u8): ([]u8)? {
+    if (!kfHasCallIgnoreCase(raw, "random(")) return null;
+    if (kfHasCallIgnoreCase(raw, "var(") || kfHasCallIgnoreCase(raw, "env(")) return null;
+    let out = std.ArrayListUnmanaged(u8).empty;
+    let i: usize = 0;
+    let call_idx: u32 = 0;
+    while (i < raw.len) {
+        const prev_ok = (i == 0) || (!std.ascii.isAlphanumeric(raw[i - 1]) && raw[i - 1] != '_' && raw[i - 1] != '-');
+        if (prev_ok && i + 7 <= raw.len && startsWithIgnoreCase(raw[i..], "random(")) {
+            let j: usize = i + 7;
+            let d: i32 = 1;
+            let in_q: u8 = 0;
+            while (j < raw.len && d > 0) : (j += 1) {
+                const ch = raw[j];
+                if (in_q != 0) {
+                    if (ch == '\\' && j + 1 < raw.len) j += 1
+                    else if (ch == in_q) in_q = 0;
+                    continue;
+                }
+                if (ch == '"' || ch == '\'') in_q = ch
+                else if (ch == '(') d += 1
+                else if (ch == ')') d -= 1;
+            }
+            if (d != 0) {
+                out.deinit(alloc);
+                return null;
+            }
+            const inner = raw[i + 7 .. j - 1];
+            let parts = std.ArrayListUnmanaged([]const u8).empty;
+            defer parts.deinit(alloc);
+            let p_depth: i32 = 0;
+            let pq: u8 = 0;
+            let ps: usize = 0;
+            let k: usize = 0;
+            while (k < inner.len) : (k += 1) {
+                const c = inner[k];
+                if (pq != 0) {
+                    if (c == '\\' && k + 1 < inner.len) k += 1
+                    else if (c == pq) pq = 0;
+                    continue;
+                }
+                if (c == '"' || c == '\'') pq = c
+                else if (c == '(') p_depth += 1
+                else if (c == ')') { if (p_depth > 0) p_depth -= 1; }
+                else if (c == ',' && p_depth == 0) {
+                    * = parts.append(alloc, inner[ps..k]) catch {
+                        out.deinit(alloc);
+                        return null;
+                    };
+                    ps = k + 1;
+                }
+            }
+            * = parts.append(alloc, inner[ps..]) catch {
+                out.deinit(alloc);
+                return null;
+            };
+            if (parts.items.len < 2 || parts.items.len > 4) {
+                out.deinit(alloc);
+                return null;
+            }
+            let has_opt = false;
+            let opt_raw: []const u8 = "";
+            let min_raw: []const u8 = "";
+            let max_raw: []const u8 = "";
+            let has_step = false;
+            let step_raw: []const u8 = "";
+            if (parts.items.len == 2) {
+                min_raw = trimAscii(parts.items[0]);
+                max_raw = trimAscii(parts.items[1]);
+            } else if (parts.items.len == 4) {
+                has_opt = true;
+                opt_raw = trimAscii(parts.items[0]);
+                min_raw = trimAscii(parts.items[1]);
+                max_raw = trimAscii(parts.items[2]);
+                has_step = true;
+                step_raw = trimAscii(parts.items[3]);
+            } else if (kfIsRandomOpt(parts.items[0])) {
+                has_opt = true;
+                opt_raw = trimAscii(parts.items[0]);
+                min_raw = trimAscii(parts.items[1]);
+                max_raw = trimAscii(parts.items[2]);
+            } else {
+                min_raw = trimAscii(parts.items[0]);
+                max_raw = trimAscii(parts.items[1]);
+                has_step = true;
+                step_raw = trimAscii(parts.items[2]);
+            }
+            let min_v: f64 = 0.0;
+            let min_u: []const u8 = "";
+            let min_c: usize = 0;
+            let max_v: f64 = 0.0;
+            let max_u: []const u8 = "";
+            let max_c: usize = 0;
+            if (!parseNumberUnitPrefix(min_raw, &min_v, &min_u, &min_c) || min_c != min_raw.len ||
+                !parseNumberUnitPrefix(max_raw, &max_v, &max_u, &max_c) || max_c != max_raw.len) {
+                out.deinit(alloc);
+                return null;
+            }
+            let step_v: f64 = 0.0;
+            let step_u: []const u8 = "";
+            let step_c: usize = 0;
+            if (has_step) {
+                if (!parseNumberUnitPrefix(step_raw, &step_v, &step_u, &step_c) || step_c != step_raw.len) {
+                    out.deinit(alloc);
+                    return null;
+                }
+            }
+            let r: f64 = 0.5;
+            if (has_opt && opt_raw.len > 6 && startsWithIgnoreCase(opt_raw, "fixed") && isAsciiSpace(opt_raw[5])) {
+                if (pv := std.fmt.parseFloat(f64, trimAscii(opt_raw[5..])) catch null) {
+                    r = pv;
+                } else {
+                    out.deinit(alloc);
+                    return null;
+                }
+            } else {
+                let h: u64 = 0xcbf29ce484222325;
+                for (b of "random-kf:") { h ^= @as(u64, b); h *%= 0x100000001b3; }
+                for (b of prop) { h ^= @as(u64, b); h *%= 0x100000001b3; }
+                if (opt_raw.len > 0) {
+                    for (b of opt_raw) { h ^= @as(u64, b); h *%= 0x100000001b3; }
+                }
+                call_idx += 1;
+                h ^= @as(u64, call_idx);
+                h *%= 0x100000001b3;
+                h ^= h >> 30;
+                h *%= ((0xbf58476d as u64) << 32) | (0x1ce4e5b9 as u64);
+                h ^= h >> 27;
+                h *%= ((0x94d049bb as u64) << 32) | (0x133111eb as u64);
+                h ^= h >> 31;
+                r = @as(f64, @floatFromInt(h >> 11)) / 9007199254740992.0;
+            }
+            const eff_max = if (max_v < min_v) min_v else max_v;
+            let res_v: f64 = min_v;
+            if (has_step && step_v > 0.0) {
+                const raw_steps = @floor((eff_max - min_v) / step_v);
+                const step_count = if (raw_steps < 0.0) 0.0 else raw_steps;
+                res_v = if (r >= 1.0) (min_v + step_count * step_v) else (min_v + @floor(r * (step_count + 1.0)) * step_v);
+            } else {
+                res_v = min_v + r * (eff_max - min_v);
+            }
+            const unit_s = if (min_u.len > 0) min_u else max_u;
+            const rounded = @round(res_v);
+            const fmt_s = if (@abs(res_v - rounded) < 0.000001 && @abs(rounded) < 1000000000000.0)
+                (std.fmt.allocPrint(alloc, "{d}{s}", .{ @as(i64, @intFromFloat(rounded)), unit_s }) catch null)
+            else
+                (std.fmt.allocPrint(alloc, "{d:.4}{s}", .{ res_v, unit_s }) catch null);
+            if (fmt_s == null) {
+                out.deinit(alloc);
+                return null;
+            }
+            defer freeSlice(alloc, fmt_s.?);
+            * = out.appendSlice(alloc, fmt_s.?) catch {
+                out.deinit(alloc);
+                return null;
+            };
+            i = j;
+            continue;
+        }
+        * = out.append(alloc, raw[i]) catch {
+            out.deinit(alloc);
+            return null;
+        };
+        i += 1;
+    }
+    const res = dupeStr(alloc, trimAscii(out.items));
+    out.deinit(alloc);
+    return res;
+}
+
 fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnmanaged(KfDecl), prop: []const u8, val: []const u8) {
     if (prop.len == 0 || val.len == 0) return;
     let val_eff: []const u8 = val;
@@ -6713,6 +6916,14 @@ fn addKfDecl(ctx: *JSContext, alloc: std.mem.Allocator, decls: *std.ArrayListUnm
             val_eff = ri;
         } else {
             return;
+        }
+    }
+    let resolved_r: ([]u8)? = null;
+    defer if (rr := resolved_r) freeSlice(alloc, rr);
+    if (kfHasCallIgnoreCase(val_eff, "random(") && !kfHasCallIgnoreCase(val_eff, "var(") && !kfHasCallIgnoreCase(val_eff, "env(")) {
+        if (rv := kfResolveRandom(alloc, prop, val_eff)) {
+            resolved_r = rv;
+            val_eff = rv;
         }
     }
     const global = JS_GetGlobalObject(ctx);
