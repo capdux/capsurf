@@ -7943,6 +7943,73 @@ fn performFormatBlock(ctx: *JSContext, doc: JSValue, range: JSValue, raw_val: []
             }
         }
 
+        // Check if selection spans multiple sibling formattable blocks under parent
+        if (!jsStrictEq(sc, ec)) {
+            let p_kids = std.ArrayListUnmanaged(JSValue).empty;
+            defer freeJSValueList(ctx, &p_kids);
+            collectNodeChildren(ctx, parent, &p_kids);
+            const si_mb = findDirectChildIndexForJustify(ctx, parent, p_kids.items, existing_block);
+            const ei_mb = findDirectChildIndexForJustify(ctx, parent, p_kids.items, ec);
+            if (si_mb >= 0 && ei_mb >= 0 && si_mb != ei_mb) {
+                const lo_mb: usize = @intCast(if (ei_mb < si_mb) ei_mb else si_mb);
+                const hi_mb: usize = @intCast(if (ei_mb > si_mb) ei_mb else si_mb);
+                let all_fb_mb = true;
+                let ci_mb: usize = lo_mb;
+                while (ci_mb <= hi_mb) : (ci_mb += 1) {
+                    const item_c = p_kids.items[ci_mb];
+                    if (getPropInt(ctx, item_c, "nodeType", 0) != 1) {
+                        all_fb_mb = false;
+                        break;
+                    }
+                    const ct_mb = getNodeTagLower(ctx, item_c, alloc);
+                    const is_fb_c = isFormattableBlockTag(ct_mb);
+                    if (ct_mb.len > 0) alloc.free(ct_mb);
+                    if (!is_fb_c) {
+                        all_fb_mb = false;
+                        break;
+                    }
+                }
+                if (all_fb_mb) {
+                    let new_sc_mb = sc;
+                    let new_ec_mb = ec;
+                    let created_dl = false;
+                    if (target_is_dt_dd) {
+                        const pt_mb = getNodeTagLower(ctx, parent, alloc);
+                        const p_is_dl_mb = std.mem.eql(u8, pt_mb, "dl");
+                        if (pt_mb.len > 0) alloc.free(pt_mb);
+                        created_dl = !p_is_dl_mb;
+                    }
+                    let dl_wrap = if (created_dl) fbCreateElem(ctx, doc, ce_fn, "dl") else jsNull();
+                    defer JS_FreeValue(ctx, dl_wrap);
+                    if (created_dl && jsIsObj(dl_wrap)) {
+                        fbInsertBefore(ctx, parent, dl_wrap, p_kids.items[lo_mb]);
+                    }
+                    let k_mb: usize = lo_mb;
+                    while (k_mb <= hi_mb) : (k_mb += 1) {
+                        const item_m = p_kids.items[k_mb];
+                        const nb_m = fbCreateElem(ctx, doc, ce_fn, target);
+                        if (!jsIsObj(nb_m)) continue;
+                        if (st_attr := callGetAttributeLower(ctx, item_m, "style", alloc)) {
+                            if (st_attr.len > 0) callSetAttribute(ctx, nb_m, "style", st_attr);
+                            alloc.free(st_attr);
+                        }
+                        if (created_dl && jsIsObj(dl_wrap)) {
+                            delAppendChild(ctx, dl_wrap, nb_m);
+                        } else {
+                            fbInsertBefore(ctx, parent, nb_m, item_m);
+                        }
+                        fbMoveAllChildren(ctx, item_m, nb_m);
+                        delRemoveChild(ctx, parent, item_m);
+                        if (jsStrictEq(sc, item_m)) new_sc_mb = nb_m;
+                        if (jsStrictEq(ec, item_m)) new_ec_mb = nb_m;
+                        JS_FreeValue(ctx, nb_m);
+                    }
+                    setRangeEndpoints(ctx, range, new_sc_mb, so, new_ec_mb, eo);
+                    return true;
+                }
+            }
+        }
+
         const new_blk = fbCreateElem(ctx, doc, ce_fn, target);
         if (!jsIsObj(new_blk)) return false;
         defer JS_FreeValue(ctx, new_blk);
@@ -18515,28 +18582,7 @@ fn performInsertHtml(ctx: *JSContext, doc: JSValue, range: JSValue, html_val: []
         return getPropCStr(ctx, st, "defaultParagraphSeparator");
     }
     if (isToggleListCommand(cmd)) {
-        const range = getActiveEditingRange(ctx, this_val);
-        defer JS_FreeValue(ctx, range);
-        if (!jsIsObj(range)) return jsNewString(ctx, "false");
-        const target_tag = listCmdTargetTag(cmd);
-        let texts = std.ArrayListUnmanaged(JSValue).empty;
-        defer freeJSValueList(ctx, &texts);
-        collectRangeTextNodes(ctx, range, &texts);
-        let any_ed = false;
-        let i: usize = 0;
-        while (i < texts.items.len) : (i += 1) {
-            if (!isNodeEditable(ctx, texts.items[i])) continue;
-            if (isInvisibleWhitespaceTextNode(ctx, texts.items[i])) continue;
-            any_ed = true;
-            if (!isNodeInListTag(ctx, texts.items[i], target_tag, alloc)) return jsNewString(ctx, "false");
-        }
-        if (!any_ed) {
-            const sc = getPropCStr(ctx, range, "startContainer");
-            defer JS_FreeValue(ctx, sc);
-            if (!isNodeEditable(ctx, sc)) return jsNewString(ctx, "false");
-            return jsNewString(ctx, if (isNodeInListTag(ctx, sc, target_tag, alloc)) "true" else "false");
-        }
-        return jsNewString(ctx, "true");
+        return jsNewString(ctx, "");
     }
     if (isJustifyCommand(cmd)) {
         const range = getActiveEditingRange(ctx, this_val);

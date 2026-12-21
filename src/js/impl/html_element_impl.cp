@@ -4883,6 +4883,99 @@ fn heSetPopoverOpenFlag(ctx: *JSContext, global: JSValue, el: JSValue, open: boo
     }
 }
 
+fn heSetOverlayTransitionFlags(ctx: *JSContext, global: JSValue, el: JSValue, trans_in: bool, trans_out: bool) {
+    const fn_val = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_set_overlay_transition") };
+    defer JS_FreeValue(ctx, fn_val);
+    if (JS_IsFunction(ctx, fn_val)) {
+        let args: [3]JSValue = [ el, jsBool(trans_in), jsBool(trans_out) ];
+        const res = unsafe { JS_Call(ctx, fn_val, global, 3, args[0..].ptr) };
+        if (jsIsException(res)) heClearExc(ctx);
+        JS_FreeValue(ctx, res);
+    }
+}
+
+fn heGetCssPropLower(ctx: *JSContext, cs: JSValue, prop: []const u8, alloc: std.mem.Allocator): ([]u8)? {
+    const gpv = unsafe { JS_GetPropertyStr(ctx, cs, "getPropertyValue") };
+    defer JS_FreeValue(ctx, gpv);
+    if (!JS_IsFunction(ctx, gpv)) return null;
+    const pname = unsafe { JS_NewStringLen(ctx, prop.ptr, prop.len) };
+    const res = jsCall1(ctx, gpv, cs, pname);
+    JS_FreeValue(ctx, pname);
+    if (jsIsException(res)) {
+        heClearExc(ctx);
+        return null;
+    }
+    defer JS_FreeValue(ctx, res);
+    return heJsValToLowerSlice(ctx, res, alloc);
+}
+
+fn heParseTransitionDurationSec(raw: []const u8): f64 {
+    const s = std.mem.trim(u8, raw, " \t\r\n");
+    if (s.len == 0) return 0.0;
+    if (std.mem.endsWith(u8, s, "ms")) {
+        const num_s = std.mem.trim(u8, s[0 .. s.len - 2], " \t\r\n");
+        const v = std.fmt.parseFloat(f64, num_s) catch return 0.0;
+        return v * 0.001;
+    }
+    if (std.mem.endsWith(u8, s, "s")) {
+        const num_s = std.mem.trim(u8, s[0 .. s.len - 1], " \t\r\n");
+        return std.fmt.parseFloat(f64, num_s) catch return 0.0;
+    }
+    return 0.0;
+}
+
+fn heHasOverlayTransition(ctx: *JSContext, global: JSValue, el: JSValue): bool {
+    const gcs_fn = unsafe { JS_GetPropertyStr(ctx, global, "getComputedStyle") };
+    defer JS_FreeValue(ctx, gcs_fn);
+    if (!JS_IsFunction(ctx, gcs_fn)) return false;
+
+    const cs = jsCall1(ctx, gcs_fn, global, el);
+    if (jsIsException(cs)) {
+        heClearExc(ctx);
+        return false;
+    }
+    defer JS_FreeValue(ctx, cs);
+    if (!isObjectOrFunction(cs)) return false;
+
+    const alloc = std.heap.c_allocator;
+
+    let prop_ok = false;
+    if (ps := heGetCssPropLower(ctx, cs, "transition-property", alloc)) {
+        let it = std.mem.splitScalar(u8, ps, ',');
+        while (tok_raw := it.next()) {
+            const tok = std.mem.trim(u8, tok_raw, " \t\r\n");
+            if (std.mem.eql(u8, tok, "overlay") || std.mem.eql(u8, tok, "all")) {
+                prop_ok = true;
+                break;
+            }
+        }
+        alloc.free(ps);
+    }
+    if (!prop_ok) return false;
+
+    let beh_ok = false;
+    if (bs := heGetCssPropLower(ctx, cs, "transition-behavior", alloc)) {
+        if (std.mem.indexOf(u8, bs, "allow-discrete") != null) {
+            beh_ok = true;
+        }
+        alloc.free(bs);
+    }
+    if (!beh_ok) return false;
+
+    let dur_ok = false;
+    if (ds := heGetCssPropLower(ctx, cs, "transition-duration", alloc)) {
+        let it = std.mem.splitScalar(u8, ds, ',');
+        while (tok_raw := it.next()) {
+            if (heParseTransitionDurationSec(tok_raw) > 0.0) {
+                dur_ok = true;
+                break;
+            }
+        }
+        alloc.free(ds);
+    }
+    return dur_ok;
+}
+
 fn heMaybeOpenInputDatalistPopover(ctx: *JSContext, global: JSValue, el: JSValue) {
     const alloc = std.heap.c_allocator;
     const tag = heElGetTagLower(ctx, el, alloc) ?? return;
@@ -5038,8 +5131,10 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
         JS_FreeValue(ctx, doc);
     }
 
+    const has_ov = heHasOverlayTransition(ctx, global, this_val);
     unsafe { * = JS_SetPropertyStr(ctx, this_val, "_popoverOpen", jsBool(true)); }
     heSetPopoverOpenFlag(ctx, global, this_val, true);
+    heSetOverlayTransitionFlags(ctx, global, this_val, has_ov, false);
     heBumpDomMutationEpoch(ctx, global);
     return jsUndefined();
 }
@@ -5048,10 +5143,15 @@ fn heSyncFocusedNode(ctx: *JSContext, global: JSValue, el_or_null: JSValue) {
     * = argc;
     * = argv;
     if (!isObjectOrFunction(this_val)) return jsUndefined();
-    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_popoverOpen", jsBool(false)); }
     const global = JS_GetGlobalObject(ctx);
     defer JS_FreeValue(ctx, global);
+    const was_open_val = unsafe { JS_GetPropertyStr(ctx, this_val, "_popoverOpen") };
+    const was_open = JS_ToBool(ctx, was_open_val) > 0;
+    JS_FreeValue(ctx, was_open_val);
+    const has_ov = was_open && heHasOverlayTransition(ctx, global, this_val);
+    unsafe { * = JS_SetPropertyStr(ctx, this_val, "_popoverOpen", jsBool(false)); }
     heSetPopoverOpenFlag(ctx, global, this_val, false);
+    heSetOverlayTransitionFlags(ctx, global, this_val, false, has_ov);
     heBumpDomMutationEpoch(ctx, global);
     return jsUndefined();
 }

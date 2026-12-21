@@ -167,6 +167,8 @@ pub struct NodeData {
     needs_layout: bool = false;
     is_display_none: bool = false;
     popover_open: bool = false;
+    overlay_transition_in: bool = false;
+    overlay_transition_out: bool = false;
     manual_slot_assignment: bool = false;
     manual_slot: NodeId = NULL_NODE;
     checked_state: bool? = null;
@@ -1066,6 +1068,8 @@ pub struct Document {
             attr_count: src.attr_count,
             is_display_none: src.is_display_none,
             popover_open: false,
+            overlay_transition_in: false,
+            overlay_transition_out: false,
             shadow_root: NULL_NODE,
         };
         const cloned_id = clone.id_attr;

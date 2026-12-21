@@ -9791,6 +9791,20 @@ fn paintNodeCore(
     }
 
     const is_self_visible = (node.node_type != NodeType.Element) || (style.visibility == Visibility.Visible && r.visible);
+    if (node.node_type == NodeType.Element
+        && node.hasAttribute("popover")
+        && (node.popover_open || node.overlay_transition_out)
+        && !node.overlay_transition_in)
+    {
+        const bd_vis = style.backdrop_visibility ?? style.visibility;
+        if (bd_vis == Visibility.Visible && style.backdrop_background_color.a > 0) {
+            let bd_col = style.backdrop_background_color;
+            if (eff_op < 1.0) {
+                bd_col.a = @as(u8, @intFromFloat(@round(@as(f32, @floatFromInt(bd_col.a)) * eff_op)));
+            }
+            canvas.fillRectClipped(0.0, 0.0, vw, vh, bd_col, clip);
+        }
+    }
     let paint_style = extractPaintStyleWithBox(style, r.width, r.height, 16.0, vw, vh);
     if (backdrop_src != null && style.opacity < 1.0) {
         let tmp_style = style.*;

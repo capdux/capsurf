@@ -5390,6 +5390,9 @@ pub struct ResolvedPaintStyle {
     has_caret_color: bool = false;
     placeholder_color: CssColor = CssColor.rgb(117, 117, 117);
     has_placeholder_color: bool = false;
+    backdrop_background_color: CssColor = CssColor.rgba(0, 0, 0, 0);
+    backdrop_visibility: Visibility? = null;
+    has_backdrop_rule: bool = false;
     border_width: f32 = 0.0;
     border_radius: f32 = 0.0;
     border_tl_radius: f32 = 0.0;
@@ -5796,6 +5799,9 @@ pub struct ComputedStyle {
     has_caret_color: bool = false;
     placeholder_color: CssColor = CssColor.rgb(117, 117, 117);
     has_placeholder_color: bool = false;
+    backdrop_background_color: CssColor = CssColor.rgba(0, 0, 0, 0);
+    backdrop_visibility: Visibility? = null;
+    has_backdrop_rule: bool = false;
     has_fill_current_color: bool = false,
     has_fill_none: bool = false,
     svg_cx: []const u8 = "",
@@ -6719,7 +6725,8 @@ pub struct ComputedStyle {
         }
 
         if (node.hasAttribute("popover")) {
-            if (!node.popover_open) {
+            const in_top_layer = (node.popover_open || node.overlay_transition_out) && !node.overlay_transition_in;
+            if (!in_top_layer) {
                 _.display = Display.none();
             } else {
                 _.position = CssPosition.Fixed;
@@ -18561,6 +18568,25 @@ pub struct Cascade {
         return null;
     }
 
+    static fn findBackdropPseudo(raw_sel: []const u8): usize? {
+        if (p := std.mem.indexOf(u8, raw_sel, "::backdrop")) return p;
+        let i: usize = 0;
+        while (i + 10 <= raw_sel.len) : (i += 1) {
+            if (raw_sel[i] == ':' && std.ascii.eqlIgnoreCase(raw_sel[i .. i + 10], "::backdrop")) return i;
+        }
+        return null;
+    }
+
+    static fn setBackdropBackgroundColor(st: *ComputedStyle, c: CssColor) {
+        st.backdrop_background_color = c;
+        st.has_backdrop_rule = true;
+    }
+
+    static fn setBackdropVisibility(st: *ComputedStyle, v: Visibility) {
+        st.backdrop_visibility = v;
+        st.has_backdrop_rule = true;
+    }
+
     static fn expandCssAttrInValue(raw: []const u8, node: *const NodeData, out_buf: []u8): []const u8 {
         let cur = raw;
         let scratch: [256]u8 = [0; 256];
@@ -18942,6 +18968,10 @@ pub struct Cascade {
             const is_range_input = node.hasTag("input") && std.ascii.eqlIgnoreCase(node.getAttribute("type") ?? "", "range");
             let placeholder_color_raw: []const u8 = "";
             let placeholder_color_weight: u64 = 0;
+            let backdrop_bg_raw: []const u8 = "";
+            let backdrop_bg_weight: u64 = 0;
+            let backdrop_vis_raw: []const u8 = "";
+            let backdrop_vis_weight: u64 = 0;
             let has_revert_or_all = false;
             let matched_rules: [64]usize = [0; 64];
             let matched_specs: [64]u32 = [0; 64];
@@ -19035,6 +19065,8 @@ pub struct Cascade {
                 let matched_webkit_scrollbar_pseudo = false;
                 let matched_placeholder_pseudo = false;
                 let placeholder_spec: u32 = 0;
+                let matched_backdrop_pseudo = false;
+                let backdrop_spec: u32 = 0;
                 let si_p: usize = 0;
                 while (si_p < rule.selectors.count) : (si_p += 1) {
                     const raw_sel = rule.selectors.selectors[si_p].raw;
@@ -19061,6 +19093,16 @@ pub struct Cascade {
                                 placeholder_spec = sp;
                             }
                             matched_placeholder_pseudo = true;
+                        }
+                    } else if (bdp := Cascade.findBackdropPseudo(raw_sel)) {
+                        const base_raw = std.mem.trim(u8, raw_sel[0..bdp], " \t\r\n");
+                        const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                        const base_list = SelectorList.parse(base_sel_str);
+                        if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
+                            if (!matched_backdrop_pseudo || sp > backdrop_spec) {
+                                backdrop_spec = sp;
+                            }
+                            matched_backdrop_pseudo = true;
                         }
                     } else if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
                         if (!matched_before_marker_pseudo) {
@@ -19175,6 +19217,46 @@ pub struct Cascade {
                             if (w >= placeholder_color_weight) {
                                 placeholder_color_weight = w;
                                 placeholder_color_raw = decl.value;
+                            }
+                        }
+                    }
+                }
+                if (matched_backdrop_pseudo) {
+                    let bd_i: usize = 0;
+                    while (bd_i < rule.decl_count) : (bd_i += 1) {
+                        const decl = &rule.declarations[bd_i];
+                        if (std.ascii.eqlIgnoreCase(decl.name, "background-color") || std.ascii.eqlIgnoreCase(decl.name, "background")) {
+                            const w = Cascade.packWeightLayered(false, false, rule.layer_order, backdrop_spec, source_order);
+                            source_order += 1;
+                            if (w >= backdrop_bg_weight) {
+                                backdrop_bg_weight = w;
+                                backdrop_bg_raw = decl.value;
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "visibility")) {
+                            const w = Cascade.packWeightLayered(false, false, rule.layer_order, backdrop_spec, source_order);
+                            source_order += 1;
+                            if (w >= backdrop_vis_weight) {
+                                backdrop_vis_weight = w;
+                                backdrop_vis_raw = decl.value;
+                            }
+                        }
+                    }
+                    let bi_i: usize = 0;
+                    while (bi_i < rule.important_count) : (bi_i += 1) {
+                        const decl = &rule.important_declarations[bi_i];
+                        if (std.ascii.eqlIgnoreCase(decl.name, "background-color") || std.ascii.eqlIgnoreCase(decl.name, "background")) {
+                            const w = Cascade.packWeightLayered(true, false, rule.layer_order, backdrop_spec, source_order);
+                            source_order += 1;
+                            if (w >= backdrop_bg_weight) {
+                                backdrop_bg_weight = w;
+                                backdrop_bg_raw = decl.value;
+                            }
+                        } else if (std.ascii.eqlIgnoreCase(decl.name, "visibility")) {
+                            const w = Cascade.packWeightLayered(true, false, rule.layer_order, backdrop_spec, source_order);
+                            source_order += 1;
+                            if (w >= backdrop_vis_weight) {
+                                backdrop_vis_weight = w;
+                                backdrop_vis_raw = decl.value;
                             }
                         }
                     }
@@ -19974,6 +20056,24 @@ pub struct Cascade {
                     if (ph_col := CssColor.parse(ph_trimmed)) {
                         style.placeholder_color = ph_col;
                         style.has_placeholder_color = true;
+                    }
+                }
+            }
+            if (backdrop_bg_raw.len > 0) {
+                const bd_v1 = style.resolveVarValue(backdrop_bg_raw);
+                const bd_trimmed = std.mem.trim(u8, bd_v1, " \t\r\n");
+                if (bd_trimmed.len > 0) {
+                    if (bd_col := CssColor.parse(bd_trimmed)) {
+                        Cascade.setBackdropBackgroundColor(&style, bd_col);
+                    }
+                }
+            }
+            if (backdrop_vis_raw.len > 0) {
+                const bv_v1 = style.resolveVarValue(backdrop_vis_raw);
+                const bv_trimmed = std.mem.trim(u8, bv_v1, " \t\r\n");
+                if (bv_trimmed.len > 0) {
+                    if (bv := Visibility.parse(bv_trimmed)) {
+                        Cascade.setBackdropVisibility(&style, bv);
                     }
                 }
             }
@@ -22552,6 +22652,10 @@ pub struct Cascade {
             const is_range_input = node.hasTag("input") && std.ascii.eqlIgnoreCase(node.getAttribute("type") ?? "", "range");
             let placeholder_color_raw: []const u8 = "";
             let placeholder_color_weight: u64 = 0;
+            let backdrop_bg_raw: []const u8 = "";
+            let backdrop_bg_weight: u64 = 0;
+            let backdrop_vis_raw: []const u8 = "";
+            let backdrop_vis_weight: u64 = 0;
 
             let ci: usize = 0;
             while (ci < sheet.container_rule_count) : (ci += 1) {
@@ -22649,6 +22753,8 @@ pub struct Cascade {
                     let matched_webkit_scrollbar_pseudo = false;
                     let matched_placeholder_pseudo = false;
                     let placeholder_spec: u32 = 0;
+                    let matched_backdrop_pseudo = false;
+                    let backdrop_spec: u32 = 0;
                     let si_p: usize = 0;
                     while (si_p < rule.selectors.count) : (si_p += 1) {
                         const raw_sel = rule.selectors.selectors[si_p].raw;
@@ -22676,6 +22782,18 @@ pub struct Cascade {
                                         placeholder_spec = sp;
                                     }
                                     matched_placeholder_pseudo = true;
+                                }
+                            }
+                        } else if (bdp := Cascade.findBackdropPseudo(raw_sel)) {
+                            if (pseudo_cond_ok) {
+                                const base_raw = std.mem.trim(u8, raw_sel[0..bdp], " \t\r\n");
+                                const base_sel_str = if (base_raw.len > 0) base_raw else "*";
+                                const base_list = SelectorList.parse(base_sel_str);
+                                if (sp := Matcher.matchBestSpecificity(doc, node_id_u32, &base_list)) {
+                                    if (!matched_backdrop_pseudo || sp > backdrop_spec) {
+                                        backdrop_spec = sp;
+                                    }
+                                    matched_backdrop_pseudo = true;
                                 }
                             }
                         } else if (bmp := Cascade.findBeforeMarkerPseudo(raw_sel)) {
@@ -22797,6 +22915,46 @@ pub struct Cascade {
                                 }
                             }
                         }
+                        if (matched_backdrop_pseudo) {
+                            let bd_i: usize = 0;
+                            while (bd_i < rule.decl_count) : (bd_i += 1) {
+                                const decl = &rule.declarations[bd_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "background-color") || std.ascii.eqlIgnoreCase(decl.name, "background")) {
+                                    const w = Cascade.packWeightLayered(false, false, rule.layer_order, backdrop_spec, source_order);
+                                    source_order += 1;
+                                    if (w >= backdrop_bg_weight) {
+                                        backdrop_bg_weight = w;
+                                        backdrop_bg_raw = decl.value;
+                                    }
+                                } else if (std.ascii.eqlIgnoreCase(decl.name, "visibility")) {
+                                    const w = Cascade.packWeightLayered(false, false, rule.layer_order, backdrop_spec, source_order);
+                                    source_order += 1;
+                                    if (w >= backdrop_vis_weight) {
+                                        backdrop_vis_weight = w;
+                                        backdrop_vis_raw = decl.value;
+                                    }
+                                }
+                            }
+                            let bi_i: usize = 0;
+                            while (bi_i < rule.important_count) : (bi_i += 1) {
+                                const decl = &rule.important_declarations[bi_i];
+                                if (std.ascii.eqlIgnoreCase(decl.name, "background-color") || std.ascii.eqlIgnoreCase(decl.name, "background")) {
+                                    const w = Cascade.packWeightLayered(true, false, rule.layer_order, backdrop_spec, source_order);
+                                    source_order += 1;
+                                    if (w >= backdrop_bg_weight) {
+                                        backdrop_bg_weight = w;
+                                        backdrop_bg_raw = decl.value;
+                                    }
+                                } else if (std.ascii.eqlIgnoreCase(decl.name, "visibility")) {
+                                    const w = Cascade.packWeightLayered(true, false, rule.layer_order, backdrop_spec, source_order);
+                                    source_order += 1;
+                                    if (w >= backdrop_vis_weight) {
+                                        backdrop_vis_weight = w;
+                                        backdrop_vis_raw = decl.value;
+                                    }
+                                }
+                            }
+                        }
                         if (matched_before_pseudo || matched_after_pseudo) {
                             let pd_i: usize = 0;
                             while (pd_i < rule.decl_count) : (pd_i += 1) {
@@ -22913,6 +23071,24 @@ pub struct Cascade {
                 const ph_v1 = out_styles[nid].resolveVarValue(placeholder_color_raw);
                 if (ph_col := CssColor.parse(ph_v1)) {
                     Cascade.setPlaceholderColor(*out_styles[nid], ph_col);
+                }
+            }
+            if (backdrop_bg_raw.len > 0) {
+                const bd_v1 = out_styles[nid].resolveVarValue(backdrop_bg_raw);
+                const bd_trimmed = std.mem.trim(u8, bd_v1, " \t\r\n");
+                if (bd_trimmed.len > 0) {
+                    if (bd_col := CssColor.parse(bd_trimmed)) {
+                        Cascade.setBackdropBackgroundColor(*out_styles[nid], bd_col);
+                    }
+                }
+            }
+            if (backdrop_vis_raw.len > 0) {
+                const bv_v1 = out_styles[nid].resolveVarValue(backdrop_vis_raw);
+                const bv_trimmed = std.mem.trim(u8, bv_v1, " \t\r\n");
+                if (bv_trimmed.len > 0) {
+                    if (bv := Visibility.parse(bv_trimmed)) {
+                        Cascade.setBackdropVisibility(*out_styles[nid], bv);
+                    }
                 }
             }
 
