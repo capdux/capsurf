@@ -13077,6 +13077,167 @@ fn wtgTdCENormalizeEmptyHost(ctx: *JSContext, doc: JSValue, alloc: std.mem.Alloc
     if (wtgIsObj(sel)) wtgTdSelCollapse(ctx, sel, host, 0);
 }
 
+fn wtgTdUtf16ToByte(bytes: []const u8, target_u16: usize): usize {
+    let bidx: usize = 0;
+    let u16_pos: usize = 0;
+    while (bidx < bytes.len && u16_pos < target_u16) {
+        const b0 = bytes[bidx];
+        const step: usize = if (b0 < 0x80) 1 else if ((b0 & 0xE0) == 0xC0 && bidx + 1 < bytes.len) 2 else if ((b0 & 0xF0) == 0xE0 && bidx + 2 < bytes.len) 3 else if ((b0 & 0xF8) == 0xF0 && bidx + 3 < bytes.len) 4 else 1;
+        const u_step: usize = if (step == 4) 2 else 1;
+        bidx += step;
+        u16_pos += u_step;
+    }
+    return bidx;
+}
+
+fn wtgTdByteToUtf16(bytes: []const u8, target_byte: usize): usize {
+    let bidx: usize = 0;
+    let u16_pos: usize = 0;
+    const lim = if (target_byte < bytes.len) target_byte else bytes.len;
+    while (bidx < lim) {
+        const b0 = bytes[bidx];
+        const step: usize = if (b0 < 0x80) 1 else if ((b0 & 0xE0) == 0xC0 && bidx + 1 < bytes.len) 2 else if ((b0 & 0xF0) == 0xE0 && bidx + 2 < bytes.len) 3 else if ((b0 & 0xF8) == 0xF0 && bidx + 3 < bytes.len) 4 else 1;
+        const u_step: usize = if (step == 4) 2 else 1;
+        bidx += step;
+        u16_pos += u_step;
+    }
+    return u16_pos;
+}
+
+fn wtgTdUtf8StepPrev(bytes: []const u8, byte_pos: usize): usize {
+    if (byte_pos == 0) return 0;
+    let p = byte_pos - 1;
+    while (p > 0 && (bytes[p] & 0xC0) == 0x80) {
+        p -= 1;
+    }
+    return p;
+}
+
+fn wtgTdUtf8StepNext(bytes: []const u8, byte_pos: usize): usize {
+    if (byte_pos >= bytes.len) return bytes.len;
+    const b0 = bytes[byte_pos];
+    const step: usize = if (b0 < 0x80) 1 else if ((b0 & 0xE0) == 0xC0 && byte_pos + 1 < bytes.len) 2 else if ((b0 & 0xF0) == 0xE0 && byte_pos + 2 < bytes.len) 3 else if ((b0 & 0xF8) == 0xF0 && byte_pos + 3 < bytes.len) 4 else 1;
+    return if (byte_pos + step <= bytes.len) byte_pos + step else bytes.len;
+}
+
+fn wtgTdHostCollapsesWs(ctx: *JSContext, alloc: std.mem.Allocator, ewin: JSValue, el: JSValue): bool {
+    let ws_s: []u8 = [];
+    const st = unsafe { JS_GetPropertyStr(ctx, el, "style") };
+    if (wtgIsObj(st)) {
+        const wsv = unsafe { JS_GetPropertyStr(ctx, st, "whiteSpace") };
+        if (wsv.tag == JS_TAG_STRING) {
+            ws_s = wtgToSlice(ctx, alloc, wsv);
+        }
+        JS_FreeValue(ctx, wsv);
+    }
+    JS_FreeValue(ctx, st);
+    if (ws_s.len == 0 && wtgIsObj(ewin)) {
+        const gcs = unsafe { JS_GetPropertyStr(ctx, ewin, "getComputedStyle") };
+        if (JS_IsFunction(ctx, gcs)) {
+            const gargs: [1]JSValue = [el];
+            const cs = unsafe { JS_Call(ctx, gcs, ewin, 1, @ptrCast(&gargs[0])) };
+            if (!jsIsException(cs) && wtgIsObj(cs)) {
+                const wsv = unsafe { JS_GetPropertyStr(ctx, cs, "whiteSpace") };
+                if (wsv.tag == JS_TAG_STRING) {
+                    if (ws_s.len > 0) alloc.free(ws_s);
+                    ws_s = wtgToSlice(ctx, alloc, wsv);
+                }
+                JS_FreeValue(ctx, wsv);
+                JS_FreeValue(ctx, cs);
+            } else if (jsIsException(cs)) {
+                wtgClearExc(ctx);
+            } else {
+                JS_FreeValue(ctx, cs);
+            }
+        }
+        JS_FreeValue(ctx, gcs);
+    }
+    defer if (ws_s.len > 0) alloc.free(ws_s);
+    if (std.mem.eql(u8, ws_s, "pre") || std.mem.eql(u8, ws_s, "pre-wrap") || std.mem.eql(u8, ws_s, "break-spaces")) {
+        return false;
+    }
+    return true;
+}
+
+fn wtgTdCanonicalizeSpaceAt(alloc: std.mem.Allocator, buf: []const u8, anchor: usize): ([]u8)? {
+    if (buf.len == 0) return null;
+    let rs = if (anchor <= buf.len) anchor else buf.len;
+    while (rs > 0) {
+        if (buf[rs - 1] == ' ') {
+            rs -= 1;
+        } else if (rs >= 2 && buf[rs - 2] == 0xC2 && buf[rs - 1] == 0xA0) {
+            rs -= 2;
+        } else {
+            break;
+        }
+    }
+    let re = if (anchor <= buf.len) anchor else buf.len;
+    while (re < buf.len) {
+        if (buf[re] == ' ') {
+            re += 1;
+        } else if (re + 1 < buf.len && buf[re] == 0xC2 && buf[re + 1] == 0xA0) {
+            re += 2;
+        } else {
+            break;
+        }
+    }
+    if (rs == re) return null;
+
+    let cnt: usize = 0;
+    let i = rs;
+    while (i < re) {
+        if (buf[i] == ' ') {
+            cnt += 1;
+            i += 1;
+        } else if (i + 1 < re && buf[i] == 0xC2 && buf[i + 1] == 0xA0) {
+            cnt += 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    if (cnt == 0) return null;
+
+    const nb_start = (rs == 0);
+    const nb_end = (re == buf.len);
+
+    let res: std.ArrayList(u8) = .empty;
+    res.appendSlice(alloc, buf[0..rs]) catch {
+        res.deinit(alloc);
+        return null;
+    };
+    if (cnt == 1) {
+        if (nb_start || nb_end) {
+            res.appendSlice(alloc, "\xC2\xA0") catch {};
+        } else {
+            res.append(alloc, ' ') catch {};
+        }
+    } else {
+        let rem = cnt;
+        if (nb_start) {
+            res.appendSlice(alloc, "\xC2\xA0") catch {};
+            rem -= 1;
+        }
+        const body_n = if (nb_end && rem > 0) rem - 1 else rem;
+        let k: usize = 0;
+        while (k < body_n) : (k += 1) {
+            if ((k & 1) == 0) {
+                res.append(alloc, ' ') catch {};
+            } else {
+                res.appendSlice(alloc, "\xC2\xA0") catch {};
+            }
+        }
+        if (nb_end) {
+            res.appendSlice(alloc, "\xC2\xA0") catch {};
+        }
+    }
+    res.appendSlice(alloc, buf[re..buf.len]) catch {};
+    return res.toOwnedSlice(alloc) catch {
+        res.deinit(alloc);
+        return null;
+    };
+}
+
 fn wtgTdMutateContentEditable(
     ctx: *JSContext,
     alloc: std.mem.Allocator,
@@ -13156,25 +13317,26 @@ fn wtgTdMutateContentEditable(
                             const cur = wtgToSlice(ctx, alloc, dv);
                             JS_FreeValue(ctx, dv);
                             defer alloc.free(cur);
-                            let s_u: usize = if (so_i < 0) 0 else @as(usize, @intCast(so_i));
-                            let e_u: usize = if (eo_i < 0) 0 else @as(usize, @intCast(eo_i));
-                            if (s_u > cur.len) s_u = cur.len;
-                            if (e_u < s_u) e_u = s_u;
-                            if (e_u > cur.len) e_u = cur.len;
+                            let s_u16: usize = if (so_i < 0) 0 else @as(usize, @intCast(so_i));
+                            let e_u16: usize = if (eo_i < 0) 0 else @as(usize, @intCast(eo_i));
+                            if (e_u16 < s_u16) e_u16 = s_u16;
+                            const s_u = wtgTdUtf16ToByte(cur, s_u16);
+                            const e_u = wtgTdUtf16ToByte(cur, e_u16);
                             let out: std.ArrayList(u8) = .empty;
                             defer out.deinit(alloc);
-                            let next_o: usize = s_u;
+                            let next_b: usize = s_u;
                             let mutated = false;
                             if (is_backspace) {
                                 if (e_u > s_u) {
                                     out.appendSlice(alloc, cur[0..s_u]) catch return false;
                                     out.appendSlice(alloc, cur[e_u..]) catch return false;
-                                    next_o = s_u;
+                                    next_b = s_u;
                                     mutated = true;
                                 } else if (s_u > 0) {
-                                    out.appendSlice(alloc, cur[0 .. s_u - 1]) catch return false;
+                                    const prev_b = wtgTdUtf8StepPrev(cur, s_u);
+                                    out.appendSlice(alloc, cur[0..prev_b]) catch return false;
                                     out.appendSlice(alloc, cur[s_u..]) catch return false;
-                                    next_o = s_u - 1;
+                                    next_b = prev_b;
                                     mutated = true;
                                 } else {
                                     let tnodes: std.ArrayListUnmanaged(JSValue) = .empty;
@@ -13194,8 +13356,9 @@ fn wtgTdMutateContentEditable(
                                                 const pcur = wtgToSlice(ctx, alloc, pdv);
                                                 JS_FreeValue(ctx, pdv);
                                                 if (pcur.len > 0) {
-                                                    unsafe { * = JS_SetPropertyStr(ctx, ptn, "data", jsNewString(ctx, pcur[0 .. pcur.len - 1])); }
-                                                    const plen = @as(i32, @intCast(pcur.len - 1));
+                                                    const p_prev = wtgTdUtf8StepPrev(pcur, pcur.len);
+                                                    unsafe { * = JS_SetPropertyStr(ctx, ptn, "data", jsNewString(ctx, pcur[0..p_prev])); }
+                                                    const plen = @as(i32, @intCast(wtgTdByteToUtf16(pcur, p_prev)));
                                                     alloc.free(pcur);
                                                     wtgTdSelCollapse(ctx, sel, ptn, plen);
                                                     wtgTdCENormalizeEmptyHost(ctx, edoc, alloc, el, sel);
@@ -13212,23 +13375,35 @@ fn wtgTdMutateContentEditable(
                                 if (e_u > s_u) {
                                     out.appendSlice(alloc, cur[0..s_u]) catch return false;
                                     out.appendSlice(alloc, cur[e_u..]) catch return false;
-                                    next_o = s_u;
+                                    next_b = s_u;
                                     mutated = true;
                                 } else if (s_u < cur.len) {
+                                    const nxt_b = wtgTdUtf8StepNext(cur, s_u);
                                     out.appendSlice(alloc, cur[0..s_u]) catch return false;
-                                    out.appendSlice(alloc, cur[s_u + 1 ..]) catch return false;
-                                    next_o = s_u;
+                                    out.appendSlice(alloc, cur[nxt_b..]) catch return false;
+                                    next_b = s_u;
                                     mutated = true;
                                 }
                             } else {
                                 out.appendSlice(alloc, cur[0..s_u]) catch return false;
                                 out.appendSlice(alloc, ins) catch return false;
                                 out.appendSlice(alloc, cur[e_u..]) catch return false;
-                                next_o = s_u + ins.len;
+                                next_b = s_u + ins.len;
                                 mutated = true;
                             }
                             if (mutated) {
-                                unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, out.items)); }
+                                const next_o = wtgTdByteToUtf16(out.items, next_b);
+                                let final_data: []const u8 = out.items;
+                                let canon_owned: ([]u8)? = null;
+                                defer if (co := canon_owned) alloc.free(co);
+                                if (wtgTdHostCollapsesWs(ctx, alloc, ewin, el)) {
+                                    const canon_anchor: usize = if (!is_backspace && !is_delete && s_u > 0 && (ins.len == 0 || (ins[0] != ' ' && !(ins.len >= 2 && ins[0] == 0xC2 && ins[1] == 0xA0)))) s_u else next_b;
+                                    if (co := wtgTdCanonicalizeSpaceAt(alloc, out.items, canon_anchor)) {
+                                        canon_owned = co;
+                                        final_data = co;
+                                    }
+                                }
+                                unsafe { * = JS_SetPropertyStr(ctx, sc, "data", jsNewString(ctx, final_data)); }
                                 const ss_fn = unsafe { JS_GetPropertyStr(ctx, rng, "setStart") };
                                 const se_fn = unsafe { JS_GetPropertyStr(ctx, rng, "setEnd") };
                                 if (JS_IsFunction(ctx, ss_fn) && JS_IsFunction(ctx, se_fn)) {
@@ -13631,6 +13806,36 @@ fn wtgTdIsButtonEl(ctx: *JSContext, alloc: std.mem.Allocator, el: JSValue): bool
         }
 
         const is_space = std.mem.eql(u8, key_name, " ");
+        const is_tab = std.mem.eql(u8, key_name, "Tab");
+        const is_ce_nav = is_ce && (
+            std.mem.eql(u8, key_name, "ArrowLeft") ||
+            std.mem.eql(u8, key_name, "ArrowRight") ||
+            std.mem.eql(u8, key_name, "ArrowUp") ||
+            std.mem.eql(u8, key_name, "ArrowDown") ||
+            std.mem.eql(u8, key_name, "Home") ||
+            std.mem.eql(u8, key_name, "End")
+        );
+        if (is_tab || is_ce_nav) {
+            const disp_key_fn = unsafe { JS_GetPropertyStr(ctx, global, "__capsurf_dispatch_key_event") };
+            defer JS_FreeValue(ctx, disp_key_fn);
+            if (JS_IsFunction(ctx, disp_key_fn)) {
+                const k_js = jsNewString(ctx, key_name);
+                const c_js = jsNewString(ctx, key_name);
+                const kd_type = jsNewString(ctx, "keydown");
+                const ku_type = jsNewString(ctx, "keyup");
+                defer JS_FreeValue(ctx, k_js);
+                defer JS_FreeValue(ctx, c_js);
+                defer JS_FreeValue(ctx, kd_type);
+                defer JS_FreeValue(ctx, ku_type);
+                const kd_args: [5]JSValue = [kd_type, k_js, c_js, jsInt(0), jsBool(false)];
+                const dr1 = unsafe { JS_Call(ctx, disp_key_fn, global, 5, @ptrCast(&kd_args[0])) };
+                if (jsIsException(dr1)) wtgClearExc(ctx) else JS_FreeValue(ctx, dr1);
+                const ku_args: [5]JSValue = [ku_type, k_js, c_js, jsInt(0), jsBool(false)];
+                const dr2 = unsafe { JS_Call(ctx, disp_key_fn, global, 5, @ptrCast(&ku_args[0])) };
+                if (jsIsException(dr2)) wtgClearExc(ctx) else JS_FreeValue(ctx, dr2);
+                continue;
+            }
+        }
         const kd_ok = wtgTdDispatchKeyEv(ctx, ewin, global, el, "keydown", key_name);
         let kp_ok = true;
         if (kd_ok && (is_printable || is_enter)) {
