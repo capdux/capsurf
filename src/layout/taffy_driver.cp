@@ -17289,6 +17289,7 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
 
             {
                 let lb = *layout_tree.boxes.items[@as(usize, lf.box_id)];
+                leaf_rect.visible = lb.border_box.visible;
                 lb.border_box = leaf_rect;
                 lb.padding_box = leaf_rect;
                 lb.content_box = leaf_rect;
@@ -17339,6 +17340,7 @@ fn td_layoutVerticalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *MoliL
                 y: span.min_y,
                 width: @max(0.0, span.max_r - span.min_x),
                 height: @max(0.0, span.max_b - span.min_y),
+                visible: layout_tree.boxes.items[@as(usize, span.box_id)].border_box.visible,
             };
             {
                 let ib = *layout_tree.boxes.items[@as(usize, span.box_id)];
@@ -17783,6 +17785,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
 
             {
                 let lb = *layout_tree.boxes.items[@as(usize, lf.box_id)];
+                leaf_rect.visible = lb.border_box.visible;
                 lb.border_box = leaf_rect;
                 lb.padding_box = leaf_rect;
                 lb.content_box = leaf_rect;
@@ -17833,6 +17836,7 @@ fn td_layoutHorizontalMultiLineIfc(ctx: *const TaffyDriverCtx, layout_tree: *Mol
                 y: span.min_y,
                 width: @max(0.0, span.max_r - span.min_x),
                 height: @max(0.0, span.max_b - span.min_y),
+                visible: layout_tree.boxes.items[@as(usize, span.box_id)].border_box.visible,
             };
             {
                 let ib = *layout_tree.boxes.items[@as(usize, span.box_id)];
